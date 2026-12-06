@@ -149,7 +149,7 @@ impl App {
             .unwrap_or((0, false));
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("⚙ Process Manager");
+                ui.heading("⚙ KernelPulse");
                 ui.separator();
                 ui.selectable_value(&mut self.tab, Tab::Processes, "Processus");
                 let label = if problems > 0 {

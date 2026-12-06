@@ -1,4 +1,4 @@
-# Process Manager
+# KernelPulse
 
 Gestionnaire de processus **graphique** et **multiplateforme** (Ubuntu / Windows) écrit en Rust,
 inspiré de htop, avec historique persistant, détection de processus problématiques et analyse IA.
@@ -54,8 +54,8 @@ principal décline une requête.
 
 | | Linux | Windows |
 |---|---|---|
-| Paramètres | `~/.config/process-manager/settings.json` | `%APPDATA%\process-manager\process-manager\config\settings.json` |
-| Historique | `~/.local/share/process-manager/history.sqlite3` | `%APPDATA%\process-manager\process-manager\data\history.sqlite3` |
+| Paramètres | `~/.config/kernelpulse/settings.json` | `%APPDATA%\kernelpulse\kernelpulse\config\settings.json` |
+| Historique | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
 
 ## Architecture
 

@@ -1,10 +1,10 @@
 [package]
-name = "process-manager"
+name = "kernelpulse"
 version = "0.1.0"
 edition = "2024"
 description = "Gestionnaire de processus graphique (Windows / Linux) inspiré de htop, avec historique, détection d'anomalies et analyse IA"
 license = "MIT"
-default-run = "process-manager"
+default-run = "kernelpulse"
 
 [dependencies]
 eframe = "0.38"

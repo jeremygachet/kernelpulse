@@ -86,7 +86,7 @@ impl Default for Settings {
 }
 
 pub fn project_dirs() -> Option<directories::ProjectDirs> {
-    directories::ProjectDirs::from("org", "process-manager", "process-manager")
+    directories::ProjectDirs::from("org", "kernelpulse", "kernelpulse")
 }
 
 pub fn config_path() -> Option<PathBuf> {
