@@ -73,7 +73,7 @@ de l'utilisateur (AppControl : 72 h en gratuit, 14 j à 49 $, 30 j à 89 $/an).
 | Pare-feu par application / éditeur | P | 🆕 M7 | Windows : règles du Pare-feu Windows (API COM, droits admin) ; Linux : nftables par cgroup ou intégration d'OpenSnitch (libre) — plus complexe | 3 |
 | Liste blanche des alertes | P | 📋 T19 | — | 1 |
 | Mode pause de la surveillance | P | ✅ (interface) ; 🆕 pause du collecteur | — | 1 |
-| Processus système protégés (ce qu'on peut tuer ou non) | G | 🆕 dans T22b | liste des processus critiques + message clair | 1 |
+| Processus système protégés (ce qu'on peut tuer ou non) | G | 🆕 dans T22b | liste des processus critiques ; fermeture seulement après saisie du nom exact, jamais proposée depuis un rapport IA | 1 |
 
 ## 4. Alertes et confidentialité
 
