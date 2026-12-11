@@ -96,7 +96,7 @@ fn production_store_is_not_the_mock_backend() {
 #[test]
 #[ignore = "needs a real OS keyring (Secret Service / Credential Manager)"]
 fn real_keyring_roundtrip() {
-    let store = KeyringStore::default();
+    let store = KeyringStore;
     store.set(ProviderKind::GeminiApi, KEY).unwrap();
     assert_eq!(
         store.get(ProviderKind::GeminiApi).unwrap().as_deref(),

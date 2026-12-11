@@ -2,6 +2,88 @@
 //!
 //! Builds the provider chosen in the settings.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Result;
+use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
+use kernelpulse_core::lang::Lang;
+
+use crate::anthropic::AnthropicProvider;
+use crate::claude_cli::ClaudeCliProvider;
+use crate::gemini::{self, GeminiProvider};
+use crate::keys::{KeyError, SecretStore, get_key_or_env};
+use crate::provider::{AiError, AiProvider, Timeouts};
+
+/// Gemini model used when the settings name none.
+const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-pro";
+/// Same limits as the Claude API provider (an analysis with adaptive reasoning can be long).
+const CLAUDE_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(10),
+    global: Duration::from_secs(600),
+};
+const CLI_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Builds the provider selected by `settings.ai_provider`. Keys come from `store`, then from
+/// `env`. `lang` is accepted for the callers' convenience; the answer language is carried by
+/// the system prompt they pass to `analyze`.
+pub fn build(
+    settings: &Settings,
+    store: &dyn SecretStore,
+    env: &dyn Fn(&str) -> Option<String>,
+    lang: Lang,
+) -> Result<Box<dyn AiProvider>> {
+    let cli = (settings.ai_provider == ProviderKind::ClaudeCodeCli)
+        .then(ClaudeCliProvider::detect)
+        .flatten();
+    build_with_cli(settings, store, env, lang, cli)
+}
+
+/// [`build`] with the Claude Code executable already located (injected by tests).
+fn build_with_cli(
+    settings: &Settings,
+    store: &dyn SecretStore,
+    env: &dyn Fn(&str) -> Option<String>,
+    _lang: Lang,
+    cli: Option<PathBuf>,
+) -> Result<Box<dyn AiProvider>> {
+    let kind = settings.ai_provider;
+    let model = settings.ai_models.get(&kind).cloned();
+    match kind {
+        ProviderKind::ClaudeApi => {
+            let key = require_key(store, kind, env)?;
+            Ok(Box::new(AnthropicProvider::new(
+                key,
+                model.unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.into()),
+                settings.ai_effort.clone(),
+                None,
+                CLAUDE_TIMEOUTS,
+            )))
+        }
+        ProviderKind::GeminiApi => {
+            let key = require_key(store, kind, env)?;
+            Ok(Box::new(GeminiProvider::new(
+                key,
+                model.unwrap_or_else(|| DEFAULT_GEMINI_MODEL.into()),
+                None,
+                gemini::PRODUCTION_TIMEOUTS,
+            )))
+        }
+        ProviderKind::ClaudeCodeCli => {
+            let bin = cli.ok_or(AiError::NotInstalled)?;
+            Ok(Box::new(ClaudeCliProvider::new(bin, CLI_TIMEOUT)))
+        }
+    }
+}
+
+fn require_key(
+    store: &dyn SecretStore,
+    kind: ProviderKind,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<String> {
+    get_key_or_env(store, kind, env)?.ok_or_else(|| KeyError::Missing(kind).into())
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
