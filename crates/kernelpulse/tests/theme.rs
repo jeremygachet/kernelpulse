@@ -87,6 +87,19 @@ fn check_theme(name: &str, t: &Tokens, failures: &mut Vec<String>) {
         t.selection,
         TEXT_MIN,
     );
+    // Every text colour on the selected-row fill and on the hover fill of controls.
+    for (fname, fill) in [("selection", t.selection), ("hover", t.hover)] {
+        for (tn, tc) in texts {
+            check(
+                failures,
+                name,
+                &format!("{tn} text on {fname}"),
+                tc,
+                fill,
+                TEXT_MIN,
+            );
+        }
+    }
     check(
         failures,
         name,
@@ -710,4 +723,29 @@ fn tab_moves_focus_and_focus_ring_is_visible() {
         !probe(&mut harness, "First"),
         "the focus ring stayed on the first button"
     );
+}
+
+#[test]
+fn fonts_cover_cyrillic_and_greek_names() {
+    let fonts = theme::font_definitions();
+    let mut found = false;
+    for family in [
+        egui::FontFamily::Proportional,
+        egui::FontFamily::Monospace,
+        theme::semibold_family(),
+    ] {
+        let names = &fonts.families[&family];
+        found = names.iter().any(|n| n == "Ubuntu-Light");
+        assert!(found, "{family:?} lacks the Ubuntu-Light fallback");
+    }
+    assert!(found);
+
+    // Cyrillic, Greek and accented names render without the missing-glyph panic.
+    let mut harness = Harness::builder()
+        .with_context_setup(|ctx| ui::init_context(ctx, ThemePref::Dark, 1.0))
+        .build_ui(|ui| {
+            ui.label("Привет мир Ελληνικά");
+            ui.monospace("/home/пользователь/Ελλάδα");
+        });
+    harness.run();
 }

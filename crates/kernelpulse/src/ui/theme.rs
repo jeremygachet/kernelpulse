@@ -96,6 +96,8 @@ pub struct Tokens {
     pub on_accent: Color32,
     /// Background of the selected row (accent over `surface`; the row also gets a bar).
     pub selection: Color32,
+    /// Fill of a hovered control (text over `surface_alt`).
+    pub hover: Color32,
     pub focus_ring: Color32,
     pub ok: Color32,
     pub info: Color32,
@@ -137,6 +139,7 @@ pub fn tokens(dark: bool) -> Tokens {
             accent,
             on_accent: rgb(0x04201C),
             selection: mix(accent, surface, 0.16),
+            hover: mix(rgb(0xE6EDF3), rgb(0x1F2731), 0.08),
             focus_ring: accent,
             ok,
             info,
@@ -166,6 +169,7 @@ pub fn tokens(dark: bool) -> Tokens {
             accent,
             on_accent: rgb(0xFFFFFF),
             selection: mix(accent, surface, 0.12),
+            hover: mix(rgb(0x12181F), rgb(0xEEF2F6), 0.08),
             focus_ring: accent,
             // The guide's #15803D and #B45309 reach only 4.46:1 on `surface_alt`; these two are
             // the closest shades that reach 4.5:1 there.
@@ -345,7 +349,7 @@ fn configure_style(style: &mut Style, t: &Tokens, scale: f32) {
     v.selection.stroke = Stroke::new(1.0, t.accent);
 
     let text = Stroke::new(1.0, t.text);
-    let hover_fill = mix(t.text, t.surface_alt, 0.08);
+    let hover_fill = t.hover;
     let active_fill = mix(t.accent, t.surface_alt, 0.22);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = t.surface;
