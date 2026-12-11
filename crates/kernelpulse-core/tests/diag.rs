@@ -3,7 +3,8 @@
 use kernelpulse_core::diag::activity::{ActivityTracker, Counters, NetCounter};
 use kernelpulse_core::diag::inventory::{GpuProbe, inventory, select_gpu};
 use kernelpulse_core::diag::procstat::{
-    CpuTimes, ProcStat, breakdown, parse_meminfo_cache, parse_proc_stat, parse_vmstat,
+    CpuTimes, ProcStat, breakdown, parse_diskstats, parse_meminfo_cache, parse_net_dev,
+    parse_proc_stat, parse_vmstat,
 };
 use kernelpulse_core::model::CpuBreakdown;
 use kernelpulse_core::sampler::Sampler;
@@ -14,6 +15,8 @@ const STAT_B_IOWAIT: &str = include_str!("fixtures/proc_stat_8core_b_iowait.txt"
 const STAT_OLD_KERNEL: &str = include_str!("fixtures/proc_stat_old_kernel.txt");
 const VMSTAT: &str = include_str!("fixtures/proc_vmstat_a.txt");
 const MEMINFO: &str = include_str!("fixtures/proc_meminfo_a.txt");
+const NET_DEV: &str = include_str!("fixtures/proc_net_dev_a.txt");
+const DISKSTATS: &str = include_str!("fixtures/proc_diskstats_a.txt");
 
 fn sum(b: &CpuBreakdown) -> f32 {
     b.user + b.system + b.iowait + b.irq + b.steal + b.idle
@@ -130,6 +133,32 @@ fn meminfo_cache_is_buffers_plus_cached_plus_reclaimable() {
     // (200000 + 3000000 + 500000) kB.
     assert_eq!(parse_meminfo_cache(MEMINFO), Some(3_700_000 * 1024));
     assert_eq!(parse_meminfo_cache("MemTotal: 1 kB\n"), None);
+}
+
+#[test]
+fn net_dev_reads_totals_and_skips_loopback() {
+    let nets = parse_net_dev(NET_DEV);
+    let names: Vec<&str> = nets.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names, ["eth0", "wlp3s0"]);
+    assert_eq!(nets[0].rx_total, 123_456_789);
+    assert_eq!(nets[0].tx_total, 987_654_321);
+    assert_eq!(nets[1].rx_total, 4096);
+    assert_eq!(nets[1].tx_total, 2048);
+}
+
+#[test]
+fn net_dev_ignores_garbage_lines() {
+    assert!(parse_net_dev("").is_empty());
+    assert!(parse_net_dev("no colon here\n eth0: not numbers\n").is_empty());
+}
+
+#[test]
+fn diskstats_sums_only_the_selected_devices() {
+    // Sectors are 512 bytes: sda reads 2000 and writes 4000, nvme0n1 reads 100 and writes 200.
+    let (read, written) = parse_diskstats(DISKSTATS, |name| name == "sda" || name == "nvme0n1");
+    assert_eq!(read, (2000 + 100) * 512);
+    assert_eq!(written, (4000 + 200) * 512);
+    assert_eq!(parse_diskstats(DISKSTATS, |_| false), (0, 0));
 }
 
 #[test]
