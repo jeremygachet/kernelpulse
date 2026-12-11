@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 24 |
 | Prêt | 0 |
-| En cours (agent) | 6 |
-| En revue (agent neuf) | 4 |
+| En cours (agent) | 5 |
+| En revue (agent neuf) | 5 |
 | Fusionné | 4 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -68,7 +68,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
-| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | En cours (agent) | lot1-T06-presets | — | 2026-12-11 21:47 | |
+| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | En revue (agent neuf) | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:47 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | En cours (agent) | lot1-T12-build-guide | — | 2026-12-11 21:47 | |
@@ -191,3 +191,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:47 — T02 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:47 — T05 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:47 — T07 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T06 : En cours (agent) → En revue (agent neuf)
