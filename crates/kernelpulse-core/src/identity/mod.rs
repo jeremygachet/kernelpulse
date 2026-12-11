@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -126,6 +126,9 @@ pub struct Env {
     pub icon_roots: Vec<PathBuf>,
     /// Ask `dpkg -S` which package owns a file (Linux).
     pub use_dpkg: bool,
+    /// How long an identity whose signature could not be checked is kept before the check is
+    /// tried again (Windows).
+    pub unknown_retry: Duration,
 }
 
 impl Env {
@@ -139,6 +142,7 @@ impl Env {
             desktop_dirs: Vec::new(),
             icon_roots: Vec::new(),
             use_dpkg: false,
+            unknown_retry: Duration::from_secs(30),
         }
     }
 

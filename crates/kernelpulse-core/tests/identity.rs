@@ -173,6 +173,92 @@ fn pixmaps_png_is_used_when_the_theme_has_none() {
     assert_eq!(identity.icon_key.as_deref(), png.to_str());
 }
 
+/// An `Identifier` reading the `.desktop` files of `dir`.
+fn linux_with_desktop_dir(dir: &Path) -> Identifier {
+    let verifier: Arc<dyn SignatureVerifier> =
+        Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let mut env = Env::new(Os::Linux, verifier);
+    env.desktop_dirs = vec![dir.to_path_buf()];
+    Identifier::new(env)
+}
+
+#[test]
+fn desktop_entry_is_not_given_to_a_same_named_binary_outside_system_folders() {
+    let desktops = tempfile::tempdir().unwrap();
+    std::fs::write(
+        desktops.path().join("firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox Web Browser\nExec=firefox %u\n\
+         StartupWMClass=firefox\n",
+    )
+    .unwrap();
+    let id = linux_with_desktop_dir(desktops.path());
+
+    let work = tempfile::tempdir().unwrap();
+    let fake = work.path().join("firefox");
+    std::fs::write(&fake, b"#!/bin/sh\n").unwrap();
+    let identity = id.identify(&fake, Lang::En);
+    assert_eq!(
+        identity.display_name, "firefox",
+        "basename alone proves nothing"
+    );
+    assert_eq!(identity.icon_key, None);
+
+    // The same names in a root-owned system folder are the real program.
+    let real = id.identify(Path::new("/usr/lib/firefox/firefox"), Lang::En);
+    assert_eq!(real.display_name, "Firefox Web Browser");
+}
+
+#[test]
+fn desktop_entry_matches_an_absolute_exec_path_anywhere() {
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("portable-app");
+    std::fs::write(&app, b"x").unwrap();
+    let desktops = tempfile::tempdir().unwrap();
+    std::fs::write(
+        desktops.path().join("portable.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Portable App\nExec={} %U\n",
+            std::fs::canonicalize(&app).unwrap().display()
+        ),
+    )
+    .unwrap();
+    let identity = linux_with_desktop_dir(desktops.path()).identify(&app, Lang::En);
+    assert_eq!(identity.display_name, "Portable App");
+}
+
+#[test]
+fn desktop_entries_of_launchers_do_not_label_unrelated_programs() {
+    let desktops = tempfile::tempdir().unwrap();
+    std::fs::write(
+        desktops.path().join("game.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Some Game\nExec=java -jar x.jar\n",
+    )
+    .unwrap();
+    std::fs::write(
+        desktops.path().join("flatpak-firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox\n\
+         Exec=/usr/bin/flatpak run org.mozilla.firefox\n",
+    )
+    .unwrap();
+    std::fs::write(
+        desktops.path().join("script.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Some Script\n\
+         Exec=/usr/bin/python3 /opt/x/x.py\n",
+    )
+    .unwrap();
+    let id = linux_with_desktop_dir(desktops.path());
+    for (path, expected) in [
+        ("/usr/bin/java", "java"),
+        ("/usr/bin/flatpak", "flatpak"),
+        ("/usr/bin/python3", "python3"),
+        ("/usr/bin/python3.12", "python3.12"),
+    ] {
+        let identity = id.identify(Path::new(path), Lang::En);
+        assert_eq!(identity.display_name, expected, "{path}");
+        assert_eq!(identity.icon_key, None, "{path}");
+    }
+}
+
 #[test]
 fn path_aliases_cover_merged_usr() {
     let aliases = path_aliases(Path::new("/usr/bin/ls"));
@@ -626,6 +712,80 @@ fn wrong_signer_on_system_path_raises_impersonation() {
     let identity = windows_identifier(&unsigned).identify(Path::new(SVCHOST), Lang::En);
     assert_eq!(identity.description, None);
     assert!(identity.impersonation.is_some());
+}
+
+/// Verifier whose first `failures` direct checks are unavailable (sharing violation...), then
+/// the file is signed by "Microsoft Windows".
+struct Flaky {
+    failures: usize,
+    direct_calls: AtomicUsize,
+}
+
+impl SignatureVerifier for Flaky {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        let call = self.direct_calls.fetch_add(1, Ordering::SeqCst);
+        if call < self.failures {
+            DirectResult::Unavailable
+        } else {
+            DirectResult::Signed {
+                signer: "Microsoft Windows".into(),
+            }
+        }
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}
+
+#[test]
+fn unverifiable_signature_on_system_path_is_not_an_impersonation() {
+    // Access denied, sharing violation...: the check failed, nothing proves a spoof.
+    let off = Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let identity = windows_identifier(&off).identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(identity.impersonation, None);
+    assert_eq!(identity.signature, Signature::Unknown);
+    // Without proof of the signer, the trusted catalog text is not given either.
+    assert_eq!(identity.description, None);
+}
+
+#[test]
+fn transient_signature_failure_is_retried() {
+    let flaky = Arc::new(Flaky {
+        failures: 1,
+        direct_calls: AtomicUsize::new(0),
+    });
+    let verifier: Arc<dyn SignatureVerifier> = flaky.clone();
+    let identity =
+        Identifier::new(Env::new(Os::Windows, verifier)).identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(identity.impersonation, None);
+    assert!(identity.description.is_some(), "second attempt succeeded");
+}
+
+#[test]
+fn unknown_signature_is_not_kept_in_the_cache_forever() {
+    let off = Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let verifier: Arc<dyn SignatureVerifier> = off.clone();
+    let mut env = Env::new(Os::Windows, verifier);
+    env.unknown_retry = Duration::ZERO;
+    let id = Identifier::new(env);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(
+        id.computations(),
+        2,
+        "an unknown signature is checked again"
+    );
+
+    // A known signature stays cached whatever the delay.
+    let fake = Fake::microsoft_catalog();
+    let verifier: Arc<dyn SignatureVerifier> = fake.clone();
+    let mut env = Env::new(Os::Windows, verifier);
+    env.unknown_retry = Duration::ZERO;
+    let id = Identifier::new(env);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(id.computations(), 1);
 }
 
 #[test]
