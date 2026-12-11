@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Fixture App
+Name[fr]=Application Fixture
+Comment=Fixture used by the identity tests
+Exec=/opt/fixture-app/bin/fixture-app %U
+Icon=fixture-app
+StartupWMClass=FixtureAppWindow
+Categories=Utility;
