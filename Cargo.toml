@@ -34,3 +34,97 @@ strip = true
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
+
+[workspace]
+members = ["crates/kernelpulse-core", "crates/kernelpulse-ai"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+repository = "https://github.com/jeremygachet/kernelpulse"
+authors = ["Jeremy Gachet"]
+
+# Every dependency of lot 1 is declared here, once. Crates opt in with `workspace = true`;
+# a task never edits this file (it may only enable a feature in its own crate manifest).
+[workspace.dependencies]
+# Internal crates
+kernelpulse-core = { path = "crates/kernelpulse-core" }
+kernelpulse-ai = { path = "crates/kernelpulse-ai" }
+
+# GUI (the renderer is chosen by the `renderer-*` features of `crates/kernelpulse`)
+eframe = { version = "0.38", default-features = false, features = [
+    "persistence",
+    "default_fonts",
+    "accesskit",
+    "clipboard",
+    "links",
+    "x11",
+    "wayland",
+] }
+egui_extras = { version = "0.38", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+egui_plot = "0.39"
+egui-phosphor = "0.15"
+phf = { version = "0.14", features = ["macros"] }
+sys-locale = "0.3"
+
+# Collection and storage
+sysinfo = "0.40"
+rusqlite = { version = "0.43", features = ["bundled"] }
+directories = "6"
+chrono = "0.4"
+
+# Serialization and errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+anyhow = "1"
+thiserror = "2"
+
+# Logging
+log = "0.4"
+env_logger = "0.11"
+
+# Network, secrets, IPC (all synchronous, no async runtime)
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# No default features: each OS picks an explicit native store in the crate manifest (the `v1` API
+# plus the OS store), never the mock store keyring falls back to when nothing is chosen. Otherwise
+# the application would silently lose its keys.
+keyring = { version = "4", default-features = false }
+interprocess = "2"
+sha2 = "0.11"
+
+# Notifications and autostart (collector)
+notify-rust = { version = "4", default-features = false }
+auto-launch = "0.6"
+
+# Platform bindings (only `kernelpulse-core::platform` may contain `unsafe`)
+libc = "0.2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Security_WinTrust",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Authorization",
+    "Win32_System_Pipes",
+    "Win32_System_JobObjects",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+] }
+
+# Build tooling (xtask)
+walkdir = "2"
+regex = "1"
+
+# Tests
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
+proptest = "1"
+tempfile = "3"

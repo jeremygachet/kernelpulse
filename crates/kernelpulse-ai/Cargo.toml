@@ -1,0 +1,29 @@
+[package]
+name = "kernelpulse-ai"
+description = "KernelPulse AI providers (Claude API, Gemini API, Claude Code CLI) and secret storage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+kernelpulse-core.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+keyring = { workspace = true, features = ["v1", "zbus-secret-service-keyring-store"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { workspace = true, features = ["v1", "windows-native-keyring-store"] }
+
+[dev-dependencies]
+kernelpulse-core = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true

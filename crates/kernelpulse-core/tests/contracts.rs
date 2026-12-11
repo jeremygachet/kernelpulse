@@ -1,0 +1,549 @@
+//! Contracts shared by every task of lot 1: wire formats, settings, retention, sampling,
+//! secret masking and crate boundaries. A later task that breaks one of them must say so loudly.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::config::{
+    AutostartRecord, IgnoreBinding, IgnoreRule, Os, ProviderKind, Settings, ThemePref, UiMode,
+};
+use kernelpulse_core::ipc::{CollectorStatus, MaintenanceReport, PROTO_VERSION, Request, Response};
+use kernelpulse_core::lang::{Lang, lang_from_locale};
+use kernelpulse_core::model::{
+    ProcEvent, ProcEventKind, ProcInfo, ProcState, Snapshot, SystemStats,
+};
+use kernelpulse_core::platform::user::{current_uid, current_user_key};
+use kernelpulse_core::redact::{
+    MAX_PERSISTED_CMDLINE, redact_args, redact_for_storage, redact_home,
+};
+use kernelpulse_core::retention::{Preset, RetentionPolicy, Tiers};
+use kernelpulse_core::sampler::{Clock, Sampler};
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("the crate lives in <root>/crates/<name>")
+        .to_path_buf()
+}
+
+fn sample_process() -> ProcInfo {
+    ProcInfo {
+        pid: 4242,
+        ppid: Some(1),
+        name: "worker".into(),
+        exe: Some("/usr/bin/worker".into()),
+        cmd: vec!["worker".into(), "--port".into(), "80".into()],
+        user: Some("alice".into()),
+        state: ProcState::Running,
+        cpu: 12.5,
+        mem: 1 << 20,
+        vmem: 1 << 22,
+        threads: Some(4),
+        read_bps: 10.0,
+        write_bps: 20.0,
+        start_time: 1_700_000_000,
+        run_time: 99,
+        nice: None,
+    }
+}
+
+fn sample_snapshot() -> Snapshot {
+    Snapshot {
+        system: SystemStats {
+            ts: 1_700_000_100.5,
+            cpu_total: 33.0,
+            per_core: vec![10.0, 56.0],
+            mem_total: 8 << 30,
+            mem_used: 3 << 30,
+            swap_total: 2 << 30,
+            swap_used: 0,
+            load: [0.5, 0.4, 0.3],
+            uptime: 1234,
+            proc_count: 1,
+            thread_count: 4,
+            running_count: 1,
+            host_name: "host".into(),
+            os_name: "Linux".into(),
+        },
+        processes: vec![sample_process()],
+    }
+}
+
+fn sample_anomaly() -> Anomaly {
+    Anomaly {
+        pid: 4242,
+        name: "worker".into(),
+        kind: AnomalyKind::SustainedCpu,
+        severity: Severity::Warning,
+        message: "CPU stays high".into(),
+        since: 1_700_000_050.0,
+    }
+}
+
+fn sample_event() -> ProcEvent {
+    ProcEvent {
+        ts: 1_700_000_090.0,
+        pid: 4243,
+        name: "child".into(),
+        kind: ProcEventKind::Exited,
+        lifetime: 3.5,
+        cmd: "child --flag".into(),
+    }
+}
+
+fn sample_status() -> CollectorStatus {
+    CollectorStatus {
+        pid: 777,
+        interval_ms: 5000,
+        last_sample_ts: 1_700_000_100.0,
+        store_error: Some("disk full".into()),
+        self_cpu: 0.2,
+        self_rss: 20 << 20,
+        store_bytes: 5 << 20,
+        last_maintenance_ts: Some(1_700_000_000.0),
+        warnings: vec!["autostart_hash_changed".into()],
+    }
+}
+
+#[test]
+fn ipc_messages_roundtrip_postcard() {
+    assert_eq!(PROTO_VERSION, 1);
+
+    let requests = vec![
+        Request::Hello {
+            proto: PROTO_VERSION,
+        },
+        Request::Subscribe { interval_ms: 1000 },
+        Request::Unsubscribe,
+        Request::Status,
+        Request::ReloadSettings,
+        Request::MaintenanceNow,
+    ];
+    for request in requests {
+        let bytes = postcard::to_stdvec(&request).expect("encode request");
+        let back: Request = postcard::from_bytes(&bytes).expect("decode request");
+        assert_eq!(back, request);
+    }
+
+    let responses = vec![
+        Response::Hello {
+            proto: PROTO_VERSION,
+            collector_version: "0.1.0".into(),
+        },
+        Response::Refused {
+            reason: "protocol mismatch".into(),
+        },
+        Response::Live {
+            snapshot: sample_snapshot(),
+            anomalies: vec![sample_anomaly()],
+            events: vec![sample_event()],
+        },
+        Response::Live {
+            snapshot: Snapshot::default(),
+            anomalies: vec![],
+            events: vec![],
+        },
+        Response::Status(sample_status()),
+        Response::Status(CollectorStatus::default()),
+        Response::MaintenanceDone(MaintenanceReport {
+            purged_rows: 12,
+            size_bytes: 4096,
+        }),
+        Response::Error("boom".into()),
+    ];
+    for response in responses {
+        let bytes = postcard::to_stdvec(&response).expect("encode response");
+        let back: Response = postcard::from_bytes(&bytes).expect("decode response");
+        assert_eq!(back, response);
+    }
+}
+
+const SETTINGS_V1_JSON: &str = r#"{
+  "refresh_ms": 1500,
+  "memory_window_secs": 600.0,
+  "persist_every_secs": 10.0,
+  "retention_days": 14,
+  "persist_top_n": 30,
+  "thresholds": {
+    "cpu_sustained_pct": 90.0,
+    "cpu_sustained_secs": 30.0,
+    "mem_share_warn": 0.25,
+    "mem_share_crit": 0.5,
+    "leak_window_secs": 300.0,
+    "leak_min_bytes_per_min": 2097152.0,
+    "io_bps": 52428800.0,
+    "io_sustained_secs": 30.0,
+    "stuck_secs": 15.0,
+    "crash_loop_count": 5,
+    "crash_loop_window_secs": 120.0,
+    "max_children": 200
+  },
+  "ai_model": "claude-opus-5-5",
+  "ai_effort": "high"
+}"#;
+
+#[test]
+fn settings_v1_json_still_loads() {
+    let s: Settings = serde_json::from_str(SETTINGS_V1_JSON).expect("v1 settings must load");
+
+    // v1 fields keep their value.
+    assert_eq!(s.refresh_ms, 1500);
+    assert_eq!(s.persist_top_n, 30);
+    assert_eq!(s.ai_effort, "high");
+    assert_eq!(s.thresholds.max_children, 200);
+    // `ai_model` is copied into the per-provider map.
+    assert_eq!(
+        s.ai_models
+            .get(&ProviderKind::ClaudeApi)
+            .map(String::as_str),
+        Some("claude-opus-5-5")
+    );
+    // Every field added by lot 1 starts at its default.
+    assert_eq!(s.background_interval_ms, 5000);
+    assert_eq!(s.persist_process_secs, 30);
+    assert_eq!(s.retention, RetentionPolicy::default());
+    assert_eq!(s.ai_provider, ProviderKind::ClaudeApi);
+    assert!(s.ignore.is_empty());
+    assert!(s.notifications);
+    assert_eq!(s.language, None);
+    assert_eq!(s.ui_mode, None);
+    assert_eq!(s.theme, ThemePref::System);
+    assert_eq!(s.text_scale, 1.0);
+    assert!(!s.not_antivirus_notice_seen);
+
+    // The legacy fields are read, never written back.
+    let written = serde_json::to_string(&s).expect("serialize settings");
+    assert!(!written.contains("retention_days"), "{written}");
+    assert!(!written.contains("\"ai_model\""), "{written}");
+    let again: Settings = serde_json::from_str(&written).expect("round trip");
+    assert_eq!(again, s);
+}
+
+#[test]
+fn settings_legacy_model_fills_missing_claude_entry_only() {
+    let json = r#"{"ai_model":"legacy-model","ai_models":{"gemini_api":"gemini-x"}}"#;
+    let s: Settings = serde_json::from_str(json).expect("settings");
+    assert_eq!(s.ai_models[&ProviderKind::ClaudeApi], "legacy-model");
+    assert_eq!(s.ai_models[&ProviderKind::GeminiApi], "gemini-x");
+
+    let json = r#"{"ai_model":"legacy-model","ai_models":{"claude_api":"explicit"}}"#;
+    let s: Settings = serde_json::from_str(json).expect("settings");
+    assert_eq!(s.ai_models[&ProviderKind::ClaudeApi], "explicit");
+
+    let s: Settings = serde_json::from_str("{}").expect("empty settings");
+    assert_eq!(s.ai_models[&ProviderKind::ClaudeApi], "claude-opus-5-5");
+}
+
+#[test]
+fn settings_defaults_match_contract() {
+    let s = Settings::default();
+    assert_eq!(s.background_interval_ms, 5000);
+    assert_eq!(s.persist_process_secs, 30);
+    assert!(s.notifications);
+    assert_eq!(s.text_scale, 1.0);
+    assert_eq!(s.ui_mode, None);
+    assert_eq!(s.language, None);
+    assert_eq!(UiMode::Simple, UiMode::Simple);
+}
+
+#[test]
+fn retention_default_is_standard() {
+    let standard = RetentionPolicy::preset(Preset::Standard);
+    assert_eq!(RetentionPolicy::default(), standard);
+    assert_eq!(
+        standard.system,
+        Tiers {
+            raw_hours: 24,
+            minute_days: 30,
+            hour_days: 365
+        }
+    );
+    assert_eq!(
+        standard.process,
+        Tiers {
+            raw_hours: 6,
+            minute_days: 14,
+            hour_days: 90
+        }
+    );
+    assert_eq!(standard.events_days, 30);
+    assert_eq!(standard.anomalies_days, 90);
+    assert_eq!(standard.max_db_mb, 300);
+}
+
+#[test]
+fn lang_from_locale_maps_fr_and_defaults_en() {
+    for fr in ["fr_FR", "fr-CA", "fr", "fr_FR.UTF-8", "FR_be"] {
+        assert_eq!(lang_from_locale(fr), Lang::Fr, "{fr}");
+    }
+    for other in ["en_US", "en-GB", "de_DE", "frisian", "", "C", "POSIX"] {
+        assert_eq!(lang_from_locale(other), Lang::En, "{other}");
+    }
+}
+
+#[test]
+fn provider_kind_roundtrips_as_json_map_key() {
+    let mut map: HashMap<ProviderKind, String> = HashMap::new();
+    map.insert(ProviderKind::ClaudeApi, "claude-opus-5-5".into());
+    map.insert(ProviderKind::GeminiApi, "gemini-x".into());
+    map.insert(ProviderKind::ClaudeCodeCli, "cli".into());
+    let json = serde_json::to_string(&map).expect("serialize map");
+    let back: HashMap<ProviderKind, String> = serde_json::from_str(&json).expect("parse map");
+    assert_eq!(back, map);
+}
+
+#[test]
+fn core_depends_on_neither_gui_nor_ai() {
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--offline",
+            "-p",
+            "kernelpulse-core",
+            "-e",
+            "normal",
+            "--target",
+            "all",
+            "--prefix",
+            "none",
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run cargo tree");
+    assert!(
+        output.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tree = String::from_utf8_lossy(&output.stdout);
+    let names: Vec<&str> = tree
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert!(
+        names.contains(&"kernelpulse-core"),
+        "unexpected tree:\n{tree}"
+    );
+    for name in &names {
+        let forbidden = name.starts_with("egui")
+            || name.starts_with("eframe")
+            || name.starts_with("winit")
+            || *name == "kernelpulse-ai"
+            || *name == "kernelpulse"
+            || *name == "tokio";
+        assert!(!forbidden, "kernelpulse-core must not depend on {name}");
+    }
+}
+
+#[test]
+fn sampler_does_not_read_priority() {
+    let mut sampler = Sampler::new().expect("sampler");
+    let snapshot = sampler.sample();
+    assert!(!snapshot.processes.is_empty(), "no process sampled");
+    assert!(
+        snapshot.processes.iter().all(|p| p.nice.is_none()),
+        "the sampler must not read the priority"
+    );
+}
+
+#[test]
+fn no_github_workflow_left() {
+    let workflows = workspace_root().join(".github").join("workflows");
+    assert!(
+        !workflows.exists(),
+        "lot 1 has no CI: {} must not exist",
+        workflows.display()
+    );
+}
+
+/// Clock whose readings are set by the test (f64 bit patterns in atomics).
+struct TestClock {
+    wall: Arc<AtomicU64>,
+    mono: Arc<AtomicU64>,
+}
+
+impl Clock for TestClock {
+    fn now_wall(&self) -> f64 {
+        f64::from_bits(self.wall.load(Ordering::SeqCst))
+    }
+    fn now_mono(&self) -> f64 {
+        f64::from_bits(self.mono.load(Ordering::SeqCst))
+    }
+}
+
+#[test]
+fn sampler_with_clock_uses_injected_time() {
+    let wall = Arc::new(AtomicU64::new(1_800_000_000.25_f64.to_bits()));
+    let mono = Arc::new(AtomicU64::new(100.0_f64.to_bits()));
+    let clock = TestClock {
+        wall: wall.clone(),
+        mono: mono.clone(),
+    };
+    let mut sampler = Sampler::with_clock(Box::new(clock)).expect("sampler");
+
+    let first = sampler.sample();
+    assert_eq!(first.system.ts, 1_800_000_000.25);
+
+    wall.store(1_800_003_600.5_f64.to_bits(), Ordering::SeqCst);
+    mono.store(3700.0_f64.to_bits(), Ordering::SeqCst);
+    let second = sampler.sample();
+    assert_eq!(second.system.ts, 1_800_003_600.5);
+    // A long gap (sleep / resume) never yields a non-finite rate.
+    assert!(
+        second
+            .processes
+            .iter()
+            .all(|p| p.read_bps.is_finite() && p.write_bps.is_finite())
+    );
+}
+
+#[test]
+fn current_user_key_is_stable_and_nonempty() {
+    let first = current_user_key();
+    assert!(!first.is_empty());
+    assert_eq!(first, current_user_key());
+    assert!(
+        first
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "the key is used in socket / pipe names: {first}"
+    );
+    if cfg!(unix) {
+        assert!(current_uid().is_some());
+    } else {
+        assert!(current_uid().is_none());
+    }
+}
+
+#[test]
+fn redact_lives_in_core_and_ai_reexports() {
+    let args: Vec<String> = ["tool", "--password", "hunter2", "--api-key=abc"]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        kernelpulse_ai::redact::redact_args(&args),
+        redact_args(&args)
+    );
+    assert_eq!(
+        kernelpulse_ai::redact::redact_home("/home/alice/bin/x"),
+        redact_home("/home/alice/bin/x")
+    );
+    let cmd = "tool --token abc --port 80";
+    assert_eq!(
+        kernelpulse_ai::redact::redact_for_storage(cmd),
+        redact_for_storage(cmd)
+    );
+    assert!(!redact_args(&args).join(" ").contains("hunter2"));
+}
+
+#[test]
+fn redact_for_storage_masks_then_truncates() {
+    let masked = redact_for_storage("tool --password hunter2 --port 80");
+    assert!(!masked.contains("hunter2"), "{masked}");
+    assert!(masked.contains("--port 80"), "{masked}");
+    assert_eq!(redact_for_storage("plain command"), "plain command");
+
+    // 10 KiB of two-byte characters: cut on a character boundary, within the limit.
+    let long = format!("tool {}", "é".repeat(5 * 1024));
+    assert!(long.len() > 10 * 1024);
+    let out = redact_for_storage(&long);
+    assert!(out.len() <= MAX_PERSISTED_CMDLINE, "{} bytes", out.len());
+    assert!(out.ends_with("…[truncated]"));
+    assert!(out.starts_with("tool "));
+    assert_eq!(MAX_PERSISTED_CMDLINE, 4096);
+
+    // Many short arguments, with a secret near the start.
+    let many = format!("tool --password s3cr3t {}", "x ".repeat(5000));
+    let out = redact_for_storage(&many);
+    assert!(out.len() <= MAX_PERSISTED_CMDLINE);
+    assert!(!out.contains("s3cr3t"));
+}
+
+#[test]
+fn quoted_secret_with_space_is_masked() {
+    let inputs = [
+        r#"prog --password "a b" --token='x y'"#,
+        r#"prog --password='a b' --token "x y""#,
+        r#"prog "--password=a b" '--token=x y'"#,
+        r#"prog DB_PASSWORD="a b" API_TOKEN='x y'"#,
+    ];
+    for input in inputs {
+        let out = redact_for_storage(input);
+        for needle in ["a b", "x y"] {
+            assert!(!out.contains(needle), "{input} -> {out}");
+        }
+        for word in out.split_whitespace() {
+            let word = word.trim_matches(['"', '\'']);
+            assert!(
+                !matches!(word, "a" | "b" | "x" | "y"),
+                "leaked fragment {word:?}: {input} -> {out}"
+            );
+        }
+        assert!(out.starts_with("prog "), "{out}");
+    }
+}
+
+#[test]
+fn ignore_rule_roundtrips_json() {
+    let rules = vec![
+        IgnoreRule {
+            display_name: "Backup tool".into(),
+            exe_path: "/opt/backup/run".into(),
+            binding: IgnoreBinding::Publisher("Example Corp".into()),
+            kind: Some(AnomalyKind::SustainedCpu),
+        },
+        IgnoreRule {
+            display_name: "Local build".into(),
+            exe_path: "C:\\tools\\build.exe".into(),
+            binding: IgnoreBinding::Sha256("ab".repeat(32)),
+            kind: None,
+        },
+    ];
+    let json = serde_json::to_string(&rules).expect("serialize rules");
+    let back: Vec<IgnoreRule> = serde_json::from_str(&json).expect("parse rules");
+    assert_eq!(back, rules);
+}
+
+#[test]
+fn all_anomaly_kinds_listed() {
+    assert!(AnomalyKind::ALL.contains(&AnomalyKind::Impersonation));
+    assert!(AnomalyKind::ALL.contains(&AnomalyKind::NewApplication));
+    assert_eq!(
+        AnomalyKind::Impersonation.default_severity(),
+        Severity::Critical
+    );
+    assert_eq!(AnomalyKind::ALL.len(), 10);
+    for (i, kind) in AnomalyKind::ALL.iter().enumerate() {
+        assert!(!kind.label().is_empty());
+        assert!(
+            !AnomalyKind::ALL[i + 1..].contains(kind),
+            "{kind:?} listed twice"
+        );
+    }
+}
+
+#[test]
+fn os_and_autostart_record_contracts() {
+    let expected = if cfg!(windows) {
+        Os::Windows
+    } else {
+        Os::Linux
+    };
+    assert_eq!(Os::current(), expected);
+
+    let path = AutostartRecord::path(Path::new("/cfg"));
+    assert_eq!(path, Path::new("/cfg").join("autostart.json"));
+    let record = AutostartRecord {
+        exe: PathBuf::from("/opt/kernelpulse-collector"),
+        sha256: "00".repeat(32),
+    };
+    let json = serde_json::to_string(&record).expect("serialize record");
+    let back: AutostartRecord = serde_json::from_str(&json).expect("parse record");
+    assert_eq!(back, record);
+}
