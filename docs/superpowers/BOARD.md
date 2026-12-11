@@ -4,7 +4,7 @@ Vue humaine de l'avancement du lot 1, tenue à la main dans ce seul fichier, sui
 
 Plan : [lot 1](plans/2026-12-06-lot1.md)
 
-Dernière mise à jour : 2026-12-11
+Dernière mise à jour : 2026-12-12
 
 ## Synthèse
 
@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-11
 | Backlog | 13 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 4 |
-| Fusionné | 21 |
+| En revue (agent neuf) | 3 |
+| Fusionné | 22 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 21 / 38**
+**Fusionné : 22 / 38**
 
 ## Statuts
 
@@ -94,7 +94,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | En revue (agent neuf) | lot1-T19-allowlist | 5cbbb19..3e2dd71 | 2026-12-11 23:57 | |
+| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Fusionné | lot1-T19-allowlist | 5cbbb19..3e2dd71 | 2026-12-12 00:00 | |
 | T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Backlog | — | — | — | |
 | T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
 | T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Fusionné | lot1-T30-timeline | 5cbbb19..cfc02d0 | 2026-12-11 23:57 | |
@@ -247,3 +247,4 @@ Le plus récent en dernier.
 - 2026-12-11 23:54 — T30 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 23:57 — T30 : En revue (agent neuf) → Fusionné (fusion 747b272)
 - 2026-12-11 23:57 — T19 : En cours (agent) → En revue (agent neuf)
+- 2026-12-12 00:00 — T19 : En revue (agent neuf) → Fusionné (fusion 8481512)
