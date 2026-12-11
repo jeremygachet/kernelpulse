@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 24 |
-| Prêt | 2 |
-| En cours (agent) | 8 |
+| Prêt | 1 |
+| En cours (agent) | 9 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 4 |
 | Bloqué | 0 |
@@ -68,7 +68,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
-| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | En cours (agent) | lot1-T06-presets | — | 2026-12-11 21:47 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
@@ -185,3 +185,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:44 — T03 : Prêt → En cours (agent)
 - 2026-12-11 21:46 — T08 : Prêt → En cours (agent)
 - 2026-12-11 21:47 — T09 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T06 : Prêt → En cours (agent)
