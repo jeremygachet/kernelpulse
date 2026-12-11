@@ -12,8 +12,8 @@ use std::rc::Rc;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use kernelpulse::ui::{self, timeline};
 use kernelpulse::ui::timeline::{TimelineData, TimelineEnv, TimelineOutput, TimelineState};
+use kernelpulse::ui::{self, timeline};
 use kernelpulse_core::config::{Os, ThemePref};
 use kernelpulse_core::diag::CapStatus;
 use kernelpulse_core::diag::activity::idle_capability;
@@ -104,7 +104,7 @@ fn chart_rect(h: &Harness<'_, Fixture>) -> egui::Rect {
 }
 
 /// Instant under a horizontal position of the chart (fraction of its width).
-fn ts_at(rect: egui::Rect, frac: f32) -> f64 {
+fn ts_at(frac: f32) -> f64 {
     T0 + HOUR * f64::from(frac)
 }
 
@@ -135,7 +135,11 @@ fn hover_query_is_not_repeated_while_the_pointer_rests() {
     h.hover_at(pos_at(rect, 0.5));
     h.run();
     h.run();
-    assert_eq!(h.state().queries.get(), 1, "one database query per position");
+    assert_eq!(
+        h.state().queries.get(),
+        1,
+        "one database query per position"
+    );
     // Not hovering: no query at all.
     let mut h = harness(fixture(false, Vec::new(), CapStatus::Unavailable));
     h.run();
@@ -150,7 +154,7 @@ fn click_selects_instant() {
     h.get_by_label(CHART_LABEL).click();
     h.run();
     let selected = h.state().state.selected.expect("an instant is selected");
-    let expected = ts_at(rect, 0.5);
+    let expected = ts_at(0.5);
     assert!(
         (selected - expected).abs() <= pixel_secs(rect),
         "selected {selected}, expected {expected}"
@@ -176,8 +180,8 @@ fn drag_selects_range() {
     h.run();
 
     let (from, to) = h.state().state.selected_range.expect("a range is selected");
-    assert!((from - ts_at(rect, 0.25)).abs() <= 2.0 * pixel_secs(rect));
-    assert!((to - ts_at(rect, 0.75)).abs() <= 2.0 * pixel_secs(rect));
+    assert!((from - ts_at(0.25)).abs() <= 2.0 * pixel_secs(rect));
+    assert!((to - ts_at(0.75)).abs() <= 2.0 * pixel_secs(rect));
     // Dragging also zooms on the range.
     assert_eq!(h.state().state.zoom, Some((from, to)));
     // A drag is not a click.
@@ -280,8 +284,14 @@ fn from_store_builds_cpu_memory_and_disk_curves() {
     assert_eq!(d.range, (T0 - 10.0, T0 + 100.0));
     assert!(!d.curves[0].is_empty());
     assert!(d.curves[0].iter().all(|p| (p[1] - 50.0).abs() < 1e-6));
-    assert!(d.curves[1].iter().all(|p| (p[1] - 25.0).abs() < 1e-6), "memory in % of RAM");
+    assert!(
+        d.curves[1].iter().all(|p| (p[1] - 25.0).abs() < 1e-6),
+        "memory in % of RAM"
+    );
     assert!(d.curves[2].iter().all(|p| (p[1] - 1500.0).abs() < 1e-6));
-    assert!(d.curves[3].is_empty(), "the network is not recorded in lot 1");
+    assert!(
+        d.curves[3].is_empty(),
+        "the network is not recorded in lot 1"
+    );
     assert_eq!(d.idle, vec![(1.0, 2.0)]);
 }
