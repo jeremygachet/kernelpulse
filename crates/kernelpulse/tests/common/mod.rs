@@ -8,10 +8,10 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use eframe::egui::Vec2;
+use eframe::egui::{self, Vec2};
 use egui_kittest::Harness;
-use kernelpulse::ui::App;
-use kernelpulse_core::config::Settings;
+use kernelpulse::ui::{self, App};
+use kernelpulse_core::config::{Settings, ThemePref};
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
 
 /// Window size used by every GUI test.
@@ -380,24 +380,42 @@ pub fn temp_db_path() -> PathBuf {
     ))
 }
 
-/// App wired for tests: fixed snapshot, default settings, given database path.
+/// Settings used by every GUI test: defaults, with the theme frozen so that no test depends on
+/// the theme of the machine (dark unless the test asks for another one).
+fn test_settings(theme: Option<ThemePref>) -> Settings {
+    Settings {
+        theme: theme.unwrap_or(ThemePref::Dark),
+        ..Settings::default()
+    }
+}
+
+/// App wired for tests: fixed snapshot, dark theme, given database path.
 pub fn test_app_with_db(db_path: PathBuf) -> App {
-    App::new_for_test(Settings::default(), fixture_snapshot(), db_path)
+    App::new_for_test(test_settings(None), fixture_snapshot(), db_path)
 }
 
-/// App wired for tests: fixed snapshot, default settings, unused temporary database path.
-pub fn test_app() -> App {
-    test_app_with_db(temp_db_path())
+/// App wired for tests: fixed snapshot, unused temporary database path. The theme is frozen to
+/// dark unless the test passes one.
+pub fn test_app(theme: Option<ThemePref>) -> App {
+    App::new_for_test(test_settings(theme), fixture_snapshot(), temp_db_path())
 }
 
-/// Headless harness around the app, with a 1440x900 window.
-///
-/// Missing glyphs are tolerated for now (emoji are replaced by icons later, which removes the
-/// tolerance).
+/// Headless harness around the app, with a 1440x900 window, fonts and theme set up like the real
+/// application does at start-up. Missing glyphs panic (the default policy of the harness).
 pub fn harness(app: App) -> Harness<'static, App> {
+    let (pref, scale) = {
+        let s = app.settings.read().expect("settings lock");
+        (s.theme, s.text_scale)
+    };
+    let theme = match pref {
+        ThemePref::Light => egui::Theme::Light,
+        ThemePref::Dark | ThemePref::System => egui::Theme::Dark,
+    };
     Harness::builder()
         .with_size(WINDOW_SIZE)
-        .allow_missing_glyphs()
+        .with_theme(theme)
+        .with_render_cursor(false)
+        .with_context_setup(move |ctx| ui::init_context(ctx, pref, scale))
         .build_eframe(|_cc| app)
 }
 
