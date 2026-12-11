@@ -1,3 +1,366 @@
 //! Owned by T11.
 //!
 //! Start with the session (safe installation, hash check).
+//!
+//! The collector registers itself to start with the user session. Registration refuses
+//! executables that any other local user or process could swap (temporary and download
+//! folders, folders writable by everybody), and records the SHA-256 of the registered binary
+//! so that a later replacement is reported at the next collector start.
+
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use kernelpulse_core::config::AutostartRecord;
+use sha2::{Digest, Sha256};
+
+/// Name of the registered entry (registry value on Windows, `.desktop` stem on Linux).
+const ENTRY_NAME: &str = "kernelpulse-collector";
+
+/// Warning key reported when the registered binary changed since installation.
+pub const WARN_HASH_CHANGED: &str = "autostart_hash_changed";
+/// Warning key reported when the registered binary no longer exists.
+pub const WARN_EXE_MISSING: &str = "autostart_exe_missing";
+
+#[derive(Debug)]
+pub enum AutostartError {
+    /// The binary sits where it could be replaced by someone else. Nothing was written.
+    UnsafeLocation {
+        reason: String,
+    },
+    Io(io::Error),
+    /// Failure of the platform back-end (`auto-launch` on Windows).
+    Backend(String),
+}
+
+impl std::fmt::Display for AutostartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsafeLocation { reason } => write!(f, "unsafe location for autostart: {reason}"),
+            Self::Io(e) => write!(f, "autostart I/O error: {e}"),
+            Self::Backend(e) => write!(f, "autostart back-end error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for AutostartError {}
+
+impl From<io::Error> for AutostartError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// Folders from which an executable must never be registered for autostart.
+#[derive(Debug, Clone, Default)]
+pub struct LocationPolicy {
+    pub temp_dirs: Vec<PathBuf>,
+    pub download_dirs: Vec<PathBuf>,
+}
+
+impl LocationPolicy {
+    /// Builds the policy from an injected environment (tests never read the real one).
+    pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        let get = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let mut temp_dirs: Vec<PathBuf> = ["TMPDIR", "TEMP", "TMP"]
+            .iter()
+            .filter_map(|k| get(k))
+            .collect();
+        temp_dirs.extend(["/tmp", "/var/tmp", "/dev/shm"].map(PathBuf::from));
+
+        let mut download_dirs = Vec::new();
+        for var in ["HOME", "USERPROFILE"] {
+            if let Some(profile) = get(var) {
+                download_dirs.push(profile.join("Downloads"));
+                download_dirs.push(profile.join("Téléchargements"));
+            }
+        }
+        Self {
+            temp_dirs,
+            download_dirs,
+        }
+    }
+
+    /// The policy of the running process.
+    pub fn from_process_env() -> Self {
+        Self::from_env(&|k| std::env::var(k).ok())
+    }
+
+    fn violation(&self, exe: &Path) -> Option<String> {
+        let groups = [
+            ("a temporary folder", &self.temp_dirs),
+            ("a downloads folder", &self.download_dirs),
+        ];
+        for (what, dirs) in groups {
+            for dir in dirs {
+                // Compare against the folder as written and with its links resolved.
+                let resolved = dir.canonicalize().ok();
+                if exe.starts_with(dir) || resolved.as_ref().is_some_and(|r| exe.starts_with(r)) {
+                    return Some(format!(
+                        "{} is inside {what} ({})",
+                        exe.display(),
+                        dir.display()
+                    ));
+                }
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verification {
+    NotInstalled,
+    Ok,
+    HashChanged { expected: String, actual: String },
+    ExeMissing,
+}
+
+/// Warning keys for the collector status (empty when everything is fine).
+pub fn startup_warnings(v: &Verification) -> Vec<String> {
+    match v {
+        Verification::HashChanged { .. } => vec![WARN_HASH_CHANGED.to_string()],
+        Verification::ExeMissing => vec![WARN_EXE_MISSING.to_string()],
+        Verification::NotInstalled | Verification::Ok => Vec::new(),
+    }
+}
+
+/// Value of the Windows `Run` key: the path is always quoted, a quote inside it is escaped.
+pub fn run_value(exe: &Path) -> String {
+    let path = exe.to_string_lossy().replace('"', "\\\"");
+    format!("\"{path}\"")
+}
+
+/// `Exec=` argument of a `.desktop` file: quoted path, with the reserved characters escaped
+/// for the quoting level and then for the string level of the format.
+fn desktop_exec(exe: &Path) -> String {
+    let mut quoted = String::from("\"");
+    for c in exe.to_string_lossy().chars() {
+        match c {
+            // Quoting level `\c`, then string level doubles each backslash.
+            '"' | '`' | '$' => {
+                quoted.push_str("\\\\");
+                quoted.push(c);
+            }
+            '\\' => quoted.push_str("\\\\\\\\"),
+            '%' => quoted.push_str("%%"),
+            '\n' | '\r' => quoted.push(' '),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+fn sha256_hex(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Refuses a directory that others can write to (Unix: `o+w` without the sticky bit).
+#[cfg(unix)]
+fn writable_by_all(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(dir).is_ok_and(|m| {
+        let mode = m.permissions().mode();
+        mode & 0o002 != 0 && mode & 0o1000 == 0
+    })
+}
+
+/// Windows: the ACL check is manual (T26); the temp and download folders are refused above.
+#[cfg(not(unix))]
+fn writable_by_all(_dir: &Path) -> bool {
+    false
+}
+
+pub struct Autostart {
+    config_dir: PathBuf,
+    exe: PathBuf,
+    policy: LocationPolicy,
+    desktop_dir: Option<PathBuf>,
+}
+
+impl Autostart {
+    pub fn new(config_dir: PathBuf, exe: PathBuf, policy: LocationPolicy) -> Self {
+        Self {
+            config_dir,
+            exe,
+            policy,
+            desktop_dir: None,
+        }
+    }
+
+    /// Overrides the Linux autostart folder (default `~/.config/autostart`). Used by tests.
+    pub fn with_desktop_dir(mut self, dir: PathBuf) -> Self {
+        self.desktop_dir = Some(dir);
+        self
+    }
+
+    fn record_path(&self) -> PathBuf {
+        AutostartRecord::path(&self.config_dir)
+    }
+
+    #[cfg(not(windows))]
+    fn desktop_file(&self) -> PathBuf {
+        let dir = self.desktop_dir.clone().unwrap_or_else(|| {
+            directories::BaseDirs::new()
+                .map(|d| d.config_dir().join("autostart"))
+                .unwrap_or_else(|| PathBuf::from(".config/autostart"))
+        });
+        dir.join(format!("{ENTRY_NAME}.desktop"))
+    }
+
+    /// Resolves links and applies the location rules. Returns the canonical path.
+    fn checked_exe(&self) -> Result<PathBuf, AutostartError> {
+        let exe = self.exe.canonicalize()?;
+        // `canonicalize` yields `\\?\` paths on Windows; the policy folders are plain.
+        let exe = strip_verbatim(exe);
+        if let Some(reason) = self.policy.violation(&exe) {
+            return Err(AutostartError::UnsafeLocation { reason });
+        }
+        for dir in exe.ancestors().skip(1) {
+            if writable_by_all(dir) {
+                return Err(AutostartError::UnsafeLocation {
+                    reason: format!("{} is writable by everybody", dir.display()),
+                });
+            }
+        }
+        Ok(exe)
+    }
+
+    pub fn install(&self) -> Result<(), AutostartError> {
+        let exe = self.checked_exe()?;
+        let record = AutostartRecord {
+            sha256: sha256_hex(&exe)?,
+            exe: exe.clone(),
+        };
+        self.write_entry(&exe)?;
+        fs::create_dir_all(&self.config_dir)?;
+        let json = serde_json::to_string_pretty(&record)
+            .map_err(|e| AutostartError::Backend(e.to_string()))?;
+        fs::write(self.record_path(), json)?;
+        Ok(())
+    }
+
+    pub fn uninstall(&self) -> Result<(), AutostartError> {
+        self.remove_entry()?;
+        match fs::remove_file(self.record_path()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Whether the platform entry exists.
+    pub fn is_installed(&self) -> bool {
+        self.entry_exists()
+    }
+
+    /// Recomputes the SHA-256 of the registered binary. Call once at collector start.
+    pub fn verify(&self) -> Verification {
+        let Ok(text) = fs::read_to_string(self.record_path()) else {
+            return Verification::NotInstalled;
+        };
+        let Ok(record) = serde_json::from_str::<AutostartRecord>(&text) else {
+            return Verification::NotInstalled;
+        };
+        match sha256_hex(&record.exe) {
+            Ok(actual) if actual == record.sha256 => Verification::Ok,
+            Ok(actual) => Verification::HashChanged {
+                expected: record.sha256,
+                actual,
+            },
+            Err(_) => Verification::ExeMissing,
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn write_entry(&self, exe: &Path) -> Result<(), AutostartError> {
+        let file = self.desktop_file();
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let content = format!(
+            "[Desktop Entry]\nType=Application\nName=KernelPulse collector\n\
+             Comment=KernelPulse background collector\nExec={}\nTerminal=false\n\
+             X-GNOME-Autostart-enabled=true\n",
+            desktop_exec(exe)
+        );
+        fs::write(file, content)?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn remove_entry(&self) -> Result<(), AutostartError> {
+        match fs::remove_file(self.desktop_file()) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn entry_exists(&self) -> bool {
+        self.desktop_file().exists()
+    }
+
+    #[cfg(windows)]
+    fn launcher(&self, exe: &Path) -> Result<auto_launch::AutoLaunch, AutostartError> {
+        let value = run_value(exe);
+        auto_launch::AutoLaunchBuilder::new()
+            .set_app_name(ENTRY_NAME)
+            .set_app_path(&value)
+            .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
+            .build()
+            .map_err(|e| AutostartError::Backend(e.to_string()))
+    }
+
+    #[cfg(windows)]
+    fn write_entry(&self, exe: &Path) -> Result<(), AutostartError> {
+        self.launcher(exe)?
+            .enable()
+            .map_err(|e| AutostartError::Backend(e.to_string()))
+    }
+
+    #[cfg(windows)]
+    fn remove_entry(&self) -> Result<(), AutostartError> {
+        let launcher = self.launcher(&self.exe)?;
+        if launcher.is_enabled().unwrap_or(false) {
+            launcher
+                .disable()
+                .map_err(|e| AutostartError::Backend(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn entry_exists(&self) -> bool {
+        self.launcher(&self.exe)
+            .and_then(|l| {
+                l.is_enabled()
+                    .map_err(|e| AutostartError::Backend(e.to_string()))
+            })
+            .unwrap_or(false)
+    }
+}
+
+/// Drops the `\\?\` prefix that `canonicalize` adds on Windows; a no-op elsewhere.
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => path,
+    }
+}
