@@ -61,17 +61,11 @@ const MESSAGE_CALLS: &[&str] = &[
 
 // Named exclusions. Each one lists the task that removes it.
 
-/// Exclusion 1: string literals displayed by the UI are not checked here; task T02b moves them
-/// into the translation catalogs and removes this exclusion.
-fn is_ui_file(rel: &str) -> bool {
-    rel.starts_with("crates/kernelpulse/src/ui/")
-}
-
-/// Exclusion 2: the `SYSTEM_PROMPT` constant (crates/kernelpulse-ai/src/prompt.rs) is
+/// Exclusion 1: the `SYSTEM_PROMPT` constant (crates/kernelpulse-ai/src/prompt.rs) is
 /// intentionally French for now; task T16 removes this.
 const EXCLUDED_CONST: &str = "SYSTEM_PROMPT";
 
-/// Exclusion 3: test literals that intentionally contain accents (secret-masking tests, for
+/// Exclusion 2: test literals that intentionally contain accents (secret-masking tests, for
 /// example `/home/élodie` and the `<masqué>` mask). Permanent, no task removes it.
 fn has_intentional_accent_literals(rel: &str) -> bool {
     rel == "crates/kernelpulse-core/src/redact.rs"
@@ -219,7 +213,7 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
             let in_message = stack.iter().any(|n| MESSAGE_CALLS.contains(&n.as_str()));
             if skip_next_string {
                 skip_next_string = false;
-            } else if in_message && !is_ui_file(rel) && !has_intentional_accent_literals(rel) {
+            } else if in_message && !has_intentional_accent_literals(rel) {
                 out.push((Kind::Message, text, l0));
             }
         } else if ch == '\'' {

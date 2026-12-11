@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use eframe::egui::{self, Vec2};
 use egui_kittest::Harness;
 use kernelpulse::ui::{self, App};
-use kernelpulse_core::config::{Settings, ThemePref};
+use kernelpulse_core::config::{Settings, ThemePref, UiMode};
+use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
 
 /// Window size used by every GUI test.
@@ -380,11 +381,15 @@ pub fn temp_db_path() -> PathBuf {
     ))
 }
 
-/// Settings used by every GUI test: defaults, with the theme frozen so that no test depends on
-/// the theme of the machine (dark unless the test asks for another one).
-fn test_settings(theme: Option<ThemePref>) -> Settings {
+/// Settings used by every GUI test: defaults, with the theme, the language (English), the
+/// interface mode (advanced) and the first-launch notice frozen so that no test depends on the
+/// machine it runs on, nor on the first-launch flow (which has its own tests).
+pub fn test_settings(theme: Option<ThemePref>) -> Settings {
     Settings {
         theme: theme.unwrap_or(ThemePref::Dark),
+        language: Some(Lang::En),
+        not_antivirus_notice_seen: true,
+        ui_mode: Some(UiMode::Advanced),
         ..Settings::default()
     }
 }

@@ -87,7 +87,7 @@ fn history_tab_reads_injected_db() {
 
     // The header shows which database the tab reads: the injected one, not the real one.
     harness.get_by_label_contains(&db_path.display().to_string());
-    harness.get_by_label_contains("Anomalies passées").click();
+    harness.get_by_label_contains("Past anomalies").click();
     harness.run();
     harness.get_by_label("injected anomaly message");
     harness.get_by_label("injected-program");

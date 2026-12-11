@@ -567,7 +567,7 @@ fn all_anomaly_kinds_listed() {
     );
     assert_eq!(AnomalyKind::ALL.len(), 10);
     for (i, kind) in AnomalyKind::ALL.iter().enumerate() {
-        assert!(!kind.label().is_empty());
+        assert!(!kind.label_key().is_empty());
         assert!(
             !AnomalyKind::ALL[i + 1..].contains(kind),
             "{kind:?} listed twice"

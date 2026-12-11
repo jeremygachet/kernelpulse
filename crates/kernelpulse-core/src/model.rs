@@ -245,15 +245,28 @@ mod tests {
 
     #[test]
     fn bytes_formatting() {
-        assert_eq!(fmt_bytes(512), "512 o");
-        assert_eq!(fmt_bytes(1536), "1.5 Kio");
-        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024), "3.0 Gio");
+        assert_eq!(fmt_bytes(512, Lang::En), "512 B");
+        assert_eq!(fmt_bytes(512, Lang::Fr), "512 o");
+        assert_eq!(fmt_bytes(1536, Lang::En), "1.5 KiB");
+        assert_eq!(fmt_bytes(1536, Lang::Fr), "1,5 Kio");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024, Lang::En), "3.0 GiB");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024, Lang::Fr), "3,0 Gio");
     }
 
     #[test]
     fn duration_formatting() {
-        assert_eq!(fmt_duration(59), "00:00:59");
-        assert_eq!(fmt_duration(3_723), "01:02:03");
-        assert_eq!(fmt_duration(90_000), "1j 01:00:00");
+        assert_eq!(fmt_duration(59, Lang::En), "00:00:59");
+        assert_eq!(fmt_duration(3_723, Lang::Fr), "01:02:03");
+        assert_eq!(fmt_duration(90_000, Lang::En), "1d 01:00:00");
+        assert_eq!(fmt_duration(90_000, Lang::Fr), "1j 01:00:00");
+    }
+
+    #[test]
+    fn number_formatting() {
+        assert_eq!(fmt_number(1234.5, 1, Lang::En), "1,234.5");
+        assert_eq!(fmt_number(1234.5, 1, Lang::Fr), "1 234,5");
+        assert_eq!(fmt_number(-1_234_567.0, 0, Lang::En), "-1,234,567");
+        assert_eq!(fmt_number(12.0, 0, Lang::Fr), "12");
+        assert_eq!(fmt_number(0.25, 2, Lang::Fr), "0,25");
     }
 }
