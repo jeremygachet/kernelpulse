@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 13 |
 | Prêt | 0 |
-| En cours (agent) | 4 |
-| En revue (agent neuf) | 1 |
+| En cours (agent) | 3 |
+| En revue (agent neuf) | 2 |
 | Fusionné | 20 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -87,7 +87,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Backlog | — | — | — | |
-| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | En cours (agent) | lot1-T16-ai-ui | — | 2026-12-11 23:05 | |
+| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | En revue (agent neuf) | lot1-T16-ai-ui | 48df8a1..e64bc7c | 2026-12-11 23:41 | |
 | T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Backlog | — | — | — | |
 
 ## Vague 3
@@ -242,3 +242,4 @@ Le plus récent en dernier.
 - 2026-12-11 23:28 — T30 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 23:28 — T19 : Prêt → En cours (agent)
 - 2026-12-11 23:28 — T30 : Prêt → En cours (agent)
+- 2026-12-11 23:41 — T16 : En cours (agent) → En revue (agent neuf)
