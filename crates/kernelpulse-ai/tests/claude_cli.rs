@@ -1,0 +1,158 @@
+//! Tests of the Claude Code CLI provider against a fake `claude` script.
+//!
+//! Spike (Step 0, Linux only). The real CLI is not installed on the machine where this was
+//! written, so the options below come from the documented CLI reference and must be re-checked
+//! against a real install, and on Windows, in T26:
+//! `-p` (print mode, non interactive, prompt read on stdin), `--output-format json` (one JSON
+//! object: answer in `result`, token counts in `usage`, model names as keys of `modelUsage`),
+//! `--tools ""` (disables every built-in tool), `--strict-mcp-config` (only MCP servers given by
+//! `--mcp-config`, i.e. none), `--no-session-persistence`, `--system-prompt`.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use kernelpulse_ai::claude_cli::ClaudeCliProvider;
+use kernelpulse_ai::{AiError, AiProvider};
+
+/// Links the fake CLI into a fresh directory with the given mode.
+fn fake(mode: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude/claude");
+    let bin = dir.path().join("claude");
+    // A symlink, not a copy: writing an executable while other tests fork can fail with ETXTBSY.
+    std::os::unix::fs::symlink(src, &bin).unwrap();
+    fs::write(dir.path().join("mode"), mode).unwrap();
+    (dir, bin)
+}
+
+fn read(dir: &tempfile::TempDir, name: &str) -> String {
+    fs::read_to_string(dir.path().join(name)).unwrap()
+}
+
+fn alive(pid: &str) -> bool {
+    match fs::read_to_string(format!("/proc/{}/stat", pid.trim())) {
+        // The state is the field after the closing parenthesis of the command name.
+        Ok(stat) => !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'),
+        Err(_) => false,
+    }
+}
+
+#[test]
+fn cli_missing_reports_not_installed() {
+    let p = ClaudeCliProvider::new(
+        PathBuf::from("/nonexistent/dir/claude"),
+        Duration::from_secs(5),
+    );
+    let err = p.analyze("sys", "ctx").unwrap_err();
+    assert_eq!(err.downcast_ref::<AiError>(), Some(&AiError::NotInstalled));
+}
+
+#[test]
+fn cli_success_parses_result() {
+    let (_d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    let r = p.analyze("sys", "ctx").unwrap();
+    assert_eq!(r.text, "hello report");
+    assert_eq!(r.model, "claude-fake-1");
+    assert_eq!((r.input_tokens, r.output_tokens), (3, 5));
+}
+
+#[test]
+fn cli_nonzero_exit_reports_stderr() {
+    let (_d, bin) = fake("fail");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    let err = p.analyze("sys", "ctx").unwrap_err();
+    match err.downcast_ref::<AiError>() {
+        Some(AiError::CliFailed(msg)) => {
+            assert!(msg.contains("boom"), "{msg}");
+            assert!(!msg.contains("alice"), "personal path leaked: {msg}");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn cli_timeout_kills_child() {
+    let (d, bin) = fake("hang");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(1));
+    let start = Instant::now();
+    let err = p.analyze("sys", "ctx").unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(err.downcast_ref::<AiError>(), Some(&AiError::Timeout));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!alive(&read(&d, "main.pid")), "main process survived");
+    assert!(!alive(&read(&d, "child.pid")), "grandchild survived");
+}
+
+#[test]
+fn prompt_sent_on_stdin_not_args() {
+    let (d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    p.analyze("the system prompt", "DOSSIER-MARKER-42").unwrap();
+    assert!(!read(&d, "args").contains("DOSSIER-MARKER-42"));
+    assert!(read(&d, "stdin").contains("DOSSIER-MARKER-42"));
+}
+
+#[test]
+fn system_prompt_sent_via_file_not_args() {
+    let (d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    p.analyze("SYSTEM-MARKER-7 & whoami", "ctx").unwrap();
+    let args = read(&d, "args");
+    assert!(
+        !args.contains("SYSTEM-MARKER-7"),
+        "system prompt leaked into args"
+    );
+    let lines: Vec<&str> = args.lines().collect();
+    let i = lines
+        .iter()
+        .position(|a| *a == "--system-prompt-file")
+        .expect("--system-prompt-file");
+    // A fixed relative name: no caller-controlled or path-dependent text on the command line.
+    assert_eq!(lines[i + 1], "system.txt");
+    assert_eq!(read(&d, "system"), "SYSTEM-MARKER-7 & whoami");
+}
+
+#[test]
+fn cli_runs_with_no_tools() {
+    let (d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    p.analyze("sys", "ctx").unwrap();
+    let args: Vec<String> = read(&d, "args").lines().map(String::from).collect();
+    let i = args.iter().position(|a| a == "--tools").expect("--tools");
+    assert_eq!(args[i + 1], "", "tools must be disabled");
+    for expected in ["-p", "--output-format", "json", "--strict-mcp-config"] {
+        assert!(args.iter().any(|a| a == expected), "missing {expected}");
+    }
+}
+
+#[test]
+fn cli_runs_in_empty_temp_dir() {
+    let (d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    p.analyze("sys", "ctx").unwrap();
+    let cwd = PathBuf::from(read(&d, "cwd").trim());
+    assert!(cwd.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    assert_ne!(cwd, std::env::current_dir().unwrap());
+    // The scratch directory is removed after the run.
+    assert!(!cwd.exists());
+}
+
+#[test]
+fn no_shell_invocation() {
+    let p = ClaudeCliProvider::new(PathBuf::from("/opt/x/claude"), Duration::from_secs(1));
+    let cmd = p.build_command(&["--version"]);
+    assert_eq!(cmd.get_program(), "/opt/x/claude");
+    let args: Vec<_> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args, ["--version"]);
+}
