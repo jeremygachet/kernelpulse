@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::{App, Tab};
-use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
@@ -108,7 +108,7 @@ fn impersonation_alert_suggests_antivirus_scan() {
         let node = harness.get_by_label_contains(hint);
         let text = node
             .accesskit_node()
-            .label()
+            .value()
             .expect("hint text")
             .to_lowercase();
         for forbidden in ["safe", "malicious", "sûr", "malveillant"] {

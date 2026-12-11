@@ -1,5 +1,7 @@
 //! "Problems" tab: the anomalies currently active.
 
+use std::path::{Path, PathBuf};
+
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
@@ -7,17 +9,163 @@ use super::theme::{self, Level};
 use super::widgets::fmt_duration;
 use super::{App, Tab};
 use crate::tr;
+use kernelpulse_core::analyzer::AnomalyKind;
+use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
+use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::model::Pid;
+
+/// Number of hexadecimal digits of a hash shown in the list of ignored programs.
+const SHORT_HASH_LEN: usize = 12;
+
+/// An "Ignore…" choice made in a row of the table.
+struct IgnoreRequest {
+    exe: PathBuf,
+    kind: Option<AnomalyKind>,
+}
+
+impl App {
+    /// Stops reporting the program at `exe`: bound to its verified publisher when it is signed,
+    /// otherwise to the hash of the file. `kind` limits the rule to one kind of anomaly.
+    pub fn ignore_program(
+        &mut self,
+        exe: &Path,
+        identity: &AppIdentity,
+        kind: Option<AnomalyKind>,
+    ) -> anyhow::Result<()> {
+        let mut rule = IgnoreRule::for_executable(exe, identity, || identity::sha256(exe))?;
+        rule.kind = kind;
+        self.update_ignore_rules(|rules| {
+            if !rules.contains(&rule) {
+                rules.push(rule.clone());
+            }
+        });
+        // The anomalies the rule covers disappear right away; the analyzer drops them next.
+        let path = exe.display().to_string();
+        if let Ok(mut g) = self.collector.shared.lock() {
+            let crate::ui::live::Shared {
+                history, analyzer, ..
+            } = &mut *g;
+            analyzer.active.retain(|a| {
+                let exe_of = history.procs.get(&a.pid).and_then(|s| s.exe.as_deref());
+                !(exe_of == Some(path.as_str()) && kind.is_none_or(|k| k == a.kind))
+            });
+        }
+        Ok(())
+    }
+
+    /// Removes the ignore rule at `index`: its program is reported again.
+    pub fn remove_ignore_rule(&mut self, index: usize) {
+        self.update_ignore_rules(|rules| {
+            if index < rules.len() {
+                rules.remove(index);
+            }
+        });
+    }
+
+    /// Applies `change` to the ignore rules of the live settings and of the settings draft (so
+    /// that saving the settings tab does not bring a removed rule back), then saves them.
+    fn update_ignore_rules(&mut self, change: impl Fn(&mut Vec<IgnoreRule>)) {
+        change(&mut self.settings_draft.ignore);
+        let snapshot = match self.settings.write() {
+            Ok(mut s) => {
+                change(&mut s.ignore);
+                s.clone()
+            }
+            Err(_) => return,
+        };
+        let saved = if self.persist_settings {
+            snapshot.save()
+        } else {
+            Ok(())
+        };
+        match saved.and_then(|()| self.maintenance.reload_settings()) {
+            Ok(()) => {}
+            Err(e) => self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true),
+        }
+    }
+}
+
+/// The "Ignore…" button of a row: a menu, or a disabled button saying why when the path of the
+/// executable is unknown.
+fn ignore_button(
+    ui: &mut egui::Ui,
+    exe: Option<&PathBuf>,
+    anomaly_kind: AnomalyKind,
+    request: &mut Option<IgnoreRequest>,
+) {
+    let Some(exe) = exe else {
+        ui.add_enabled(false, egui::Button::new(tr!("problems.ignore")).small())
+            .on_disabled_hover_text(tr!("problems.ignore.no_path"));
+        return;
+    };
+    ui.menu_button(tr!("problems.ignore"), |ui| {
+        if ui.button(tr!("problems.ignore.this_kind")).clicked() {
+            *request = Some(IgnoreRequest {
+                exe: exe.clone(),
+                kind: Some(anomaly_kind),
+            });
+            ui.close();
+        }
+        if ui.button(tr!("problems.ignore.all_kinds")).clicked() {
+            *request = Some(IgnoreRequest {
+                exe: exe.clone(),
+                kind: None,
+            });
+            ui.close();
+        }
+    });
+}
+
+/// Plain-language description of what an ignore rule is bound to.
+fn describe_rule(rule: &IgnoreRule) -> String {
+    let binding = match &rule.binding {
+        IgnoreBinding::Publisher(p) => tr!("problems.ignored.bound_publisher", publisher = p),
+        IgnoreBinding::Sha256(h) => tr!(
+            "problems.ignored.bound_sha256",
+            hash = h.chars().take(SHORT_HASH_LEN).collect::<String>()
+        ),
+    };
+    let kinds = match rule.kind {
+        Some(k) => tr!(k.label_key()).to_string(),
+        None => tr!("problems.ignored.all_kinds").to_string(),
+    };
+    format!(
+        "{} - {} - {binding} - {kinds}",
+        rule.display_name, rule.exe_path
+    )
+}
 
 pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let shared = app.collector.shared.clone();
     let Ok(g) = shared.lock() else { return };
     let mut goto: Option<Pid> = None;
     let mut analyze: Option<Pid> = None;
+    let mut ignore: Option<IgnoreRequest> = None;
+    let mut unignore: Option<usize> = None;
     let t = theme::current(ui.ctx());
+    let lang = app.current_lang();
+    let rules = app
+        .settings
+        .read()
+        .map(|s| s.ignore.clone())
+        .unwrap_or_default();
+    if !rules.is_empty() {
+        egui::Panel::bottom("problems_ignored").show(ui, |ui| {
+            ui.strong(tr!("problems.ignored.title"));
+            for (i, rule) in rules.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(describe_rule(rule));
+                    if ui.small_button(tr!("problems.ignored.remove")).clicked() {
+                        unignore = Some(i);
+                    }
+                });
+            }
+        });
+    }
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading(tr!("problems.title"));
         ui.label(RichText::new(tr!("problems.rules")).weak());
+        ui.label(RichText::new(tr!("safety.footer")).weak());
         ui.separator();
         if g.analyzer.active.is_empty() {
             ui.label(
@@ -36,7 +184,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .column(Column::initial(160.0))
             .column(Column::initial(90.0))
             .column(Column::remainder().clip(true))
-            .column(Column::initial(150.0))
+            .column(Column::initial(230.0))
             .header(20.0, |mut h| {
                 for t in [
                     tr!("problems.col.severity"),
@@ -55,7 +203,26 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .body(|mut body| {
                 let now = g.snapshot.system.ts;
                 for a in &g.analyzer.active {
-                    body.row(22.0, |mut row| {
+                    let exe = g
+                        .history
+                        .procs
+                        .get(&a.pid)
+                        .and_then(|s| s.exe.as_deref())
+                        .filter(|_| a.pid != 0)
+                        .map(PathBuf::from);
+                    // An unverified program is the one to have scanned by an antivirus.
+                    let scan_hint = match a.kind {
+                        AnomalyKind::Impersonation => true,
+                        AnomalyKind::NewApplication => exe.as_deref().is_none_or(|e| {
+                            !matches!(
+                                identity::identify(e, lang).signature,
+                                Signature::Verified { .. }
+                            )
+                        }),
+                        _ => false,
+                    };
+                    let height = if scan_hint { 40.0 } else { 22.0 };
+                    body.row(height, |mut row| {
                         row.col(|ui| {
                             theme::badge(ui, Level::from(a.severity), tr!(a.severity.label_key()));
                         });
@@ -76,19 +243,25 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                             ui.monospace(fmt_duration((now - a.since).max(0.0) as u64));
                         });
                         row.col(|ui| {
-                            ui.label(&a.message);
+                            ui.vertical(|ui| {
+                                ui.label(&a.message);
+                                if scan_hint {
+                                    ui.label(RichText::new(tr!("safety.scan_hint")).weak());
+                                }
+                            });
                         });
                         row.col(|ui| {
-                            if a.pid != 0 {
-                                ui.horizontal(|ui| {
+                            ui.horizontal(|ui| {
+                                if a.pid != 0 {
                                     if ui.small_button(tr!("problems.view")).clicked() {
                                         goto = Some(a.pid);
                                     }
                                     if ui.small_button(tr!("problems.analyze")).clicked() {
                                         analyze = Some(a.pid);
                                     }
-                                });
-                            }
+                                }
+                                ignore_button(ui, exe.as_ref(), a.kind, &mut ignore);
+                            });
                         });
                     });
                 }
@@ -104,5 +277,17 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         app.ai.target = Some(pid);
         app.ai.reset_for_target();
         app.tab = Tab::Ai;
+    }
+    if let Some(i) = unignore {
+        app.remove_ignore_rule(i);
+    }
+    if let Some(req) = ignore {
+        let identity = identity::identify(&req.exe, lang);
+        if let Err(e) = app.ignore_program(&req.exe, &identity, req.kind) {
+            app.notify(
+                tr!("problems.ignore.failed", error = format!("{e:#}")),
+                true,
+            );
+        }
     }
 }
