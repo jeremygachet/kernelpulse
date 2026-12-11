@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 24 |
-| Prêt | 9 |
-| En cours (agent) | 1 |
+| Prêt | 8 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 4 |
 | Bloqué | 0 |
@@ -59,7 +59,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T04 | Collecteur sans interface | Sonnet high | L | T01 | En cours (agent) | lot1-T04-collector | — | 2026-12-11 21:28 | |
 | T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | En cours (agent) | lot1-T07-diag | — | 2026-12-11 21:34 | |
 | T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
 | T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
 
@@ -178,3 +178,4 @@ Le plus récent en dernier.
 - 2026-12-11 20:29 — T06 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 20:29 — T12 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 21:28 — T04 : Prêt → En cours (agent)
+- 2026-12-11 21:34 — T07 : Prêt → En cours (agent)
