@@ -5,6 +5,7 @@ D="$(dirname "$0")"
 MODE="$(cat "$D/mode")"
 printf '%s\n' "$@" > "$D/args"
 pwd > "$D/cwd"
+[ -f system.txt ] && cp system.txt "$D/system"
 case "$1" in
   --version) echo "9.9.9 (Claude Code)"; exit 0 ;;
 esac

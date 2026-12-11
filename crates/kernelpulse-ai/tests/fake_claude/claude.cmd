@@ -5,6 +5,7 @@ set "D=%~dp0"
 set /p MODE=<"%D%mode"
 echo %* > "%D%args"
 cd > "%D%cwd"
+if exist system.txt copy /y system.txt "%D%system" >nul
 if "%1"=="--version" (
   echo 9.9.9 ^(Claude Code^)
   exit /b 0

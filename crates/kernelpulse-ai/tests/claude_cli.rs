@@ -101,6 +101,23 @@ fn prompt_sent_on_stdin_not_args() {
 }
 
 #[test]
+fn system_prompt_sent_via_file_not_args() {
+    let (d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    p.analyze("SYSTEM-MARKER-7 & whoami", "ctx").unwrap();
+    let args = read(&d, "args");
+    assert!(!args.contains("SYSTEM-MARKER-7"), "system prompt leaked into args");
+    let lines: Vec<&str> = args.lines().collect();
+    let i = lines
+        .iter()
+        .position(|a| *a == "--system-prompt-file")
+        .expect("--system-prompt-file");
+    // A fixed relative name: no caller-controlled or path-dependent text on the command line.
+    assert_eq!(lines[i + 1], "system.txt");
+    assert_eq!(read(&d, "system"), "SYSTEM-MARKER-7 & whoami");
+}
+
+#[test]
 fn cli_runs_with_no_tools() {
     let (d, bin) = fake("success");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
