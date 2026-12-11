@@ -1,6 +1,158 @@
 //! Owned by T20.
 //!
 //! Desktop notifications of critical anomalies and of collector startup warnings.
+//!
+//! The collector sends them, so they work with the interface closed. At most one notification
+//! per program every 15 minutes; texts are fixed sentences in the user's language and never
+//! carry process arguments, paths or the analyzer's free-form message.
+
+use std::collections::HashMap;
+
+use anyhow::Result;
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::lang::{Lang, lang_from_locale};
+
+/// Minimum time between two notifications about the same program (s).
+const PER_PROGRAM_SECS: f64 = 15.0 * 60.0;
+/// Longest program name shown in a notification (characters).
+const MAX_NAME_CHARS: usize = 40;
+
+/// Something that can show a desktop notification.
+pub trait Notifier {
+    fn send(&self, title: &str, body: &str) -> Result<()>;
+}
+
+/// The real back-end (notify-rust). On Linux the D-Bus connection is opened for each
+/// notification and released right after, so an idle collector holds none.
+pub struct SystemNotifier;
+
+impl Notifier for SystemNotifier {
+    fn send(&self, title: &str, body: &str) -> Result<()> {
+        let handle = notify_rust::Notification::new()
+            .appname("KernelPulse")
+            .summary(title)
+            .body(body)
+            .show()?;
+        drop(handle);
+        Ok(())
+    }
+}
+
+/// The language of the texts: the setting, else the system locale.
+pub fn resolve_lang(setting: Option<Lang>) -> Lang {
+    setting.unwrap_or_else(|| lang_from_locale(&sys_locale::get_locale().unwrap_or_default()))
+}
+
+/// Decides what is worth a notification and hands it to the back-end.
+pub struct Notifications {
+    notifier: Box<dyn Notifier>,
+    last_by_program: HashMap<String, f64>,
+    startup_done: bool,
+}
+
+impl Notifications {
+    pub fn new(notifier: Box<dyn Notifier>) -> Self {
+        Self {
+            notifier,
+            last_by_program: HashMap::new(),
+            startup_done: false,
+        }
+    }
+
+    pub fn system() -> Self {
+        Self::new(Box::new(SystemNotifier))
+    }
+
+    /// Notifies the new critical anomalies of one cycle, at most one per program per 15 minutes.
+    /// `now` is Unix seconds.
+    pub fn on_anomalies(&mut self, fresh: &[Anomaly], now: f64, enabled: bool, lang: Lang) {
+        if !enabled {
+            return;
+        }
+        let recent = |t: f64| (0.0..PER_PROGRAM_SECS).contains(&(now - t));
+        self.last_by_program.retain(|_, &mut t| recent(t));
+        for a in fresh.iter().filter(|a| a.severity == Severity::Critical) {
+            if self.last_by_program.contains_key(&a.name) {
+                continue;
+            }
+            self.last_by_program.insert(a.name.clone(), now);
+            let (title, body) = anomaly_text(a, lang);
+            self.deliver(&title, &body);
+        }
+    }
+
+    /// Notifies the startup warnings of the collector, once per start.
+    pub fn on_startup(&mut self, warnings: &[String], enabled: bool, lang: Lang) {
+        if self.startup_done || warnings.is_empty() {
+            return;
+        }
+        self.startup_done = true;
+        if !enabled {
+            return;
+        }
+        for key in warnings {
+            let (title, body) = startup_text(key, lang);
+            self.deliver(&title, &body);
+        }
+    }
+
+    fn deliver(&self, title: &str, body: &str) {
+        if let Err(e) = self.notifier.send(title, body) {
+            log::warn!("desktop notification failed: {e:#}");
+        }
+    }
+}
+
+fn short_name(name: &str) -> String {
+    name.chars().take(MAX_NAME_CHARS).collect()
+}
+
+/// Title and body for a critical anomaly. Built from fixed sentences and the program name only.
+pub fn anomaly_text(a: &Anomaly, lang: Lang) -> (String, String) {
+    let name = short_name(&a.name);
+    match (a.kind, lang) {
+        (AnomalyKind::Impersonation, Lang::En) => (
+            "Suspicious program name".into(),
+            format!("{name} may not be what it claims to be: scan it with your antivirus."),
+        ),
+        (AnomalyKind::Impersonation, Lang::Fr) => (
+            "Nom de programme suspect".into(),
+            format!(
+                "{name} n'est peut-être pas ce qu'il prétend : analysez-le avec votre antivirus."
+            ),
+        ),
+        (_, Lang::En) => (
+            "Critical problem detected".into(),
+            format!("{name} shows a critical problem: open KernelPulse to see it."),
+        ),
+        (_, Lang::Fr) => (
+            "Problème critique détecté".into(),
+            format!("{name} présente un problème critique : ouvrez KernelPulse pour le voir."),
+        ),
+    }
+}
+
+/// Title and body for a startup warning key.
+pub fn startup_text(key: &str, lang: Lang) -> (String, String) {
+    match (key, lang) {
+        ("autostart_hash_changed", Lang::En) => (
+            "Autostart program changed".into(),
+            "The program started at login is not the one that was registered.".into(),
+        ),
+        ("autostart_hash_changed", Lang::Fr) => (
+            "Programme de démarrage modifié".into(),
+            "Le programme lancé à l'ouverture de session n'est plus celui enregistré.".into(),
+        ),
+        (_, Lang::En) => (
+            "KernelPulse warning".into(),
+            "The collector reported a warning at startup: open KernelPulse to see it.".into(),
+        ),
+        (_, Lang::Fr) => (
+            "Avertissement KernelPulse".into(),
+            "Le collecteur a signalé un avertissement au démarrage : ouvrez KernelPulse.".into(),
+        ),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -110,7 +262,11 @@ mod tests {
 
     #[test]
     fn impersonation_notification_suggests_antivirus_scan() {
-        let a = anomaly("svchost.exe", AnomalyKind::Impersonation, Severity::Critical);
+        let a = anomaly(
+            "svchost.exe",
+            AnomalyKind::Impersonation,
+            Severity::Critical,
+        );
         let (_, en) = anomaly_text(&a, Lang::En);
         let (_, fr) = anomaly_text(&a, Lang::Fr);
         assert!(en.to_lowercase().contains("antivirus"), "{en}");

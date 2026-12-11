@@ -25,6 +25,7 @@ use kernelpulse_core::model::{Pid, ProcEvent, Snapshot};
 use kernelpulse_core::sampler::Sampler;
 
 use crate::data_dir_with_env;
+use crate::notify::{Notifications, resolve_lang};
 
 /// Everything shared between the collector loop, its IPC server and the process entry point.
 pub struct RunContext {
@@ -244,6 +245,7 @@ pub struct Collector {
     sampler: Sampler,
     history: History,
     analyzer: Analyzer,
+    notifications: Notifications,
     db_path: PathBuf,
     store: Option<Store>,
     /// Published storage error: the open, write or maintenance failure, in that order.
@@ -274,6 +276,7 @@ impl Collector {
             sampler,
             history: History::new(window),
             analyzer: Analyzer::new(),
+            notifications: Notifications::system(),
             db_path,
             store: None,
             store_error: None,
@@ -348,9 +351,22 @@ impl Collector {
                 .run(&self.history, &events, snap.system.mem_total, &cfg)
         };
 
+        self.notify(&fresh, ts);
         self.persist(&snap, &events, &fresh, &tuning, interval);
         self.maintain(ts);
         self.publish(snap, events, interval_ms);
+    }
+
+    /// Desktop notifications: the startup warnings (once) and the new critical anomalies.
+    fn notify(&mut self, fresh: &[Anomaly], now: f64) {
+        let (enabled, lang) = {
+            let s = read_lock(&self.ctx.settings);
+            (s.notifications, s.language)
+        };
+        let lang = resolve_lang(lang);
+        self.notifications
+            .on_startup(&self.ctx.startup_warnings, enabled, lang);
+        self.notifications.on_anomalies(fresh, now, enabled, lang);
     }
 
     fn persist(
