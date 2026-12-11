@@ -9,11 +9,6 @@ all-features = true
 # list and passes the same ids to `cargo audit`, so there is a single source of truth.
 # Review each entry at every lot; remove it as soon as the dependency is bumped or replaced.
 ignore = [
-    # serde_json 1.0.154 in Cargo.lock; fixed in >= 1.0.157. Lockfile bump belongs to T01 (only T01 edits
-    # Cargo.lock), to be done at integration: `cargo update -p serde_json`, then delete these three entries.
-    { id = "RUSTSEC-2026-0649", reason = "serde_json RawValue validation; lockfile bump pending (T01)" },
-    { id = "RUSTSEC-2026-0650", reason = "serde_json stack overflow on untrusted input; lockfile bump pending (T01)" },
-    { id = "RUSTSEC-2026-0659", reason = "serde_json non-UTF-8 error message; lockfile bump pending (T01)" },
     # Unmaintained notices without a fixed version.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice; no replacement available, used for timestamps only" },
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; transitive via egui font stack, not reachable from untrusted data" },

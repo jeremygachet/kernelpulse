@@ -1,4 +1,4 @@
-//! `cargo xtask check [--fast] [--offline] [--root <dir>]`: the local quality gate (there is no CI).
+//! `cargo xtask check [--fast] [--offline] [--docs-only] [--root <dir>]`: the local quality gate (there is no CI).
 //!
 //! Steps run in order and stop at the first failure:
 //! 1. bilingual documentation, 2. `cargo fmt --check`, 3. clippy, 4. Windows cross-check,
@@ -29,6 +29,7 @@ const DOCS_EXCLUDED_NAMES: &[&str] = &["target", ".git", ".claude", ".superpower
 struct Options {
     fast: bool,
     offline: bool,
+    docs_only: bool,
     root: Option<PathBuf>,
 }
 
@@ -39,16 +40,30 @@ fn parse_args(args: &[String]) -> Result<Options> {
         match arg.as_str() {
             "--fast" => options.fast = true,
             "--offline" => options.offline = true,
+            "--docs-only" => options.docs_only = true,
             "--root" => {
                 let value = iter.next().context("`--root` needs a directory")?;
                 options.root = Some(PathBuf::from(value));
             }
             other => {
-                bail!("unknown option `{other}` (usage: check [--fast] [--offline] [--root <dir>])")
+                bail!(
+                    "unknown option `{other}` (usage: check [--fast] [--offline] [--docs-only] [--root <dir>])"
+                )
             }
         }
     }
     Ok(options)
+}
+
+/// Nearest ancestor of `start` (itself included) whose `Cargo.toml` declares a `[workspace]`.
+fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    start.ancestors().find_map(|dir| {
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+        manifest
+            .lines()
+            .any(|line| line.trim() == "[workspace]")
+            .then(|| dir.to_path_buf())
+    })
 }
 
 /// Entry point of `cargo xtask check`.
@@ -56,9 +71,24 @@ pub fn run(args: &[String]) -> Result<()> {
     let options = parse_args(args)?;
     let root = match &options.root {
         Some(root) => root.clone(),
-        None => env::current_dir().context("cannot read the current directory")?,
+        None => {
+            let cwd = env::current_dir().context("cannot read the current directory")?;
+            find_workspace_root(&cwd).with_context(|| {
+                format!(
+                    "no Cargo workspace found from {} upwards (run inside the repository or pass `--root <dir>`)",
+                    cwd.display()
+                )
+            })?
+        }
     };
     let has_workspace = root.join("Cargo.toml").is_file();
+    if !has_workspace && !options.docs_only {
+        bail!(
+            "no Cargo.toml in {}: refusing to report a green gate without running the cargo steps \
+             (pass `--docs-only` to check only the documentation)",
+            root.display()
+        );
+    }
 
     if has_workspace {
         preflight(&options)?;
@@ -72,7 +102,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
     if !has_workspace {
         for number in 2..=TOTAL_STEPS {
-            let reason = "no Cargo.toml in the root";
+            let reason = "no Cargo.toml in the root (--docs-only)";
             println!("[{number}/{TOTAL_STEPS}] SKIPPED: {reason}");
             skipped.push(format!("step {number}: {reason}"));
         }
