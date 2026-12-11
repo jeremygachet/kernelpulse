@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 34 |
-| Prêt | 0 |
-| En cours (agent) | 1 |
+| Prêt | 1 |
+| En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 3 |
 | Bloqué | 0 |
@@ -48,7 +48,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T01 | Workspace en crates, contrats partagés, squelette complet | Opus high | L | T00, T00b, T00c | En cours (agent) | lot1-T01-workspace | — | 2026-12-11 19:41 | Seul T01 édite le `Cargo.toml` racine |
+| T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Prêt | lot1-T01-workspace | — | 2026-12-11 19:47 | Seul T01 édite le `Cargo.toml` racine |
 | T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T00d | Thème et charte graphique | Sonnet medium | M | T01 | Backlog | — | — | — | |
@@ -58,7 +58,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T04 | Collecteur sans interface | Sonnet high | L | T01 | Backlog | — | — | — | |
-| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Opus high | L | T01 | Backlog | — | — | — | |
+| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | Backlog | — | — | — | |
 | T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Backlog | — | — | — | |
 | T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Backlog | — | — | — | |
@@ -77,7 +77,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T13 | IPC collecteur ↔ interface | Opus high | L | T04, T05, T11, T02b | Backlog | — | — | — | |
+| T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Backlog | — | — | — | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Backlog | — | — | — | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Backlog | — | — | — | |
 | T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Backlog | — | — | — | |
@@ -123,8 +123,8 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T23 | Revue de sécurité | Opus high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T24 |
-| T24 | Revue globale de la branche | Opus high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T23 |
+| T23 | Revue de sécurité | Sonnet high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T24 |
+| T24 | Revue globale de la branche | Sonnet high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T23 |
 
 ## Vague 4c
 
@@ -163,3 +163,4 @@ Le plus récent en dernier.
 - 2026-12-11 19:40 — T00c : En revue (agent neuf) → Fusionné (fusion 6ecaca6)
 - 2026-12-11 19:40 — T01 : Backlog → Prêt (ordonnancement par dépendances adopté à la demande de Jeremy ; colonne Dépend de mise à jour ; T00, T00b, T00c fusionnées)
 - 2026-12-11 19:41 — T01 : Prêt → En cours (agent)
+- 2026-12-11 19:47 — T01 : En cours (agent) → Prêt (workflow arrêté puis relancé ; à la demande de Jeremy, T01, T05, T13, T23 et T24 passent d'Opus high à Sonnet high (relecteurs Sonnet high))
