@@ -1,8 +1,9 @@
-//! `cargo xtask check [--fast] [--offline] [--docs-only] [--root <dir>]`: the local quality gate (there is no CI).
+//! `cargo xtask check [--fast] [--offline] [--docs-only] [--supply-chain-only] [--root <dir>]`: the local quality gate (there is no CI).
 //!
 //! Steps run in order and stop at the first failure:
 //! 1. bilingual documentation, 2. `cargo fmt --check`, 3. clippy, 4. Windows cross-check,
-//! 5. tests, 6. `cargo deny`, 7. `cargo audit`, 8. coverage (skipped by `--fast`).
+//! 5. tests, 6. `cargo deny`, 7. `cargo audit`, 8. coverage (skipped by `--fast`),
+//! 9. dependency journal and tracked `Cargo.lock`.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -18,7 +19,8 @@ const DEFAULT_MINGW_GCC: &str = "x86_64-w64-mingw32-gcc";
 /// Overrides the mingw-w64 linker name probed by step 4 (used by tests to simulate its absence).
 const MINGW_GCC_ENV: &str = "XTASK_MINGW_GCC";
 const COVERAGE_MIN_LINES: &str = "80";
-const TOTAL_STEPS: usize = 8;
+const TOTAL_STEPS: usize = 9;
+const JOURNAL_PATH: &[&str] = &["docs", "security", "DEPENDENCIES.md"];
 
 /// Directories never scanned by the bilingual documentation rule, relative to the root.
 const DOCS_EXCLUDED_PREFIXES: &[&[&str]] = &[&["docs", "superpowers"]];
@@ -30,6 +32,7 @@ struct Options {
     fast: bool,
     offline: bool,
     docs_only: bool,
+    supply_chain_only: bool,
     root: Option<PathBuf>,
 }
 
@@ -41,13 +44,14 @@ fn parse_args(args: &[String]) -> Result<Options> {
             "--fast" => options.fast = true,
             "--offline" => options.offline = true,
             "--docs-only" => options.docs_only = true,
+            "--supply-chain-only" => options.supply_chain_only = true,
             "--root" => {
                 let value = iter.next().context("`--root` needs a directory")?;
                 options.root = Some(PathBuf::from(value));
             }
             other => {
                 bail!(
-                    "unknown option `{other}` (usage: check [--fast] [--offline] [--docs-only] [--root <dir>])"
+                    "unknown option `{other}` (usage: check [--fast] [--offline] [--docs-only] [--supply-chain-only] [--root <dir>])"
                 )
             }
         }
@@ -88,6 +92,16 @@ pub fn run(args: &[String]) -> Result<()> {
              (pass `--docs-only` to check only the documentation)",
             root.display()
         );
+    }
+
+    if options.supply_chain_only {
+        if !has_workspace {
+            bail!("no Cargo.toml in {}", root.display());
+        }
+        step(9, "dependency journal and Cargo.lock");
+        check_supply_chain(&root, &options)?;
+        done();
+        return Ok(());
     }
 
     if has_workspace {
@@ -203,6 +217,10 @@ pub fn run(args: &[String]) -> Result<()> {
         )?;
         done();
     }
+
+    step(9, "dependency journal and Cargo.lock");
+    check_supply_chain(&root, &options)?;
+    done();
 
     summary(&skipped)
 }
@@ -320,6 +338,102 @@ fn ignored_advisories(root: &Path) -> Result<Vec<String>> {
         .captures_iter(&content)
         .map(|capture| capture[1].to_string())
         .collect())
+}
+
+// ---------------------------------------------------------------- supply chain
+
+/// Names declared in the `[workspace.dependencies]` table of a manifest.
+fn declared_dependencies(manifest: &str) -> Vec<String> {
+    let mut in_table = false;
+    let mut names = Vec::new();
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            in_table = line.trim() == "[workspace.dependencies]";
+        } else if in_table {
+            let key = line.split('=').next().unwrap_or_default();
+            if line.contains('=') && !line.starts_with([' ', '\t', '#']) && !key.trim().is_empty() {
+                names.push(key.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Crate names in the first column of the markdown table of the journal.
+fn reviewed_dependencies(journal: &str) -> BTreeSet<String> {
+    journal
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .filter_map(|line| line.split('|').nth(1))
+        .map(|cell| cell.trim().trim_matches('`').to_string())
+        .collect()
+}
+
+/// Step 9: every workspace dependency is in the review journal; `Cargo.lock` is tracked by git and
+/// consistent with the manifests (`cargo metadata --locked`).
+fn check_supply_chain(root: &Path, options: &Options) -> Result<()> {
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml"))
+        .with_context(|| format!("cannot read {}/Cargo.toml", root.display()))?;
+    let declared = declared_dependencies(&manifest);
+    if !declared.is_empty() {
+        let journal_path = JOURNAL_PATH
+            .iter()
+            .fold(root.to_path_buf(), |p, c| p.join(c));
+        let journal = std::fs::read_to_string(&journal_path).with_context(|| {
+            format!(
+                "cannot read the dependency journal {}",
+                journal_path.display()
+            )
+        })?;
+        let reviewed = reviewed_dependencies(&journal);
+        let missing: Vec<&String> = declared.iter().filter(|n| !reviewed.contains(*n)).collect();
+        if !missing.is_empty() {
+            let list: Vec<String> = missing.iter().map(|n| format!("`{n}`")).collect();
+            bail!(
+                "dependencies missing from docs/security/DEPENDENCIES.md: {}",
+                list.join(", ")
+            );
+        }
+    }
+
+    let in_git = Command::new("git")
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .current_dir(root)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !in_git {
+        println!("      SKIPPED: not inside a git repository, Cargo.lock tracking not checked");
+        return Ok(());
+    }
+    let tracked = Command::new("git")
+        .args(["ls-files", "--error-unmatch", "Cargo.lock"])
+        .current_dir(root)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !tracked {
+        bail!(
+            "Cargo.lock is not tracked by git (`git add Cargo.lock`): builds must be reproducible"
+        );
+    }
+    let mut args = vec!["metadata", "--locked", "--format-version", "1"];
+    if options.offline {
+        args.push("--offline");
+    }
+    let cargo_bin = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo_bin)
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .context("cannot start `cargo metadata --locked`")?;
+    if !output.status.success() {
+        bail!(
+            "`cargo metadata --locked` failed (Cargo.lock out of date?):\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- documentation
