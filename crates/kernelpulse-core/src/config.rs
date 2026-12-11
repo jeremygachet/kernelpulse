@@ -1,0 +1,326 @@
+//! Application settings, persisted as JSON in the configuration directory, and the small
+//! enums and records that other crates share with the settings.
+//!
+//! Every field added by lot 1 is declared here once, with its default, so that no later task
+//! edits this file.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::analyzer::AnomalyKind;
+use crate::lang::Lang;
+use crate::retention::RetentionPolicy;
+
+/// Model used for the Claude API until the user picks another one.
+pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Thresholds {
+    /// CPU (% of one core) above which a process is "hot".
+    pub cpu_sustained_pct: f32,
+    /// Minimum duration (s) above the CPU threshold to raise an alert.
+    pub cpu_sustained_secs: f64,
+    /// Share of total RAM that triggers a warning.
+    pub mem_share_warn: f64,
+    /// Share of total RAM that triggers a critical alert.
+    pub mem_share_crit: f64,
+    /// Observation window for memory leak detection (s).
+    pub leak_window_secs: f64,
+    /// Minimum growth (bytes/min) to suspect a leak.
+    pub leak_min_bytes_per_min: f64,
+    /// Sustained disk throughput (bytes/s) considered an I/O storm.
+    pub io_bps: f64,
+    pub io_sustained_secs: f64,
+    /// Minimum duration in `D` / zombie state before an alert (s).
+    pub stuck_secs: f64,
+    /// Number of quick terminations of the same program for a crash loop.
+    pub crash_loop_count: usize,
+    pub crash_loop_window_secs: f64,
+    /// Number of direct children that triggers an alert (fork bomb).
+    pub max_children: usize,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            cpu_sustained_pct: 90.0,
+            cpu_sustained_secs: 30.0,
+            mem_share_warn: 0.25,
+            mem_share_crit: 0.50,
+            leak_window_secs: 300.0,
+            leak_min_bytes_per_min: 2.0 * 1024.0 * 1024.0,
+            io_bps: 50.0 * 1024.0 * 1024.0,
+            io_sustained_secs: 30.0,
+            stuck_secs: 15.0,
+            crash_loop_count: 5,
+            crash_loop_window_secs: 120.0,
+            max_children: 200,
+        }
+    }
+}
+
+/// An AI provider. Serialized in snake case, which makes it usable as a JSON map key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    #[default]
+    ClaudeApi,
+    GeminiApi,
+    ClaudeCodeCli,
+}
+
+impl ProviderKind {
+    /// Every provider, in display order.
+    pub const ALL: &'static [ProviderKind] = &[
+        ProviderKind::ClaudeApi,
+        ProviderKind::GeminiApi,
+        ProviderKind::ClaudeCodeCli,
+    ];
+
+    /// Stable identifier (same as the serialized form).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProviderKind::ClaudeApi => "claude_api",
+            ProviderKind::GeminiApi => "gemini_api",
+            ProviderKind::ClaudeCodeCli => "claude_code_cli",
+        }
+    }
+}
+
+/// What an ignore rule is bound to, besides the executable path. A rule is never bound to a
+/// name alone: renaming or replacing a binary must not inherit the rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IgnoreBinding {
+    /// Signed by this publisher.
+    Publisher(String),
+    /// Has this SHA-256 (lowercase hex).
+    Sha256(String),
+}
+
+/// A program the user chose to stop being warned about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IgnoreRule {
+    /// Shown in the interface only; never used for matching.
+    pub display_name: String,
+    pub exe_path: String,
+    pub binding: IgnoreBinding,
+    /// Ignore only this kind of anomaly (`None` = all kinds).
+    pub kind: Option<AnomalyKind>,
+}
+
+/// Operating system, injectable into any logic that depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Os {
+    Linux,
+    Windows,
+}
+
+impl Os {
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+/// Interface mode. `None` in the settings means the first launch has not chosen yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiMode {
+    Simple,
+    Advanced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePref {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+/// Record of the executable registered for autostart: written when the autostart entry is
+/// installed (T11), read by the interface to verify the collector it connects to (T13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutostartRecord {
+    pub exe: PathBuf,
+    /// SHA-256 of the executable (lowercase hex), computed once at installation.
+    pub sha256: String,
+}
+
+impl AutostartRecord {
+    /// `autostart.json` inside the configuration directory.
+    pub fn path(config_dir: &Path) -> PathBuf {
+        config_dir.join("autostart.json")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Settings {
+    /// Refresh interval of the interface while it is visible (ms).
+    pub refresh_ms: u64,
+    /// Duration kept in memory for the graphs (s).
+    pub memory_window_secs: f64,
+    /// Write interval to the SQLite history (s).
+    pub persist_every_secs: f64,
+    /// Maximum number of processes recorded per persistent sample.
+    pub persist_top_n: usize,
+    pub thresholds: Thresholds,
+    /// Reasoning effort level (low | medium | high | xhigh | max).
+    pub ai_effort: String,
+
+    /// Sampling interval of the collector while no interface is watching (ms).
+    pub background_interval_ms: u64,
+    /// Write interval of per-process measures (s).
+    pub persist_process_secs: u64,
+    pub retention: RetentionPolicy,
+    pub ai_provider: ProviderKind,
+    /// Model per provider. Always has an entry for [`ProviderKind::ClaudeApi`].
+    pub ai_models: HashMap<ProviderKind, String>,
+    pub ignore: Vec<IgnoreRule>,
+    /// Desktop notifications of critical anomalies.
+    pub notifications: bool,
+    /// `None` = follow the system language.
+    pub language: Option<Lang>,
+    /// `None` = first launch, the mode has not been chosen yet.
+    pub ui_mode: Option<UiMode>,
+    pub theme: ThemePref,
+    /// Text scale, 0.9 to 1.5.
+    pub text_scale: f32,
+    /// The "KernelPulse is not an antivirus" first-launch notice was shown.
+    pub not_antivirus_notice_seen: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            refresh_ms: 1000,
+            memory_window_secs: 600.0,
+            persist_every_secs: 10.0,
+            persist_top_n: 30,
+            thresholds: Thresholds::default(),
+            ai_effort: "high".into(),
+            background_interval_ms: 5000,
+            persist_process_secs: 30,
+            retention: RetentionPolicy::default(),
+            ai_provider: ProviderKind::ClaudeApi,
+            ai_models: HashMap::from([(ProviderKind::ClaudeApi, DEFAULT_CLAUDE_MODEL.to_string())]),
+            ignore: Vec::new(),
+            notifications: true,
+            language: None,
+            ui_mode: None,
+            theme: ThemePref::System,
+            text_scale: 1.0,
+            not_antivirus_notice_seen: false,
+        }
+    }
+}
+
+/// What is read from `settings.json`: the current fields, each optional (a missing field takes
+/// its default), plus the version 1 field `ai_model`. The version 1 field `retention_days`
+/// is not listed: it is replaced by `retention`, so it is skipped when read (unknown fields are
+/// ignored) and never written back.
+#[derive(Deserialize)]
+struct SettingsWire {
+    refresh_ms: Option<u64>,
+    memory_window_secs: Option<f64>,
+    persist_every_secs: Option<f64>,
+    persist_top_n: Option<usize>,
+    thresholds: Option<Thresholds>,
+    ai_effort: Option<String>,
+    background_interval_ms: Option<u64>,
+    persist_process_secs: Option<u64>,
+    retention: Option<RetentionPolicy>,
+    ai_provider: Option<ProviderKind>,
+    ai_models: Option<HashMap<ProviderKind, String>>,
+    ignore: Option<Vec<IgnoreRule>>,
+    notifications: Option<bool>,
+    language: Option<Lang>,
+    ui_mode: Option<UiMode>,
+    theme: Option<ThemePref>,
+    text_scale: Option<f32>,
+    not_antivirus_notice_seen: Option<bool>,
+    /// Version 1 field: copied into `ai_models[ClaudeApi]` when that entry is missing.
+    #[serde(default)]
+    ai_model: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SettingsWire::deserialize(deserializer).map(Settings::from)
+    }
+}
+
+impl From<SettingsWire> for Settings {
+    fn from(w: SettingsWire) -> Self {
+        let d = Settings::default();
+        let mut ai_models = w.ai_models.unwrap_or_default();
+        let claude = ai_models.entry(ProviderKind::ClaudeApi);
+        claude.or_insert_with(|| {
+            w.ai_model
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.to_string())
+        });
+        Settings {
+            refresh_ms: w.refresh_ms.unwrap_or(d.refresh_ms),
+            memory_window_secs: w.memory_window_secs.unwrap_or(d.memory_window_secs),
+            persist_every_secs: w.persist_every_secs.unwrap_or(d.persist_every_secs),
+            persist_top_n: w.persist_top_n.unwrap_or(d.persist_top_n),
+            thresholds: w.thresholds.unwrap_or(d.thresholds),
+            ai_effort: w.ai_effort.unwrap_or(d.ai_effort),
+            background_interval_ms: w.background_interval_ms.unwrap_or(d.background_interval_ms),
+            persist_process_secs: w.persist_process_secs.unwrap_or(d.persist_process_secs),
+            retention: w.retention.unwrap_or(d.retention),
+            ai_provider: w.ai_provider.unwrap_or(d.ai_provider),
+            ai_models,
+            ignore: w.ignore.unwrap_or(d.ignore),
+            notifications: w.notifications.unwrap_or(d.notifications),
+            language: w.language.or(d.language),
+            ui_mode: w.ui_mode.or(d.ui_mode),
+            theme: w.theme.unwrap_or(d.theme),
+            text_scale: w.text_scale.unwrap_or(d.text_scale),
+            not_antivirus_notice_seen: w
+                .not_antivirus_notice_seen
+                .unwrap_or(d.not_antivirus_notice_seen),
+        }
+    }
+}
+
+pub fn project_dirs() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("org", "kernelpulse", "kernelpulse")
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    project_dirs().map(|d| d.config_dir().join("settings.json"))
+}
+
+pub fn data_dir() -> PathBuf {
+    project_dirs()
+        .map(|d| d.data_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        config_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let path =
+            config_path().ok_or_else(|| anyhow::anyhow!("configuration directory not found"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}

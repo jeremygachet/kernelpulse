@@ -1,0 +1,21 @@
+//! KernelPulse core: sampling, history, retention, analysis, IPC and identification.
+//!
+//! No GUI and no async runtime in this crate. It is the only crate that may contain `unsafe`
+//! code, and only inside [`platform`].
+
+#![deny(unsafe_code)]
+
+pub mod actions;
+pub mod analyzer;
+pub mod config;
+pub mod diag;
+pub mod history;
+pub mod identity;
+pub mod ipc;
+pub mod lang;
+pub mod model;
+#[allow(unsafe_code)]
+pub mod platform;
+pub mod redact;
+pub mod retention;
+pub mod sampler;

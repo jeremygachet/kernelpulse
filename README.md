@@ -45,7 +45,7 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libgtk-3-dev
 **Windows** — Visual Studio Build Tools (“Desktop development with C++” workload).
 
 ```bash
-cargo run --release
+cargo run --release -p kernelpulse
 ```
 
 ## AI analysis
@@ -73,25 +73,28 @@ declines a request.
 ## Architecture
 
 ```
-src/
-├── main.rs            eframe entry point
-├── model.rs           shared types (ProcInfo, SystemStats, Snapshot…)
-├── config.rs          settings + thresholds (JSON)
-├── collector.rs       collection thread (sysinfo) → history → analysis → SQLite
-├── history/
-│   ├── mod.rs         in-memory circular buffer, start / end events
-│   └── store.rs       SQLite persistence (WAL) + aggregation queries
-├── analyzer.rs        detection rules (pure functions, tested)
-├── actions.rs         signals, priority (libc / Win32)
-├── ai/
-│   ├── context.rs     construction of the file sent to the model
-│   ├── redact.rs      secret masking
-│   └── anthropic.rs   HTTP client for the Messages API
-└── ui/                egui interface: processes, problems, history, AI, settings
+crates/
+├── kernelpulse-core/       no GUI, no async runtime: the only crate allowed to contain `unsafe`
+│   └── src/
+│       ├── model.rs        shared types (ProcInfo, SystemStats, Snapshot…)
+│       ├── config.rs       settings, thresholds, shared settings types (JSON)
+│       ├── sampler.rs      system sampling (sysinfo) with an injectable clock
+│       ├── history/        in-memory circular buffer, SQLite persistence (WAL), queries
+│       ├── analyzer.rs     detection rules (pure functions, tested)
+│       ├── actions.rs      signals and priority
+│       ├── redact.rs       secret masking (before any AI call and any database write)
+│       ├── ipc/            messages between the collector and the interface
+│       ├── retention.rs    retention policy; diag/, identity/: diagnostic, program identification
+│       └── platform/       all system calls (libc / Win32), the only `unsafe` code
+├── kernelpulse-ai/         AI providers (Claude, Gemini, Claude Code CLI), dossier, key storage
+├── kernelpulse-collector/  windowless background collector
+└── kernelpulse/            egui interface (library + binary)
+xtask/                      local tooling: `cargo xtask check`, `bench`…
 ```
 
-The collection thread publishes its state into an `Arc<Mutex<Shared>>`; the interface reads it at each
-frame. The interface opens its own read-only SQLite connection (WAL mode).
+During lot 1 the interface still samples the system itself (`ui/live.rs`); the collector
+takes over once the IPC is in place. The interface reads the history database through its own SQLite
+connection (WAL mode).
 
 ## Development
 
