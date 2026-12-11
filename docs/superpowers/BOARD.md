@@ -117,7 +117,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | Backlog | — | — | — | Données : T01, T02 ; T22 et T31 ajoutées par l'ordre des vagues (chemin critique T31 → T32) |
+| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | Backlog | — | — | — | Lancée tôt (ordonnancement par dépendances) |
 
 ## Vague 4b
 
