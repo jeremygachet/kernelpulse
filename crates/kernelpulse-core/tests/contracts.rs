@@ -297,6 +297,54 @@ fn provider_kind_roundtrips_as_json_map_key() {
     assert_eq!(back, map);
 }
 
+/// Runs `cargo tree` with the feature edges for one package, one target and one inverted package.
+fn feature_tree(package: &str, target: &str, inverted: &str) -> String {
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--offline",
+            "-p",
+            package,
+            "--target",
+            target,
+            "-e",
+            "normal,features",
+            "-i",
+            inverted,
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run cargo tree");
+    assert!(
+        output.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn windows_msvc_tls_build_needs_no_nasm_install() {
+    // ureq's rustls provider pulls aws-lc-sys, which on Windows x86-64 MSVC needs NASM unless
+    // `prebuilt-nasm` is enabled (rustls' `aws_lc_rs` feature does it; guard against a change).
+    let tree = feature_tree("kernelpulse-ai", "x86_64-pc-windows-msvc", "aws-lc-sys");
+    assert!(
+        tree.contains("aws-lc-sys feature \"prebuilt-nasm\""),
+        "aws-lc-sys must build with prebuilt-nasm on Windows MSVC:\n{tree}"
+    );
+}
+
+#[test]
+fn linux_gui_draws_wayland_window_decorations() {
+    // eframe without `winit/default` loses the client-side decorations: on GNOME/Mutter Wayland the
+    // window would have no title bar.
+    let tree = feature_tree("kernelpulse", "x86_64-unknown-linux-gnu", "sctk-adwaita");
+    assert!(
+        tree.contains("sctk-adwaita v"),
+        "sctk-adwaita must be part of the Linux GUI build:\n{tree}"
+    );
+}
+
 #[test]
 fn core_depends_on_neither_gui_nor_ai() {
     let output = Command::new(env!("CARGO"))
