@@ -17,12 +17,13 @@ use std::time::{Duration, Instant};
 use kernelpulse_ai::claude_cli::ClaudeCliProvider;
 use kernelpulse_ai::{AiError, AiProvider};
 
-/// Copies the fake CLI into a fresh directory with the given mode.
+/// Links the fake CLI into a fresh directory with the given mode.
 fn fake(mode: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude/claude");
     let bin = dir.path().join("claude");
-    fs::copy(src, &bin).unwrap();
+    // A symlink, not a copy: writing an executable while other tests fork can fail with ETXTBSY.
+    std::os::unix::fs::symlink(src, &bin).unwrap();
     fs::write(dir.path().join("mode"), mode).unwrap();
     (dir, bin)
 }
