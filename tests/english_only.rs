@@ -178,7 +178,7 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
             j += 1; // opening quote
             let s = j;
             loop {
-                if c[j] == '\n' {
+                if c[j] == '\n' || (!raw && c[j] == '\\' && c.get(j + 1) == Some(&'\n')) {
                     line += 1;
                 }
                 if !raw && c[j] == '\\' {

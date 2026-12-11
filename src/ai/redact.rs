@@ -1,4 +1,4 @@
-//! Masquage des secrets dans les lignes de commande avant tout envoi à un service externe.
+//! Masking of secrets in command lines before anything is sent to an external service.
 
 const SENSITIVE: &[&str] = &[
     "password",
@@ -26,7 +26,7 @@ fn is_sensitive_name(name: &str) -> bool {
     SENSITIVE.iter().any(|s| n == *s || n.contains(s))
 }
 
-/// Chaîne longue ressemblant à un jeton (base64 / hex / jwt).
+/// Long string that looks like a token (base64 / hex / jwt).
 fn looks_like_token(s: &str) -> bool {
     s.len() >= 32
         && !s.contains('/')
@@ -36,7 +36,7 @@ fn looks_like_token(s: &str) -> bool {
         && s.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// Masque `user:motdepasse@` dans les URL.
+/// Masks `user:password@` in URLs.
 fn redact_url_credentials(s: &str) -> String {
     if let Some(scheme_end) = s.find("://") {
         let rest = &s[scheme_end + 3..];
@@ -48,7 +48,7 @@ fn redact_url_credentials(s: &str) -> String {
     s.to_string()
 }
 
-/// Renvoie une copie des arguments où les valeurs sensibles sont masquées.
+/// Returns a copy of the arguments where sensitive values are masked.
 pub fn redact_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut mask_next = false;
@@ -81,7 +81,7 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     out
 }
 
-/// Masque le nom d'utilisateur dans un chemin personnel (`/home/alice/…`, `C:\Users\alice\…`).
+/// Masks the user name in a personal path (`/home/alice/...`, `C:\Users\alice\...`).
 pub fn redact_home(path: &str) -> String {
     for prefix in ["/home/", "/Users/", "C:\\Users\\", "c:\\users\\"] {
         if let Some(rest) = path.strip_prefix(prefix) {

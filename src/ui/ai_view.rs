@@ -1,4 +1,4 @@
-//! Onglet « Analyse IA » : préparation du contexte, envoi explicite, affichage du rapport.
+//! "AI analysis" tab: context preparation, explicit sending, report display.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;

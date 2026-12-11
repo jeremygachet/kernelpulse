@@ -1,4 +1,4 @@
-//! Onglets « Processus » (jauges, table, détail) et « Problèmes ».
+//! "Processes" tabs (gauges, table, detail) and "Problems".
 
 use std::collections::HashMap;
 
@@ -32,7 +32,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     };
     let avail = ui.available_width();
     ui.horizontal_top(|ui| {
-        // Cœurs CPU (sur 1 à 4 colonnes, comme htop).
+        // CPU cores (in 1 to 4 columns, like htop).
         let core_w = ((avail * 0.55) / cols as f32 - 60.0).max(80.0);
         ui.vertical(|ui| {
             egui::Grid::new("cores")
@@ -154,7 +154,7 @@ fn compare(a: &ProcInfo, b: &ProcInfo, key: SortKey) -> std::cmp::Ordering {
     .then(a.pid.cmp(&b.pid))
 }
 
-/// Lignes à afficher : (profondeur dans l'arbre, processus).
+/// Rows to display: (depth in the tree, process).
 fn build_rows<'a>(app: &App, procs: &'a [ProcInfo]) -> Vec<(usize, &'a ProcInfo)> {
     let f = app.filter.to_lowercase();
     let matches = |p: &ProcInfo| {
@@ -177,7 +177,7 @@ fn build_rows<'a>(app: &App, procs: &'a [ProcInfo]) -> Vec<(usize, &'a ProcInfo)
         return v.into_iter().map(|p| (0, p)).collect();
     }
 
-    // Vue arborescente : racines = processus sans parent connu.
+    // Tree view: roots = processes without a known parent.
     let pids: std::collections::HashSet<Pid> = procs.iter().map(|p| p.pid).collect();
     let mut children: HashMap<Pid, Vec<&ProcInfo>> = HashMap::new();
     let mut roots = Vec::new();

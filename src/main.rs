@@ -1,4 +1,4 @@
-//! KernelPulse — gestionnaire de processus graphique pour Windows et Linux.
+//! KernelPulse: graphical process manager for Windows and Linux.
 
 mod actions;
 mod ai;

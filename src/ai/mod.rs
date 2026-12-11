@@ -1,8 +1,8 @@
-//! Analyse IA d'un processus.
+//! AI analysis of a process.
 //!
-//! 1. [`context::build`] assemble un dossier texte (identité, commande expurgée, historique,
-//!    anomalies) — l'utilisateur le voit avant tout envoi.
-//! 2. Un [`AiProvider`] l'envoie au modèle et renvoie un diagnostic en Markdown.
+//! 1. [`context::build`] assembles a text dossier (identity, redacted command line, history,
+//!    anomalies); the user sees it before anything is sent.
+//! 2. An [`AiProvider`] sends it to the model and returns a Markdown diagnosis.
 
 pub mod anthropic;
 pub mod context;
@@ -41,7 +41,7 @@ Rédige en français, en Markdown, un diagnostic concis avec ces sections :
 Distingue ce que les données montrent de ce que tu supposes. Si les données sont insuffisantes
 pour conclure, dis-le et indique quelles informations supplémentaires collecter.";
 
-/// Fournisseur configuré par défaut (clé lue dans l'environnement).
+/// Default configured provider (key read from the environment).
 pub fn default_provider(model: &str, effort: &str) -> Result<Box<dyn AiProvider>> {
     Ok(Box::new(anthropic::AnthropicProvider::from_env(
         model, effort,

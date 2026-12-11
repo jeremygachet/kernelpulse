@@ -41,7 +41,7 @@ pub enum SortKey {
     Name,
 }
 
-/// Demande d'action en attente de confirmation.
+/// Action request awaiting confirmation.
 pub struct PendingAction {
     pub pid: Pid,
     pub name: String,
@@ -277,7 +277,7 @@ impl eframe::App for App {
             Tab::Ai => ai_view::show(self, ui),
             Tab::Settings => settings_view::show(self, ui),
         }
-        // Le thread d'analyse IA ne connaît pas le contexte egui : on rafraîchit tant qu'il tourne.
+        // The AI analysis thread does not know the egui context: keep refreshing while it runs.
         if self.ai.is_running() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }

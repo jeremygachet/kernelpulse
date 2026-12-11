@@ -1,4 +1,4 @@
-//! Actions sur les processus : signaux, suspension, priorité.
+//! Actions on processes: signals, suspension, priority.
 
 use anyhow::{Result, anyhow, bail};
 use sysinfo::{Pid as SPid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
@@ -7,15 +7,15 @@ use crate::model::Pid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// Demande d'arrêt propre (SIGTERM / fermeture sous Windows).
+    /// Request for a clean stop (SIGTERM / close on Windows).
     Terminate,
-    /// Arrêt forcé (SIGKILL / TerminateProcess).
+    /// Forced stop (SIGKILL / TerminateProcess).
     Kill,
     /// Suspension (SIGSTOP) — Unix uniquement.
     Suspend,
     /// Reprise (SIGCONT) — Unix uniquement.
     Resume,
-    /// Rechargement de configuration (SIGHUP) — Unix uniquement.
+    /// Configuration reload (SIGHUP), Unix only.
     Hangup,
     /// Interruption (SIGINT).
     Interrupt,
@@ -69,24 +69,21 @@ pub fn send(pid: Pid, action: Action) -> Result<()> {
         .ok_or_else(|| anyhow!("processus {pid} introuvable"))?;
     match proc_.kill_with(action.signal()) {
         Some(true) => Ok(()),
-        Some(false) => bail!("échec de l'envoi : permissions insuffisantes ?"),
+        Some(false) => bail!("failed to send the signal: insufficient permissions?"),
         None if action == Action::Terminate => {
-            // Pas de SIGTERM sur cette plateforme : arrêt standard.
+            // No SIGTERM on this platform: standard stop.
             if proc_.kill() {
                 Ok(())
             } else {
-                bail!("échec de l'arrêt : permissions insuffisantes ?")
+                bail!("failed to stop the process: insufficient permissions?")
             }
         }
-        None => bail!(
-            "« {} » n'est pas pris en charge sur cette plateforme",
-            action.label()
-        ),
+        None => bail!("'{}' is not supported on this platform", action.label()),
     }
 }
 
-/// Priorité exprimée en valeur `nice` Unix (-20 = plus prioritaire, 19 = moins prioritaire).
-/// Sous Windows, elle est convertie en classe de priorité.
+/// Priority expressed as a Unix `nice` value (-20 = highest priority, 19 = lowest).
+/// On Windows, it is converted to a priority class.
 pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
     imp::set_priority(pid, nice.clamp(-20, 19))
 }
@@ -100,17 +97,17 @@ mod imp {
     use super::*;
 
     pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
-        // SAFETY : appel système sans pointeur ; les erreurs sont lues via errno.
+        // SAFETY: system call without pointers; errors are read through errno.
         let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, nice) };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
-            bail!("setpriority : {err} (baisser le nice nécessite les droits administrateur)");
+            bail!("setpriority: {err} (lowering nice requires administrator rights)");
         }
         Ok(())
     }
 
     pub fn get_priority(pid: Pid) -> Option<i32> {
-        // getpriority peut légitimement renvoyer -1 : on vérifie errno.
+        // getpriority can legitimately return -1: check errno.
         unsafe {
             *libc_errno() = 0;
             let v = libc::getpriority(libc::PRIO_PROCESS, pid as libc::id_t);
@@ -150,7 +147,7 @@ mod imp {
             1..=14 => BELOW_NORMAL_PRIORITY_CLASS,
             _ => IDLE_PRIORITY_CLASS,
         };
-        // SAFETY : handle ouvert puis refermé dans la même portée.
+        // SAFETY: handle opened then closed within the same scope.
         unsafe {
             let h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
             if h.is_null() {

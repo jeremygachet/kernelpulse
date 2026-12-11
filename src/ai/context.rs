@@ -1,4 +1,4 @@
-//! Construction du dossier contexte envoyé au modèle.
+//! Builds the context dossier sent to the model.
 
 use std::fmt::Write as _;
 
@@ -17,7 +17,7 @@ pub struct ContextInput<'a> {
     pub series: Option<&'a ProcSeries>,
     pub active_anomalies: Vec<&'a Anomaly>,
     pub past_anomalies: Vec<StoredAnomaly>,
-    /// Nombre de démarrages du programme sur les dernières 24 h (historique persistant).
+    /// Number of starts of the program over the last 24 h (persistent history).
     pub starts_24h: Option<i64>,
     pub user_question: String,
 }
@@ -167,7 +167,7 @@ pub fn build(i: &ContextInput) -> String {
             fmt_bytes(last.mem),
             fmt_bytes(series.max_mem())
         );
-        // Courbe résumée en ~12 points pour donner la tendance sans noyer le modèle.
+        // Curve summarized in ~12 points to give the trend without drowning the model.
         let step = (series.samples.len() / 12).max(1);
         let pts: Vec<String> = series
             .samples

@@ -1,5 +1,5 @@
-//! Thread de collecte : interroge le système à intervalle régulier, alimente l'historique,
-//! lance l'analyse et écrit dans la base persistante.
+//! Collector thread: queries the system at regular intervals, feeds the history,
+//! runs the analysis and writes to the persistent database.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -13,7 +13,7 @@ use crate::history::History;
 use crate::history::store::Store;
 use crate::model::{ProcInfo, ProcState, Snapshot, SystemStats, now_ts};
 
-/// État partagé entre le thread de collecte et l'interface.
+/// State shared between the collector thread and the UI.
 pub struct Shared {
     pub snapshot: Snapshot,
     pub history: History,
@@ -49,14 +49,14 @@ fn refresh_kind() -> ProcessRefreshKind {
         .with_user(UpdateKind::OnlyIfNotSet)
 }
 
-/// Collecte un instantané à partir d'un `System` déjà rafraîchi.
+/// Collects a snapshot from an already refreshed `System`.
 fn snapshot(sys: &System, users: Option<&Users>, elapsed: f64) -> Snapshot {
     let elapsed = elapsed.max(0.001);
     let mut processes = Vec::with_capacity(sys.processes().len());
     let mut thread_count = 0usize;
     let mut running = 0usize;
     for (pid, p) in sys.processes() {
-        // Sous Linux, sysinfo liste aussi les threads : on ne garde que les processus.
+        // On Linux, sysinfo also lists threads: keep only processes.
         if p.thread_kind().is_some() {
             continue;
         }
@@ -115,7 +115,7 @@ fn snapshot(sys: &System, users: Option<&Users>, elapsed: f64) -> Snapshot {
 }
 
 impl Collector {
-    /// Démarre le thread de collecte.
+    /// Starts the collector thread.
     pub fn spawn(settings: Arc<RwLock<Settings>>, ctx: eframe::egui::Context) -> Self {
         let window = settings
             .read()
@@ -133,7 +133,7 @@ impl Collector {
         std::thread::Builder::new()
             .name("collector".into())
             .spawn(move || run(sh, pa, st, ctx))
-            .expect("impossible de démarrer le thread de collecte");
+            .expect("failed to start the collector thread");
 
         Self { shared, paused }
     }
@@ -159,7 +159,7 @@ fn run(
     let mut sys = match System::new() {
         Ok(s) => s,
         Err(e) => {
-            log::error!("collecte système impossible : {e}");
+            log::error!("system collection failed: {e}");
             if let Ok(mut g) = shared.lock() {
                 g.store_error = Some(format!("collecte système impossible : {e}"));
             }
@@ -172,7 +172,7 @@ fn run(
     let mut last_refresh = Instant::now();
     let mut last_persist = Instant::now() - Duration::from_secs(3600);
     let mut last_purge = Instant::now() - Duration::from_secs(86_400);
-    // La liste des comptes change rarement : rafraîchie toutes les minutes seulement.
+    // The account list rarely changes: refreshed only once a minute.
     let mut last_users = Instant::now();
 
     loop {
@@ -221,7 +221,7 @@ fn run(
                 last_purge = Instant::now();
             }
             if let Err(e) = result {
-                log::warn!("écriture de l'historique : {e:#}");
+                log::warn!("history write failed: {e:#}");
                 if let Ok(mut g) = shared.lock() {
                     g.store_error = Some(format!("{e:#}"));
                 }
