@@ -1,4 +1,4 @@
-//! Owned by T07 (T30 adds its own helpers later).
+//! Owned by T07; T30 added the user-inactivity helpers at the end of the file.
 //!
 //! System activity rates (network, disk, swap, context switches), derived from cumulative
 //! counters. Working from totals rather than from per-refresh deltas keeps the rates right when
@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use super::{CapStatus, Capability};
+use crate::config::Os;
 use crate::model::{DiskRate, NetRate};
 
 /// Cumulative traffic of one network interface (bytes since the counter started).
@@ -104,5 +106,69 @@ fn compute(prev: &Counters, cur: &Counters, dt: f64) -> Activity {
         swap_in_ps: opt_rate(prev.swap_in_total, cur.swap_in_total, dt),
         swap_out_ps: opt_rate(prev.swap_out_total, cur.swap_out_total, dt),
         ctx_switches_ps: opt_rate(prev.ctx_switches_total, cur.ctx_switches_total, dt),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// User inactivity (added by T30 for the timeline)
+// ---------------------------------------------------------------------------------------------
+
+/// Time without input (s) from which the user counts as away.
+pub const IDLE_THRESHOLD_SECS: f64 = 60.0;
+
+/// Longest list of idle periods kept in memory (the oldest are dropped).
+const MAX_IDLE_SPANS: usize = 512;
+
+/// Whether the inactivity of the user can be measured on `os`: Windows only in lot 1 (Linux needs
+/// a desktop-session service, which is left to a later lot).
+pub fn idle_capability(os: Os) -> Capability {
+    let unavailable = os != Os::Windows;
+    Capability {
+        metric: "user.idle".to_string(),
+        status: if unavailable {
+            CapStatus::Unavailable
+        } else {
+            CapStatus::Available
+        },
+        reason: unavailable.then(|| "not_supported_on_os".to_string()),
+    }
+}
+
+/// Turns successive "seconds since the last input" readings into idle periods `(start, end)` in
+/// wall-clock seconds. A period lasts while the reading stays at or above
+/// [`IDLE_THRESHOLD_SECS`]; an unknown reading ends it.
+#[derive(Debug, Default)]
+pub struct IdleTracker {
+    spans: Vec<(f64, f64)>,
+    open: bool,
+}
+
+impl IdleTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a reading taken at wall-clock time `now_ts`.
+    pub fn update(&mut self, now_ts: f64, idle_secs: Option<f64>) {
+        match idle_secs {
+            Some(idle) if idle >= IDLE_THRESHOLD_SECS => {
+                match self.spans.last_mut() {
+                    Some(last) if self.open => last.1 = now_ts,
+                    _ => {
+                        self.spans.push((now_ts - idle, now_ts));
+                        if self.spans.len() > MAX_IDLE_SPANS {
+                            self.spans.remove(0);
+                        }
+                    }
+                }
+                self.open = true;
+            }
+            _ => self.open = false,
+        }
+    }
+
+    /// Idle periods seen so far, oldest first.
+    pub fn spans(&self) -> &[(f64, f64)] {
+        &self.spans
     }
 }
