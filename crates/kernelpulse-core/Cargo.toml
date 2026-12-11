@@ -30,7 +30,9 @@ thiserror.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+# `Win32_Security_Cryptography_Sip` unlocks WTHelperProvDataFromStateData (signer name of a
+# verified signature), used by `platform::wintrust`.
+windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip"] }
 
 [dev-dependencies]
 # Used only by `tests/contracts.rs` to check that `kernelpulse_ai::redact` re-exports the core module.

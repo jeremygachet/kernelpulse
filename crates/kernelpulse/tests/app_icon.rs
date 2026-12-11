@@ -37,7 +37,7 @@ fn icon_texture_is_cached() {
     let key = png.to_str().unwrap();
 
     let first = wait_for_texture(&ctx, key);
-    assert_eq!(first.size(), [8, 8]);
+    assert_eq!(first.resolution(), [8, 8]);
 
     // The file is gone: a second call must be served from the cache, with the same texture.
     std::fs::remove_file(&png).unwrap();
@@ -76,9 +76,10 @@ fn svg_only_icon_falls_back_to_letter_badge() {
     );
 
     let mut painted = None;
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    ctx.run_ui(egui::RawInput::default(), |ui| {
         painted = Some(app_icon::show(ui, Some(key), "firefox", 24.0));
-    });
+    })
+    .drop_without_applying_deltas();
     assert_eq!(painted, Some(IconPaint::LetterBadge('F')));
 }
 
@@ -87,9 +88,10 @@ fn missing_icon_key_falls_back_to_letter_badge() {
     let h = harness(test_app(None));
     let ctx = h.ctx.clone();
     let mut painted = None;
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    ctx.run_ui(egui::RawInput::default(), |ui| {
         painted = Some(app_icon::show(ui, None, "éditeur", 24.0));
-    });
+    })
+    .drop_without_applying_deltas();
     assert_eq!(painted, Some(IconPaint::LetterBadge('É')));
 }
 

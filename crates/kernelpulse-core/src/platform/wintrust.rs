@@ -1,3 +1,390 @@
-//! Owned by T28.
+//! Authenticode signature checks (Windows): `WinVerifyTrust` on the file itself, and through
+//! the security catalogs of Windows for the system files that carry no embedded signature
+//! (`notepad.exe`, `svchost.exe`, ... answer `TRUST_E_NOSIGNATURE` to a direct check).
 //!
-//! WinVerifyTrust and catalog signature checks (Windows).
+//! The result types exist on every platform so that the identification logic and its tests
+//! compile and run everywhere; the checks themselves are reported as `Unavailable` outside
+//! Windows.
+
+use std::path::Path;
+
+/// Answer of a direct (embedded signature) check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirectResult {
+    /// A valid, trusted signature made by `signer` (certificate subject, simple display name).
+    Signed { signer: String },
+    /// The file carries no signature.
+    NoSignature,
+    /// A signature is present but is not valid or not trusted (altered file, untrusted root...).
+    Invalid,
+    /// The check could not run (file missing or unreadable, not Windows).
+    Unavailable,
+}
+
+/// Answer of a catalog check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogResult {
+    /// The file is listed in a security catalog whose signature is valid and trusted.
+    Signed { signer: String },
+    /// No security catalog contains the hash of this file.
+    NotInCatalog,
+    /// Listed in a catalog, but the catalog signature is not valid or not trusted.
+    Invalid,
+    /// The check could not run (file missing or unreadable, not Windows).
+    Unavailable,
+}
+
+/// Verifies the signature embedded in `exe`. Revocation lists are not fetched (no network
+/// access, predictable latency).
+pub fn verify_direct(exe: &Path) -> DirectResult {
+    imp::verify_direct(exe)
+}
+
+/// Verifies `exe` through the Windows security catalogs.
+pub fn verify_catalog(exe: &Path) -> CatalogResult {
+    imp::verify_catalog(exe)
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE,
+        TRUST_E_PROVIDER_UNKNOWN, TRUST_E_SUBJECT_FORM_UNKNOWN,
+    };
+    use windows_sys::Win32::Security::Cryptography::Catalog::{
+        CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
+        CryptCATAdminEnumCatalogFromHash, CryptCATAdminReleaseCatalogContext,
+        CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
+    };
+    use windows_sys::Win32::Security::Cryptography::{
+        CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+    };
+    use windows_sys::Win32::Security::WinTrust::{
+        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
+        WINTRUST_FILE_INFO, WTD_CHOICE_CATALOG, WTD_CHOICE_FILE, WTD_REVOKE_NONE,
+        WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvCertFromChain,
+        WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+
+    use super::{CatalogResult, DirectResult};
+
+    /// WinTrust provider flags: no network access for revocation or URL retrieval.
+    const WTD_CACHE_ONLY_URL_RETRIEVAL: u32 = 4096;
+    const WTD_REVOCATION_CHECK_NONE: u32 = 16;
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    fn wide_str(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    /// Outcome of one `WinVerifyTrust` run.
+    struct Trust {
+        status: i32,
+        /// Error code to inspect when `status` is `TRUST_E_NOSIGNATURE`.
+        last_error: u32,
+        signer: Option<String>,
+    }
+
+    /// Runs `WinVerifyTrust` on `data` (already filled with the subject) and extracts the
+    /// signer name when the verification succeeded. Always closes the provider state.
+    ///
+    /// # Safety
+    /// `data` must be a fully initialised `WINTRUST_DATA` whose subject pointers stay valid
+    /// for the whole call.
+    unsafe fn run_wintrust(data: &mut WINTRUST_DATA) -> Trust {
+        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
+        data.dwUIChoice = WTD_UI_NONE;
+        data.fdwRevocationChecks = WTD_REVOKE_NONE;
+        data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+        data.dwStateAction = WTD_STATEACTION_VERIFY;
+        // SAFETY: the caller guarantees `data` is valid; INVALID_HANDLE_VALUE as the window
+        // handle means "no user interface".
+        let (status, last_error) = unsafe {
+            let status = WinVerifyTrust(
+                INVALID_HANDLE_VALUE,
+                &mut action,
+                (data as *mut WINTRUST_DATA).cast(),
+            );
+            (status, GetLastError())
+        };
+        let signer = if status == 0 {
+            // SAFETY: the state handle was just produced by the VERIFY action above and is
+            // released by the CLOSE action below; the provider data it points to is owned by
+            // the state and only read here.
+            unsafe { signer_name(data.hWVTStateData) }
+        } else {
+            None
+        };
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        // SAFETY: closes the state opened above, with the same data block.
+        unsafe {
+            WinVerifyTrust(
+                INVALID_HANDLE_VALUE,
+                &mut action,
+                (data as *mut WINTRUST_DATA).cast(),
+            );
+        }
+        Trust {
+            status,
+            last_error,
+            signer,
+        }
+    }
+
+    /// Display name of the certificate that signed the verified subject.
+    ///
+    /// # Safety
+    /// `state` must be the live state handle of a successful `WTD_STATEACTION_VERIFY`.
+    unsafe fn signer_name(state: HANDLE) -> Option<String> {
+        // SAFETY: all returned pointers belong to the provider state and are checked for null
+        // before use; they stay valid until the state is closed by the caller.
+        unsafe {
+            let provider = WTHelperProvDataFromStateData(state);
+            if provider.is_null() {
+                return None;
+            }
+            let signer = WTHelperGetProvSignerFromChain(provider, 0, 0, 0);
+            if signer.is_null() {
+                return None;
+            }
+            let cert = WTHelperGetProvCertFromChain(signer, 0);
+            if cert.is_null() || (*cert).pCert.is_null() {
+                return None;
+            }
+            let mut name = [0u16; 256];
+            let len = CertGetNameStringW(
+                (*cert).pCert,
+                CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                0,
+                std::ptr::null(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+            );
+            // `len` counts the terminating NUL.
+            if len <= 1 {
+                return None;
+            }
+            Some(String::from_utf16_lossy(&name[..(len - 1) as usize]))
+        }
+    }
+
+    fn not_signed_error(code: u32) -> bool {
+        [
+            TRUST_E_NOSIGNATURE,
+            TRUST_E_PROVIDER_UNKNOWN,
+            TRUST_E_SUBJECT_FORM_UNKNOWN,
+        ]
+        .iter()
+        .any(|&e| e as u32 == code)
+    }
+
+    pub fn verify_direct(exe: &Path) -> DirectResult {
+        if std::fs::metadata(exe).is_err() {
+            return DirectResult::Unavailable;
+        }
+        let path = wide(exe);
+        let mut file = WINTRUST_FILE_INFO {
+            cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+            pcwszFilePath: path.as_ptr(),
+            hFile: std::ptr::null_mut(),
+            pgKnownSubject: std::ptr::null_mut(),
+        };
+        let mut data = WINTRUST_DATA {
+            dwUnionChoice: WTD_CHOICE_FILE,
+            ..Default::default()
+        };
+        data.Anonymous.pFile = &mut file;
+        // SAFETY: `data` is initialised and points to `file` and `path`, which outlive the call.
+        let trust = unsafe { run_wintrust(&mut data) };
+        if trust.status == 0 {
+            return match trust.signer {
+                Some(signer) => DirectResult::Signed { signer },
+                None => DirectResult::Invalid,
+            };
+        }
+        if trust.status == TRUST_E_NOSIGNATURE {
+            return if not_signed_error(trust.last_error) {
+                DirectResult::NoSignature
+            } else {
+                // The subject could not be read at all (sharing violation, access denied...).
+                DirectResult::Unavailable
+            };
+        }
+        if trust.status == TRUST_E_PROVIDER_UNKNOWN || trust.status == TRUST_E_SUBJECT_FORM_UNKNOWN
+        {
+            return DirectResult::NoSignature;
+        }
+        DirectResult::Invalid
+    }
+
+    /// Closes the file handle when dropped.
+    struct OwnedHandle(HANDLE);
+
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            // SAFETY: the handle was returned by CreateFileW and is closed exactly once.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Releases a catalog administrator context (and the catalog found in it) when dropped.
+    struct CatAdmin {
+        admin: isize,
+        catalog: isize,
+    }
+
+    impl Drop for CatAdmin {
+        fn drop(&mut self) {
+            // SAFETY: both handles come from the CryptCATAdmin functions and are released once.
+            unsafe {
+                if self.catalog != 0 {
+                    CryptCATAdminReleaseCatalogContext(self.admin, self.catalog, 0);
+                }
+                if self.admin != 0 {
+                    CryptCATAdminReleaseContext(self.admin, 0);
+                }
+            }
+        }
+    }
+
+    pub fn verify_catalog(exe: &Path) -> CatalogResult {
+        let path = wide(exe);
+        // SAFETY: `path` is a NUL-terminated UTF-16 buffer; the other arguments are plain flags.
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return CatalogResult::Unavailable;
+        }
+        let file = OwnedHandle(handle);
+        // Windows catalogs hold SHA-256 hashes (recent files) or SHA-1 hashes (older ones).
+        for algorithm in ["SHA256", "SHA1"] {
+            match try_catalog(&path, &file, algorithm) {
+                Some(result) => return result,
+                None => continue,
+            }
+        }
+        CatalogResult::NotInCatalog
+    }
+
+    /// Looks the file up with one hash algorithm. `None` means "not found with this algorithm".
+    fn try_catalog(path: &[u16], file: &OwnedHandle, algorithm: &str) -> Option<CatalogResult> {
+        let algorithm = wide_str(algorithm);
+        let mut admin = CatAdmin {
+            admin: 0,
+            catalog: 0,
+        };
+        let mut hash = [0u8; 64];
+        let mut hash_len = hash.len() as u32;
+        // SAFETY: every pointer refers to a live local buffer of the size announced next to
+        // it; the handles obtained here are released by `CatAdmin::drop` and `OwnedHandle`.
+        let (catalog_info, ok) = unsafe {
+            if CryptCATAdminAcquireContext2(
+                &mut admin.admin,
+                std::ptr::null(),
+                algorithm.as_ptr(),
+                std::ptr::null(),
+                0,
+            ) == 0
+            {
+                return None;
+            }
+            if CryptCATAdminCalcHashFromFileHandle2(
+                admin.admin,
+                file.0,
+                &mut hash_len,
+                hash.as_mut_ptr(),
+                0,
+            ) == 0
+            {
+                return None;
+            }
+            admin.catalog = CryptCATAdminEnumCatalogFromHash(
+                admin.admin,
+                hash.as_ptr(),
+                hash_len,
+                0,
+                std::ptr::null_mut(),
+            );
+            if admin.catalog == 0 {
+                return None;
+            }
+            let mut info = CATALOG_INFO {
+                cbStruct: std::mem::size_of::<CATALOG_INFO>() as u32,
+                wszCatalogFile: [0; 260],
+            };
+            let ok = CryptCATCatalogInfoFromContext(admin.catalog, &mut info, 0);
+            (info, ok)
+        };
+        if ok == 0 {
+            return Some(CatalogResult::Invalid);
+        }
+        // The member tag of a catalog entry is the hash in upper-case hexadecimal.
+        let tag: String = hash[..hash_len as usize]
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+        let tag = wide_str(&tag);
+
+        let mut member = WINTRUST_CATALOG_INFO {
+            cbStruct: std::mem::size_of::<WINTRUST_CATALOG_INFO>() as u32,
+            dwCatalogVersion: 0,
+            pcwszCatalogFilePath: catalog_info.wszCatalogFile.as_ptr(),
+            pcwszMemberTag: tag.as_ptr(),
+            pcwszMemberFilePath: path.as_ptr(),
+            hMemberFile: file.0,
+            pbCalculatedFileHash: hash.as_mut_ptr(),
+            cbCalculatedFileHash: hash_len,
+            pcCatalogContext: std::ptr::null_mut(),
+            hCatAdmin: admin.admin,
+        };
+        let mut data = WINTRUST_DATA {
+            dwUnionChoice: WTD_CHOICE_CATALOG,
+            ..Default::default()
+        };
+        data.Anonymous.pCatalog = &mut member;
+        // SAFETY: `data` points to `member`, whose own pointers (catalog path, tag, file path,
+        // hash, handles) all outlive the call.
+        let trust = unsafe { run_wintrust(&mut data) };
+        Some(match (trust.status, trust.signer) {
+            (0, Some(signer)) => CatalogResult::Signed { signer },
+            _ => CatalogResult::Invalid,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use std::path::Path;
+
+    use super::{CatalogResult, DirectResult};
+
+    pub fn verify_direct(_exe: &Path) -> DirectResult {
+        DirectResult::Unavailable
+    }
+
+    pub fn verify_catalog(_exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}

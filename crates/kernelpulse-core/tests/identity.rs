@@ -10,7 +10,7 @@ use kernelpulse_core::identity::catalog::{CatalogMatch, catalog_check, entries};
 use kernelpulse_core::identity::linux::path_aliases;
 use kernelpulse_core::identity::windows::signature_of;
 use kernelpulse_core::identity::{
-    CachedLookup, CatalogResult, DirectResult, Env, IdentityLookup, Identifier, Impersonation,
+    CachedLookup, CatalogResult, DirectResult, Env, Identifier, IdentityLookup, Impersonation,
     Signature, SignatureVerifier, identify, sha256,
 };
 use kernelpulse_core::lang::Lang;
@@ -241,8 +241,16 @@ fn missing_file_is_unknown() {
 fn catalog_has_fr_and_en_for_every_entry() {
     assert!(entries().len() >= 100, "expected about 150 entries");
     for e in entries() {
-        assert!(!e.description.en.trim().is_empty(), "{}: no EN text", e.name);
-        assert!(!e.description.fr.trim().is_empty(), "{}: no FR text", e.name);
+        assert!(
+            !e.description.en.trim().is_empty(),
+            "{}: no EN text",
+            e.name
+        );
+        assert!(
+            !e.description.fr.trim().is_empty(),
+            "{}: no FR text",
+            e.name
+        );
         if let Some(title) = &e.title {
             assert!(!title.en.trim().is_empty(), "{}: empty EN title", e.name);
             assert!(!title.fr.trim().is_empty(), "{}: empty FR title", e.name);
@@ -317,7 +325,11 @@ fn catalog_check_is_case_insensitive_on_windows_only() {
     ));
     // A Linux name does not leak into the Windows catalog.
     assert!(matches!(
-        catalog_check("systemd", Path::new("/usr/lib/systemd/systemd"), Os::Windows),
+        catalog_check(
+            "systemd",
+            Path::new("/usr/lib/systemd/systemd"),
+            Os::Windows
+        ),
         CatalogMatch::NotListed
     ));
     // Linux paths are case sensitive.

@@ -1,3 +1,307 @@
-//! Owned by T28.
+//! Shell information about an executable (Windows): version strings and the icon.
 //!
-//! Shell icon extraction (Windows).
+//! The functions exist on every platform and answer `None` outside Windows.
+
+use std::path::Path;
+
+/// Strings of the version resource of an executable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VersionStrings {
+    pub file_description: Option<String>,
+    pub company_name: Option<String>,
+}
+
+/// An icon as straight (not premultiplied) RGBA pixels, row by row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RgbaIcon {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// `FileDescription` and `CompanyName` of `exe`. These strings are chosen by whoever built the
+/// file: they are displayed, never trusted.
+pub fn version_strings(exe: &Path) -> Option<VersionStrings> {
+    imp::version_strings(exe)
+}
+
+/// The large shell icon of `exe`.
+pub fn icon_rgba(exe: &Path) -> Option<RgbaIcon> {
+    imp::icon_rgba(exe)
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+
+    use super::{RgbaIcon, VersionStrings};
+
+    fn wide_str(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    /// Reads one string of the version resource: `\StringFileInfo\<lang+codepage>\<name>`.
+    fn query_string(block: &[u32], lang_codepage: &str, name: &str) -> Option<String> {
+        let sub_block = wide_str(&format!("\\StringFileInfo\\{lang_codepage}\\{name}"));
+        let mut value: *mut c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: `block` holds a version resource filled by GetFileVersionInfoW and outlives
+        // the call; the returned pointer lies inside `block` and is copied before returning.
+        let found = unsafe {
+            VerQueryValueW(
+                block.as_ptr().cast(),
+                sub_block.as_ptr(),
+                &mut value,
+                &mut len,
+            )
+        };
+        if found == 0 || value.is_null() || len == 0 {
+            return None;
+        }
+        // SAFETY: for string values `len` is the number of UTF-16 units, including the NUL, of
+        // the data that `value` points to inside `block`.
+        let units = unsafe { std::slice::from_raw_parts(value as *const u16, len as usize) };
+        let text = String::from_utf16_lossy(units);
+        let text = text.trim_end_matches('\0').trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+
+    /// The `(language, code page)` pairs declared by the file, as 8 hexadecimal digits.
+    fn translations(block: &[u32]) -> Vec<String> {
+        let sub_block = wide_str("\\VarFileInfo\\Translation");
+        let mut value: *mut c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: same contract as in `query_string`.
+        let found = unsafe {
+            VerQueryValueW(
+                block.as_ptr().cast(),
+                sub_block.as_ptr(),
+                &mut value,
+                &mut len,
+            )
+        };
+        let mut result = Vec::new();
+        if found != 0 && !value.is_null() {
+            // SAFETY: the translation value is an array of `len` bytes made of u16 pairs, laid
+            // out inside `block` (4-byte aligned).
+            let words =
+                unsafe { std::slice::from_raw_parts(value as *const u16, (len / 2) as usize) };
+            for pair in words.chunks_exact(2) {
+                result.push(format!("{:04X}{:04X}", pair[0], pair[1]));
+            }
+        }
+        // Common fallbacks: US English Unicode and Windows-1252, language neutral Unicode.
+        for fallback in ["040904B0", "040904E4", "000004B0"] {
+            if !result.iter().any(|t| t == fallback) {
+                result.push(fallback.to_string());
+            }
+        }
+        result
+    }
+
+    pub fn version_strings(exe: &Path) -> Option<VersionStrings> {
+        let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+        let mut handle = 0u32;
+        // SAFETY: `path` is a NUL-terminated UTF-16 buffer.
+        let size = unsafe { GetFileVersionInfoSizeW(path.as_ptr(), &mut handle) };
+        if size == 0 {
+            return None;
+        }
+        // u32 elements keep the buffer 4-byte aligned, as the version resource expects.
+        let mut block = vec![0u32; (size as usize).div_ceil(4)];
+        // SAFETY: `block` is at least `size` bytes long.
+        let ok = unsafe { GetFileVersionInfoW(path.as_ptr(), 0, size, block.as_mut_ptr().cast()) };
+        if ok == 0 {
+            return None;
+        }
+        let mut strings = VersionStrings::default();
+        for translation in translations(&block) {
+            strings.file_description = strings
+                .file_description
+                .or_else(|| query_string(&block, &translation, "FileDescription"));
+            strings.company_name = strings
+                .company_name
+                .or_else(|| query_string(&block, &translation, "CompanyName"));
+            if strings.file_description.is_some() && strings.company_name.is_some() {
+                break;
+            }
+        }
+        (strings != VersionStrings::default()).then_some(strings)
+    }
+
+    /// Reads the pixels of a bitmap as 32-bit BGRA, top row first.
+    ///
+    /// # Safety
+    /// `bitmap` must be a valid bitmap handle of `width` x `height` pixels, not selected in a
+    /// device context.
+    unsafe fn bitmap_bgra(
+        dc: *mut c_void,
+        bitmap: *mut c_void,
+        width: i32,
+        height: i32,
+    ) -> Option<Vec<u8>> {
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height: top-down rows.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [Default::default()],
+        };
+        let mut pixels = vec![0u8; width as usize * height as usize * 4];
+        // SAFETY: `pixels` has room for `height` rows of `width` 32-bit pixels, as declared in
+        // `info`; the caller guarantees the bitmap handle.
+        let lines = unsafe {
+            GetDIBits(
+                dc,
+                bitmap,
+                0,
+                height as u32,
+                pixels.as_mut_ptr().cast(),
+                &mut info,
+                DIB_RGB_COLORS,
+            )
+        };
+        (lines != 0).then_some(pixels)
+    }
+
+    pub fn icon_rgba(exe: &Path) -> Option<RgbaIcon> {
+        let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+        let mut file_info = SHFILEINFOW::default();
+        // SAFETY: `path` is NUL-terminated and `file_info` is a valid output structure of the
+        // size passed along.
+        let found = unsafe {
+            SHGetFileInfoW(
+                path.as_ptr(),
+                0,
+                &mut file_info,
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            )
+        };
+        if found == 0 || file_info.hIcon.is_null() {
+            return None;
+        }
+        let icon = file_info.hIcon;
+        let mut icon_info = ICONINFO {
+            fIcon: 0,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: std::ptr::null_mut(),
+            hbmColor: std::ptr::null_mut(),
+        };
+        // SAFETY: `icon` is the live icon handle returned above; `icon_info` is a valid output
+        // structure. The two bitmaps it receives and the icon itself are released below on every
+        // path, the device context too.
+        unsafe {
+            let result = if GetIconInfo(icon, &mut icon_info) != 0 && !icon_info.hbmColor.is_null()
+            {
+                read_icon(&icon_info)
+            } else {
+                None
+            };
+            if !icon_info.hbmColor.is_null() {
+                DeleteObject(icon_info.hbmColor);
+            }
+            if !icon_info.hbmMask.is_null() {
+                DeleteObject(icon_info.hbmMask);
+            }
+            DestroyIcon(icon);
+            result
+        }
+    }
+
+    /// Converts the bitmaps of an icon to RGBA.
+    ///
+    /// # Safety
+    /// `info` must hold valid bitmap handles obtained from `GetIconInfo`.
+    unsafe fn read_icon(info: &ICONINFO) -> Option<RgbaIcon> {
+        // SAFETY: the bitmap handle is valid per the function contract; BITMAP is plain data.
+        let mut bitmap: BITMAP = unsafe { std::mem::zeroed() };
+        let got = unsafe {
+            GetObjectW(
+                info.hbmColor,
+                std::mem::size_of::<BITMAP>() as i32,
+                (&mut bitmap as *mut BITMAP).cast(),
+            )
+        };
+        if got == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
+            return None;
+        }
+        let (width, height) = (bitmap.bmWidth, bitmap.bmHeight);
+        // SAFETY: creating a memory device context compatible with the screen; deleted below.
+        let dc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
+        if dc.is_null() {
+            return None;
+        }
+        // SAFETY: the bitmaps are valid and not selected into any context.
+        let (color, mask) = unsafe {
+            (
+                bitmap_bgra(dc, info.hbmColor, width, height),
+                if info.hbmMask.is_null() {
+                    None
+                } else {
+                    bitmap_bgra(dc, info.hbmMask, width, height)
+                },
+            )
+        };
+        // SAFETY: `dc` was created above and is deleted once.
+        unsafe {
+            DeleteDC(dc);
+        }
+        let mut data = color?;
+        // Old icons have no alpha channel (every alpha is 0): use the mask instead, where a
+        // black mask pixel means "opaque".
+        let has_alpha = data.chunks_exact(4).any(|px| px[3] != 0);
+        for (index, px) in data.chunks_exact_mut(4).enumerate() {
+            px.swap(0, 2); // BGRA -> RGBA
+            if !has_alpha {
+                let transparent = mask
+                    .as_ref()
+                    .is_some_and(|m| m.get(index * 4).is_some_and(|&b| b != 0));
+                px[3] = if transparent { 0 } else { 255 };
+            }
+        }
+        Some(RgbaIcon {
+            width: width as u32,
+            height: height as u32,
+            data,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use std::path::Path;
+
+    use super::{RgbaIcon, VersionStrings};
+
+    pub fn version_strings(_exe: &Path) -> Option<VersionStrings> {
+        None
+    }
+
+    pub fn icon_rgba(_exe: &Path) -> Option<RgbaIcon> {
+        None
+    }
+}
