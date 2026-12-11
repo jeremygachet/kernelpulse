@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 16 |
 | Prêt | 0 |
-| En cours (agent) | 3 |
-| En revue (agent neuf) | 1 |
+| En cours (agent) | 2 |
+| En revue (agent neuf) | 2 |
 | Fusionné | 18 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -78,7 +78,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | En cours (agent) | lot1-T13-ipc | — | 2026-12-11 22:44 | |
-| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | En cours (agent) | lot1-T14-retention-ui | — | 2026-12-11 22:44 | |
+| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | En revue (agent neuf) | lot1-T14-retention-ui | 46a6e89..7fc5aa3 | 2026-12-11 23:03 | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Fusionné | lot1-T18-capabilities | 645700c..3564b38 | 2026-12-11 22:11 | |
 | T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | En cours (agent) | lot1-T28-identity | — | 2026-12-11 22:44 | |
 
@@ -232,3 +232,4 @@ Le plus récent en dernier.
 - 2026-12-11 22:44 — T13 : Prêt → En cours (agent)
 - 2026-12-11 22:44 — T14 : Prêt → En cours (agent)
 - 2026-12-11 22:46 — T10 : En revue (agent neuf) → Fusionné (fusion d9b12d0)
+- 2026-12-11 23:03 — T14 : En cours (agent) → En revue (agent neuf)
