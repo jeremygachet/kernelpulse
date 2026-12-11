@@ -93,7 +93,7 @@ fn estimate_label_updates() {
     let estimate = |h: &egui_kittest::Harness<'_, App>| {
         h.get_by_label_contains("Estimated size")
             .accesskit_node()
-            .label()
+            .value()
             .expect("estimate text")
     };
 
@@ -112,7 +112,7 @@ fn purge_asks_confirmation() {
     let mut harness = common::harness(app);
     harness.run();
 
-    harness.get_by_label("Purge now").click();
+    harness.get_by_label_contains("Purge now").click();
     harness.run();
     harness.get_by_label_contains("cannot be undone");
     assert_eq!(runner.runs.load(Ordering::SeqCst), 0);
@@ -134,7 +134,7 @@ fn purge_calls_runner_once_after_confirm() {
     let mut harness = common::harness(app);
     harness.run();
 
-    harness.get_by_label("Purge now").click();
+    harness.get_by_label_contains("Purge now").click();
     harness.run();
     harness.get_by_label("Purge").click();
     harness.run();
@@ -155,7 +155,12 @@ fn saving_settings_calls_reload() {
     let mut harness = common::harness(app);
     harness.run();
 
-    harness.get_by_label_contains("Save").click();
+    // The button is at the bottom of the scrolled tab.
+    harness
+        .get_by_label_contains("Apply and save")
+        .scroll_to_me();
+    harness.run();
+    harness.get_by_label_contains("Apply and save").click();
     harness.run();
 
     assert_eq!(runner.reloads.load(Ordering::SeqCst), 1);
