@@ -1,0 +1,4 @@
+#!/bin/sh
+# KernelPulse pre-push hook, installed by `cargo xtask install-hooks`.
+# There is no CI: the full local quality gate must be green before anything is pushed.
+exec cargo xtask check

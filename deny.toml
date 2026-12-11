@@ -1,0 +1,66 @@
+# cargo-deny policy for KernelPulse. Run by `cargo xtask check` (step 6).
+# Built from the real dependency tree (`cargo deny list`), not from an ideal list.
+
+[graph]
+all-features = true
+
+[advisories]
+# Advisories to ignore must be listed here, each with a justification. `cargo xtask check` reads this
+# list and passes the same ids to `cargo audit`, so there is a single source of truth.
+# Review each entry at every lot; remove it as soon as the dependency is bumped or replaced.
+ignore = [
+    # serde_json 1.0.154 in Cargo.lock; fixed in >= 1.0.157. Lockfile bump belongs to T01 (only T01 edits
+    # Cargo.lock), to be done at integration: `cargo update -p serde_json`, then delete these three entries.
+    { id = "RUSTSEC-2026-0649", reason = "serde_json RawValue validation; lockfile bump pending (T01)" },
+    { id = "RUSTSEC-2026-0650", reason = "serde_json stack overflow on untrusted input; lockfile bump pending (T01)" },
+    { id = "RUSTSEC-2026-0659", reason = "serde_json non-UTF-8 error message; lockfile bump pending (T01)" },
+    # Unmaintained notices without a fixed version.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice; no replacement available, used for timestamps only" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; transitive via egui font stack, not reachable from untrusted data" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; transitive via the Linux notification / keyring stack" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; transitive via the Linux notification / keyring stack" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; transitive via the Linux notification / keyring stack" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+
+# Per-crate exceptions: each one is a licence that the general list does not cover.
+exceptions = [
+    # Weak (file-level) copyleft; unmodified use through `directories`.
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # Embedded egui fonts (SIL Open Font Licence, Ubuntu Font Licence); they only apply to the font files.
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+    # Mozilla CA bundle data (rustls roots).
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # Permissive, Boost-style (Windows clipboard support).
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
+    # Permissive public-domain-like licence.
+    { crate = "doctest-file", allow = ["0BSD"] },
+    { crate = "recvmsg", allow = ["0BSD"] },
+]
+
+# `ring` is not in the tree (rustls uses aws-lc-rs). If it ever enters, add a `[[licenses.clarify]]`
+# entry for it with its documented licence expression after reviewing it.
+
+[bans]
+# Duplicate versions are reported but do not fail the gate.
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -76,10 +76,14 @@ Règles :
 ### Outils (tous locaux)
 
 - `cargo audit` — vulnérabilités connues (base RustSec).
-- `cargo deny check` — licences autorisées (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, plus des
-  **exceptions par crate documentées** pour ce que l'arbre réel contient : MPL-2.0, OFL-1.1 / UFL-1.0 pour
-  les polices d'egui, CDLA-Permissive-2.0 pour `webpki-roots`), sources crates.io uniquement, doublons
-  signalés (avertissement). `cargo audit` et `cargo deny check advisories` ont besoin du réseau (base
+- `cargo deny check` (politique dans `deny.toml`, construite à partir de l'arbre réel de dépendances) — licences
+  autorisées : MIT, Apache-2.0 (aussi `WITH LLVM-exception`), BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0,
+  plus des **exceptions par crate documentées** : MPL-2.0 (`option-ext`, via `directories`), OFL-1.1 et
+  Ubuntu-font-1.0 (`epaint_default_fonts`, les polices d'egui), CDLA-Permissive-2.0 (`webpki-roots`), BSL-1.0
+  (`clipboard-win`, `error-code`), 0BSD (`doctest-file`, `recvmsg`). `ring` n'est pas dans l'arbre (rustls
+  utilise `aws-lc-rs`) ; une clarification de licence sera ajoutée s'il y entre. Sources crates.io uniquement,
+  doublons de versions signalés (avertissement). Les avis ignorés sont listés et justifiés dans `deny.toml` ;
+  `cargo xtask check` transmet les mêmes identifiants à `cargo audit`. `cargo audit` et `cargo deny check advisories` ont besoin du réseau (base
   RustSec) : `cargo xtask check --offline` les ignore explicitement.
 - `cargo clippy -- -D warnings` + lints `unsafe` : `kernelpulse-core` a `#![deny(unsafe_code)]` et un seul
   `#[allow(unsafe_code)] mod platform` ; les autres crates ont `#![forbid(unsafe_code)]` (un `forbid` ne peut
