@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::provider::{AiError, AiProvider, AiReport, Timeouts};
+use crate::provider::{AiProvider, AiReport, Timeouts, http};
 
-const API_URL: &str = "https://api.anthropic.com/v1/messages";
+const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
 /// Automatic server-side fallback if the main model declines the request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -22,6 +22,7 @@ pub struct AnthropicProvider {
     api_key: String,
     model: String,
     effort: String,
+    base_url: String,
     agent: ureq::Agent,
 }
 
@@ -31,12 +32,33 @@ impl AnthropicProvider {
             .ok()
             .filter(|k| !k.trim().is_empty())
             .ok_or_else(|| anyhow!("the ANTHROPIC_API_KEY environment variable is not set"))?;
-        Ok(Self {
+        Ok(Self::new(
             api_key,
-            model: model.to_string(),
-            effort: effort.to_string(),
-            agent: build_agent(PRODUCTION_TIMEOUTS),
-        })
+            model.to_string(),
+            effort.to_string(),
+            None,
+            PRODUCTION_TIMEOUTS,
+        ))
+    }
+
+    /// `base_url` defaults to the public API; tests point it at a local server.
+    pub fn new(
+        api_key: String,
+        model: String,
+        effort: String,
+        base_url: Option<String>,
+        timeouts: Timeouts,
+    ) -> Self {
+        Self {
+            api_key,
+            model,
+            effort,
+            base_url: base_url
+                .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
+                .trim_end_matches('/')
+                .to_string(),
+            agent: http::build_agent(timeouts),
+        }
     }
 
     fn request_body(&self, system_prompt: &str, context: &str) -> Value {
@@ -53,50 +75,18 @@ impl AnthropicProvider {
 
     /// Sends `body` and returns the parsed JSON answer, or a typed error.
     fn post(&self, body: &Value) -> Result<Value> {
-        let mut resp = self
-            .agent
-            .post(API_URL)
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", API_VERSION)
-            .header("anthropic-beta", FALLBACK_BETA)
-            .send_json(body)
-            .map_err(map_transport_error)?;
-        let status = resp.status().as_u16();
-        let json: Value = resp
-            .body_mut()
-            .read_json()
-            .map_err(|_| AiError::Malformed("the response is not valid JSON".into()))?;
-        if (200..300).contains(&status) {
-            return Ok(json);
-        }
-        let message = json
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown error");
-        Err(match status {
-            401 | 403 => AiError::InvalidKey,
-            429 => AiError::RateLimited,
-            _ => AiError::Refused(format!("HTTP {status}: {message}")),
-        }
-        .into())
-    }
-}
-
-fn build_agent(timeouts: Timeouts) -> ureq::Agent {
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(timeouts.connect))
-            .timeout_global(Some(timeouts.global))
-            // Read the body of 4xx / 5xx answers: it carries the reason.
-            .http_status_as_error(false)
-            .build(),
-    )
-}
-
-fn map_transport_error(e: ureq::Error) -> AiError {
-    match e {
-        ureq::Error::Timeout(_) => AiError::Timeout,
-        other => AiError::Network(other.to_string()),
+        http::post_json(
+            &self.agent,
+            &format!("{}/v1/messages", self.base_url),
+            &[
+                ("x-api-key", &self.api_key),
+                ("anthropic-version", API_VERSION),
+                ("anthropic-beta", FALLBACK_BETA),
+            ],
+            &self.api_key,
+            body,
+            |_, _| None,
+        )
     }
 }
 
@@ -202,12 +192,13 @@ mod tests {
 
     #[test]
     fn request_uses_adaptive_thinking_and_fallbacks() {
-        let p = AnthropicProvider {
-            api_key: "x".into(),
-            model: "claude-opus-5-5".into(),
-            effort: "high".into(),
-            agent: build_agent(PRODUCTION_TIMEOUTS),
-        };
+        let p = AnthropicProvider::new(
+            "x".into(),
+            "claude-opus-5-5".into(),
+            "high".into(),
+            None,
+            PRODUCTION_TIMEOUTS,
+        );
         let b = p.request_body("sys", "ctx");
         assert_eq!(b["thinking"]["type"], "adaptive");
         assert_eq!(b["output_config"]["effort"], "high");

@@ -3,11 +3,12 @@
 use std::path::Path;
 use std::time::Instant;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
-use super::App;
+use super::theme::{self, Level, Series};
 use super::widgets::{fmt_minutes_axis, time_plot};
+use super::{App, icons};
 use kernelpulse_core::history::store::{Store, StoredAnomaly, StoredEvent, TopConsumer};
 use kernelpulse_core::model::{fmt_bytes, now_ts};
 
@@ -137,7 +138,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             for p in [Period::Hour, Period::SixHours, Period::Day, Period::Week] {
                 ui.selectable_value(&mut h.period, p, p.label());
             }
-            if ui.button("⟳ Actualiser").clicked() || before != h.period {
+            if ui
+                .button(format!("{} Actualiser", icons::ARROWS_CLOCKWISE))
+                .clicked()
+                || before != h.period
+            {
                 h.reload(&db_path);
             }
             ui.label(
@@ -147,9 +152,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
         if let Some(Err(e)) = &h.store {
-            ui.colored_label(
-                Color32::from_rgb(230, 80, 70),
-                format!("Impossible d'ouvrir l'historique : {e}"),
+            ui.label(
+                RichText::new(format!(
+                    "{} Impossible d'ouvrir l'historique : {e}",
+                    Level::Crit.icon()
+                ))
+                .color(theme::current(ui.ctx()).crit),
             );
             return;
         }
@@ -182,8 +190,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "hist_sys",
             140.0,
             vec![
-                ("CPU %", cpu, Color32::from_rgb(90, 170, 240)),
-                ("Mémoire %", mem, Color32::from_rgb(200, 120, 220)),
+                ("CPU %", cpu, Series::Cpu),
+                ("Mémoire %", mem, Series::Memory),
             ],
             Some(100.0),
             fmt_minutes_axis,
@@ -194,7 +202,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if let Some((name, curve)) = &h.data.program {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Programme « {name} » (CPU % / mémoire)")).strong());
-                close_program = ui.small_button("✖").clicked();
+                close_program =
+                    theme::icon_button(ui, icons::X, "Fermer la courbe du programme").clicked();
             });
             let cpu: Vec<[f64; 2]> = curve
                 .iter()
@@ -209,7 +218,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &mut cols[0],
                     "hist_prog_cpu",
                     110.0,
-                    vec![("CPU %", cpu, Color32::from_rgb(90, 170, 240))],
+                    vec![("CPU %", cpu, Series::Cpu)],
                     None,
                     fmt_minutes_axis,
                     |v| format!("{v:.0}%"),
@@ -218,7 +227,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &mut cols[1],
                     "hist_prog_mem",
                     110.0,
-                    vec![("Mémoire", mem, Color32::from_rgb(200, 120, 220))],
+                    vec![("Mémoire", mem, Series::Memory)],
                     None,
                     fmt_minutes_axis,
                     |v| fmt_bytes(v.max(0.0) as u64),
@@ -328,12 +337,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.monospace(fmt_ts(e.ts));
                             });
                             row.col(|ui| {
+                                let tokens = theme::current(ui.ctx());
                                 let (t, c) = if e.kind == "start" {
-                                    ("▶ début", Color32::from_rgb(90, 190, 100))
+                                    (format!("{} début", icons::PLAY), tokens.ok)
                                 } else {
-                                    ("■ fin", Color32::from_rgb(200, 120, 100))
+                                    (format!("{} fin", icons::STOP), tokens.text_muted)
                                 };
-                                ui.colored_label(c, t);
+                                ui.label(RichText::new(t).color(c));
                             });
                             row.col(|ui| {
                                 ui.monospace(e.pid.to_string());

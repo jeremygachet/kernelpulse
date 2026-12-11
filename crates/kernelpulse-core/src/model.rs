@@ -102,6 +102,63 @@ pub struct SystemStats {
     pub running_count: usize,
     pub host_name: String,
     pub os_name: String,
+    /// Memory the system can hand out without swapping (bytes).
+    pub mem_available: u64,
+    /// Buffers, page cache and reclaimable slab (bytes). `None` without a source (Windows).
+    pub mem_cache: Option<u64>,
+    /// Swap-in throughput (bytes/s). `None` without a source (Windows).
+    pub swap_in_ps: Option<f64>,
+    /// Swap-out throughput (bytes/s). `None` without a source (Windows).
+    pub swap_out_ps: Option<f64>,
+    /// Where the CPU time went since the previous sample. `None` without a source (Windows).
+    pub cpu_breakdown: Option<CpuBreakdown>,
+    /// Throughput per network interface (loopback excluded).
+    pub net: Vec<NetRate>,
+    /// Disk throughput summed over the physical devices.
+    pub disk_io: DiskRate,
+    /// Space used on each mounted disk.
+    pub disks: Vec<DiskUsage>,
+    /// Context switches per second. `None` without a source (Windows).
+    pub ctx_switches_ps: Option<f64>,
+}
+
+/// Share of the CPU time spent in each state over one sampling interval, in percent. The six
+/// values add up to 100.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct CpuBreakdown {
+    pub user: f32,
+    pub system: f32,
+    pub iowait: f32,
+    /// Hardware and software interrupts.
+    pub irq: f32,
+    /// Time stolen by the hypervisor.
+    pub steal: f32,
+    pub idle: f32,
+}
+
+/// Throughput of one network interface (bytes/s).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetRate {
+    pub name: String,
+    pub rx_bps: f64,
+    pub tx_bps: f64,
+}
+
+/// Disk throughput (bytes/s).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskRate {
+    pub read_bps: f64,
+    pub write_bps: f64,
+}
+
+/// Space on one mounted disk (bytes).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskUsage {
+    pub name: String,
+    pub mount_point: String,
+    pub file_system: String,
+    pub total_bytes: u64,
+    pub available_bytes: u64,
 }
 
 /// A complete collection: system + processes.

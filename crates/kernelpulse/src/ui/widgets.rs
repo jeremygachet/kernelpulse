@@ -1,34 +1,62 @@
 //! Small reusable components: gauges, graphs, minimal Markdown rendering.
 
-use eframe::egui::{self, Color32, RichText};
-use egui_plot::{Legend, Line, Plot, PlotPoints};
+use eframe::egui::{self, CornerRadius, RichText};
+use egui_plot::{Legend, Line, LineStyle, Plot, PlotPoints};
 
-/// Color by usage rate (green -> orange -> red), htop style.
-pub fn usage_color(frac: f32) -> Color32 {
+use super::theme::{self, Level, Series, StrokeStyle};
+
+/// Level of a usage rate: below 50 % ok, 50 to 80 % warning, above 80 % critical.
+pub fn usage_level(frac: f32) -> Level {
     if frac < 0.5 {
-        Color32::from_rgb(80, 180, 90)
-    } else if frac < 0.8 {
-        Color32::from_rgb(220, 170, 50)
+        Level::Ok
+    } else if frac <= 0.8 {
+        Level::Warn
     } else {
-        Color32::from_rgb(220, 70, 60)
+        Level::Crit
     }
 }
 
-/// Horizontal gauge with a label.
-pub fn meter(ui: &mut egui::Ui, label: &str, frac: f32, text: String, width: f32) {
+/// Rectangles of a [`meter`], for layout checks.
+#[derive(Debug, Clone, Copy)]
+pub struct MeterRects {
+    pub bar: egui::Rect,
+    pub value: egui::Rect,
+}
+
+/// Horizontal gauge: label, 8 px bar, then the value written to the right of the bar (never over
+/// it) with the icon of its level, so that the state is not carried by the colour alone.
+pub fn meter(ui: &mut egui::Ui, label: &str, frac: f32, text: String, width: f32) -> MeterRects {
+    let t = theme::current(ui.ctx());
+    let frac = frac.clamp(0.0, 1.0);
+    let level = usage_level(frac);
     ui.horizontal(|ui| {
         ui.add_sized(
             [46.0, 16.0],
             egui::Label::new(RichText::new(label).monospace().strong()),
         );
-        ui.add(
-            egui::ProgressBar::new(frac.clamp(0.0, 1.0))
-                .desired_width(width)
-                .desired_height(16.0)
-                .fill(usage_color(frac))
-                .text(RichText::new(text).monospace().color(Color32::WHITE)),
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(width, theme::GAUGE_HEIGHT), egui::Sense::hover());
+        let radius = CornerRadius::same(theme::RADIUS_CONTROL.min(4));
+        ui.painter().rect_filled(bar, radius, t.surface_alt);
+        let mut filled = bar;
+        filled.set_width((bar.width() * frac).max(if frac > 0.0 { 2.0 } else { 0.0 }));
+        ui.painter().rect_filled(filled, radius, level.color(&t));
+        ui.painter().rect_stroke(
+            bar,
+            radius,
+            egui::Stroke::new(1.0, t.border_strong),
+            egui::StrokeKind::Inside,
         );
-    });
+        let value = ui
+            .label(
+                RichText::new(format!("{} {text}", level.icon()))
+                    .monospace()
+                    .color(level.color(&t)),
+            )
+            .rect;
+        MeterRects { bar, value }
+    })
+    .inner
 }
 
 /// Horizontal axis label for a graph whose `x` values are seconds relative to now.
@@ -54,7 +82,7 @@ pub fn time_plot(
     ui: &mut egui::Ui,
     id: &str,
     height: f32,
-    series: Vec<(&str, Vec<[f64; 2]>, Color32)>,
+    series: Vec<(&str, Vec<[f64; 2]>, Series)>,
     y_max: Option<f64>,
     x_fmt: fn(f64) -> String,
     y_fmt: fn(f64) -> String,
@@ -72,11 +100,20 @@ pub fn time_plot(
     if let Some(m) = y_max {
         plot = plot.include_y(m);
     }
+    let tokens = theme::current(ui.ctx());
     plot.show(ui, |p| {
-        for (name, pts, color) in series {
+        for (name, pts, series) in series {
+            let style = theme::series_style(&tokens, series);
+            let line = match style.stroke {
+                StrokeStyle::Solid => LineStyle::Solid,
+                StrokeStyle::LongDash => LineStyle::Dashed { length: 10.0 },
+                StrokeStyle::ShortDash => LineStyle::Dashed { length: 4.0 },
+                StrokeStyle::Dotted => LineStyle::Dotted { spacing: 4.0 },
+            };
             p.line(
                 Line::new(name, PlotPoints::from(pts))
-                    .color(color)
+                    .color(style.color)
+                    .style(line)
                     .width(1.5),
             );
         }
@@ -92,13 +129,13 @@ pub fn markdown(ui: &mut egui::Ui, text: &str) {
     for line in text.lines() {
         let trimmed = line.trim_start();
         if let Some(h) = trimmed.strip_prefix("### ") {
-            ui.label(RichText::new(strip_bold(h)).strong().size(15.0));
+            ui.label(theme::semibold(strip_bold(h)).size(15.0));
         } else if let Some(h) = trimmed.strip_prefix("## ") {
             ui.add_space(4.0);
-            ui.label(RichText::new(strip_bold(h)).strong().size(17.0));
+            ui.label(theme::semibold(strip_bold(h)).size(17.0));
         } else if let Some(h) = trimmed.strip_prefix("# ") {
             ui.add_space(6.0);
-            ui.label(RichText::new(strip_bold(h)).strong().size(19.0));
+            ui.label(theme::semibold(strip_bold(h)).size(19.0));
         } else if trimmed.starts_with("```") {
             // code block delimiters: ignored
         } else if trimmed.is_empty() {

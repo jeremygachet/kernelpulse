@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 24 |
-| Prêt | 10 |
-| En cours (agent) | 0 |
-| En revue (agent neuf) | 0 |
-| Fusionné | 4 |
+| Backlog | 20 |
+| Prêt | 2 |
+| En cours (agent) | 2 |
+| En revue (agent neuf) | 3 |
+| Fusionné | 11 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 4 / 38**
+**Fusionné : 11 / 38**
 
 ## Statuts
 
@@ -49,29 +49,29 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Fusionné | lot1-T01-workspace | c5796d5..5ddc2db | 2026-12-11 20:29 | Seul T01 édite le `Cargo.toml` racine |
-| T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T00d | Thème et charte graphique | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Fusionné | lot1-T02-quality-gate | c97cdbf..9e6c779 | 2026-12-11 21:53 | |
+| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Fusionné | lot1-T03-bench | c97cdbf..fb29c6f | 2026-12-11 22:00 | |
+| T00d | Thème et charte graphique | Sonnet medium | M | T01 | Fusionné | lot1-T00d-theme | c97cdbf..1d144d3 | 2026-12-11 22:05 | |
 
 ## Vague 1a
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T04 | Collecteur sans interface | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
-| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T04 | Collecteur sans interface | Sonnet high | L | T01 | Fusionné | lot1-T04-collector | c97cdbf..eaf79f6 | 2026-12-11 22:02 | |
+| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | En revue (agent neuf) | lot1-T05-retention-engine | c97cdbf..87271dc | 2026-12-11 21:47 | |
+| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Fusionné | lot1-T07-diag | c97cdbf..896342a | 2026-12-11 21:49 | |
+| T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Fusionné | lot1-T08-http-providers | c97cdbf..fc06162 | 2026-12-11 21:51 | |
+| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T09-claude-cli | c97cdbf..730aaa4 | 2026-12-11 21:50 | |
 
 ## Vague 1b
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
-| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Prêt | — | — | 2026-12-11 22:05 | |
+| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
-| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
-| T12 | Guide de compilation locale | Haiku low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Prêt | — | — | 2026-12-11 22:02 | |
+| T12 | Guide de compilation locale | Haiku low | S | T01 | En revue (agent neuf) | lot1-T12-build-guide | c97cdbf..4b2f388 | 2026-12-11 21:50 | |
 
 ## Vague 2
 
@@ -79,7 +79,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Backlog | — | — | — | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Backlog | — | — | — | |
-| T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Backlog | — | — | — | |
+| T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | En cours (agent) | lot1-T18-capabilities | — | 2026-12-11 22:03 | |
 | T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Backlog | — | — | — | |
 
 ## Vague 2b
@@ -117,7 +117,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | Backlog | — | — | — | Lancée tôt (ordonnancement par dépendances) |
+| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | En cours (agent) | lot1-T32-supply-chain | — | 2026-12-11 22:07 | Lancée tôt (ordonnancement par dépendances) |
 
 ## Vague 4b
 
@@ -177,3 +177,36 @@ Le plus récent en dernier.
 - 2026-12-11 20:29 — T09 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 20:29 — T06 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 20:29 — T12 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 21:28 — T04 : Prêt → En cours (agent)
+- 2026-12-11 21:34 — T07 : Prêt → En cours (agent)
+- 2026-12-11 21:39 — T00d : Prêt → En cours (agent)
+- 2026-12-11 21:41 — T05 : Prêt → En cours (agent)
+- 2026-12-11 21:42 — T02 : Prêt → En cours (agent)
+- 2026-12-11 21:44 — T03 : Prêt → En cours (agent)
+- 2026-12-11 21:46 — T08 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T09 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T06 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T12 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T03 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T02 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T05 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T07 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T06 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T08 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T00d : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:49 — T07 : En revue (agent neuf) → Fusionné (fusion 2061bdd)
+- 2026-12-11 21:49 — T18 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 21:50 — T06 : En revue (agent neuf) → Fusionné (fusion ea25982)
+- 2026-12-11 21:50 — T12 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:50 — T09 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:50 — T04 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:51 — T08 : En revue (agent neuf) → Fusionné (fusion adcbd2f)
+- 2026-12-11 21:53 — T02 : En revue (agent neuf) → Fusionné (fusion 72f7b0e)
+- 2026-12-11 21:53 — T32 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:00 — T03 : En revue (agent neuf) → Fusionné (fusion 645700c)
+- 2026-12-11 22:02 — T04 : En revue (agent neuf) → Fusionné (fusion 121cc23)
+- 2026-12-11 22:02 — T11 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:03 — T18 : Prêt → En cours (agent)
+- 2026-12-11 22:05 — T00d : En revue (agent neuf) → Fusionné (fusion 87fc3ae)
+- 2026-12-11 22:05 — T02b : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:07 — T32 : Prêt → En cours (agent)

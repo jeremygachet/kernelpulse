@@ -370,6 +370,9 @@ impl Store {
     }
 }
 
+/// Separate write paths of the collector (added by T04).
+pub mod persist;
+
 #[cfg(test)]
 mod tests {
     use super::*;

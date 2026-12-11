@@ -10,7 +10,7 @@ use kernelpulse_core::model::now_ts;
 
 #[test]
 fn processes_tab_shows_table() {
-    let mut harness = common::harness(common::test_app());
+    let mut harness = common::harness(common::test_app(None));
     harness.run();
 
     let header = harness.get_by_label_contains("CPU%");
@@ -31,7 +31,7 @@ fn processes_tab_shows_table() {
 
 #[test]
 fn processes_tab_shows_details_panel_when_selected() {
-    let mut app = common::test_app();
+    let mut app = common::test_app(None);
     app.selected = Some(801);
     let mut harness = common::harness(app);
     harness.run();
@@ -43,7 +43,7 @@ fn processes_tab_shows_details_panel_when_selected() {
 
 #[test]
 fn meters_panel_height_is_bounded() {
-    let mut harness = common::harness(common::test_app());
+    let mut harness = common::harness(common::test_app(None));
     harness.run();
 
     let height = kernelpulse::ui::meters_panel_height(&harness.ctx)

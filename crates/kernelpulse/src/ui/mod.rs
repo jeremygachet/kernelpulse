@@ -28,11 +28,18 @@ use std::time::Instant;
 use eframe::egui::{self, Key, RichText};
 
 use kernelpulse_core::actions::Action;
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{Settings, ThemePref};
 use kernelpulse_core::history::store::default_db_path;
 use kernelpulse_core::model::{Pid, Snapshot};
 
 use live::Collector;
+
+/// Installs the fonts and applies the theme and the text scale. Called once when the window is
+/// created (and by the test harness); afterwards [`App`] re-applies them when the settings change.
+pub fn init_context(ctx: &egui::Context, pref: ThemePref, scale: f32) {
+    theme::install_fonts(ctx);
+    theme::apply(ctx, pref, scale);
+}
 
 /// Key under which the height of the meters panel of the Processes tab is stored in the egui
 /// context, so that layout tests can check it.
@@ -98,29 +105,39 @@ pub struct App {
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
     pub settings_draft: Settings,
+    /// Theme preference and text scale (as bits) last applied to the egui context.
+    applied_theme: Option<(ThemePref, u32)>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
         let settings = Settings::load();
+        init_context(&cc.egui_ctx, settings.theme, settings.text_scale);
         let draft = settings.clone();
         let settings = Arc::new(RwLock::new(settings));
         let db_path = default_db_path();
         let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), db_path.clone());
-        Self::with_parts(settings, draft, collector, db_path)
+        let mut app = Self::with_parts(settings, draft, collector, db_path);
+        app.applied_theme = Some((
+            app.settings_draft.theme,
+            app.settings_draft.text_scale.to_bits(),
+        ));
+        app
     }
 
     /// App for tests: no `CreationContext`, no collector thread, and neither the real settings
     /// nor the real history database are touched.
     pub fn new_for_test(settings: Settings, snapshot: Snapshot, db_path: PathBuf) -> Self {
         let draft = settings.clone();
-        Self::with_parts(
+        let mut app = Self::with_parts(
             Arc::new(RwLock::new(settings)),
             draft,
             Collector::fixed(snapshot),
             db_path,
-        )
+        );
+        // No test depends on the environment of the machine it runs on.
+        app.ai.force_key_present(false);
+        app
     }
 
     fn with_parts(
@@ -146,6 +163,21 @@ impl App {
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
+            applied_theme: None,
+        }
+    }
+
+    /// Re-applies the theme and the text scale when the settings changed.
+    fn sync_theme(&mut self, ctx: &egui::Context) {
+        let (pref, scale) = self
+            .settings
+            .read()
+            .map(|s| (s.theme, s.text_scale))
+            .unwrap_or((ThemePref::System, 1.0));
+        let key = (pref, scale.to_bits());
+        if self.applied_theme != Some(key) {
+            theme::apply(ctx, pref, scale);
+            self.applied_theme = Some(key);
         }
     }
 
@@ -202,20 +234,24 @@ impl App {
                 )
             })
             .unwrap_or((0, false));
+        let t = theme::current(ui.ctx());
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("⚙ KernelPulse");
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(RichText::new("Kernel").size(22.0));
+                ui.label(theme::semibold("Pulse").size(22.0).color(t.accent));
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.separator();
                 ui.selectable_value(&mut self.tab, Tab::Processes, "Processus");
                 let label = if problems > 0 {
-                    let txt = format!("Problèmes ({problems})");
-                    if critical {
-                        RichText::new(txt)
-                            .color(egui::Color32::from_rgb(230, 80, 70))
-                            .strong()
+                    let (level, strong) = if critical {
+                        (theme::Level::Crit, true)
                     } else {
-                        RichText::new(txt).color(egui::Color32::from_rgb(230, 170, 50))
-                    }
+                        (theme::Level::Warn, false)
+                    };
+                    let txt = format!("{} Problèmes ({problems})", level.icon());
+                    let rt = RichText::new(txt).color(level.color(&t));
+                    if strong { rt.strong() } else { rt }
                 } else {
                     RichText::new("Problèmes")
                 };
@@ -225,7 +261,11 @@ impl App {
                 ui.selectable_value(&mut self.tab, Tab::Settings, "Paramètres");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let paused = self.collector.paused.load(Ordering::Relaxed);
-                    let txt = if paused { "▶ Reprendre" } else { "⏸ Pause" };
+                    let txt = if paused {
+                        format!("{} Reprendre", icons::PLAY)
+                    } else {
+                        format!("{} Pause", icons::PAUSE)
+                    };
                     if ui
                         .button(txt)
                         .on_hover_text("Geler l'affichage (htop : Z)")
@@ -239,6 +279,7 @@ impl App {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let t = theme::current(ui.ctx());
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (k, v) in [
@@ -252,7 +293,7 @@ impl App {
                         RichText::new(k)
                             .monospace()
                             .strong()
-                            .background_color(egui::Color32::from_rgb(40, 90, 120)),
+                            .background_color(t.surface_alt),
                     );
                     ui.label(v);
                 }
@@ -260,20 +301,25 @@ impl App {
                 if let Ok(g) = self.collector.shared.lock()
                     && let Some(e) = &g.store_error
                 {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(230, 80, 70),
-                        format!("Historique indisponible : {e}"),
+                    ui.label(
+                        RichText::new(format!(
+                            "{} Historique indisponible : {e}",
+                            theme::Level::Crit.icon()
+                        ))
+                        .color(t.crit),
                     );
                 }
                 if let Some((msg, err, at)) = &self.status
                     && at.elapsed().as_secs() < 8
                 {
-                    let c = if *err {
-                        egui::Color32::from_rgb(230, 80, 70)
+                    let level = if *err {
+                        theme::Level::Crit
                     } else {
-                        egui::Color32::from_rgb(90, 190, 100)
+                        theme::Level::Ok
                     };
-                    ui.colored_label(c, msg);
+                    ui.label(
+                        RichText::new(format!("{} {msg}", level.icon())).color(level.color(&t)),
+                    );
                 }
             });
         });
@@ -283,6 +329,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.sync_theme(&ctx);
         self.shortcuts(&ctx);
         self.top_bar(ui);
         self.status_bar(ui);
@@ -294,6 +341,8 @@ impl eframe::App for App {
             Tab::Ai => ai_view::show(self, ui),
             Tab::Settings => settings_view::show(self, ui),
         }
+        // Drawn last, over everything, so that it is never hidden by a panel.
+        theme::paint_focus_ring(&ctx);
         // The AI analysis thread does not know the egui context: keep refreshing while it runs.
         if self.ai.is_running() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

@@ -2,7 +2,8 @@
 
 use eframe::egui::{self, Key, RichText};
 
-use super::App;
+use super::{App, theme};
+use kernelpulse_core::actions::Action;
 
 /// Shows the confirmation window while an action is pending, and runs the action once
 /// confirmed.
@@ -22,9 +23,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 p.pid
             ));
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Confirmer").strong()).clicked()
-                    || ui.input(|i| i.key_pressed(Key::Enter))
-                {
+                // Terminating or killing is destructive: crit text and outline (the guide keeps a
+                // crit background for a dedicated confirmation design).
+                let destructive = matches!(p.action, Action::Terminate | Action::Kill);
+                let mut confirm = RichText::new("Confirmer").strong();
+                if destructive {
+                    confirm = confirm.color(theme::current(ctx).crit);
+                }
+                if ui.button(confirm).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     run = Some((p.pid, p.action));
                     close = true;
                 }

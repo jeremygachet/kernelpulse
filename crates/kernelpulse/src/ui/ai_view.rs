@@ -3,10 +3,11 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
-use super::App;
+use super::theme::{self, Level};
 use super::widgets::markdown;
+use super::{App, icons};
 use kernelpulse_ai::context::{ContextInput, build};
 use kernelpulse_ai::{AiReport, SYSTEM_PROMPT, default_provider};
 use kernelpulse_core::config::ProviderKind;
@@ -21,6 +22,8 @@ pub struct AiUi {
     show_context: bool,
     running: Option<(Receiver<anyhow::Result<AiReport>>, Instant)>,
     result: Option<(String, Result<AiReport, String>)>,
+    /// Overrides the presence of the API key in the environment (tests freeze it).
+    key_present: Option<bool>,
 }
 
 impl AiUi {
@@ -28,6 +31,11 @@ impl AiUi {
         self.context = None;
         self.result = None;
         self.show_context = false;
+    }
+
+    /// Fixes whether an API key counts as present, instead of reading the environment.
+    pub fn force_key_present(&mut self, present: bool) {
+        self.key_present = Some(present);
     }
 
     pub fn is_running(&self) -> bool {
@@ -100,7 +108,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .map(|p| format!("{} (PID {pid})", p.name))
     });
     app.ai.poll(target_label.as_deref().unwrap_or("?"));
-    let key_present = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty());
+    let key_present = app
+        .ai
+        .key_present
+        .unwrap_or_else(|| std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()));
+    let t = theme::current(ui.ctx());
 
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("Analyse IA d'un processus");
@@ -111,15 +123,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .weak(),
         );
         if !key_present {
-            ui.colored_label(
-                Color32::from_rgb(230, 170, 50),
-                "Définissez la variable d'environnement ANTHROPIC_API_KEY puis relancez l'application pour activer l'analyse.",
+            ui.label(
+                RichText::new(format!(
+                    "{} Définissez la variable d'environnement ANTHROPIC_API_KEY puis relancez l'application pour activer l'analyse.",
+                    Level::Warn.icon()
+                ))
+                .color(t.warn),
             );
         }
         ui.separator();
 
         let Some(pid) = app.ai.target else {
-            ui.label("Choisissez un processus : clic droit dans la table → « Analyser avec l'IA », ou bouton du panneau de détail.");
+            ui.label("Choisissez un processus : clic droit dans la table puis « Analyser avec l'IA », ou bouton du panneau de détail.");
             return;
         };
         let Some(label) = target_label.clone() else {
@@ -136,13 +151,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
         ui.horizontal(|ui| {
-            if ui.button("📋 Préparer / rafraîchir le dossier").clicked() {
+            if ui.button(format!("{} Préparer / rafraîchir le dossier", icons::CLIPBOARD_TEXT)).clicked() {
                 app.ai.context = prepare_context(app, pid, &app.ai.question.clone());
                 app.ai.show_context = true;
             }
             let can_send = key_present && app.ai.context.is_some() && app.ai.running.is_none();
             let send = ui
-                .add_enabled(can_send, egui::Button::new(RichText::new("🚀 Envoyer à Claude").strong()))
+                .add_enabled(can_send, egui::Button::new(RichText::new(format!("{} Envoyer à Claude", icons::ROCKET_LAUNCH)).strong()))
                 .on_disabled_hover_text("Préparez d'abord le dossier (et configurez la clé API).");
             if send.clicked()
                 && let Some(context) = app.ai.context.clone()
@@ -191,7 +206,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         markdown(ui, &r.text);
                     }
                     Err(e) => {
-                        ui.colored_label(Color32::from_rgb(230, 80, 70), format!("Échec de l'analyse : {e}"));
+                        ui.label(
+                            RichText::new(format!("{} Échec de l'analyse : {e}", Level::Crit.icon()))
+                                .color(t.crit),
+                        );
                     }
                 }
             }

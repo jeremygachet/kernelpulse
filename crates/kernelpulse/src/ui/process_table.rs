@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::live::Shared;
-use super::process_view::severity_color;
-use super::widgets::usage_color;
-use super::{App, PendingAction, SortKey, Tab};
+use super::theme::{self, Level};
+use super::widgets::usage_level;
+use super::{App, PendingAction, SortKey, Tab, icons};
 use kernelpulse_core::actions::{self, Action};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::model::{Pid, ProcInfo, ProcState, fmt_bytes, fmt_duration, fmt_rate};
@@ -91,7 +91,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
             m
         });
     let ncores = g.snapshot.system.per_core.len().max(1) as f32;
-    let row_h = 18.0;
+    let row_h = theme::row_height(app.settings.read().ok().and_then(|s| s.ui_mode));
+    let t = theme::current(ui.ctx());
+    let mut selected_row: Option<egui::Rect> = None;
 
     let headers: [(&str, Option<SortKey>); 12] = [
         ("PID", Some(SortKey::Pid)),
@@ -113,7 +115,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     let mut ctx_action: Option<PendingAction> = None;
     let mut analyze: Option<Pid> = None;
 
-    TableBuilder::new(ui)
+    let table = TableBuilder::new(ui)
         .striped(true)
         .resizable(true)
         .sense(egui::Sense::click())
@@ -130,7 +132,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         .column(Column::initial(80.0))
         .column(Column::initial(170.0).clip(true))
         .column(Column::remainder().clip(true))
-        .header(20.0, |mut h| {
+        .header(theme::ROW_ADVANCED, |mut h| {
             for (label, key) in headers {
                 h.col(|ui| {
                     let Some(key) = key else {
@@ -138,9 +140,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                         return;
                     };
                     let arrow = if app.sort == key {
-                        if app.sort_desc { " ▼" } else { " ▲" }
+                        if app.sort_desc {
+                            format!(" {}", icons::CARET_DOWN)
+                        } else {
+                            format!(" {}", icons::CARET_UP)
+                        }
                     } else {
-                        ""
+                        String::new()
                     };
                     if ui
                         .add(
@@ -165,7 +171,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                 let (depth, p) = rows[row.index()];
                 row.set_selected(app.selected == Some(p.pid));
                 let sev = anomalous.get(&p.pid).copied();
-                let name_color = sev.map(severity_color);
+                let level = sev.map(Level::from);
                 row.col(|ui| {
                     ui.monospace(p.pid.to_string());
                 });
@@ -179,10 +185,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                 });
                 row.col(|ui| {
                     let c = match p.state {
-                        ProcState::Running => Color32::from_rgb(90, 190, 100),
-                        ProcState::Zombie | ProcState::DiskSleep => Color32::from_rgb(230, 80, 70),
-                        ProcState::Stopped => Color32::from_rgb(230, 170, 50),
-                        _ => ui.visuals().weak_text_color(),
+                        ProcState::Running => t.ok,
+                        ProcState::Zombie | ProcState::DiskSleep => t.crit,
+                        ProcState::Stopped => t.warn,
+                        _ => t.text_muted,
                     };
                     ui.label(RichText::new(p.state.letter()).monospace().color(c))
                         .on_hover_text(p.state.label());
@@ -191,7 +197,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     let frac = p.cpu / 100.0;
                     let rt = RichText::new(format!("{:5.1}", p.cpu)).monospace();
                     ui.label(if frac > 0.5 {
-                        rt.color(usage_color(frac.min(1.0)))
+                        rt.color(usage_level(frac.min(1.0)).color(&t))
                     } else {
                         rt
                     })
@@ -214,13 +220,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                 });
                 row.col(|ui| {
                     let prefix = if depth > 0 {
-                        format!("{}└─ ", "  ".repeat(depth - 1))
+                        format!(
+                            "{}{} ",
+                            "  ".repeat(depth - 1),
+                            icons::ARROW_ELBOW_DOWN_RIGHT
+                        )
                     } else {
                         String::new()
                     };
-                    let mut rt = RichText::new(format!("{prefix}{}", p.name));
-                    if let Some(c) = name_color {
-                        rt = rt.color(c).strong();
+                    // A process with an anomaly also gets the icon of its level in front of its
+                    // name: the colour is never the only signal.
+                    let flag = level.map(|l| format!("{} ", l.icon())).unwrap_or_default();
+                    let mut rt = RichText::new(format!("{prefix}{flag}{}", p.name));
+                    if let Some(l) = level {
+                        rt = rt.color(l.color(&t)).strong();
                     }
                     ui.label(rt);
                 });
@@ -228,6 +241,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     ui.label(RichText::new(p.command_line()).weak());
                 });
                 let resp = row.response();
+                if app.selected == Some(p.pid) {
+                    selected_row = Some(resp.rect);
+                }
                 if resp.clicked() {
                     clicked = Some(p.pid);
                 }
@@ -245,13 +261,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                         }
                     }
                     ui.separator();
-                    if ui.button("🔍 Analyser avec l'IA…").clicked() {
+                    if ui
+                        .button(format!("{} Analyser avec l'IA…", icons::SPARKLE))
+                        .clicked()
+                    {
                         analyze = Some(p.pid);
                         ui.close();
                     }
                 });
             });
         });
+
+    // Accent bar at the left of the selected row (the row fill alone would be colour only).
+    if let Some(row) = selected_row {
+        let bar = egui::Rect::from_min_size(
+            row.min,
+            egui::vec2(theme::SELECTION_BAR_WIDTH, row.height()),
+        );
+        ui.painter_at(table.inner_rect)
+            .rect_filled(bar, 0.0, t.accent);
+    }
 
     if let Some(pid) = clicked {
         app.selected = if app.selected == Some(pid) {
