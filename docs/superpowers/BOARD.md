@@ -1,0 +1,152 @@
+# KernelPulse — Tableau de suivi du lot 1
+
+Vue humaine de l'avancement du lot 1, tenue à la main dans ce seul fichier, suivi par git. Le contrôleur d'exécution (superpowers:subagent-driven-development : un agent neuf par tâche dans son worktree `lot1/Txx-…`, relu par un agent neuf avant la tâche suivante, TDD strict, fusion `--no-ff` dans `lot1`, push de `lot1` et `lot1/*` uniquement, jamais `master`) met ce tableau à jour ; son registre interne `.superpowers/sdd/…/progress.md` reste sa carte de reprise.
+
+Plan : [lot 1](plans/2026-12-06-lot1.md)
+
+Dernière mise à jour : 2026-12-11
+
+## Synthèse
+
+| Statut | Nombre |
+|---|---|
+| Backlog | 36 |
+| Prêt | 2 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 0 |
+| Bloqué | 0 |
+| Abandonné | 0 |
+
+**Fusionné : 0 / 38**
+
+## Statuts
+
+| Statut | Sens |
+|---|---|
+| Backlog | Pas encore démarrable : au moins une dépendance n'est pas Fusionnée. |
+| Prêt | Toutes les dépendances sont Fusionnées et toutes les vagues précédentes sont terminées ; peut être lancée. |
+| En cours (agent) | Un agent neuf l'implémente dans son worktree (branche `lot1/Txx-…`). |
+| En revue (agent neuf) | Implémentation terminée ; un agent neuf relit (spec, qualité, preuve TDD). |
+| Fusionné | Relue, `cargo xtask check` vert (manuel avant T02), fusionnée `--no-ff` dans `lot1`. |
+| Bloqué | Arrêtée, raison obligatoire dans Note. |
+| Abandonné | Retirée du lot, raison dans Note. |
+
+Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les tâches dont elle dépend sont Fusionnées **et** (b) toutes les tâches des vagues précédentes (ordre du plan) sont Fusionnées ou Abandonnées, car le plan ne démarre une vague qu'une fois la précédente fusionnée. Une dépendance Abandonnée ne débloque rien d'elle-même : elle compte comme satisfaite seulement si sa Note dit « sans impact aval » ; sinon Jeremy ajuste la colonne Dépend de des tâches concernées, et le changement est inscrit au Journal.
+
+## Vague 0
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T00 | Code du prototype en anglais | Sonnet low | S | — | Prêt | — | — | — | |
+| T00b | Documentation bilingue | Haiku medium | S | — | Prêt | — | — | — | Parallèle à T00 |
+| T00c | Réparer les écrans + harnais de test GUI | Sonnet high | M | T00 | Backlog | — | — | — | |
+
+## Vague 0.5
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T01 | Workspace en crates, contrats partagés, squelette complet | Opus high | L | T00, T00b, T00c | Backlog | — | — | — | Seul T01 édite le `Cargo.toml` racine |
+| T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Backlog | — | — | — | |
+| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Backlog | — | — | — | |
+| T00d | Thème et charte graphique | Sonnet medium | M | T01 | Backlog | — | — | — | |
+
+## Vague 1a
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T04 | Collecteur sans interface | Sonnet high | L | T01 | Backlog | — | — | — | |
+| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Opus high | L | T01 | Backlog | — | — | — | |
+| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Backlog | — | — | — | |
+| T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Backlog | — | — | — | |
+| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Backlog | — | — | — | |
+
+## Vague 1b
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T02b | Interface bilingue français / anglais | Sonnet medium | M | T01, T00d, T07 | Backlog | — | — | — | |
+| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Backlog | — | — | — | |
+| T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T01, T08, T09 | Backlog | — | — | — | |
+| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T01, T04 | Backlog | — | — | — | |
+| T12 | Guide de compilation locale | Haiku low | S | T01 | Backlog | — | — | — | |
+
+## Vague 2
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T13 | IPC collecteur ↔ interface | Opus high | L | T01, T04, T05, T11 | Backlog | — | — | — | |
+| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Backlog | — | — | — | |
+| T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Backlog | — | — | — | |
+| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T01 | Backlog | — | — | — | |
+
+## Vague 2b
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Backlog | — | — | — | |
+| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T01, T02b, T08, T09, T10, T14 | Backlog | — | — | — | |
+| T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Backlog | — | — | — | |
+
+## Vague 3
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T01, T02b, T28 | Backlog | — | — | — | |
+| T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Backlog | — | — | — | |
+| T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
+| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28 | Backlog | — | — | — | |
+
+## Vague 3b
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | Backlog | — | — | — | |
+| T29 | Alerte « nouvelle application » (M4) | Sonnet medium | M | T04, T05, T19, T20, T28 | Backlog | — | — | — | |
+
+## Vague 3c
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T22 | Regroupement par programme | Sonnet medium | M | T22b, T21 | Backlog | — | — | — | Le plan : « après T21 et T22b » (même fichier de table) ; la ligne de données ne cite que T22b, union retenue |
+| T31 | Mode simple et bascule Simple / Avancé (M1) | Sonnet medium | L | T28, T22b, T30, T19, T29, T00d, T02b | Backlog | — | — | — | L'en-tête cite T22b, T29, T30 ; union avec la ligne de données. T21 (`ui/mod.rs`) couverte via T22b |
+
+## Vague 4a
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02, T22, T31 | Backlog | — | — | — | Données : T01, T02 ; T22 et T31 ajoutées par l'ordre des vagues (chemin critique T31 → T32) |
+
+## Vague 4b
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T23 | Revue de sécurité | Opus high | M | T32 | Backlog | — | — | — | Parallèle à T24 |
+| T24 | Revue globale de la branche | Opus high | M | T32 | Backlog | — | — | — | Parallèle à T23 |
+
+## Vague 4c
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| T25 | Mesures finales Linux | Sonnet low | S | T23, T24 | Backlog | — | — | — | |
+| T26 | Validation manuelle (vous) | Manuel (Jeremy) | — | T25 | Backlog | — | — | — | Pas de taille dans le plan ; porte de publication Windows |
+| T27 | Publication GitHub | Haiku low | S | T26, T32 | Backlog | — | — | — | Exige aussi le feu vert explicite de Jeremy dans le chat |
+
+## Procédure de mise à jour
+
+Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans un worktree de tâche (les agents de tâche et de relecture n'y touchent pas : sinon conflits de fusion) et jamais sur `master`. Avant de créer `lot1`, commiter ce fichier sur `master` (`chore(board): initial board`), puis créer `lot1` à partir de là.
+
+À chaque transition d'une tâche :
+
+1. Éditer la ligne de la tâche : Statut, Branche (`lot1/Txx-…`), Commits (`base7..head7` de la branche de tâche ; le hash de fusion va dans le Journal), Mis à jour (`AAAA-MM-JJ HH:MM Europe/Paris`). T26 (manuelle) est déplacée par le contrôleur après validation de Jeremy dans le chat.
+2. Recompter la synthèse (nombres par statut et « Fusionné : n / 38 ») et la date de dernière mise à jour ; contrôler chaque nombre avec `grep -c '^| T.* | <Statut> |' BOARD.md` (les 7 statuts, total 38).
+3. Ajouter une ligne au Journal : `- AAAA-MM-JJ HH:MM — Txx : ancien → nouveau statut (raison ou hash de fusion)`.
+4. Quand une tâche devient Fusionné : passer de Backlog à Prêt chaque tâche qui remplit la règle de la section Statuts (dépendances Fusionnées et vagues précédentes terminées).
+5. Commiter chaque transition sur `lot1` (`chore(board): Txx <nouveau statut>`) ; ne pousser `lot1` qu'avec la fusion (commit `chore(board): Txx fusionnée` juste après la fusion `--no-ff`). Jamais `master`.
+6. Bloqué exige une raison dans Note ; il se lève (retour à Prêt ou En cours) une fois la cause résolue, avec une ligne de Journal. Tout passage à Abandonné ou Bloqué est inscrit au Journal. Ne jamais supprimer de ligne (utiliser Abandonné).
+
+## Journal
+
+Le plus récent en dernier.
+
+- 2026-12-11 — tableau créé localement, état initial.
