@@ -1,0 +1,283 @@
+//! History: in-memory ring buffer (graphs, detection) + persistent SQLite storage.
+
+pub mod apps;
+pub mod known_exe;
+pub mod purge;
+pub mod rollup;
+pub mod schema;
+pub mod store;
+
+use std::collections::{HashMap, VecDeque};
+
+use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, Snapshot};
+
+/// Sample of a process.
+#[derive(Debug, Clone, Copy)]
+pub struct ProcSample {
+    pub ts: f64,
+    pub cpu: f32,
+    pub mem: u64,
+    pub read_bps: f64,
+    pub write_bps: f64,
+    pub state: ProcState,
+    pub children: usize,
+}
+
+/// Time series of a process (identified by PID + start time to avoid
+/// confusion when a PID is reused).
+#[derive(Debug, Clone)]
+pub struct ProcSeries {
+    pub pid: Pid,
+    pub name: String,
+    pub start_time: u64,
+    pub first_seen: f64,
+    pub last_seen: f64,
+    pub samples: VecDeque<ProcSample>,
+    pub alive: bool,
+}
+
+impl ProcSeries {
+    pub fn cpu_points(&self) -> Vec<[f64; 2]> {
+        self.samples.iter().map(|s| [s.ts, s.cpu as f64]).collect()
+    }
+    pub fn mem_points(&self) -> Vec<[f64; 2]> {
+        self.samples.iter().map(|s| [s.ts, s.mem as f64]).collect()
+    }
+    pub fn io_points(&self) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
+        (
+            self.samples.iter().map(|s| [s.ts, s.read_bps]).collect(),
+            self.samples.iter().map(|s| [s.ts, s.write_bps]).collect(),
+        )
+    }
+    pub fn avg_cpu(&self) -> f32 {
+        if self.samples.is_empty() {
+            return 0.0;
+        }
+        self.samples.iter().map(|s| s.cpu).sum::<f32>() / self.samples.len() as f32
+    }
+    pub fn max_cpu(&self) -> f32 {
+        self.samples.iter().map(|s| s.cpu).fold(0.0, f32::max)
+    }
+    pub fn max_mem(&self) -> u64 {
+        self.samples.iter().map(|s| s.mem).max().unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SystemSample {
+    pub ts: f64,
+    pub cpu: f32,
+    pub mem_used: u64,
+}
+
+/// In-memory history over a sliding window.
+pub struct History {
+    pub window_secs: f64,
+    pub system: VecDeque<SystemSample>,
+    pub procs: HashMap<Pid, ProcSeries>,
+    /// Recent events (starts / stops), kept over the window.
+    pub events: VecDeque<ProcEvent>,
+    initialized: bool,
+}
+
+impl History {
+    pub fn new(window_secs: f64) -> Self {
+        Self {
+            window_secs,
+            system: VecDeque::new(),
+            procs: HashMap::new(),
+            events: VecDeque::new(),
+            initialized: false,
+        }
+    }
+
+    /// Integrates a new collection and returns the detected lifecycle events.
+    pub fn push(&mut self, snap: &Snapshot) -> Vec<ProcEvent> {
+        let ts = snap.system.ts;
+        let mut new_events = Vec::new();
+
+        self.system.push_back(SystemSample {
+            ts,
+            cpu: snap.system.cpu_total,
+            mem_used: snap.system.mem_used,
+        });
+
+        // Number of direct children per PID.
+        let mut children: HashMap<Pid, usize> = HashMap::new();
+        for p in &snap.processes {
+            if let Some(pp) = p.ppid {
+                *children.entry(pp).or_default() += 1;
+            }
+        }
+
+        for s in self.procs.values_mut() {
+            s.alive = false;
+        }
+
+        for p in &snap.processes {
+            let sample = ProcSample {
+                ts,
+                cpu: p.cpu,
+                mem: p.mem,
+                read_bps: p.read_bps,
+                write_bps: p.write_bps,
+                state: p.state,
+                children: children.get(&p.pid).copied().unwrap_or(0),
+            };
+            let reused = self
+                .procs
+                .get(&p.pid)
+                .is_some_and(|s| s.start_time != p.start_time);
+            if reused {
+                // Reused PID: the old process has ended.
+                if let Some(old) = self.procs.remove(&p.pid) {
+                    new_events.push(exit_event(&old, ts));
+                }
+            }
+            let series = self.procs.entry(p.pid).or_insert_with(|| {
+                if self.initialized {
+                    new_events.push(ProcEvent {
+                        ts,
+                        pid: p.pid,
+                        name: p.name.clone(),
+                        kind: ProcEventKind::Started,
+                        lifetime: 0.0,
+                        cmd: p.command_line(),
+                    });
+                }
+                ProcSeries {
+                    pid: p.pid,
+                    name: p.name.clone(),
+                    start_time: p.start_time,
+                    first_seen: ts,
+                    last_seen: ts,
+                    samples: VecDeque::new(),
+                    alive: true,
+                }
+            });
+            series.alive = true;
+            series.last_seen = ts;
+            series.samples.push_back(sample);
+        }
+
+        // Processes that disappeared: end event, then removal.
+        let dead: Vec<Pid> = self
+            .procs
+            .iter()
+            .filter(|(_, s)| !s.alive)
+            .map(|(pid, _)| *pid)
+            .collect();
+        for pid in dead {
+            if let Some(old) = self.procs.remove(&pid) {
+                new_events.push(exit_event(&old, ts));
+            }
+        }
+
+        self.events.extend(new_events.iter().cloned());
+        self.initialized = true;
+        self.trim(ts);
+        new_events
+    }
+
+    fn trim(&mut self, now: f64) {
+        let cutoff = now - self.window_secs;
+        while self.system.front().is_some_and(|s| s.ts < cutoff) {
+            self.system.pop_front();
+        }
+        while self.events.front().is_some_and(|e| e.ts < cutoff) {
+            self.events.pop_front();
+        }
+        for s in self.procs.values_mut() {
+            while s.samples.front().is_some_and(|x| x.ts < cutoff) {
+                s.samples.pop_front();
+            }
+        }
+    }
+
+    pub fn series(&self, pid: Pid) -> Option<&ProcSeries> {
+        self.procs.get(&pid)
+    }
+}
+
+fn exit_event(s: &ProcSeries, ts: f64) -> ProcEvent {
+    ProcEvent {
+        ts,
+        pid: s.pid,
+        name: s.name.clone(),
+        kind: ProcEventKind::Exited,
+        lifetime: s.last_seen - s.first_seen,
+        cmd: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ProcInfo, SystemStats};
+
+    fn proc(pid: Pid, start: u64) -> ProcInfo {
+        ProcInfo {
+            pid,
+            ppid: Some(1),
+            name: format!("p{pid}"),
+            exe: None,
+            cmd: vec![],
+            user: None,
+            state: ProcState::Sleeping,
+            cpu: 1.0,
+            mem: 1000,
+            vmem: 0,
+            threads: None,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: start,
+            run_time: 0,
+            nice: None,
+        }
+    }
+
+    fn snap(ts: f64, procs: Vec<ProcInfo>) -> Snapshot {
+        Snapshot {
+            system: SystemStats {
+                ts,
+                ..Default::default()
+            },
+            processes: procs,
+        }
+    }
+
+    #[test]
+    fn detects_start_and_exit_events() {
+        let mut h = History::new(60.0);
+        assert!(
+            h.push(&snap(0.0, vec![proc(10, 1)])).is_empty(),
+            "no event at initialization"
+        );
+        let ev = h.push(&snap(1.0, vec![proc(10, 1), proc(11, 2)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, ProcEventKind::Started);
+        let ev = h.push(&snap(2.0, vec![proc(11, 2)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, ProcEventKind::Exited);
+        assert_eq!(ev[0].pid, 10);
+    }
+
+    #[test]
+    fn pid_reuse_is_an_exit_plus_start() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![proc(10, 1)]));
+        let ev = h.push(&snap(1.0, vec![proc(10, 99)]));
+        let kinds: Vec<_> = ev.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, vec![ProcEventKind::Exited, ProcEventKind::Started]);
+    }
+
+    #[test]
+    fn window_trims_old_samples() {
+        let mut h = History::new(5.0);
+        for t in 0..20 {
+            h.push(&snap(t as f64, vec![proc(10, 1)]));
+        }
+        assert!(h.series(10).unwrap().samples.len() <= 6);
+        assert!(h.system.len() <= 6);
+    }
+}

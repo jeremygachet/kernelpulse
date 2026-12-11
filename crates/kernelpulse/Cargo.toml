@@ -1,0 +1,49 @@
+[package]
+name = "kernelpulse"
+description = "KernelPulse: lightweight process monitor for Windows and Linux (egui interface)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+default-run = "kernelpulse"
+
+[lib]
+name = "kernelpulse"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kernelpulse"
+path = "src/main.rs"
+
+[features]
+# Rendering engine. The default is the one of the prototype (eframe's own default); T17 settles
+# glow vs wgpu from a measurement and changes the default here.
+default = ["renderer-wgpu"]
+renderer-glow = ["eframe/glow"]
+renderer-wgpu = ["eframe/wgpu"]
+
+[dependencies]
+kernelpulse-core.workspace = true
+kernelpulse-ai.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+eframe.workspace = true
+egui-phosphor.workspace = true
+egui_extras.workspace = true
+egui_plot.workspace = true
+env_logger.workspace = true
+image.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sys-locale.workspace = true
+# Optional: T02b decides whether the catalogs use a perfect-hash map.
+phf = { workspace = true, optional = true }
+
+[dev-dependencies]
+kernelpulse-core = { workspace = true, features = ["test-util"] }
+egui_kittest.workspace = true
+proptest.workspace = true
+tempfile.workspace = true

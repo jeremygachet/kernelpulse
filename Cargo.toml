@@ -1,42 +1,17 @@
-[package]
-name = "kernelpulse"
-version = "0.1.0"
-edition = "2024"
-description = "Gestionnaire de processus graphique (Windows / Linux) inspiré de htop, avec historique, détection d'anomalies et analyse IA"
-license = "Apache-2.0"
-default-run = "kernelpulse"
-
-[dependencies]
-eframe = "0.38"
-egui_extras = "0.38"
-egui_plot = "0.39"
-sysinfo = "0.40"
-rusqlite = { version = "0.43", features = ["bundled"] }
-reqwest = { version = "0.13", features = ["blocking", "json"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-anyhow = "1"
-directories = "6"
-chrono = "0.4"
-log = "0.4"
-env_logger = "0.11"
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+[workspace]
+resolver = "3"
+members = [
+    "crates/kernelpulse-core",
+    "crates/kernelpulse-ai",
+    "crates/kernelpulse-collector",
+    "crates/kernelpulse",
+    "xtask",
+]
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = true
-
-[dev-dependencies]
-egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
-
-[workspace]
-members = ["crates/kernelpulse-core", "crates/kernelpulse-ai"]
 
 [workspace.package]
 version = "0.1.0"
@@ -52,6 +27,7 @@ authors = ["Jeremy Gachet"]
 # Internal crates
 kernelpulse-core = { path = "crates/kernelpulse-core" }
 kernelpulse-ai = { path = "crates/kernelpulse-ai" }
+kernelpulse-collector = { path = "crates/kernelpulse-collector" }
 
 # GUI (the renderer is chosen by the `renderer-*` features of `crates/kernelpulse`)
 eframe = { version = "0.38", default-features = false, features = [

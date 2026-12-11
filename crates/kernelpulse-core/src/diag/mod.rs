@@ -1,0 +1,75 @@
+//! Owned by T01 (contracts); the submodules are filled by T07 and T18.
+//!
+//! Diagnostic data: the machine inventory (read once) and which metrics are available.
+
+pub mod activity;
+pub mod capabilities;
+pub mod inventory;
+pub mod procstat;
+
+use serde::{Deserialize, Serialize};
+
+/// What the machine is made of, read once at startup.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Inventory {
+    pub host_name: String,
+    pub os_name: String,
+    pub kernel: Option<String>,
+    pub cpu: CpuInfo,
+    pub mem_total: u64,
+    pub swap_total: u64,
+    pub disks: Vec<DiskInfo>,
+    pub nets: Vec<NetInfo>,
+    /// `None` when no GPU information is available (never a zeroed value).
+    pub gpu: Option<GpuInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CpuInfo {
+    pub model: String,
+    pub vendor: String,
+    /// Physical cores; equals `logical_cores` when the system does not tell.
+    pub physical_cores: usize,
+    /// Logical CPUs as listed by the system (not the cgroup-limited parallelism).
+    pub logical_cores: usize,
+    pub max_freq_mhz: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskInfo {
+    pub name: String,
+    pub mount_point: String,
+    pub file_system: String,
+    pub total_bytes: u64,
+    pub removable: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetInfo {
+    pub name: String,
+    pub mac: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GpuInfo {
+    pub name: String,
+    pub vram_bytes: Option<u64>,
+}
+
+/// Whether a metric can be measured on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CapStatus {
+    Available,
+    /// Measured, but with a limitation (see `reason`).
+    Partial,
+    Unavailable,
+}
+
+/// Availability of one metric. `metric` and `reason` are stable keys (`cpu.breakdown`,
+/// `needs_admin`) that the interface translates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Capability {
+    pub metric: String,
+    pub status: CapStatus,
+    pub reason: Option<String>,
+}

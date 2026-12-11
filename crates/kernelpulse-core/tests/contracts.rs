@@ -307,8 +307,6 @@ fn core_depends_on_neither_gui_nor_ai() {
             "kernelpulse-core",
             "-e",
             "normal",
-            "--target",
-            "all",
             "--prefix",
             "none",
         ])

@@ -45,7 +45,7 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libgtk-3-dev
 **Windows** — Visual Studio Build Tools (charge de travail « Développement Desktop en C++ »).
 
 ```bash
-cargo run --release
+cargo run --release -p kernelpulse
 ```
 
 ## Analyse IA
@@ -73,25 +73,28 @@ principal décline une requête.
 ## Architecture
 
 ```
-src/
-├── main.rs            point d'entrée eframe
-├── model.rs           types partagés (ProcInfo, SystemStats, Snapshot…)
-├── config.rs          paramètres + seuils (JSON)
-├── collector.rs       thread de collecte (sysinfo) → historique → analyse → SQLite
-├── history/
-│   ├── mod.rs         tampon circulaire en mémoire, événements début / fin
-│   └── store.rs       persistance SQLite (WAL) + requêtes d'agrégation
-├── analyzer.rs        règles de détection (fonctions pures, testées)
-├── actions.rs         signaux, priorité (libc / Win32)
-├── ai/
-│   ├── context.rs     construction du dossier envoyé au modèle
-│   ├── redact.rs      masquage des secrets
-│   └── anthropic.rs   client HTTP de l'API Messages
-└── ui/                interface egui : processus, problèmes, historique, IA, paramètres
+crates/
+├── kernelpulse-core/       sans interface ni runtime async : seule crate autorisée à contenir de l'`unsafe`
+│   └── src/
+│       ├── model.rs        types partagés (ProcInfo, SystemStats, Snapshot…)
+│       ├── config.rs       paramètres, seuils, types de paramètres partagés (JSON)
+│       ├── sampler.rs      échantillonnage du système (sysinfo), horloge injectable
+│       ├── history/        tampon circulaire en mémoire, persistance SQLite (WAL), requêtes
+│       ├── analyzer.rs     règles de détection (fonctions pures, testées)
+│       ├── actions.rs      signaux et priorité
+│       ├── redact.rs       masquage des secrets (avant tout appel IA et toute écriture en base)
+│       ├── ipc/            messages entre le collecteur et l'interface
+│       ├── retention.rs    politique de rétention ; diag/, identity/ : diagnostic, identification des programmes
+│       └── platform/       tous les appels système (libc / Win32), seul code `unsafe`
+├── kernelpulse-ai/         fournisseurs IA (Claude, Gemini, Claude Code CLI), dossier, stockage des clés
+├── kernelpulse-collector/  collecteur d'arrière-plan sans fenêtre
+└── kernelpulse/            interface egui (bibliothèque + binaire)
+xtask/                      outils locaux : `cargo xtask check`, `bench`…
 ```
 
-Le thread de collecte publie l'état dans un `Arc<Mutex<Shared>>` ; l'interface le lit à chaque
-image. L'interface ouvre sa propre connexion SQLite en lecture (mode WAL).
+Pendant le lot 1, l'interface échantillonne encore le système elle-même (`ui/live.rs`) ; le
+collecteur prend le relais une fois l'IPC en place. L'interface lit la base d'historique par sa propre
+connexion SQLite (mode WAL).
 
 ## Développement
 
