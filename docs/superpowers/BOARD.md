@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 24 |
-| Prêt | 1 |
-| En cours (agent) | 9 |
+| Prêt | 0 |
+| En cours (agent) | 10 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 4 |
 | Bloqué | 0 |
@@ -71,7 +71,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | En cours (agent) | lot1-T06-presets | — | 2026-12-11 21:47 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
-| T12 | Guide de compilation locale | Haiku low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T12 | Guide de compilation locale | Haiku low | S | T01 | En cours (agent) | lot1-T12-build-guide | — | 2026-12-11 21:47 | |
 
 ## Vague 2
 
@@ -186,3 +186,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:46 — T08 : Prêt → En cours (agent)
 - 2026-12-11 21:47 — T09 : Prêt → En cours (agent)
 - 2026-12-11 21:47 — T06 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T12 : Prêt → En cours (agent)
