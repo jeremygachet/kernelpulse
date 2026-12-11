@@ -1,3 +1,5 @@
+[English](ANALYSIS.md) | Français
+
 # Analyse fonctionnelle — outils de suivi de processus
 
 Objectif : retenir le meilleur de chaque outil existant pour construire un gestionnaire

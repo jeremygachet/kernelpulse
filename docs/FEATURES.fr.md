@@ -1,3 +1,5 @@
+[English](FEATURES.md) | Français
+
 # Rapport de fonctionnalités — KernelPulse
 
 *État au 6 décembre 2026 — commit `ac32076` (initialisation).*
@@ -5,7 +7,7 @@
 Ce rapport recense les fonctionnalités visées pour le gestionnaire de processus, indique pour
 chacune son **état actuel**, l'outil qui l'a inspirée, la **prise en charge Linux / Windows** et une
 **priorité** proposée. Il sert de base pour décider de la suite avant d'écrire de nouveau code.
-L'étude comparative des outils existants se trouve dans [ANALYSE.md](ANALYSE.md) ; l'identité visuelle, le thème et les composants sont définis dans la [charte graphique](CHARTE-GRAPHIQUE.fr.md).
+L'étude comparative des outils existants se trouve dans [ANALYSIS.fr.md](ANALYSIS.fr.md) ; l'identité visuelle, le thème et les composants sont définis dans la [charte graphique](DESIGN-GUIDE.fr.md).
 
 ## Directives validées (6 décembre 2026)
 
@@ -230,14 +232,14 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 | H4 | Paramètres persistés (JSON) | ✅ | — |
 | H5 | Rendu Markdown des rapports IA | 🟡 rendu simplifié (titres, listes, gras, code) | P3 |
 | H6 | Mémoriser l'état de l'interface (onglet, tri, colonnes, taille du panneau) | ⬜ | P1 |
-| H7 | Thème clair / sombre, suivre le système (jetons de la [charte graphique](CHARTE-GRAPHIQUE.fr.md)) | ⬜ | **P1** (lot 1, sous-lot 1g, T00d) |
+| H7 | Thème clair / sombre, suivre le système (jetons de la [charte graphique](DESIGN-GUIDE.fr.md)) | ⬜ | **P1** (lot 1, sous-lot 1g, T00d) |
 | H8 | Icône dans la zone de notification + mini-jauges | ⬜ | P3 |
 | H9 | Interface bilingue FR / EN, changement de langue en un clic | ⬜ | **P1** (lot 1) |
 | H10 | Mode terminal (TUI) partageant le même cœur, pour les serveurs SSH | ⬜ | P3 |
 | H11 | Aide intégrée (raccourcis, explication des règles) | ⬜ | P3 |
 | H12 | Accessibilité (taille de police, contrastes) | ⬜ contrastes testés et taille de texte réglable au lot 1 (1g, T00d) ; le reste plus tard | P3 |
-| H13 | Logo et icône de fenêtre ([charte](CHARTE-GRAPHIQUE.fr.md) §2) | ⬜ | P3 (lot 4) |
-| H14 | Option « réduire les animations » du système respectée ([charte](CHARTE-GRAPHIQUE.fr.md) §9) | ⬜ | P3 (lot 4) |
+| H13 | Logo et icône de fenêtre ([charte](DESIGN-GUIDE.fr.md) §2) | ⬜ | P3 (lot 4) |
+| H14 | Option « réduire les animations » du système respectée ([charte](DESIGN-GUIDE.fr.md) §9) | ⬜ | P3 (lot 4) |
 | H15 | **Message « KernelPulse n'est pas un antivirus »** (directive 9), FR et EN : dialogue unique au premier lancement (fermable, rouvrable depuis « À propos »), ligne permanente en pied du mode simple et en tête de l'onglet Problèmes (« Outil de diagnostic — ne remplace pas un antivirus »), infobulle du badge « Vérifié » (« Signature valide de l'éditeur : cela ne garantit pas que le programme est sans danger. »), avertissement sous chaque rapport IA, suggestion « analysez-le avec votre antivirus » sur les alertes d'usurpation et de nouvelle application non signée ; section en tête du README | ⬜ | **P1** (lot 1 : T02b, T16, T19, T31) |
 
 ## I. Plateformes, distribution, qualité
@@ -367,7 +369,7 @@ Un outil qui lit les noms et les arguments de tous les processus et agit sur eux
 un programme malveillant peut y glisser du texte, imiter un nom système ou se faire passer pour le
 collecteur. Chaque ligne indique la défense, le lot et la tâche du plan ; les tests nommés sont dans le
 [plan du lot 1](superpowers/plans/2026-12-06-lot1.md) (liste « Red team ») et dans la
-[stratégie qualité § 3](STRATEGIE-QUALITE.md#3-sécurité). Rappel : ces défenses protègent l'outil et
+[stratégie qualité § 3](QUALITY-STRATEGY.fr.md#3-sécurité). Rappel : ces défenses protègent l'outil et
 l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antivirus (directive 9).
 
 | # | Défense | Menace couverte | État | Lot |
@@ -424,7 +426,7 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 | **1b — Rétention** | J1–J5 (J7 : petits lots et récupération progressive au lot 1, « quand le PC est peu sollicité » au lot 2) | Choisir finement la durée de conservation, sans coût disque |
 | **1c — Diagnostic** | K1–K4, K6, K7, A6, A7 | Vue complète des processeurs, de la RAM et de l'activité, avec preuve de complétude |
 | **1d — IA multi-fournisseur** | G0, G0b, G0c, G1, G14 | Claude API, Gemini API ou Claude Code local, identiques sous Windows et Linux |
-| **1g — Charte graphique** | H7, H12 (partiel) : thème clair / sombre suivant le système, polices Inter + Hack, icônes Phosphor, jetons de couleur, contrastes et absence de couleur codée en dur vérifiés par tests ; [CHARTE-GRAPHIQUE.fr.md](CHARTE-GRAPHIQUE.fr.md) (T00d) | Interface lisible, cohérente et accessible, sans coût de rendu |
+| **1g — Charte graphique** | H7, H12 (partiel) : thème clair / sombre suivant le système, polices Inter + Hack, icônes Phosphor, jetons de couleur, contrastes et absence de couleur codée en dur vérifiés par tests ; [DESIGN-GUIDE.fr.md](DESIGN-GUIDE.fr.md) (T00d) | Interface lisible, cohérente et accessible, sans coût de rendu |
 | **1f — Mode simple** | M1–M4 (T28–T31), D8 + D9 (empreinte, signature) avancés du lot 2 | Un écran clair pour l'utilisateur courant, inspiré d'AppControl |
 | **1h — Sécurité du produit (red team)** | N1–N7, N10 (longueur des lignes), H15 (message « pas un antivirus ») ; tests nommés dans la liste « Red team » du plan | Rendre l'outil lui-même difficile à détourner, sans donner un faux sentiment de sécurité |
 | **1i — Publication et chaîne d'approvisionnement** | O1–O3, O5–O7 (T32, T27, porte Windows de T26) | Publier des versions vérifiables, sans dépendance non revue |

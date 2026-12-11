@@ -1,3 +1,5 @@
+[English](DESIGN-GUIDE.md) | Français
+
 # Charte graphique — KernelPulse
 
 *Version 1 — 6 décembre 2026. Version anglaise : `DESIGN-GUIDE.md` (tâche T00b).*

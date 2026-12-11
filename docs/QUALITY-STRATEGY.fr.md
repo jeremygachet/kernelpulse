@@ -1,3 +1,5 @@
+[English](QUALITY-STRATEGY.md) | Français
+
 # Stratégie qualité, sécurité et performance
 
 S'applique à tous les lots. Pas de CI/CD : chaque garde-fou s'exécute **en local**, sur le PC Linux et
@@ -69,7 +71,7 @@ Règles :
 
 **Liste canonique** : ce tableau (R1–R9) est la liste de référence, sur-ensemble de celle du plan du lot 1 (qui n'en cite que les tests principaux) ; c'est elle que les relectures T23 et T24 vérifient test par test.
 
-**Reporté (consigné dans [FONCTIONNALITES.md](FONCTIONNALITES.md), section N)** : capture des processus éphémères (netlink / ETW, hors par défaut), historique infalsifiable (chaîne de hachage), plafond d'événements par minute + test de charge — **lot 2** ; durcissement du serveur MCP (désactivé par défaut, jeton, journal, même masquage) — **lot 3**.
+**Reporté (consigné dans [FEATURES.fr.md](FEATURES.fr.md), section N)** : capture des processus éphémères (netlink / ETW, hors par défaut), historique infalsifiable (chaîne de hachage), plafond d'événements par minute + test de charge — **lot 2** ; durcissement du serveur MCP (désactivé par défaut, jeton, journal, même masquage) — **lot 3**.
 
 ### Outils (tous locaux)
 
@@ -95,7 +97,7 @@ Règles :
 ### Publication et chaîne d'approvisionnement
 
 - **Dépendances** : chaque dépendance nouvelle est revue avant d'entrer (raison d'être, licence, dernière publication, usage de `unsafe`) et inscrite au journal ; `Cargo.lock` reste versionné et les builds de version utilisent `--locked` ; `cargo deny` et `cargo audit` à chaque contrôle. `cargo vet` est évalué : non adopté au lot 1 (coût élevé pour un arbre de cette taille), à reconsidérer au lot 2.
-- **Intégrité des versions** : somme SHA-256 de chaque fichier publié (`cargo xtask release-checksums`, format `sha256sum`), publiée avec la version. Signature de code gratuite pour logiciel libre (ex. SignPath Foundation) pour les binaires Windows : **à l'étude**, éligibilité à vérifier (FONCTIONNALITES, point ouvert 9).
+- **Intégrité des versions** : somme SHA-256 de chaque fichier publié (`cargo xtask release-checksums`, format `sha256sum`), publiée avec la version. Signature de code gratuite pour logiciel libre (ex. SignPath Foundation) pour les binaires Windows : **à l'étude**, éligibilité à vérifier (FEATURES.fr.md, point ouvert 9).
 - **Signalement** : `SECURITY.md` et `SECURITY.fr.md` (comment signaler une vulnérabilité, versions prises en charge).
 - **Réglages du dépôt GitHub** (détection de secrets, protection au push, protection de branche) : **faits par le propriétaire**, rien à faire dans le plan ; T27 les vérifie en lecture seule.
 - **Porte de publication Windows** : aucune version n'est publiée sans que les budgets de ressources soient tenus **sur Windows** (voir § 4).

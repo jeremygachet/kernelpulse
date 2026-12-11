@@ -1,99 +1,99 @@
+English | [Français](README.fr.md)
+
 # KernelPulse
 
-Gestionnaire de processus **graphique** et **multiplateforme** (Ubuntu / Windows) écrit en Rust,
-inspiré de htop, avec historique persistant, détection de processus problématiques et analyse IA.
+## KernelPulse is not an antivirus
 
-> Analyse comparative des outils existants (htop, btop, bottom, glances, atop, below,
-> Process Explorer, System Informer…) et roadmap : [docs/ANALYSE.md](docs/ANALYSE.md).
+**KernelPulse is not an antivirus. It watches your computer's activity and helps you understand it, but it does not detect, block or remove malware. Keep your antivirus turned on.**
 
-## KernelPulse n'est pas un antivirus
+It is a **diagnostic tool**: it does not replace the protection installed on your machine.
 
-> **KernelPulse n'est pas un antivirus.** Il observe l'activité de votre ordinateur et vous aide à la
-> comprendre, mais il ne détecte pas, ne bloque pas et ne supprime pas les logiciels malveillants.
-> **Gardez votre antivirus activé.**
+- A **valid publisher signature** (“Verified” badge) does not guarantee that a program is safe.
+- The AI report **can be wrong**: never disable a protection based only on this analysis.
+- Faced with a suspicious program, **scan it with your antivirus** rather than relying on KernelPulse.
 
-C'est un **outil de diagnostic** : il ne remplace pas la protection installée sur votre machine.
+A **graphical** and **cross-platform** process manager (Ubuntu / Windows) written in Rust,
+inspired by htop, with persistent history, detection of problematic processes and AI analysis.
 
-- Une **signature valide de l'éditeur** (badge « Vérifié ») ne garantit pas qu'un programme est sans danger.
-- Le rapport de l'IA **peut se tromper** : ne désactivez jamais une protection sur la seule foi de cette analyse.
-- Devant un programme suspect, **analysez-le avec votre antivirus** plutôt que de vous fier à KernelPulse.
+> Comparative analysis of existing tools (htop, btop, bottom, glances, atop, below,
+> Process Explorer, System Informer…) and roadmap: [docs/ANALYSIS.md](docs/ANALYSIS.md).
 
-## Fonctionnalités
+## Features
 
-| Domaine | Ce qui est disponible |
+| Area | What is available |
 |---|---|
-| **Vue htop** | Jauges CPU par cœur, mémoire, swap, charge, uptime ; table triable (PID, utilisateur, nice, état, CPU, mémoire, threads, E/S disque, durée, commande) ; filtre incrémental ; vue arborescente ; graphe CPU / mémoire global |
-| **Actions** | Terminer, tuer, interrompre, recharger (SIGHUP), suspendre / reprendre ; changement de priorité (`nice` sous Linux, classe de priorité sous Windows) ; confirmation systématique |
-| **Détail d'un processus** | Identité complète, graphes CPU / mémoire / disque sur la fenêtre glissante, anomalies actives |
-| **Problèmes** | Détection en temps réel : CPU soutenu, mémoire excessive, **fuite mémoire** (régression linéaire), zombie, blocage I/O (état D), tempête d'I/O, **boucle de crash**, explosion d'enfants (fork bomb) — seuils réglables |
-| **Historique** | Base SQLite locale : courbes système sur 1 h / 6 h / 24 h / 7 j, plus gros consommateurs, courbe d'un programme, journal des démarrages / arrêts, anomalies passées ; rétention configurable |
-| **Analyse IA** | Dossier contexte (identité, commande **avec secrets masqués**, arborescence, historique, anomalies) affiché avant envoi, puis diagnostic de Claude : identification, diagnostic, risques, actions recommandées |
+| **htop view** | Per-core CPU gauges, memory, swap, load, uptime; sortable table (PID, user, nice, state, CPU, memory, threads, disk I/O, duration, command); incremental filter; tree view; global CPU / memory graph |
+| **Actions** | End, kill, interrupt, reload (SIGHUP), suspend / resume; priority change (`nice` on Linux, priority class on Windows); systematic confirmation |
+| **Process details** | Full identity, CPU / memory / disk graphs over the sliding window, active anomalies |
+| **Problems** | Real-time detection: sustained CPU, excessive memory, **memory leak** (linear regression), zombie, I/O blocking (state D), I/O storm, **crash loop**, child explosion (fork bomb) — adjustable thresholds |
+| **History** | Local SQLite database: system curves over 1 h / 6 h / 24 h / 7 d, biggest consumers, curve for a program, start / stop log, past anomalies; configurable retention |
+| **AI analysis** | Context file (identity, command **with secrets masked**, tree, history, anomalies) shown before sending, then Claude's diagnosis: identification, diagnosis, risks, recommended actions |
 
-Raccourcis : `F3` / `Ctrl+F` rechercher · `F5` arbre · `F6` inverser le tri · `Suppr` terminer · `F9` tuer ·
-clic droit sur une ligne pour le menu d'actions.
+Shortcuts: `F3` / `Ctrl+F` search · `F5` tree · `F6` reverse sort · `Delete` end · `F9` kill ·
+right-click a row for the action menu.
 
 ## Installation
 
-Prérequis : Rust (la version est épinglée par `rust-toolchain.toml`, installée automatiquement par rustup).
+Prerequisites: Rust (the version is pinned by `rust-toolchain.toml`, installed automatically by rustup).
 
-**Ubuntu** — dépendances de fenêtrage :
+**Ubuntu** — windowing dependencies:
 
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libgtk-3-dev
 ```
 
-**Windows** — Visual Studio Build Tools (charge de travail « Développement Desktop en C++ »).
+**Windows** — Visual Studio Build Tools (“Desktop development with C++” workload).
 
 ```bash
 cargo run --release
 ```
 
-## Analyse IA
+## AI analysis
 
-L'analyse utilise l'API Anthropic (modèle `claude-opus-5-5` par défaut, modifiable dans *Paramètres*).
+The analysis uses the Anthropic API (model `claude-opus-5-5` by default, changeable in *Settings*).
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...   # PowerShell : $env:ANTHROPIC_API_KEY="sk-ant-..."
+export ANTHROPIC_API_KEY=sk-ant-...   # PowerShell: $env:ANTHROPIC_API_KEY="sk-ant-..."
 ```
 
-Rien n'est envoyé automatiquement : on prépare le dossier, on le relit, puis on clique sur « Envoyer ».
-L'IA peut se tromper : ne désactivez jamais une protection (antivirus, pare-feu, mises à jour) sur la seule foi de son analyse.
-Les valeurs sensibles de la ligne de commande (`--password`, `TOKEN=`, identifiants dans les URL,
-jetons longs) et les noms d'utilisateur dans les chemins sont masqués ; les variables d'environnement
-ne sont jamais transmises. Le repli automatique côté serveur (`fallbacks`) est activé si le modèle
-principal décline une requête.
+Nothing is sent automatically: you prepare the file, review it, then click “Send”.
+The AI can be wrong: never disable a protection (antivirus, firewall, updates) based only on its analysis.
+Sensitive values in the command line (`--password`, `TOKEN=`, credentials in URLs,
+long tokens) and user names in paths are masked; environment variables
+are never transmitted. The server-side automatic fallback (`fallbacks`) is enabled if the main model
+declines a request.
 
-## Données locales
+## Local data
 
 | | Linux | Windows |
 |---|---|---|
-| Paramètres | `~/.config/kernelpulse/settings.json` | `%APPDATA%\kernelpulse\kernelpulse\config\settings.json` |
-| Historique | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
+| Settings | `~/.config/kernelpulse/settings.json` | `%APPDATA%\kernelpulse\kernelpulse\config\settings.json` |
+| History | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
 
 ## Architecture
 
 ```
 src/
-├── main.rs            point d'entrée eframe
-├── model.rs           types partagés (ProcInfo, SystemStats, Snapshot…)
-├── config.rs          paramètres + seuils (JSON)
-├── collector.rs       thread de collecte (sysinfo) → historique → analyse → SQLite
+├── main.rs            eframe entry point
+├── model.rs           shared types (ProcInfo, SystemStats, Snapshot…)
+├── config.rs          settings + thresholds (JSON)
+├── collector.rs       collection thread (sysinfo) → history → analysis → SQLite
 ├── history/
-│   ├── mod.rs         tampon circulaire en mémoire, événements début / fin
-│   └── store.rs       persistance SQLite (WAL) + requêtes d'agrégation
-├── analyzer.rs        règles de détection (fonctions pures, testées)
-├── actions.rs         signaux, priorité (libc / Win32)
+│   ├── mod.rs         in-memory circular buffer, start / end events
+│   └── store.rs       SQLite persistence (WAL) + aggregation queries
+├── analyzer.rs        detection rules (pure functions, tested)
+├── actions.rs         signals, priority (libc / Win32)
 ├── ai/
-│   ├── context.rs     construction du dossier envoyé au modèle
-│   ├── redact.rs      masquage des secrets
-│   └── anthropic.rs   client HTTP de l'API Messages
-└── ui/                interface egui : processus, problèmes, historique, IA, paramètres
+│   ├── context.rs     construction of the file sent to the model
+│   ├── redact.rs      secret masking
+│   └── anthropic.rs   HTTP client for the Messages API
+└── ui/                egui interface: processes, problems, history, AI, settings
 ```
 
-Le thread de collecte publie l'état dans un `Arc<Mutex<Shared>>` ; l'interface le lit à chaque
-image. L'interface ouvre sa propre connexion SQLite en lecture (mode WAL).
+The collection thread publishes its state into an `Arc<Mutex<Shared>>`; the interface reads it at each
+frame. The interface opens its own read-only SQLite connection (WAL mode).
 
-## Développement
+## Development
 
 ```bash
 cargo test
@@ -101,8 +101,8 @@ cargo clippy --all-targets
 cargo fmt
 ```
 
-La CI GitHub Actions compile, teste et passe clippy sur Ubuntu et Windows.
+The GitHub Actions CI builds, tests and runs clippy on Ubuntu and Windows.
 
-## Licence
+## License
 
-KernelPulse est distribué sous la [licence Apache 2.0](LICENSE). Voir aussi [NOTICE](NOTICE).
+KernelPulse is distributed under the [Apache 2.0 license](LICENSE). See also [NOTICE](NOTICE).
