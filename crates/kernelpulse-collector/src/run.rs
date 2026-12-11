@@ -182,10 +182,41 @@ struct Tuning {
     window_secs: f64,
 }
 
-/// Remembers the first error of a series of writes.
-fn note<T>(slot: &mut Option<String>, result: Result<T>) {
-    if let Err(e) = result {
-        slot.get_or_insert_with(|| format!("{e:#}"));
+/// The kinds of rows the collector writes; each keeps its own failure state.
+#[derive(Clone, Copy)]
+enum WriteKind {
+    Events,
+    Anomalies,
+    System,
+    Processes,
+}
+
+const WRITE_KINDS: usize = 4;
+
+/// What the writes of one cycle did, per kind: `None` when nothing was written (an empty batch
+/// or a write that is not due proves nothing about the database), `Some(None)` when a write
+/// succeeded, `Some(Some(error))` when it failed.
+#[derive(Default)]
+struct WriteOutcome {
+    kinds: [Option<Option<String>>; WRITE_KINDS],
+}
+
+/// Records the result of a write. `attempted` is false for an empty batch, which only counts
+/// when it fails. A failure stays recorded even if a later write of the same kind succeeds.
+fn note<T>(outcome: &mut WriteOutcome, kind: WriteKind, attempted: bool, result: Result<T>) {
+    let slot = &mut outcome.kinds[kind as usize];
+    match result {
+        Err(e) => {
+            if !matches!(slot, Some(Some(_))) {
+                *slot = Some(Some(format!("{e:#}")));
+            }
+        }
+        Ok(_) if attempted => {
+            if slot.is_none() {
+                *slot = Some(None);
+            }
+        }
+        Ok(_) => {}
     }
 }
 
@@ -197,7 +228,14 @@ pub struct Collector {
     analyzer: Analyzer,
     db_path: PathBuf,
     store: Option<Store>,
+    /// Published storage error: the open, write or maintenance failure, in that order.
     store_error: Option<String>,
+    open_error: Option<String>,
+    /// Per kind of rows; each is cleared only by a write of that kind that really succeeds, so a
+    /// cycle that attempts no write (or writes another kind) does not hide a failure.
+    write_errors: [Option<String>; WRITE_KINDS],
+    /// Cleared only by a maintenance that succeeds.
+    maintenance_error: Option<String>,
     /// Wall time of the next attempt to open the database, while it is closed.
     next_store_retry: Option<f64>,
     agg: ProcessAggregator,
@@ -221,6 +259,9 @@ impl Collector {
             db_path,
             store: None,
             store_error: None,
+            open_error: None,
+            write_errors: Default::default(),
+            maintenance_error: None,
             next_store_retry: None,
             agg: ProcessAggregator::default(),
             last_system_write: None,
@@ -238,14 +279,20 @@ impl Collector {
             Ok(store) => {
                 self.store_bytes = store.size_bytes().unwrap_or(0);
                 self.store = Some(store);
-                self.set_store_error(None);
+                self.open_error = None;
             }
-            Err(e) => self.set_store_error(Some(format!("{e:#}"))),
+            Err(e) => self.open_error = Some(format!("{e:#}")),
         }
+        self.refresh_store_error();
     }
 
-    /// Updates the published storage error, logging only when it changes.
-    fn set_store_error(&mut self, error: Option<String>) {
+    /// Publishes the most relevant storage error, logging only when it changes.
+    fn refresh_store_error(&mut self) {
+        let error = self
+            .open_error
+            .clone()
+            .or_else(|| self.write_errors.iter().flatten().next().cloned())
+            .or_else(|| self.maintenance_error.clone());
         if error != self.store_error {
             match &error {
                 Some(e) => log::warn!("history storage problem: {e}"),
@@ -311,16 +358,31 @@ impl Collector {
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        let mut error = None;
-        note(&mut error, store.record_events(events));
-        note(&mut error, store.record_anomalies(fresh));
+        let mut out = WriteOutcome::default();
+        note(
+            &mut out,
+            WriteKind::Events,
+            !events.is_empty(),
+            store.record_events(events),
+        );
+        note(
+            &mut out,
+            WriteKind::Anomalies,
+            !fresh.is_empty(),
+            store.record_anomalies(fresh),
+        );
 
         let system_due = self
             .last_system_write
             .is_none_or(|last| ts - last >= tuning.persist_every_secs);
         if system_due {
             self.last_system_write = Some(ts);
-            note(&mut error, store.record_system(&snap.system));
+            note(
+                &mut out,
+                WriteKind::System,
+                true,
+                store.record_system(&snap.system),
+            );
             if let Ok(bytes) = store.size_bytes() {
                 self.store_bytes = bytes;
             }
@@ -328,13 +390,19 @@ impl Collector {
 
         // A window cut by a gap is written before the new samples join it.
         if self.agg.is_stale(ts, gap_threshold(interval)) {
-            flush_processes(store, &mut self.agg, tuning.top_n, &mut error);
+            flush_processes(store, &mut self.agg, tuning.top_n, &mut out);
         }
         self.agg.add(snap);
         if self.agg.covered_secs(interval) >= tuning.persist_process_secs {
-            flush_processes(store, &mut self.agg, tuning.top_n, &mut error);
+            flush_processes(store, &mut self.agg, tuning.top_n, &mut out);
         }
-        self.set_store_error(error);
+        // A cycle that wrote nothing says nothing about the database: keep the last verdict.
+        for (slot, result) in self.write_errors.iter_mut().zip(out.kinds) {
+            if let Some(result) = result {
+                *slot = result;
+            }
+        }
+        self.refresh_store_error();
     }
 
     fn maintain(&mut self, ts: f64) {
@@ -357,9 +425,11 @@ impl Collector {
             Ok(report) => {
                 self.last_maintenance_ts = Some(ts);
                 self.store_bytes = report.size_bytes;
+                self.maintenance_error = None;
             }
-            Err(e) => self.set_store_error(Some(format!("maintenance failed: {e:#}"))),
+            Err(e) => self.maintenance_error = Some(format!("maintenance failed: {e:#}")),
         }
+        self.refresh_store_error();
     }
 
     /// Replaces the live state: the new snapshot, every active anomaly, the events detected by
@@ -394,9 +464,9 @@ impl Collector {
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        let mut error = None;
-        flush_processes(store, &mut self.agg, top_n, &mut error);
-        if let Some(e) = error {
+        let mut out = WriteOutcome::default();
+        flush_processes(store, &mut self.agg, top_n, &mut out);
+        if let Some(e) = out.kinds.into_iter().flatten().flatten().next() {
             log::warn!("final write failed: {e}");
         }
     }
@@ -407,13 +477,18 @@ fn flush_processes(
     store: &mut Store,
     agg: &mut ProcessAggregator,
     top_n: usize,
-    error: &mut Option<String>,
+    out: &mut WriteOutcome,
 ) {
     if agg.is_empty() {
         return;
     }
     let (ts, rows) = agg.take(top_n);
-    note(error, store.record_process_rows(ts, &rows));
+    note(
+        out,
+        WriteKind::Processes,
+        !rows.is_empty(),
+        store.record_process_rows(ts, &rows),
+    );
 }
 
 /// Sleeps until `until`, in slices, returning early (false) when asked to shut down. The
