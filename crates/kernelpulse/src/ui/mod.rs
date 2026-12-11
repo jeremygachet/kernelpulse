@@ -30,6 +30,7 @@ use eframe::egui::{self, Key, RichText};
 use kernelpulse_core::actions::Action;
 use kernelpulse_core::config::{Settings, ThemePref};
 use kernelpulse_core::history::store::default_db_path;
+use kernelpulse_core::ipc::MaintenanceRunner;
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, Snapshot};
 
@@ -108,12 +109,18 @@ pub struct App {
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
     pub settings_draft: Settings,
+    /// State of the retention section of the settings tab.
+    pub retention_ui: retention_view::RetentionUi,
+    /// Runs the maintenance of the history database (purge now, settings reload).
+    pub maintenance: Arc<dyn MaintenanceRunner>,
     /// Theme preference and text scale (as bits) last applied to the egui context.
     applied_theme: Option<(ThemePref, u32)>,
     /// Language of the system, used while the settings do not choose one.
     system_lang: Lang,
     /// Whether choosing a language writes the settings file (off in tests).
     persist_language: bool,
+    /// Whether saving the settings writes the settings file (off in tests).
+    persist_settings: bool,
 }
 
 impl App {
@@ -132,6 +139,7 @@ impl App {
             i18n::resolve_lang(None, &i18n::system_locale),
         );
         app.persist_language = true;
+        app.persist_settings = true;
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -172,6 +180,10 @@ impl App {
         db_path: PathBuf,
         system_lang: Lang,
     ) -> Self {
+        let maintenance = Arc::new(retention_view::LocalMaintenance {
+            db_path: db_path.clone(),
+            settings: settings.clone(),
+        });
         Self {
             settings,
             collector,
@@ -189,9 +201,12 @@ impl App {
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
+            retention_ui: retention_view::RetentionUi::default(),
+            maintenance,
             applied_theme: None,
             system_lang,
             persist_language: false,
+            persist_settings: false,
         }
     }
 

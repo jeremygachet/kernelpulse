@@ -93,10 +93,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     row(ui, tr!("settings.persist_top"), |ui| {
                         ui.add(egui::Slider::new(&mut d.persist_top_n, 5..=200))
                     });
-                    row(ui, tr!("settings.retention"), |ui| {
-                        ui.add(egui::Slider::new(&mut d.retention.events_days, 1..=90))
-                    });
                 });
+
+            ui.add_space(8.0);
+            super::retention_view::show(app, ui);
+            let d = &mut app.settings_draft;
 
             ui.add_space(8.0);
             ui.heading(tr!("settings.thresholds"));
@@ -203,8 +204,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 if let Ok(mut w) = app.settings.write() {
                     *w = s.clone();
                 }
-                match s.save() {
-                    Ok(()) => app.notify(tr!("settings.saved"), false),
+                let saved = if app.persist_settings {
+                    s.save()
+                } else {
+                    Ok(())
+                };
+                match saved {
+                    Ok(()) => {
+                        // Tell the process that writes the history that the settings changed.
+                        match app.maintenance.reload_settings() {
+                            Ok(()) => app.notify(tr!("settings.saved"), false),
+                            Err(e) => app.notify(
+                                tr!("retention.reload_failed", error = format!("{e:#}")),
+                                true,
+                            ),
+                        }
+                    }
                     Err(e) => {
                         app.notify(tr!("settings.save_failed", error = format!("{e:#}")), true)
                     }
