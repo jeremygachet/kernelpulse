@@ -1,3 +1,5 @@
 /target
 *.sqlite3*
 .env
+.claude/worktrees/
+.superpowers/
