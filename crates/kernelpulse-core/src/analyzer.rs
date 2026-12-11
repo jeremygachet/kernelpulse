@@ -3,11 +3,14 @@
 //! Each rule is a pure function on a process's series, testable in isolation.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
 
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Settings, Thresholds};
+use crate::config::{IgnoreBinding, IgnoreRule, Os, Settings, Thresholds};
 use crate::history::{History, ProcSample, ProcSeries};
+use crate::identity::{AppIdentity, CachedLookup, IdentityLookup, Signature};
 use crate::lang::Lang;
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, fmt_bytes, fmt_rate};
 
@@ -273,12 +276,73 @@ pub fn check_fork_bomb(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, Stri
     ))
 }
 
+/// What is known about the executable of an anomaly when an ignore rule is checked.
+#[derive(Debug, Clone, Copy)]
+pub struct IgnoreContext<'a> {
+    pub exe_path: &'a str,
+    /// Verified signer of the executable, `None` when unsigned or unverifiable.
+    pub publisher: Option<&'a str>,
+    /// SHA-256 of the executable, `None` when unreadable.
+    pub sha256: Option<&'a str>,
+}
+
+impl IgnoreRule {
+    /// A rule for `exe`: bound to the verified publisher when the program is signed, otherwise
+    /// to its SHA-256 (computed on demand through `hash`). Covers every kind of anomaly.
+    pub fn for_executable(
+        exe: &Path,
+        identity: &AppIdentity,
+        hash: impl FnOnce() -> Result<String>,
+    ) -> Result<IgnoreRule> {
+        let binding = match &identity.signature {
+            Signature::Verified { signer } => IgnoreBinding::Publisher(signer.clone()),
+            _ => IgnoreBinding::Sha256(hash()?),
+        };
+        Ok(IgnoreRule {
+            display_name: identity.display_name.clone(),
+            exe_path: exe.display().to_string(),
+            binding,
+            kind: None,
+        })
+    }
+
+    /// Whether the rule is about the executable at `exe_path`: same path, compared without
+    /// regard to case on Windows only. Cheap: no identity is needed.
+    pub fn path_matches(&self, exe_path: &str, os: Os) -> bool {
+        match os {
+            Os::Windows => self.exe_path.to_lowercase() == exe_path.to_lowercase(),
+            Os::Linux => self.exe_path == exe_path,
+        }
+    }
+
+    /// Whether the rule covers this kind of anomaly.
+    pub fn covers(&self, kind: AnomalyKind) -> bool {
+        self.kind.is_none_or(|k| k == kind)
+    }
+
+    /// Whether the anomaly of `kind` on this program is ignored: same path **and** the bound
+    /// publisher or hash. A name alone never matches.
+    pub fn matches(&self, ctx: &IgnoreContext, kind: AnomalyKind, os: Os) -> bool {
+        if !self.covers(kind) || !self.path_matches(ctx.exe_path, os) {
+            return false;
+        }
+        match &self.binding {
+            IgnoreBinding::Publisher(wanted) => ctx.publisher == Some(wanted.as_str()),
+            IgnoreBinding::Sha256(wanted) => ctx
+                .sha256
+                .is_some_and(|actual| actual.eq_ignore_ascii_case(wanted)),
+        }
+    }
+}
+
 /// Stateful analyzer: keeps the first-detection times and the history of
 /// quick terminations (crash loops).
 pub struct Analyzer {
     first_seen: HashMap<(Pid, AnomalyKind), f64>,
     short_exits: HashMap<String, VecDeque<f64>>,
     pub active: Vec<Anomaly>,
+    identity: Box<dyn IdentityLookup>,
+    os: Os,
 }
 
 impl Default for Analyzer {
@@ -293,7 +357,39 @@ impl Analyzer {
             first_seen: HashMap::new(),
             short_exits: HashMap::new(),
             active: Vec::new(),
+            identity: Box::new(CachedLookup::new()),
+            os: Os::current(),
         }
+    }
+
+    /// Answers the publisher / hash questions of the ignore rules with `identity`.
+    pub fn with_identity(mut self, identity: Box<dyn IdentityLookup>) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    /// Whether an ignore rule of `rules` covers this anomaly of the program `pid`. The path is
+    /// compared first: no identity is computed unless a rule carries this very path.
+    fn is_ignored(&self, h: &History, pid: Pid, kind: AnomalyKind, rules: &[IgnoreRule]) -> bool {
+        let Some(exe) = h.procs.get(&pid).and_then(|s| s.exe.as_deref()) else {
+            return false;
+        };
+        rules
+            .iter()
+            .filter(|r| r.covers(kind) && r.path_matches(exe, self.os))
+            .any(|r| {
+                let path = Path::new(exe);
+                let (publisher, sha256) = match &r.binding {
+                    IgnoreBinding::Publisher(_) => (self.identity.publisher(path), None),
+                    IgnoreBinding::Sha256(_) => (None, self.identity.sha256(path)),
+                };
+                let ctx = IgnoreContext {
+                    exe_path: exe,
+                    publisher: publisher.as_deref(),
+                    sha256: sha256.as_deref(),
+                };
+                r.matches(&ctx, kind, self.os)
+            })
     }
 
     /// Analyzes the history and returns the **newly** appeared anomalies.
@@ -390,6 +486,11 @@ impl Analyzer {
             }
         }
 
+        // Programs the user chose to ignore are neither reported nor logged.
+        if !cfg.ignore.is_empty() {
+            found.retain(|f| !self.is_ignored(h, f.0, f.2, &cfg.ignore));
+        }
+
         // Keep the first-detection time and identify the new anomalies.
         let keys: HashSet<(Pid, AnomalyKind)> = found.iter().map(|f| (f.0, f.2)).collect();
         self.first_seen.retain(|k, _| keys.contains(k));
@@ -433,6 +534,7 @@ mod tests {
         ProcSeries {
             pid: 42,
             name: "test".into(),
+            exe: None,
             start_time: 0,
             first_seen: 0.0,
             last_seen: samples.last().map(|s| s.ts).unwrap_or(0.0),
