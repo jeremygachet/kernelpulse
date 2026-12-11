@@ -364,3 +364,40 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
         _ => path,
     }
 }
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_strips_verbatim_prefix_even_when_path_is_missing() {
+        assert_eq!(
+            normalize(Path::new(r"\\?\C:\Temp")),
+            PathBuf::from(r"C:\Temp")
+        );
+        assert_eq!(
+            normalize(Path::new(r"C:\Temp")),
+            PathBuf::from(r"C:\Temp")
+        );
+    }
+
+    #[test]
+    fn violation_matches_case_insensitively_when_asked() {
+        let policy = LocationPolicy {
+            temp_dirs: vec![PathBuf::from("/Users/Jeremy/Temp")],
+            download_dirs: Vec::new(),
+        };
+        let exe = Path::new("/users/jeremy/TEMP/x.exe");
+        assert!(policy.violation_with(exe, true).is_some());
+        assert!(policy.violation_with(exe, false).is_none());
+    }
+
+    #[test]
+    fn prefix_match_can_ignore_case() {
+        let dir = Path::new("/Users/Jeremy/Temp");
+        let exe = Path::new("/users/jeremy/TEMP/x.exe");
+        assert!(starts_with_case(exe, dir, true));
+        assert!(!starts_with_case(exe, dir, false));
+        assert!(!starts_with_case(Path::new("/users/jeremy/Temporary/x"), dir, true));
+    }
+}
