@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 15 |
-| Prêt | 0 |
+| Backlog | 13 |
+| Prêt | 2 |
 | En cours (agent) | 2 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 19 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 20 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 19 / 38**
+**Fusionné : 20 / 38**
 
 ## Statuts
 
@@ -80,7 +80,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | En cours (agent) | lot1-T13-ipc | — | 2026-12-11 22:44 | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Fusionné | lot1-T14-retention-ui | 46a6e89..7fc5aa3 | 2026-12-11 23:05 | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Fusionné | lot1-T18-capabilities | 645700c..3564b38 | 2026-12-11 22:11 | |
-| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | En revue (agent neuf) | lot1-T28-identity | 46a6e89..e46988f | 2026-12-11 23:13 | |
+| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Fusionné | lot1-T28-identity | 46a6e89..6b39925 | 2026-12-11 23:28 | |
 
 ## Vague 2b
 
@@ -94,10 +94,10 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Backlog | — | — | — | |
+| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Prêt | — | — | 2026-12-11 23:28 | |
 | T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Backlog | — | — | — | |
 | T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
-| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Backlog | — | — | — | |
+| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Prêt | — | — | 2026-12-11 23:28 | |
 
 ## Vague 3b
 
@@ -237,3 +237,6 @@ Le plus récent en dernier.
 - 2026-12-11 23:05 — T16 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 23:05 — T16 : Prêt → En cours (agent)
 - 2026-12-11 23:13 — T28 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 23:28 — T28 : En revue (agent neuf) → Fusionné (fusion 505df17)
+- 2026-12-11 23:28 — T19 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 23:28 — T30 : Backlog → Prêt (dépendances fusionnées)
