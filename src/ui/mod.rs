@@ -4,8 +4,9 @@ mod ai_view;
 mod history_view;
 mod process_view;
 mod settings_view;
-mod widgets;
+pub mod widgets;
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -15,7 +16,21 @@ use eframe::egui::{self, Key, RichText};
 use crate::actions::Action;
 use crate::collector::Collector;
 use crate::config::Settings;
-use crate::model::Pid;
+use crate::history::store::default_db_path;
+use crate::model::{Pid, Snapshot};
+
+/// Key under which the height of the meters panel of the Processes tab is stored in the egui
+/// context, so that layout tests can check it.
+const METERS_HEIGHT_KEY: &str = "kernelpulse.meters_panel_height";
+
+/// Height (in points) of the meters panel of the Processes tab, as laid out in the last frame.
+pub fn meters_panel_height(ctx: &egui::Context) -> Option<f32> {
+    ctx.data(|d| d.get_temp(egui::Id::unique(METERS_HEIGHT_KEY)))
+}
+
+fn store_meters_panel_height(ctx: &egui::Context, height: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(METERS_HEIGHT_KEY), height));
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -51,6 +66,8 @@ pub struct PendingAction {
 pub struct App {
     pub settings: Arc<RwLock<Settings>>,
     pub collector: Collector,
+    /// History database read by the History and AI tabs.
+    pub db_path: PathBuf,
     pub tab: Tab,
     // Process view
     pub filter: String,
@@ -74,10 +91,33 @@ impl App {
         let settings = Settings::load();
         let draft = settings.clone();
         let settings = Arc::new(RwLock::new(settings));
-        let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone());
+        let db_path = default_db_path();
+        let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), db_path.clone());
+        Self::with_parts(settings, draft, collector, db_path)
+    }
+
+    /// App for tests: no `CreationContext`, no collector thread, and neither the real settings
+    /// nor the real history database are touched.
+    pub fn new_for_test(settings: Settings, snapshot: Snapshot, db_path: PathBuf) -> Self {
+        let draft = settings.clone();
+        Self::with_parts(
+            Arc::new(RwLock::new(settings)),
+            draft,
+            Collector::fixed(snapshot),
+            db_path,
+        )
+    }
+
+    fn with_parts(
+        settings: Arc<RwLock<Settings>>,
+        draft: Settings,
+        collector: Collector,
+        db_path: PathBuf,
+    ) -> Self {
         Self {
             settings,
             collector,
+            db_path,
             tab: Tab::Processes,
             filter: String::new(),
             focus_filter: false,

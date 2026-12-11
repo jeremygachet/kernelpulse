@@ -9,7 +9,7 @@ use super::App;
 use super::widgets::markdown;
 use crate::ai::context::{ContextInput, build};
 use crate::ai::{AiReport, SYSTEM_PROMPT, default_provider};
-use crate::history::store::{Store, default_db_path};
+use crate::history::store::Store;
 use crate::model::{Pid, now_ts};
 
 #[derive(Default)]
@@ -56,7 +56,7 @@ fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
     let g = app.collector.shared.lock().ok()?;
     let procs = &g.snapshot.processes;
     let p = procs.iter().find(|p| p.pid == pid)?;
-    let (past, starts) = match Store::open(&default_db_path()) {
+    let (past, starts) = match Store::open(&app.db_path) {
         Ok(s) => (
             s.anomalies_for(&p.name, 10).unwrap_or_default(),
             s.start_count(&p.name, now_ts() - 86_400.0).ok(),

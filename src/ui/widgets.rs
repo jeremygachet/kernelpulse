@@ -31,13 +31,25 @@ pub fn meter(ui: &mut egui::Ui, label: &str, frac: f32, text: String, width: f32
     });
 }
 
-/// Time graph; `x` is expressed in seconds relative to now (negative values).
+/// Horizontal axis label for a graph whose `x` values are seconds relative to now.
+pub fn fmt_seconds_axis(v: f64) -> String {
+    format!("{v:.0} s")
+}
+
+/// Horizontal axis label for a graph whose `x` values are minutes relative to now.
+pub fn fmt_minutes_axis(v: f64) -> String {
+    format!("{v:.0} s")
+}
+
+/// Time graph; `x` is expressed relative to now (negative values), in the unit that `x_fmt`
+/// labels.
 pub fn time_plot(
     ui: &mut egui::Ui,
     id: &str,
     height: f32,
     series: Vec<(&str, Vec<[f64; 2]>, Color32)>,
     y_max: Option<f64>,
+    x_fmt: fn(f64) -> String,
     y_fmt: fn(f64) -> String,
 ) {
     let mut plot = Plot::new(id)
@@ -47,7 +59,7 @@ pub fn time_plot(
         .allow_scroll(false)
         .show_axes([true, true])
         .legend(Legend::default())
-        .x_axis_formatter(|m, _| format!("{:.0} s", m.value))
+        .x_axis_formatter(move |m, _| x_fmt(m.value))
         .y_axis_formatter(move |m, _| y_fmt(m.value))
         .include_y(0.0);
     if let Some(m) = y_max {
