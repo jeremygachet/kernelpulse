@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Vector Only
+Exec=env FOO=1 "/opt/vector-only/vector-only" --flag %F
+Icon=vector-only
