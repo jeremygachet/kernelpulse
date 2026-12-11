@@ -21,8 +21,9 @@
 //!     --desubroutinize --output-file=Inter-SemiBold.subset.ttf
 //! ```
 //!
-//! egui's other default fonts (Ubuntu-Light, the emoji fonts) are not registered, so a glyph that
-//! none of Inter, Hack and Phosphor can draw is a test failure, not an empty square. The
+//! Ubuntu-Light is registered as the last fallback (Latin, Cyrillic, Greek); the emoji fonts and
+//! CJK scripts are not covered (known limitation: such names show replacement boxes). A glyph
+//! that none of the registered fonts can draw is a test failure, not an empty square. The
 //! `default_fonts` feature of egui stays enabled: it is the only way to obtain Hack, and egui
 //! offers no per-font switch.
 
@@ -127,7 +128,7 @@ pub fn tokens(dark: bool) -> Tokens {
     if dark {
         let surface = rgb(0x171D24);
         let accent = rgb(0x2DD4BF);
-        let (ok, info, warn, crit) = (rgb(0x4ADE80), rgb(0x60A5FA), rgb(0xFBBF24), rgb(0xF87171));
+        let (ok, info, warn, crit) = (rgb(0x4ADE80), rgb(0x60A5FA), rgb(0xFBBF24), rgb(0xFB7C7C));
         Tokens {
             bg: rgb(0x0F1419),
             surface,
@@ -169,13 +170,13 @@ pub fn tokens(dark: bool) -> Tokens {
             accent,
             on_accent: rgb(0xFFFFFF),
             selection: mix(accent, surface, 0.12),
-            hover: mix(rgb(0x12181F), rgb(0xEEF2F6), 0.08),
+            hover: mix(rgb(0x12181F), rgb(0xEEF2F6), 0.03),
             focus_ring: accent,
             // The guide's #15803D and #B45309 reach only 4.46:1 on `surface_alt`; these two are
             // the closest shades that reach 4.5:1 there.
             ok: rgb(0x137A38),
             info: rgb(0x1D4ED8),
-            warn: rgb(0xAE4F08),
+            warn: rgb(0xAB4D07),
             crit: rgb(0xB91C1C),
             ok_bg: rgb(0xDCFCE7),
             info_bg: rgb(0xDBEAFE),
@@ -263,6 +264,12 @@ pub fn font_definitions() -> FontDefinitions {
         .expect("egui provides the Hack font with its `default_fonts` feature")
         .clone();
     fonts.font_data.insert("Hack".into(), hack);
+    let ubuntu = defaults
+        .font_data
+        .get("Ubuntu-Light")
+        .expect("egui provides Ubuntu-Light with its `default_fonts` feature")
+        .clone();
+    fonts.font_data.insert("Ubuntu-Light".into(), ubuntu);
     fonts.font_data.insert(
         "Inter-Regular".into(),
         Arc::new(FontData::from_static(include_bytes!(
@@ -275,15 +282,18 @@ pub fn font_definitions() -> FontDefinitions {
             "../../assets/fonts/Inter-SemiBold.subset.ttf"
         ))),
     );
-    fonts
-        .families
-        .insert(FontFamily::Proportional, vec!["Inter-Regular".into()]);
-    fonts
-        .families
-        .insert(FontFamily::Monospace, vec!["Hack".into()]);
-    fonts
-        .families
-        .insert(semibold_family(), vec![SEMIBOLD.into()]);
+    fonts.families.insert(
+        FontFamily::Proportional,
+        vec!["Inter-Regular".into(), "Ubuntu-Light".into()],
+    );
+    fonts.families.insert(
+        FontFamily::Monospace,
+        vec!["Hack".into(), "Ubuntu-Light".into()],
+    );
+    fonts.families.insert(
+        semibold_family(),
+        vec![SEMIBOLD.into(), "Ubuntu-Light".into()],
+    );
     icons::add_to_fonts(&mut fonts, &[FontFamily::Monospace, semibold_family()]);
     fonts
 }

@@ -57,8 +57,8 @@ Target contrast: ≥ 4.5:1 for text, ≥ 3:1 for graphical elements and useful b
 |---|---|---|---|---|---|
 | Normal / low impact | `ok` | `#4ADE80` / `#4ADE80` 14 % | `#137A38` / `#DCFCE7` | ticked circle | Faible / Low |
 | Info | `info` | `#60A5FA` / 14 % | `#1D4ED8` / `#DBEAFE` | circled "i" | Info |
-| Warning / medium impact | `warn` | `#FBBF24` / 14 % | `#AE4F08` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
-| Critical / high impact | `crit` | `#F87171` / 14 % | `#B91C1C` / `#FEE2E2` | octagon | Élevé, Critique / High, Critical |
+| Warning / medium impact | `warn` | `#FBBF24` / 14 % | `#AB4D07` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
+| Critical / high impact | `crit` | `#FB7C7C` / 14 % | `#B91C1C` / `#FEE2E2` | octagon | Élevé, Critique / High, Critical |
 | Verified (signature) | `ok` | | | ticked shield | Vérifié / Verified |
 | Unsigned | `warn` | | | crossed shield | Non signé / Unsigned |
 
@@ -148,7 +148,9 @@ The different stroke styles guarantee readability without colour (colour blindne
 
 - Contrasts from the table in §3 verified by an automated test (ratio computed on each token pair).
   The light `ok` and `warn` text colours were darkened slightly (`#15803D` → `#137A38`, `#B45309` →
-  `#AE4F08`) so that they also reach 4.5:1 on `surface_alt` (striped rows).
+  `#AB4D07`) so that they also reach 4.5:1 on `surface_alt` (striped rows). Dark `crit` is `#FB7C7C` and the hover fill of controls is a 3 % tint in the light theme
+  so that every text colour also reaches 4.5:1 on the `selection` and `hover` fills. Fonts: Inter, with
+  Ubuntu Light as fallback (Latin, Cyrillic, Greek); CJK names are not covered yet.
 - Full keyboard navigation: Tab, arrows in tables, Enter to open, Delete to close,
   Escape to cancel; focus always visible.
 - Accessibility tree (AccessKit, built into egui): every control has a name.

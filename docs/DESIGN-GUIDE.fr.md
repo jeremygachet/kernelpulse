@@ -58,8 +58,8 @@ Contraste visé : ≥ 4,5:1 pour le texte, ≥ 3:1 pour les éléments graphique
 |---|---|---|---|---|---|
 | Normal / impact faible | `ok` | `#4ADE80` / `#4ADE80` 14 % | `#137A38` / `#DCFCE7` | cercle coché | Faible / Low |
 | Info | `info` | `#60A5FA` / 14 % | `#1D4ED8` / `#DBEAFE` | « i » cerclé | Info |
-| Attention / impact moyen | `warn` | `#FBBF24` / 14 % | `#AE4F08` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
-| Critique / impact élevé | `crit` | `#F87171` / 14 % | `#B91C1C` / `#FEE2E2` | octogone | Élevé, Critique / High, Critical |
+| Attention / impact moyen | `warn` | `#FBBF24` / 14 % | `#AB4D07` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
+| Critique / impact élevé | `crit` | `#FB7C7C` / 14 % | `#B91C1C` / `#FEE2E2` | octogone | Élevé, Critique / High, Critical |
 | Vérifié (signature) | `ok` | | | bouclier coché | Vérifié / Verified |
 | Non signé | `warn` | | | bouclier barré | Non signé / Unsigned |
 
@@ -149,7 +149,9 @@ Les styles de trait différents garantissent la lecture sans la couleur (daltoni
 
 - Contrastes du tableau §3 vérifiés par un test automatique (ratio calculé sur chaque paire de jetons).
   Les textes `ok` et `warn` du thème clair ont été légèrement assombris (`#15803D` → `#137A38`,
-  `#B45309` → `#AE4F08`) pour atteindre aussi 4,5:1 sur `surface_alt` (lignes alternées).
+  `#B45309` → `#AB4D07`) pour atteindre aussi 4,5:1 sur `surface_alt` (lignes alternées). Le `crit` sombre est `#FB7C7C` et le fond de survol des contrôles est une teinte à 3 %
+  en thème clair, pour que chaque couleur de texte atteigne aussi 4,5:1 sur `selection` et `hover`. Polices :
+  Inter, avec Ubuntu Light en secours (latin, cyrillique, grec) ; les noms CJK ne sont pas couverts.
 - Navigation complète au clavier : Tab, flèches dans les tables, Entrée pour ouvrir, Suppr pour fermer,
   Échap pour annuler ; focus toujours visible.
 - Arborescence accessible (AccessKit, intégré à egui) : chaque contrôle a un nom.
