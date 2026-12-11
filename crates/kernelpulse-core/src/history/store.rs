@@ -374,6 +374,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::model::{ProcInfo, ProcState, SystemStats};
+    use crate::retention::Tiers;
 
     fn p(pid: u32, name: &str, cpu: f32, mem: u64) -> ProcInfo {
         ProcInfo {
@@ -424,11 +425,22 @@ mod tests {
         let curve = store.system_curve(0.0, 10.0, 5).unwrap();
         assert!(!curve.is_empty() && curve.len() <= 6);
 
-        assert_eq!(store.purge(100.0 * 86_400.0, 1).unwrap(), 10 + 20);
+        // Every tier of both families keeps one day at most: everything is past it.
+        let one_day = Tiers {
+            raw_hours: 1,
+            minute_days: 1,
+            hour_days: 1,
+        };
+        let policy = RetentionPolicy {
+            system: one_day,
+            process: one_day,
+            ..RetentionPolicy::default()
+        };
+        assert_eq!(store.purge(100.0 * 86_400.0, &policy).unwrap(), 10 + 20);
     }
 
     #[test]
-    fn maintenance_purges_and_reports_size() {
+    fn maintenance_rolls_up_old_samples_and_reports_size() {
         let mut store = Store::open_in_memory().unwrap();
         let snap = Snapshot {
             system: SystemStats {
@@ -441,7 +453,8 @@ mod tests {
         let policy = RetentionPolicy::default();
         let now = 1.0 + (policy.events_days as f64 + 1.0) * 86_400.0;
         let report = store.maintenance(now, &policy).unwrap();
-        assert_eq!(report.purged_rows, 2);
+        // Rolled up (raw -> minute -> hour), not lost: the hour tier keeps a year.
+        assert_eq!(report.purged_rows, 0);
         assert!(report.size_bytes > 0);
         assert_eq!(report.size_bytes, store.size_bytes().unwrap());
     }
@@ -465,7 +478,7 @@ mod tests {
         }
         let mut ro = Store::open_read_only(&path).unwrap();
         assert_eq!(ro.recent_events(0.0, 10).unwrap().len(), 1);
-        assert!(ro.purge(1e12, 1).is_err());
+        assert!(ro.purge(1e12, &RetentionPolicy::default()).is_err());
         assert!(Store::open_read_only(&dir.path().join("missing.sqlite3")).is_err());
     }
 }
