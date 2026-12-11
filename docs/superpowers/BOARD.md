@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-11
 | Backlog | 23 |
 | Prêt | 1 |
 | En cours (agent) | 3 |
-| En revue (agent neuf) | 6 |
-| Fusionné | 5 |
+| En revue (agent neuf) | 5 |
+| Fusionné | 6 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 5 / 38**
+**Fusionné : 6 / 38**
 
 ## Statuts
 
@@ -68,7 +68,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
-| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | En revue (agent neuf) | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:47 | |
+| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | En cours (agent) | lot1-T12-build-guide | — | 2026-12-11 21:47 | |
@@ -196,3 +196,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:47 — T00d : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:49 — T07 : En revue (agent neuf) → Fusionné (fusion 2061bdd)
 - 2026-12-11 21:49 — T18 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 21:50 — T06 : En revue (agent neuf) → Fusionné (fusion ea25982)
