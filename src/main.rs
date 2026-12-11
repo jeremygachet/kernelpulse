@@ -1,13 +1,6 @@
 //! KernelPulse: graphical process manager for Windows and Linux.
 
-mod actions;
-mod ai;
-mod analyzer;
-mod collector;
-mod config;
-mod history;
-mod model;
-mod ui;
+use kernelpulse::ui;
 
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(

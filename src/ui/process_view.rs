@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 
-use super::widgets::{meter, relative, time_plot, usage_color};
+use super::widgets::{fmt_seconds_axis, meter, relative, time_plot, usage_color};
 use super::{App, PendingAction, SortKey, Tab};
 use crate::actions::{self, Action};
 use crate::analyzer::Severity;
@@ -34,24 +34,40 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     ui.horizontal_top(|ui| {
         // CPU cores (in 1 to 4 columns, like htop).
         let core_w = ((avail * 0.55) / cols as f32 - 60.0).max(80.0);
-        ui.vertical(|ui| {
-            egui::Grid::new("cores")
-                .num_columns(cols)
-                .spacing([8.0, 2.0])
-                .show(ui, |ui| {
-                    let rows = cores.div_ceil(cols);
-                    for r in 0..rows {
-                        for c in 0..cols {
-                            let i = c * rows + r;
-                            if let Some(u) = s.per_core.get(i) {
-                                meter(ui, &format!("{i}"), u / 100.0, format!("{u:5.1}%"), core_w);
+        let cores_height = ui
+            .vertical(|ui| {
+                egui::Grid::new("cores")
+                    .num_columns(cols)
+                    .spacing([8.0, 2.0])
+                    .show(ui, |ui| {
+                        let rows = cores.div_ceil(cols);
+                        for r in 0..rows {
+                            for c in 0..cols {
+                                let i = c * rows + r;
+                                if let Some(u) = s.per_core.get(i) {
+                                    meter(
+                                        ui,
+                                        &format!("{i}"),
+                                        u / 100.0,
+                                        format!("{u:5.1}%"),
+                                        core_w,
+                                    );
+                                }
                             }
+                            ui.end_row();
                         }
-                        ui.end_row();
-                    }
-                });
-        });
-        ui.separator();
+                    });
+            })
+            .response
+            .rect
+            .height();
+        // A plain `ui.separator()` would stretch over the whole height left in the panel.
+        let (sep, _) = ui.allocate_exact_size(egui::vec2(12.0, cores_height), egui::Sense::hover());
+        ui.painter().vline(
+            sep.center().x,
+            sep.y_range(),
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
         ui.vertical(|ui| {
             let w = (avail * 0.30).max(160.0);
             meter(
@@ -133,6 +149,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             ("Mémoire %", mem, Color32::from_rgb(200, 120, 220)),
         ],
         Some(100.0),
+        fmt_seconds_axis,
         |v| format!("{v:.0}%"),
     );
 }
@@ -482,6 +499,7 @@ fn details_panel(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                 Color32::from_rgb(90, 170, 240),
             )],
             Some(100.0),
+            fmt_seconds_axis,
             |v| format!("{v:.0}"),
         );
         ui.label(RichText::new("Mémoire résidente").strong());
@@ -495,6 +513,7 @@ fn details_panel(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                 Color32::from_rgb(200, 120, 220),
             )],
             None,
+            fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
         );
         let (r, w) = series.io_points();
@@ -512,6 +531,7 @@ fn details_panel(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                 ),
             ],
             None,
+            fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
         );
     }
@@ -534,8 +554,9 @@ fn details_panel(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         }
     });
     ui.horizontal(|ui| {
-        ui.label("Priorité (nice)");
-        ui.add(egui::Slider::new(&mut app.nice_value, -20..=19));
+        let label = ui.label("Priorité (nice)");
+        ui.add(egui::Slider::new(&mut app.nice_value, -20..=19))
+            .labelled_by(label.id);
         if ui.button("Appliquer").clicked() {
             match actions::set_priority(pid, app.nice_value) {
                 Ok(()) => app.notify(
@@ -561,10 +582,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let shared = app.collector.shared.clone();
     let Ok(g) = shared.lock() else { return };
 
-    egui::Panel::top("meters").resizable(false).show(ui, |ui| {
+    let meters = egui::Panel::top("meters").resizable(false).show(ui, |ui| {
         header_meters(ui, &g);
         ui.add_space(2.0);
     });
+    super::store_meters_panel_height(ui.ctx(), meters.response.rect.height());
 
     if let Some(pid) = app.selected {
         egui::Panel::right("details")

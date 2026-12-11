@@ -1,13 +1,14 @@
 //! "History" tab: persisted data (SQLite).
 
+use std::path::Path;
 use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::App;
-use super::widgets::time_plot;
-use crate::history::store::{Store, StoredAnomaly, StoredEvent, TopConsumer, default_db_path};
+use super::widgets::{fmt_minutes_axis, time_plot};
+use crate::history::store::{Store, StoredAnomaly, StoredEvent, TopConsumer};
 use crate::model::{fmt_bytes, now_ts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,10 +80,10 @@ impl Default for HistoryUi {
 }
 
 impl HistoryUi {
-    fn reload(&mut self) {
+    fn reload(&mut self, db_path: &Path) {
         let store = self
             .store
-            .get_or_insert_with(|| Store::open(&default_db_path()).map_err(|e| format!("{e:#}")));
+            .get_or_insert_with(|| Store::open(db_path).map_err(|e| format!("{e:#}")));
         let Ok(store) = store else { return };
         let now = now_ts();
         let since = now - self.period.secs();
@@ -121,10 +122,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .lock()
         .map(|g| g.snapshot.system.mem_total)
         .unwrap_or(0);
+    let db_path = app.db_path.clone();
     let h = &mut app.history;
     // Automatic reload every 15 s.
     if h.loaded_at.is_none_or(|t| t.elapsed().as_secs() >= 15) {
-        h.reload();
+        h.reload(&db_path);
     }
 
     egui::CentralPanel::default().show(ui, |ui| {
@@ -136,10 +138,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.selectable_value(&mut h.period, p, p.label());
             }
             if ui.button("⟳ Actualiser").clicked() || before != h.period {
-                h.reload();
+                h.reload(&db_path);
             }
             ui.label(
-                RichText::new(format!("Base : {}", default_db_path().display()))
+                RichText::new(format!("Base : {}", db_path.display()))
                     .weak()
                     .small(),
             );
@@ -184,6 +186,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ("Mémoire %", mem, Color32::from_rgb(200, 120, 220)),
             ],
             Some(100.0),
+            fmt_minutes_axis,
             |v| format!("{v:.0}%"),
         );
 
@@ -208,6 +211,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     110.0,
                     vec![("CPU %", cpu, Color32::from_rgb(90, 170, 240))],
                     None,
+                    fmt_minutes_axis,
                     |v| format!("{v:.0}%"),
                 );
                 time_plot(
@@ -216,6 +220,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     110.0,
                     vec![("Mémoire", mem, Color32::from_rgb(200, 120, 220))],
                     None,
+                    fmt_minutes_axis,
                     |v| fmt_bytes(v.max(0.0) as u64),
                 );
             });
@@ -389,7 +394,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(name) = pick {
             h.selected_program = Some(name);
-            h.reload();
+            h.reload(&db_path);
         }
     });
 }

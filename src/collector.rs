@@ -1,6 +1,7 @@
 //! Collector thread: queries the system at regular intervals, feeds the history,
 //! runs the analysis and writes to the persistent database.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -115,8 +116,12 @@ fn snapshot(sys: &System, users: Option<&Users>, elapsed: f64) -> Snapshot {
 }
 
 impl Collector {
-    /// Starts the collector thread.
-    pub fn spawn(settings: Arc<RwLock<Settings>>, ctx: eframe::egui::Context) -> Self {
+    /// Starts the collector thread, which persists the history in the database at `db_path`.
+    pub fn spawn(
+        settings: Arc<RwLock<Settings>>,
+        ctx: eframe::egui::Context,
+        db_path: PathBuf,
+    ) -> Self {
         let window = settings
             .read()
             .map(|s| s.memory_window_secs)
@@ -132,10 +137,27 @@ impl Collector {
         let (sh, pa, st) = (shared.clone(), paused.clone(), settings);
         std::thread::Builder::new()
             .name("collector".into())
-            .spawn(move || run(sh, pa, st, ctx))
+            .spawn(move || run(sh, pa, st, ctx, db_path))
             .expect("failed to start the collector thread");
 
         Self { shared, paused }
+    }
+
+    /// Collector without a thread, frozen on `snapshot`: the data never changes and nothing
+    /// touches the system or the disk. Used by the GUI tests.
+    pub fn fixed(snapshot: Snapshot) -> Self {
+        let mut history = History::new(600.0);
+        history.push(&snapshot);
+        let shared = Arc::new(Mutex::new(Shared {
+            snapshot,
+            history,
+            analyzer: Analyzer::new(),
+            store_error: None,
+        }));
+        Self {
+            shared,
+            paused: Arc::new(AtomicBool::new(false)),
+        }
     }
 }
 
@@ -144,8 +166,9 @@ fn run(
     paused: Arc<AtomicBool>,
     settings: Arc<RwLock<Settings>>,
     ctx: eframe::egui::Context,
+    db_path: PathBuf,
 ) {
-    let mut store = match Store::open(&crate::history::store::default_db_path()) {
+    let mut store = match Store::open(&db_path) {
         Ok(s) => Some(s),
         Err(e) => {
             log::error!("historique persistant indisponible : {e:#}");
