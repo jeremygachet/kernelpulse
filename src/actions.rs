@@ -11,9 +11,9 @@ pub enum Action {
     Terminate,
     /// Forced stop (SIGKILL / TerminateProcess).
     Kill,
-    /// Suspension (SIGSTOP) — Unix uniquement.
+    /// Suspend (SIGSTOP), Unix only.
     Suspend,
-    /// Reprise (SIGCONT) — Unix uniquement.
+    /// Resume (SIGCONT), Unix only.
     Resume,
     /// Configuration reload (SIGHUP), Unix only.
     Hangup,
@@ -66,7 +66,7 @@ pub fn send(pid: Pid, action: Action) -> Result<()> {
     );
     let proc_ = sys
         .process(spid)
-        .ok_or_else(|| anyhow!("processus {pid} introuvable"))?;
+        .ok_or_else(|| anyhow!("process {pid} not found"))?;
     match proc_.kill_with(action.signal()) {
         Some(true) => Ok(()),
         Some(false) => bail!("failed to send the signal: insufficient permissions?"),

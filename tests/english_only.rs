@@ -8,8 +8,32 @@ const ACCENTS: &str = "éèêàùçôîÉÈÊÀÙÇÔÎ";
 
 /// Closed list of common French words (whole word, case-insensitive).
 const FRENCH_WORDS: &[&str] = &[
-    "le", "la", "les", "des", "pour", "avec", "dans", "une", "sans", "est", "sont", "cette",
-    "vers", "mais", "quand", "lorsque", "ainsi", "donc",
+    "le",
+    "la",
+    "les",
+    "des",
+    "pour",
+    "avec",
+    "dans",
+    "une",
+    "sans",
+    "est",
+    "sont",
+    "cette",
+    "vers",
+    "mais",
+    "quand",
+    "lorsque",
+    "ainsi",
+    "donc",
+    "uniquement",
+    "reprise",
+    "vue",
+    "texte",
+    "alternance",
+    "gras",
+    "processus",
+    "introuvable",
 ];
 
 /// Macros / calls whose string literals are error, log or panic messages.

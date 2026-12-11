@@ -98,7 +98,7 @@ pub fn markdown(ui: &mut egui::Ui, text: &str) {
                 if !bullet.is_empty() {
                     ui.label(bullet);
                 }
-                // Alternance texte normal / **gras** / `code`.
+                // Alternates plain text / **bold** / `code`.
                 for (i, part) in body.split("**").enumerate() {
                     for (j, seg) in part.split('`').enumerate() {
                         if seg.is_empty() {

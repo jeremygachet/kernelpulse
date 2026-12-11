@@ -52,7 +52,7 @@ pub struct App {
     pub settings: Arc<RwLock<Settings>>,
     pub collector: Collector,
     pub tab: Tab,
-    // Vue processus
+    // Process view
     pub filter: String,
     pub focus_filter: bool,
     pub tree: bool,
