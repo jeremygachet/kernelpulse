@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 19 |
-| Prêt | 0 |
+| Backlog | 16 |
+| Prêt | 3 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 3 |
-| Fusionné | 16 |
+| En revue (agent neuf) | 2 |
+| Fusionné | 17 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 16 / 38**
+**Fusionné : 17 / 38**
 
 ## Statuts
 
@@ -67,7 +67,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | En revue (agent neuf) | lot1-T02b-i18n | 359ee04..9cb4d81 | 2026-12-11 22:37 | |
+| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Fusionné | lot1-T02b-i18n | 359ee04..e6121b7 | 2026-12-11 22:44 | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | En revue (agent neuf) | lot1-T10-keys | a11e740..aea7d6f | 2026-12-11 22:38 | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Fusionné | lot1-T11-autostart | 240e7ae..5f046f3 | 2026-12-11 22:24 | |
@@ -77,10 +77,10 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Backlog | — | — | — | |
-| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Backlog | — | — | — | |
+| T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Prêt | — | — | 2026-12-11 22:44 | |
+| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Prêt | — | — | 2026-12-11 22:44 | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Fusionné | lot1-T18-capabilities | 645700c..3564b38 | 2026-12-11 22:11 | |
-| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Backlog | — | — | — | |
+| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Prêt | — | — | 2026-12-11 22:44 | |
 
 ## Vague 2b
 
@@ -224,3 +224,7 @@ Le plus récent en dernier.
 - 2026-12-11 22:26 — T10 : Prêt → En cours (agent)
 - 2026-12-11 22:37 — T02b : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 22:38 — T10 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 22:44 — T02b : En revue (agent neuf) → Fusionné (fusion 367a3fb)
+- 2026-12-11 22:44 — T13 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:44 — T14 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:44 — T28 : Backlog → Prêt (dépendances fusionnées)
