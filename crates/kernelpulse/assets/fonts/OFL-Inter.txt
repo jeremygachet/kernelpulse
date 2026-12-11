@@ -1,3 +1,8 @@
+Inter, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter).
+Embedded here as two static, Latin + Latin-1 subsets (Regular 400 and SemiBold 600) derived from
+the Inter variable font; the commands are recorded in crates/kernelpulse/src/ui/theme.rs.
+Inter is licensed under the SIL Open Font License 1.1, reproduced below.
+
 Google Inc.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

@@ -38,7 +38,8 @@ Contraste visé : ≥ 4,5:1 pour le texte, ≥ 3:1 pour les éléments graphique
 | `bg` | `#0F1419` | `#F7F9FB` | fond de fenêtre |
 | `surface` | `#171D24` | `#FFFFFF` | panneaux, cartes |
 | `surface_alt` | `#1F2731` | `#EEF2F6` | lignes alternées, champs |
-| `border` | `#2A3441` | `#D5DCE3` | séparateurs, contours |
+| `border` | `#2A3441` | `#D5DCE3` | séparateurs décoratifs (exemptés de la règle 3:1) |
+| `border_strong` | `#66758A` | `#76828F` | contour des contrôles, boutons, champs (≥ 3:1 sur chaque surface) |
 | `text` | `#E6EDF3` | `#12181F` | texte principal |
 | `text_muted` | `#9AA7B4` | `#5B6875` | texte secondaire (≥ 4,5:1 sur `surface`) |
 
@@ -55,9 +56,9 @@ Contraste visé : ≥ 4,5:1 pour le texte, ≥ 3:1 pour les éléments graphique
 
 | Sens | Jeton | Sombre (texte / fond) | Clair (texte / fond) | Icône | Mots FR / EN |
 |---|---|---|---|---|---|
-| Normal / impact faible | `ok` | `#4ADE80` / `#4ADE80` 14 % | `#15803D` / `#DCFCE7` | cercle coché | Faible / Low |
+| Normal / impact faible | `ok` | `#4ADE80` / `#4ADE80` 14 % | `#137A38` / `#DCFCE7` | cercle coché | Faible / Low |
 | Info | `info` | `#60A5FA` / 14 % | `#1D4ED8` / `#DBEAFE` | « i » cerclé | Info |
-| Attention / impact moyen | `warn` | `#FBBF24` / 14 % | `#B45309` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
+| Attention / impact moyen | `warn` | `#FBBF24` / 14 % | `#AE4F08` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
 | Critique / impact élevé | `crit` | `#F87171` / 14 % | `#B91C1C` / `#FEE2E2` | octogone | Élevé, Critique / High, Critical |
 | Vérifié (signature) | `ok` | | | bouclier coché | Vérifié / Verified |
 | Non signé | `warn` | | | bouclier barré | Non signé / Unsigned |
@@ -118,7 +119,7 @@ Les styles de trait différents garantissent la lecture sans la couleur (daltoni
 | Composant | Règle |
 |---|---|
 | Bouton principal | fond `accent`, texte `on_accent`, une seule par zone |
-| Bouton secondaire | contour `border`, texte `text` |
+| Bouton secondaire | contour `border_strong`, texte `text` |
 | Bouton destructeur (Fermer, Tuer) | texte `crit`, contour `crit` ; fond `crit` uniquement dans la fenêtre de confirmation |
 | Badge d'impact / gravité | fond sémantique 14 %, texte sémantique, icône + mot |
 | Jauge (mode avancé) | barre fine 8 px, **valeur écrite à droite de la barre, jamais par-dessus** (corrige le chevauchement constaté sur les captures) |
@@ -147,6 +148,8 @@ Les styles de trait différents garantissent la lecture sans la couleur (daltoni
 ## 10. Accessibilité
 
 - Contrastes du tableau §3 vérifiés par un test automatique (ratio calculé sur chaque paire de jetons).
+  Les textes `ok` et `warn` du thème clair ont été légèrement assombris (`#15803D` → `#137A38`,
+  `#B45309` → `#AE4F08`) pour atteindre aussi 4,5:1 sur `surface_alt` (lignes alternées).
 - Navigation complète au clavier : Tab, flèches dans les tables, Entrée pour ouvrir, Suppr pour fermer,
   Échap pour annuler ; focus toujours visible.
 - Arborescence accessible (AccessKit, intégré à egui) : chaque contrôle a un nom.

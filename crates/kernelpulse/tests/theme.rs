@@ -306,7 +306,7 @@ fn no_missing_glyphs() {
                 ui.label(theme::semibold(format!("{ACCENTED} {}", ui::icons::GEAR)));
                 ui.heading(ACCENTED);
                 ui.label(format!(
-                    "{} {} « » — … →",
+                    "{} {} « » — … ’ œ",
                     ui::icons::CHECK_CIRCLE,
                     ui::icons::X
                 ));
@@ -388,7 +388,13 @@ fn settings_tab_offers_theme_and_text_size() {
     harness.get_by_label("Système");
     harness.get_by_label("Clair");
     harness.get_by_label("Sombre");
-    harness.get_by_label_contains("Taille du texte");
+    // The slider and its value field both carry the label.
+    assert!(
+        harness
+            .query_all_by_label_contains("Taille du texte")
+            .count()
+            >= 1
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -457,7 +463,7 @@ fn badge_returns_a_response_for_tooltips() {
         .with_context_setup(|ctx| ui::init_context(ctx, ThemePref::Dark, 1.0))
         .build_ui(move |ui| {
             let r = theme::badge(ui, Level::Ok, "Verified");
-            seen.set(r.sense.senses_hover() || r.rect.is_positive());
+            seen.set(r.rect.is_positive());
             r.on_hover_text("The signature does not guarantee harmlessness");
         });
     harness.run();
@@ -657,8 +663,8 @@ fn tab_moves_focus_and_focus_ring_is_visible() {
             ui.add_space(24.0);
             ui.horizontal(|ui| {
                 ui.add_space(24.0);
-                ui.button("First");
-                ui.button("Second");
+                let _ = ui.button("First");
+                let _ = ui.button("Second");
             });
             theme::paint_focus_ring(ui.ctx());
         });
@@ -670,7 +676,7 @@ fn tab_moves_focus_and_focus_ring_is_visible() {
         let rect = harness.get_by_label(label).rect();
         let img = harness.render().expect("render");
         let x = rect.center().x as u32;
-        let y = (rect.min.y - theme::FOCUS_RING_OFFSET - 1.0) as u32;
+        let y = ((rect.min.y - theme::FOCUS_RING_OFFSET).round() - 1.0) as u32;
         img.get_pixel(x, y).0 == [ring.r(), ring.g(), ring.b(), 255]
     };
     assert!(

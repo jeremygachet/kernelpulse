@@ -1,20 +1,12 @@
 //! "Processes" tab: header gauges, filter bar, and the layout of table and details panel.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 use super::live::Shared;
+use super::theme::{self, Series};
 use super::widgets::{fmt_seconds_axis, meter, time_plot};
-use super::{App, details_panel, process_table};
-use kernelpulse_core::analyzer::Severity;
+use super::{App, details_panel, icons, process_table};
 use kernelpulse_core::model::{fmt_bytes, fmt_duration};
-
-pub fn severity_color(s: Severity) -> Color32 {
-    match s {
-        Severity::Info => Color32::from_rgb(110, 160, 220),
-        Severity::Warning => Color32::from_rgb(230, 170, 50),
-        Severity::Critical => Color32::from_rgb(230, 80, 70),
-    }
-}
 
 fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     let s = &g.snapshot.system;
@@ -30,7 +22,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     ui.horizontal_top(|ui| {
         // CPU cores (in 1 to 4 columns, like htop).
         let core_w = ((avail * 0.55) / cols as f32 - 60.0).max(80.0);
-        let cores_height = ui
+        let cores_rect = ui
             .vertical(|ui| {
                 egui::Grid::new("cores")
                     .num_columns(cols)
@@ -55,8 +47,8 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
                     });
             })
             .response
-            .rect
-            .height();
+            .rect;
+        let cores_height = cores_rect.height();
         // A plain `ui.separator()` would stretch over the whole height left in the panel.
         let (sep, _) = ui.allocate_exact_size(egui::vec2(12.0, cores_height), egui::Sense::hover());
         ui.painter().vline(
@@ -65,7 +57,10 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
         ui.vertical(|ui| {
-            let w = (avail * 0.30).max(160.0);
+            // Room left of the cores group, minus the label (46 px) and the value written to the
+            // right of the bar (about 190 px for "used / total" with its icon).
+            let right = avail - cores_rect.width() - 12.0 - ui.spacing().item_spacing.x * 2.0;
+            let w = (right - 46.0 - 190.0).clamp(80.0, avail * 0.30);
             meter(
                 ui,
                 "CPU",
@@ -141,8 +136,8 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
         "sys_plot",
         90.0,
         vec![
-            ("CPU %", cpu, Color32::from_rgb(90, 170, 240)),
-            ("Mémoire %", mem, Color32::from_rgb(200, 120, 220)),
+            ("CPU %", cpu, Series::Cpu),
+            ("Mémoire %", mem, Series::Memory),
         ],
         Some(100.0),
         fmt_seconds_axis,
@@ -171,7 +166,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label("🔎");
+            ui.label(icons::MAGNIFYING_GLASS);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut app.filter)
                     .hint_text("Filtrer : nom, PID, commande, utilisateur (F3)")
@@ -181,7 +176,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 r.request_focus();
                 app.focus_filter = false;
             }
-            if !app.filter.is_empty() && ui.button("✖").clicked() {
+            if !app.filter.is_empty()
+                && theme::icon_button(ui, icons::X, "Effacer le filtre").clicked()
+            {
                 app.filter.clear();
             }
             ui.separator();

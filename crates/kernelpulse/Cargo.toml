@@ -30,7 +30,8 @@ kernelpulse-ai.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 eframe.workspace = true
-egui-phosphor.workspace = true
+# `subset` embeds only the icons listed in `ui/icons.rs` (compile-time font subsetting).
+egui-phosphor = { workspace = true, features = ["subset"] }
 egui_extras.workspace = true
 egui_plot.workspace = true
 env_logger.workspace = true

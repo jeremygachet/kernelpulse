@@ -1,9 +1,9 @@
 //! "Problems" tab: the anomalies currently active.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
-use super::process_view::severity_color;
+use super::theme::{self, Level};
 use super::{App, Tab};
 use kernelpulse_core::model::{Pid, fmt_duration};
 
@@ -12,12 +12,17 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let Ok(g) = shared.lock() else { return };
     let mut goto: Option<Pid> = None;
     let mut analyze: Option<Pid> = None;
+    let t = theme::current(ui.ctx());
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading("Processus problématiques (détection en temps réel)");
         ui.label(RichText::new("Règles : CPU soutenu, mémoire excessive, fuite mémoire (régression linéaire), zombie, blocage I/O, tempête d'I/O, boucle de crash, explosion d'enfants. Seuils réglables dans Paramètres.").weak());
         ui.separator();
         if g.analyzer.active.is_empty() {
-            ui.label(RichText::new("✔ Aucune anomalie active.").color(Color32::from_rgb(90, 190, 100)).size(16.0));
+            ui.label(
+                RichText::new(format!("{} Aucune anomalie active.", Level::Ok.icon()))
+                    .color(t.ok)
+                    .size(16.0),
+            );
             return;
         }
         TableBuilder::new(ui)
@@ -42,7 +47,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 for a in &g.analyzer.active {
                     body.row(22.0, |mut row| {
                         row.col(|ui| {
-                            ui.label(RichText::new(a.severity.label()).color(severity_color(a.severity)).strong());
+                            theme::badge(ui, Level::from(a.severity), a.severity.label());
                         });
                         row.col(|ui| {
                             ui.label(a.kind.label());
@@ -61,12 +66,14 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                         });
                         row.col(|ui| {
                             if a.pid != 0 {
-                                if ui.small_button("Voir").clicked() {
-                                    goto = Some(a.pid);
-                                }
-                                if ui.small_button("Analyser (IA)").clicked() {
-                                    analyze = Some(a.pid);
-                                }
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Voir").clicked() {
+                                        goto = Some(a.pid);
+                                    }
+                                    if ui.small_button("Analyser (IA)").clicked() {
+                                        analyze = Some(a.pid);
+                                    }
+                                });
                             }
                         });
                     });

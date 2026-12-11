@@ -37,7 +37,8 @@ Target contrast: ≥ 4.5:1 for text, ≥ 3:1 for graphical elements and useful b
 | `bg` | `#0F1419` | `#F7F9FB` | window background |
 | `surface` | `#171D24` | `#FFFFFF` | panels, cards |
 | `surface_alt` | `#1F2731` | `#EEF2F6` | alternating rows, fields |
-| `border` | `#2A3441` | `#D5DCE3` | separators, outlines |
+| `border` | `#2A3441` | `#D5DCE3` | decorative separators (exempt from the 3:1 rule) |
+| `border_strong` | `#66758A` | `#76828F` | outline of controls, buttons, fields (≥ 3:1 on every surface) |
 | `text` | `#E6EDF3` | `#12181F` | main text |
 | `text_muted` | `#9AA7B4` | `#5B6875` | secondary text (≥ 4.5:1 on `surface`) |
 
@@ -54,9 +55,9 @@ Target contrast: ≥ 4.5:1 for text, ≥ 3:1 for graphical elements and useful b
 
 | Meaning | Token | Dark (text / background) | Light (text / background) | Icon | Words FR / EN |
 |---|---|---|---|---|---|
-| Normal / low impact | `ok` | `#4ADE80` / `#4ADE80` 14 % | `#15803D` / `#DCFCE7` | ticked circle | Faible / Low |
+| Normal / low impact | `ok` | `#4ADE80` / `#4ADE80` 14 % | `#137A38` / `#DCFCE7` | ticked circle | Faible / Low |
 | Info | `info` | `#60A5FA` / 14 % | `#1D4ED8` / `#DBEAFE` | circled "i" | Info |
-| Warning / medium impact | `warn` | `#FBBF24` / 14 % | `#B45309` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
+| Warning / medium impact | `warn` | `#FBBF24` / 14 % | `#AE4F08` / `#FEF3C7` | triangle | Moyen, Attention / Medium, Warning |
 | Critical / high impact | `crit` | `#F87171` / 14 % | `#B91C1C` / `#FEE2E2` | octagon | Élevé, Critique / High, Critical |
 | Verified (signature) | `ok` | | | ticked shield | Vérifié / Verified |
 | Unsigned | `warn` | | | crossed shield | Non signé / Unsigned |
@@ -117,7 +118,7 @@ The different stroke styles guarantee readability without colour (colour blindne
 | Component | Rule |
 |---|---|
 | Main button | `accent` background, `on_accent` text, only one per area |
-| Secondary button | `border` outline, `text` text |
+| Secondary button | `border_strong` outline, `text` text |
 | Destructive button (Close, Kill) | `crit` text, `crit` outline; `crit` background only in the confirmation window |
 | Impact / severity badge | semantic background at 14 %, semantic text, icon + word |
 | Gauge (advanced mode) | thin 8 px bar, **value written to the right of the bar, never over it** (fixes the overlap seen in the screenshots) |
@@ -146,6 +147,8 @@ The different stroke styles guarantee readability without colour (colour blindne
 ## 10. Accessibility
 
 - Contrasts from the table in §3 verified by an automated test (ratio computed on each token pair).
+  The light `ok` and `warn` text colours were darkened slightly (`#15803D` → `#137A38`, `#B45309` →
+  `#AE4F08`) so that they also reach 4.5:1 on `surface_alt` (striped rows).
 - Full keyboard navigation: Tab, arrows in tables, Enter to open, Delete to close,
   Escape to cancel; focus always visible.
 - Accessibility tree (AccessKit, built into egui): every control has a name.

@@ -1,11 +1,11 @@
 //! Details panel of the selected process: identity, metrics, graphs, actions.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 use super::live::Shared;
-use super::process_view::severity_color;
+use super::theme::{self, Level, Series};
 use super::widgets::{fmt_seconds_axis, relative, time_plot};
-use super::{App, PendingAction, Tab};
+use super::{App, PendingAction, Tab, icons};
 use kernelpulse_core::actions::{self, Action};
 use kernelpulse_core::model::{Pid, fmt_bytes, fmt_duration, fmt_rate};
 
@@ -20,7 +20,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     ui.horizontal(|ui| {
         ui.heading(&p.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("✖").on_hover_text("Fermer le panneau").clicked() {
+            if theme::icon_button(ui, icons::X, "Fermer le panneau").clicked() {
                 app.selected = None;
             }
         });
@@ -77,10 +77,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     let anomalies: Vec<_> = g.analyzer.for_pid(pid).collect();
     if !anomalies.is_empty() {
         ui.add_space(4.0);
+        let t = theme::current(ui.ctx());
         for a in anomalies {
+            let level = Level::from(a.severity);
             ui.label(
-                RichText::new(format!("⚠ {} : {}", a.kind.label(), a.message))
-                    .color(severity_color(a.severity)),
+                RichText::new(format!(
+                    "{} {} : {}",
+                    level.icon(),
+                    a.kind.label(),
+                    a.message
+                ))
+                .color(level.color(&t)),
             );
         }
     }
@@ -93,11 +100,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
             ui,
             "p_cpu",
             90.0,
-            vec![(
-                "CPU",
-                relative(series.cpu_points(), now),
-                Color32::from_rgb(90, 170, 240),
-            )],
+            vec![("CPU", relative(series.cpu_points(), now), Series::Cpu)],
             Some(100.0),
             fmt_seconds_axis,
             |v| format!("{v:.0}"),
@@ -107,29 +110,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
             ui,
             "p_mem",
             90.0,
-            vec![(
-                "RSS",
-                relative(series.mem_points(), now),
-                Color32::from_rgb(200, 120, 220),
-            )],
+            vec![("RSS", relative(series.mem_points(), now), Series::Memory)],
             None,
             fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
         );
         let (r, w) = series.io_points();
-        ui.label(RichText::new("Disque").strong());
+        // One plot per direction: both are disk series, and a series is told apart by its
+        // stroke, so two lines of the same series would be ambiguous.
+        ui.label(RichText::new("Disque : lecture").strong());
         time_plot(
             ui,
-            "p_io",
-            80.0,
-            vec![
-                ("Lecture", relative(r, now), Color32::from_rgb(90, 190, 100)),
-                (
-                    "Écriture",
-                    relative(w, now),
-                    Color32::from_rgb(230, 140, 60),
-                ),
-            ],
+            "p_io_read",
+            70.0,
+            vec![("Lecture", relative(r, now), Series::Disk)],
+            None,
+            fmt_seconds_axis,
+            |v| fmt_bytes(v.max(0.0) as u64),
+        );
+        ui.label(RichText::new("Disque : écriture").strong());
+        time_plot(
+            ui,
+            "p_io_write",
+            70.0,
+            vec![("Écriture", relative(w, now), Series::Disk)],
             None,
             fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
@@ -169,7 +173,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     });
     ui.add_space(6.0);
     if ui
-        .button(RichText::new("🔍 Analyser avec l'IA…").strong())
+        .button(RichText::new(format!("{} Analyser avec l'IA…", icons::SPARKLE)).strong())
         .clicked()
     {
         app.ai.target = Some(pid);
