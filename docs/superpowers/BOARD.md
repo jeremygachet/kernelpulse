@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 16 |
-| Prêt | 3 |
-| En cours (agent) | 0 |
+| Prêt | 2 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 2 |
 | Fusionné | 17 |
 | Bloqué | 0 |
@@ -80,7 +80,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Prêt | — | — | 2026-12-11 22:44 | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Prêt | — | — | 2026-12-11 22:44 | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Fusionné | lot1-T18-capabilities | 645700c..3564b38 | 2026-12-11 22:11 | |
-| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Prêt | — | — | 2026-12-11 22:44 | |
+| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | En cours (agent) | lot1-T28-identity | — | 2026-12-11 22:44 | |
 
 ## Vague 2b
 
@@ -228,3 +228,4 @@ Le plus récent en dernier.
 - 2026-12-11 22:44 — T13 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 22:44 — T14 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 22:44 — T28 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:44 — T28 : Prêt → En cours (agent)
