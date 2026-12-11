@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use interprocess::local_socket::traits::Stream as _;
 use sha2::{Digest, Sha256};
 
 use crate::config::AutostartRecord;
@@ -123,7 +122,7 @@ pub struct SystemInspector;
 
 impl PeerInspector for SystemInspector {
     fn server_pid(&self, stream: &Stream) -> Option<u32> {
-        crate::platform::peer_cred::peer_pid(stream)
+        crate::platform::peer_cred::peer_pid(stream.as_local_socket())
     }
 
     fn exe_path(&self, pid: u32) -> Option<PathBuf> {

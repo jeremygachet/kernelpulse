@@ -48,3 +48,23 @@ pub fn owner_only_descriptor()
         owned
     }
 }
+
+/// Cancels every pending read and write on the named pipe whose handle value is `handle`,
+/// whichever thread started them. Named pipes have no I/O timeouts: the transport cancels the
+/// operation that outlived its deadline, which then fails.
+///
+/// The handle is a plain number here, so a stale one cannot cause memory unsafety, only a
+/// useless (or misdirected) cancellation: the watchdog that calls this is stopped before the pipe
+/// is closed.
+#[cfg(windows)]
+pub fn cancel_pending_io(handle: usize) {
+    use windows_sys::Win32::System::IO::CancelIoEx;
+
+    // SAFETY: CancelIoEx takes the handle by value and, with a null OVERLAPPED, asks for every
+    // pending request on it to be cancelled; it reads and writes no memory of ours. The result
+    // is ignored on purpose: "nothing to cancel" is the normal outcome when the operation ended
+    // just before the deadline.
+    unsafe {
+        CancelIoEx(handle as *mut std::ffi::c_void, std::ptr::null());
+    }
+}

@@ -15,12 +15,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use interprocess::local_socket::traits::Stream as _;
+use interprocess::local_socket::traits::{Listener as _, Stream as _};
 use interprocess::local_socket::{Listener, ListenerOptions, Name};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-
-pub use interprocess::local_socket::Stream;
 
 /// Largest frame accepted or produced: 8 MiB.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -48,6 +46,306 @@ pub enum IpcError {
     Refused(String),
     #[error("protocol error: {0}")]
     Protocol(String),
+}
+
+/// A connection of the local socket / named pipe, with a bound on every read and write.
+///
+/// On Unix the bounds are the socket's own timeouts. Named pipes have none (`interprocess`
+/// answers `Unsupported`), so on Windows each operation is armed with a [`watchdog`] that
+/// cancels it at the deadline (`CancelIoEx`); the caller sees the same `TimedOut` error. Either
+/// way a read that times out loses nothing (see [`FrameReader`]) and a write that times out
+/// means the peer does not read: the caller drops the connection.
+#[derive(Debug)]
+pub struct Stream {
+    // The watchdog is declared first so that it stops (and is joined) before the handle it
+    // cancels I/O on is closed.
+    #[cfg(windows)]
+    deadlines: Deadlines,
+    inner: interprocess::local_socket::Stream,
+}
+
+#[cfg(windows)]
+#[derive(Debug, Default)]
+struct Deadlines {
+    watchdog: Option<watchdog::Watchdog>,
+    recv: Option<Duration>,
+    send: Option<Duration>,
+}
+
+/// Cancels the pending I/O of a named pipe handle. The handle outlives the watchdog (see the
+/// field order of [`Stream`]).
+#[cfg(windows)]
+struct PipeCancel(usize);
+
+#[cfg(windows)]
+impl watchdog::Cancel for PipeCancel {
+    fn cancel(&self) {
+        // The handle is the one of the `Stream` that owns this watchdog, which is stopped
+        // (joined) before the stream's handle is closed (field order of `Stream`).
+        crate::platform::pipe_acl::cancel_pending_io(self.0);
+    }
+}
+
+impl Stream {
+    fn new(inner: interprocess::local_socket::Stream) -> Self {
+        Self {
+            #[cfg(windows)]
+            deadlines: Deadlines::default(),
+            inner,
+        }
+    }
+
+    /// The underlying `interprocess` stream (process id of the peer).
+    pub fn as_local_socket(&self) -> &interprocess::local_socket::Stream {
+        &self.inner
+    }
+
+    /// Longest a single read may wait; `None` waits for ever.
+    pub fn set_recv_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.inner.set_recv_timeout(timeout)
+        }
+        #[cfg(windows)]
+        {
+            self.deadlines.recv = timeout;
+            self.ensure_watchdog(timeout)
+        }
+    }
+
+    /// Longest a single write may wait; `None` waits for ever.
+    pub fn set_send_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.inner.set_send_timeout(timeout)
+        }
+        #[cfg(windows)]
+        {
+            self.deadlines.send = timeout;
+            self.ensure_watchdog(timeout)
+        }
+    }
+
+    /// Starts the watchdog of the connection the first time a deadline is asked for.
+    #[cfg(windows)]
+    fn ensure_watchdog(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+
+        if timeout.is_some() && self.deadlines.watchdog.is_none() {
+            // A named pipe is the only kind of local socket on Windows.
+            let interprocess::local_socket::Stream::NamedPipe(pipe) = &self.inner;
+            let handle = pipe.as_handle().as_raw_handle() as usize;
+            self.deadlines.watchdog = Some(watchdog::Watchdog::spawn(PipeCancel(handle))?);
+        }
+        Ok(())
+    }
+
+    /// Runs one read or write, bounded by `limit` (Windows).
+    #[cfg(windows)]
+    fn bounded<T>(
+        &mut self,
+        send: bool,
+        op: impl FnOnce(&mut interprocess::local_socket::Stream) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let limit = if send {
+            self.deadlines.send
+        } else {
+            self.deadlines.recv
+        };
+        match (&self.deadlines.watchdog, limit) {
+            (Some(watchdog), Some(limit)) => {
+                let armed = watchdog.arm(limit);
+                let result = op(&mut self.inner);
+                armed.finish(result)
+            }
+            _ => op(&mut self.inner),
+        }
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        {
+            self.inner.read(buf)
+        }
+        #[cfg(windows)]
+        {
+            self.bounded(false, |inner| inner.read(buf))
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        {
+            self.inner.write(buf)
+        }
+        #[cfg(windows)]
+        {
+            self.bounded(true, |inner| inner.write(buf))
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Deadlines for operations that cannot time out by themselves.
+pub mod watchdog {
+    use std::io;
+    use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+    use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
+
+    /// A cancellation that lands before the operation started does nothing: it is repeated at
+    /// this rate until the operation is disarmed.
+    const REPEAT: Duration = Duration::from_millis(10);
+
+    /// Cancels the operation that is blocked right now (on Windows: `CancelIoEx`).
+    pub trait Cancel: Send + Sync + 'static {
+        fn cancel(&self);
+    }
+
+    #[derive(Default)]
+    struct State {
+        deadline: Option<Instant>,
+        fired: bool,
+        closed: bool,
+    }
+
+    struct Shared {
+        state: Mutex<State>,
+        wake: Condvar,
+    }
+
+    fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+        state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A thread that cancels the operation it is armed for when its deadline passes. It sleeps
+    /// (no timer, no wake-up) while nothing is armed.
+    pub struct Watchdog {
+        shared: Arc<Shared>,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl std::fmt::Debug for Watchdog {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Watchdog")
+        }
+    }
+
+    impl Watchdog {
+        pub fn spawn(canceller: impl Cancel) -> io::Result<Self> {
+            let shared = Arc::new(Shared {
+                state: Mutex::new(State::default()),
+                wake: Condvar::new(),
+            });
+            let thread = std::thread::Builder::new()
+                .name("ipc-watchdog".into())
+                .spawn({
+                    let shared = shared.clone();
+                    move || watch(&shared, &canceller)
+                })?;
+            Ok(Self {
+                shared,
+                thread: Some(thread),
+            })
+        }
+
+        /// Starts the clock of one operation: when `timeout` has passed and the returned guard
+        /// is still alive, the operation is cancelled.
+        pub fn arm(&self, timeout: Duration) -> Armed<'_> {
+            {
+                let mut state = lock(&self.shared.state);
+                state.deadline = Some(Instant::now() + timeout);
+                state.fired = false;
+            }
+            self.shared.wake.notify_one();
+            Armed { watchdog: self }
+        }
+    }
+
+    impl Drop for Watchdog {
+        fn drop(&mut self) {
+            lock(&self.shared.state).closed = true;
+            self.shared.wake.notify_one();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn watch(shared: &Shared, canceller: &dyn Cancel) {
+        let mut state = lock(&shared.state);
+        loop {
+            if state.closed {
+                return;
+            }
+            let wait = state.deadline.map(|deadline| {
+                let now = Instant::now();
+                if now >= deadline {
+                    state.fired = true;
+                    // Under the lock: a disarm cannot slip in between, so the cancellation
+                    // never reaches the next operation.
+                    canceller.cancel();
+                    REPEAT
+                } else {
+                    deadline - now
+                }
+            });
+            state = match wait {
+                None => shared
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(wait) => {
+                    shared
+                        .wake
+                        .wait_timeout(state, wait)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
+        }
+    }
+
+    /// An operation that is being watched; dropping it disarms the watchdog.
+    pub struct Armed<'a> {
+        watchdog: &'a Watchdog,
+    }
+
+    impl Armed<'_> {
+        /// Whether the deadline passed (the operation was cancelled).
+        pub fn fired(&self) -> bool {
+            lock(&self.watchdog.shared.state).fired
+        }
+
+        fn disarm(&self) -> bool {
+            let mut state = lock(&self.watchdog.shared.state);
+            state.deadline = None;
+            state.fired
+        }
+
+        /// Disarms and returns `result`, except that an error of an operation that was cancelled
+        /// is reported as [`io::ErrorKind::TimedOut`], whatever the system called it.
+        pub fn finish<T>(self, result: io::Result<T>) -> io::Result<T> {
+            let fired = self.disarm();
+            match result {
+                Err(_) if fired => Err(io::ErrorKind::TimedOut.into()),
+                other => other,
+            }
+        }
+    }
+
+    impl Drop for Armed<'_> {
+        fn drop(&mut self) {
+            self.disarm();
+        }
+    }
 }
 
 /// Maps the I/O errors that mean "the other side is gone" to [`IpcError::Closed`].
@@ -295,7 +593,12 @@ impl Endpoint {
 
 /// Connects to the server of `endpoint`.
 pub fn connect_stream(endpoint: &Endpoint) -> io::Result<Stream> {
-    Stream::connect(endpoint.to_name()?)
+    interprocess::local_socket::Stream::connect(endpoint.to_name()?).map(Stream::new)
+}
+
+/// Waits for the next client of `listener`.
+pub fn accept(listener: &Listener) -> io::Result<Stream> {
+    listener.accept().map(Stream::new)
 }
 
 /// Creates the listening side of `endpoint`, reachable by the current user only.

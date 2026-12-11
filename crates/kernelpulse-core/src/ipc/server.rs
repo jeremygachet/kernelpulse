@@ -18,8 +18,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use interprocess::local_socket::traits::{Listener as _, Stream as _};
-
 use crate::config::Settings;
 use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
 use crate::ipc::{LiveState, MaintenanceReport, PROTO_VERSION, Request, Response};
@@ -271,7 +269,7 @@ impl Drop for IpcServer {
 
 fn accept_loop(shared: &Arc<Shared>, listener: &interprocess::local_socket::Listener) {
     while !shared.shutdown.load(Ordering::Acquire) {
-        let stream = match listener.accept() {
+        let stream = match transport::accept(listener) {
             Ok(stream) => stream,
             Err(e) => {
                 if shared.shutdown.load(Ordering::Acquire) {

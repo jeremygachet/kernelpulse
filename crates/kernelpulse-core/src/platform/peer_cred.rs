@@ -15,6 +15,8 @@ use interprocess::local_socket::traits::StreamCommon as _;
 
 /// Process id of the other end of `conn`: the server for a client stream, the client for a
 /// stream returned by `accept`.
+// The pid is signed on Unix and already a `u32` on Windows.
+#[allow(clippy::useless_conversion)]
 pub fn peer_pid(conn: &Stream) -> Option<u32> {
     conn.peer_creds()
         .ok()?
