@@ -5,7 +5,9 @@
 //! Runs `claude -p` as a child process: the dossier goes to its standard input (never on the
 //! command line), every tool and MCP server is disabled, it runs from an empty scratch directory
 //! so no project `CLAUDE.md` is picked up, and on timeout the whole process tree is killed.
-//! No shell is involved (a Windows `.cmd` shim is started through `cmd /C` with fixed arguments).
+//! No shell is involved (a Windows `.cmd` shim is started through `cmd /C` with fixed arguments
+//! only: the system prompt is handed over as a file in the scratch directory, never as text on
+//! the command line, so no `cmd` metacharacter or length limit can come into play).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +28,9 @@ const MAX_ERR_CHARS: usize = 500;
 /// How long to wait for the output pipes after the process exited (a leaked descendant could
 /// hold them open).
 const PIPE_GRACE: Duration = Duration::from_secs(2);
+
+/// Name of the system prompt file inside the scratch directory.
+const SYSTEM_FILE: &str = "system.txt";
 
 pub struct ClaudeCliProvider {
     bin: PathBuf,
@@ -129,6 +134,10 @@ impl ClaudeCliProvider {
 impl AiProvider for ClaudeCliProvider {
     fn analyze(&self, system: &str, context: &str) -> Result<AiReport> {
         let scratch = ScratchDir::create()?;
+        // The command runs inside the scratch directory: a fixed relative name keeps every
+        // argument constant.
+        std::fs::write(scratch.path().join(SYSTEM_FILE), system)
+            .context("cannot write the system prompt")?;
         let args = [
             "-p",
             "--output-format",
@@ -137,8 +146,8 @@ impl AiProvider for ClaudeCliProvider {
             "",
             "--strict-mcp-config",
             "--no-session-persistence",
-            "--system-prompt",
-            system,
+            "--system-prompt-file",
+            SYSTEM_FILE,
         ];
         let out = self.run(&args, context, scratch.path())?;
         parse_output(&out)

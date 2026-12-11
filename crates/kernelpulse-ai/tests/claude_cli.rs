@@ -106,7 +106,10 @@ fn system_prompt_sent_via_file_not_args() {
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
     p.analyze("SYSTEM-MARKER-7 & whoami", "ctx").unwrap();
     let args = read(&d, "args");
-    assert!(!args.contains("SYSTEM-MARKER-7"), "system prompt leaked into args");
+    assert!(
+        !args.contains("SYSTEM-MARKER-7"),
+        "system prompt leaked into args"
+    );
     let lines: Vec<&str> = args.lines().collect();
     let i = lines
         .iter()

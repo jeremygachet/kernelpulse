@@ -36,8 +36,14 @@ impl TreeGuard {
 }
 
 /// Kills `child` and its descendants, then reaps it.
+///
+/// Unix: the child must have been configured with [`configure`] (its own process group).
+/// Windows: the descendants that exist at call time are found through their parent links and
+/// terminated with `taskkill /T`; a Job Object created now could not capture them, so callers
+/// that need the guarantee (including descendants spawned later) use [`attach`] right after
+/// spawning.
 pub fn kill_tree(child: &mut Child) {
-    attach(child).kill();
+    imp::kill_tree(child);
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -62,6 +68,10 @@ mod imp {
         }
     }
 
+    pub fn kill_tree(child: &Child) {
+        kill(&attach(child));
+    }
+
     pub fn kill(inner: &Inner) {
         if inner.pgid > 1 {
             // SAFETY: `killpg` only sends a signal; the group id is the pid of a child we
@@ -77,7 +87,7 @@ mod imp {
 mod imp {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, Stdio};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
@@ -118,6 +128,18 @@ mod imp {
             }
             Inner { job }
         }
+    }
+
+    /// Kills the tree below an already running child: `taskkill /T` walks the parent links of
+    /// the processes alive right now (a late Job Object could not contain them).
+    pub fn kill_tree(child: &Child) {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     pub fn kill(inner: &Inner) {
