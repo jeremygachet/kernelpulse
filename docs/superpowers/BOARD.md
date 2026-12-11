@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 16 |
-| Prêt | 0 |
+| Backlog | 15 |
+| Prêt | 1 |
 | En cours (agent) | 2 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 18 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 19 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 18 / 38**
+**Fusionné : 19 / 38**
 
 ## Statuts
 
@@ -78,7 +78,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | En cours (agent) | lot1-T13-ipc | — | 2026-12-11 22:44 | |
-| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | En revue (agent neuf) | lot1-T14-retention-ui | 46a6e89..7fc5aa3 | 2026-12-11 23:03 | |
+| T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Fusionné | lot1-T14-retention-ui | 46a6e89..7fc5aa3 | 2026-12-11 23:05 | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Fusionné | lot1-T18-capabilities | 645700c..3564b38 | 2026-12-11 22:11 | |
 | T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | En cours (agent) | lot1-T28-identity | — | 2026-12-11 22:44 | |
 
@@ -87,7 +87,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Backlog | — | — | — | |
-| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | Backlog | — | — | — | |
+| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | Prêt | — | — | 2026-12-11 23:05 | |
 | T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Backlog | — | — | — | |
 
 ## Vague 3
@@ -233,3 +233,5 @@ Le plus récent en dernier.
 - 2026-12-11 22:44 — T14 : Prêt → En cours (agent)
 - 2026-12-11 22:46 — T10 : En revue (agent neuf) → Fusionné (fusion d9b12d0)
 - 2026-12-11 23:03 — T14 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 23:05 — T14 : En revue (agent neuf) → Fusionné (fusion 94027b8)
+- 2026-12-11 23:05 — T16 : Backlog → Prêt (dépendances fusionnées)
