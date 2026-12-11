@@ -1,1 +1,3073 @@
-[]
+[
+  {
+    "name": "System",
+    "os": "Windows",
+    "title": {
+      "en": "Windows kernel",
+      "fr": "Noyau Windows"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The core of Windows. It runs drivers and low-level system work, and has no program file you could open.",
+      "fr": "Le cœur de Windows. Il exécute les pilotes et les tâches système de bas niveau, et n'a pas de fichier programme que l'on pourrait ouvrir."
+    }
+  },
+  {
+    "name": "System Idle Process",
+    "os": "Windows",
+    "title": {
+      "en": "Idle time",
+      "fr": "Temps d'inactivité"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Not a real program: its share of CPU shows how much of the processor is currently unused.",
+      "fr": "Ce n'est pas un vrai programme : sa part de processeur indique la proportion actuellement inutilisée."
+    }
+  },
+  {
+    "name": "Registry",
+    "os": "Windows",
+    "title": {
+      "en": "Windows registry",
+      "fr": "Registre Windows"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Keeps the Windows registry, the database of system and application settings, in memory.",
+      "fr": "Garde en mémoire le registre Windows, la base de données des réglages du système et des applications."
+    }
+  },
+  {
+    "name": "Memory Compression",
+    "os": "Windows",
+    "title": {
+      "en": "Memory compression",
+      "fr": "Compression mémoire"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Squeezes rarely used memory so Windows can keep more programs open without slowing down.",
+      "fr": "Compresse la mémoire peu utilisée pour que Windows garde davantage de programmes ouverts sans ralentir."
+    }
+  },
+  {
+    "name": "Secure System",
+    "os": "Windows",
+    "title": {
+      "en": "Secure kernel",
+      "fr": "Noyau sécurisé"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Protected part of Windows used by virtualization-based security features.",
+      "fr": "Partie protégée de Windows utilisée par les fonctions de sécurité basées sur la virtualisation."
+    }
+  },
+  {
+    "name": "vmmem",
+    "os": "Windows",
+    "title": {
+      "en": "Virtual machine memory",
+      "fr": "Mémoire des machines virtuelles"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Represents the memory and CPU used by a virtual machine such as WSL 2 or Windows Sandbox. Close the virtual machine to free it.",
+      "fr": "Représente la mémoire et le processeur utilisés par une machine virtuelle comme WSL 2 ou Windows Sandbox. Fermez la machine virtuelle pour les libérer."
+    }
+  },
+  {
+    "name": "vmmemWSL",
+    "os": "Windows",
+    "title": {
+      "en": "WSL virtual machine",
+      "fr": "Machine virtuelle WSL"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The memory and CPU used by the Linux environment of WSL. Run \"wsl --shutdown\" to release it.",
+      "fr": "La mémoire et le processeur utilisés par l'environnement Linux de WSL. Lancez « wsl --shutdown » pour les libérer."
+    }
+  },
+  {
+    "name": "smss.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Session Manager",
+      "fr": "Gestionnaire de session"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\smss.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Starts each user session during boot. It runs once per session and uses almost nothing.",
+      "fr": "Démarre chaque session utilisateur au démarrage. Il s'exécute une fois par session et consomme presque rien."
+    }
+  },
+  {
+    "name": "csrss.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Client Server Runtime",
+      "fr": "Exécution client/serveur"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\csrss.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Core Windows component that handles console windows and some system tasks. Windows cannot run without it.",
+      "fr": "Composant essentiel de Windows qui gère les fenêtres de console et certaines tâches système. Windows ne peut pas fonctionner sans lui."
+    }
+  },
+  {
+    "name": "wininit.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Start-Up",
+      "fr": "Démarrage de Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wininit.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Starts the background services of Windows at boot.",
+      "fr": "Lance les services d'arrière-plan de Windows au démarrage."
+    }
+  },
+  {
+    "name": "winlogon.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Logon",
+      "fr": "Ouverture de session Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\winlogon.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Handles signing in, signing out and locking the screen.",
+      "fr": "Gère l'ouverture et la fermeture de session ainsi que le verrouillage de l'écran."
+    }
+  },
+  {
+    "name": "services.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Service Control Manager",
+      "fr": "Gestionnaire de services"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\services.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Starts, stops and supervises the Windows services.",
+      "fr": "Démarre, arrête et supervise les services Windows."
+    }
+  },
+  {
+    "name": "lsass.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Local Security Authority",
+      "fr": "Autorité de sécurité locale"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\lsass.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Checks passwords and enforces security policies when you sign in.",
+      "fr": "Vérifie les mots de passe et applique les stratégies de sécurité à l'ouverture de session."
+    }
+  },
+  {
+    "name": "svchost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Service Host",
+      "fr": "Hôte de service"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\svchost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "A container that runs many Windows services at once. Several copies are normal, each one hosting a different group of services.",
+      "fr": "Un conteneur qui exécute de nombreux services Windows à la fois. Plusieurs copies sont normales : chacune héberge un groupe de services différent."
+    }
+  },
+  {
+    "name": "fontdrvhost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Font Driver Host",
+      "fr": "Hôte du pilote de polices"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\fontdrvhost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Loads fonts for Windows in a protected process.",
+      "fr": "Charge les polices de Windows dans un processus protégé."
+    }
+  },
+  {
+    "name": "dwm.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Desktop Window Manager",
+      "fr": "Gestionnaire de fenêtres du bureau"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\dwm.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Draws windows, transparency and animations on your screen. It uses more when many windows or screens are open.",
+      "fr": "Dessine les fenêtres, les transparences et les animations à l'écran. Il consomme davantage avec beaucoup de fenêtres ou d'écrans."
+    }
+  },
+  {
+    "name": "explorer.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Explorer",
+      "fr": "Explorateur Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\explorer.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the desktop, the taskbar, the Start menu and your file windows. Restarting it is harmless.",
+      "fr": "Affiche le bureau, la barre des tâches, le menu Démarrer et vos fenêtres de fichiers. Le redémarrer est sans danger."
+    }
+  },
+  {
+    "name": "sihost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Shell Infrastructure Host",
+      "fr": "Hôte d'infrastructure du shell"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\sihost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Supports parts of the desktop such as the Start menu and notifications.",
+      "fr": "Prend en charge des éléments du bureau comme le menu Démarrer et les notifications."
+    }
+  },
+  {
+    "name": "taskhostw.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Host Process for Windows Tasks",
+      "fr": "Processus hôte des tâches Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\taskhostw.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Runs background tasks and small system components in the signed-in session.",
+      "fr": "Exécute des tâches d'arrière-plan et de petits composants système dans la session ouverte."
+    }
+  },
+  {
+    "name": "ctfmon.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Text Input Service",
+      "fr": "Service de saisie de texte"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\ctfmon.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Handles keyboard layouts, handwriting and speech input.",
+      "fr": "Gère les dispositions de clavier, l'écriture manuscrite et la saisie vocale."
+    }
+  },
+  {
+    "name": "conhost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Console Window Host",
+      "fr": "Hôte de la fenêtre de console"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\conhost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Draws the window of command-line programs. One appears for each console that is open.",
+      "fr": "Dessine la fenêtre des programmes en ligne de commande. Il y en a un pour chaque console ouverte."
+    }
+  },
+  {
+    "name": "RuntimeBroker.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Runtime Broker",
+      "fr": "Courtier d'exécution"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\RuntimeBroker.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Manages the permissions that Microsoft Store apps get, such as camera or location.",
+      "fr": "Gère les autorisations accordées aux applications du Microsoft Store, comme l'appareil photo ou la position."
+    }
+  },
+  {
+    "name": "dllhost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "COM Surrogate",
+      "fr": "Substitut COM"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\dllhost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Hosts system components for other programs, for example to produce picture thumbnails safely.",
+      "fr": "Héberge des composants système pour d'autres programmes, par exemple pour créer les miniatures d'images en toute sécurité."
+    }
+  },
+  {
+    "name": "WmiPrvSE.exe",
+    "os": "Windows",
+    "title": {
+      "en": "WMI Provider Host",
+      "fr": "Hôte du fournisseur WMI"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wbem\\WmiPrvSE.exe",
+      "%SystemRoot%\\SysWOW64\\wbem\\WmiPrvSE.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Answers management and monitoring requests from Windows and from administration tools.",
+      "fr": "Répond aux demandes de gestion et de supervision de Windows et des outils d'administration."
+    }
+  },
+  {
+    "name": "spoolsv.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Print Spooler",
+      "fr": "Spouleur d'impression"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\spoolsv.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Queues documents and sends them to your printers.",
+      "fr": "Met les documents en file d'attente et les envoie aux imprimantes."
+    }
+  },
+  {
+    "name": "SearchIndexer.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Search Indexer",
+      "fr": "Indexeur de recherche Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\SearchIndexer.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Builds the list of your files and e-mails so searches are fast. It can be busy for a while after big changes.",
+      "fr": "Construit la liste de vos fichiers et courriels pour accélérer les recherches. Il peut être occupé un moment après de gros changements."
+    }
+  },
+  {
+    "name": "SearchProtocolHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Search Protocol Host",
+      "fr": "Hôte du protocole de recherche"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\SearchProtocolHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Helps the search indexer read the content of files.",
+      "fr": "Aide l'indexeur de recherche à lire le contenu des fichiers."
+    }
+  },
+  {
+    "name": "SearchFilterHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Search Filter Host",
+      "fr": "Hôte de filtre de recherche"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\SearchFilterHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Helps the search indexer extract text from different kinds of files.",
+      "fr": "Aide l'indexeur de recherche à extraire le texte de différents types de fichiers."
+    }
+  },
+  {
+    "name": "audiodg.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Audio Device Graph",
+      "fr": "Graphe de périphérique audio"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\audiodg.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Processes sound effects and mixes audio before it reaches your speakers.",
+      "fr": "Traite les effets sonores et mélange l'audio avant qu'il n'arrive aux haut-parleurs."
+    }
+  },
+  {
+    "name": "LogonUI.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Sign-in screen",
+      "fr": "Écran de connexion"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\LogonUI.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the sign-in and lock screen.",
+      "fr": "Affiche l'écran de connexion et de verrouillage."
+    }
+  },
+  {
+    "name": "WUDFHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Driver Framework Host",
+      "fr": "Hôte du framework de pilotes"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\WUDFHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Runs drivers for devices such as phones, cameras and sensors outside the kernel.",
+      "fr": "Exécute en dehors du noyau les pilotes d'appareils comme les téléphones, caméras et capteurs."
+    }
+  },
+  {
+    "name": "dasHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Device Association Host",
+      "fr": "Hôte d'association d'appareils"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\dasHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Pairs and manages wireless and network devices.",
+      "fr": "Associe et gère les appareils sans fil et réseau."
+    }
+  },
+  {
+    "name": "sppsvc.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Software Protection",
+      "fr": "Protection logicielle"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\sppsvc.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Checks the licence and activation of Windows and Microsoft software.",
+      "fr": "Vérifie la licence et l'activation de Windows et des logiciels Microsoft."
+    }
+  },
+  {
+    "name": "unsecapp.exe",
+    "os": "Windows",
+    "title": {
+      "en": "WMI Sink",
+      "fr": "Récepteur WMI"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wbem\\unsecapp.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Receives answers from WMI management requests on behalf of other programs.",
+      "fr": "Reçoit les réponses aux requêtes de gestion WMI pour le compte d'autres programmes."
+    }
+  },
+  {
+    "name": "SgrmBroker.exe",
+    "os": "Windows",
+    "title": {
+      "en": "System Guard Runtime Monitor",
+      "fr": "Moniteur d'exécution System Guard"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\SgrmBroker.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Part of Windows security that checks the integrity of the system while it runs.",
+      "fr": "Élément de la sécurité Windows qui contrôle l'intégrité du système pendant son fonctionnement."
+    }
+  },
+  {
+    "name": "wlanext.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Wi-Fi Extensibility Host",
+      "fr": "Hôte d'extensibilité Wi-Fi"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wlanext.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Helps Windows handle Wi-Fi networks and hotspots.",
+      "fr": "Aide Windows à gérer les réseaux Wi-Fi et les points d'accès."
+    }
+  },
+  {
+    "name": "MusNotification.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Update notification",
+      "fr": "Notification de mise à jour"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\MusNotification.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows messages about Windows updates and restarts.",
+      "fr": "Affiche les messages relatifs aux mises à jour de Windows et aux redémarrages."
+    }
+  },
+  {
+    "name": "MoUsoCoreWorker.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Update Orchestrator worker",
+      "fr": "Agent de l'orchestrateur de mises à jour"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\UUS\\**\\MoUsoCoreWorker.exe",
+      "%SystemRoot%\\System32\\MoUsoCoreWorker.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Downloads and prepares Windows updates in the background.",
+      "fr": "Télécharge et prépare les mises à jour de Windows en arrière-plan."
+    }
+  },
+  {
+    "name": "TiWorker.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Modules Installer Worker",
+      "fr": "Agent d'installation des modules Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\WinSxS\\**\\TiWorker.exe",
+      "%SystemRoot%\\servicing\\TiWorker.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Installs Windows updates and optional features. High use during an update is normal.",
+      "fr": "Installe les mises à jour et fonctionnalités facultatives de Windows. Une forte activité pendant une mise à jour est normale."
+    }
+  },
+  {
+    "name": "TrustedInstaller.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Modules Installer",
+      "fr": "Programme d'installation des modules Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\servicing\\TrustedInstaller.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The service that is allowed to change protected system files during updates.",
+      "fr": "Le service autorisé à modifier les fichiers système protégés pendant les mises à jour."
+    }
+  },
+  {
+    "name": "CompatTelRunner.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Compatibility Telemetry",
+      "fr": "Télémétrie de compatibilité"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\CompatTelRunner.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Collects program compatibility information for Microsoft. It runs from time to time and can use the disk for a while.",
+      "fr": "Collecte pour Microsoft des informations de compatibilité des programmes. Il s'exécute de temps en temps et peut solliciter le disque un moment."
+    }
+  },
+  {
+    "name": "backgroundTaskHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Background Task Host",
+      "fr": "Hôte des tâches en arrière-plan"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\backgroundTaskHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Runs background work for Microsoft Store apps.",
+      "fr": "Exécute le travail d'arrière-plan des applications du Microsoft Store."
+    }
+  },
+  {
+    "name": "smartscreen.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows SmartScreen",
+      "fr": "Windows SmartScreen"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\smartscreen.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Checks downloaded programs and web addresses against Microsoft's reputation data.",
+      "fr": "Compare les programmes téléchargés et les adresses web aux données de réputation de Microsoft."
+    }
+  },
+  {
+    "name": "SecurityHealthService.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Security service",
+      "fr": "Service Sécurité Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\SecurityHealthService.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Reports the state of antivirus, firewall and updates to the Windows Security app.",
+      "fr": "Signale l'état de l'antivirus, du pare-feu et des mises à jour à l'application Sécurité Windows."
+    }
+  },
+  {
+    "name": "SecurityHealthSystray.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Security icon",
+      "fr": "Icône Sécurité Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\SecurityHealthSystray.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the Windows Security icon in the notification area.",
+      "fr": "Affiche l'icône Sécurité Windows dans la zone de notification."
+    }
+  },
+  {
+    "name": "MsMpEng.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Microsoft Defender Antivirus",
+      "fr": "Antivirus Microsoft Defender"
+    },
+    "expected_paths": [
+      "%ProgramData%\\Microsoft\\Windows Defender\\Platform\\*\\MsMpEng.exe",
+      "%ProgramFiles%\\Windows Defender\\MsMpEng.exe"
+    ],
+    "expected_signer": "Microsoft*",
+    "description": {
+      "en": "The scanning engine of Microsoft Defender. It uses more CPU and disk during scans.",
+      "fr": "Le moteur d'analyse de Microsoft Defender. Il consomme davantage de processeur et de disque pendant les analyses."
+    }
+  },
+  {
+    "name": "NisSrv.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Defender network inspection",
+      "fr": "Inspection réseau de Defender"
+    },
+    "expected_paths": [
+      "%ProgramData%\\Microsoft\\Windows Defender\\Platform\\*\\NisSrv.exe",
+      "%ProgramFiles%\\Windows Defender\\NisSrv.exe"
+    ],
+    "expected_signer": "Microsoft*",
+    "description": {
+      "en": "Part of Microsoft Defender that looks for known attacks in network traffic.",
+      "fr": "Partie de Microsoft Defender qui recherche des attaques connues dans le trafic réseau."
+    }
+  },
+  {
+    "name": "ApplicationFrameHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Application Frame Host",
+      "fr": "Hôte de cadre d'application"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\ApplicationFrameHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the windows of Microsoft Store apps.",
+      "fr": "Affiche les fenêtres des applications du Microsoft Store."
+    }
+  },
+  {
+    "name": "ShellExperienceHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Shell Experience",
+      "fr": "Interface du shell Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\SystemApps\\ShellExperienceHost_*\\ShellExperienceHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Draws parts of the desktop such as the calendar and volume flyouts.",
+      "fr": "Dessine des éléments du bureau comme le calendrier et le panneau de volume."
+    }
+  },
+  {
+    "name": "StartMenuExperienceHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Start menu",
+      "fr": "Menu Démarrer"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\SystemApps\\Microsoft.Windows.StartMenuExperienceHost_*\\StartMenuExperienceHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Displays the Start menu.",
+      "fr": "Affiche le menu Démarrer."
+    }
+  },
+  {
+    "name": "SearchHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Search interface",
+      "fr": "Interface de recherche Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\SystemApps\\MicrosoftWindows.Client.CBS_*\\SearchHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the search box and its results on the taskbar.",
+      "fr": "Affiche la zone de recherche de la barre des tâches et ses résultats."
+    }
+  },
+  {
+    "name": "SearchApp.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Search app",
+      "fr": "Application de recherche Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\SystemApps\\Microsoft.Windows.Search_*\\SearchApp.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the search box and its results on the taskbar (older Windows 10 builds).",
+      "fr": "Affiche la zone de recherche de la barre des tâches et ses résultats (anciennes versions de Windows 10)."
+    }
+  },
+  {
+    "name": "TextInputHost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Text input panel",
+      "fr": "Panneau de saisie de texte"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\SystemApps\\MicrosoftWindows.Client.CBS_*\\TextInputHost.exe",
+      "%SystemRoot%\\SystemApps\\Microsoft.Windows.TextInput_*\\TextInputHost.exe",
+      "%SystemRoot%\\System32\\TextInputHost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the touch keyboard, emoji panel and clipboard history.",
+      "fr": "Affiche le clavier tactile, le panneau des émojis et l'historique du presse-papiers."
+    }
+  },
+  {
+    "name": "LockApp.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Lock screen",
+      "fr": "Écran de verrouillage"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\SystemApps\\Microsoft.LockApp_*\\LockApp.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows the lock screen picture and information.",
+      "fr": "Affiche l'image et les informations de l'écran de verrouillage."
+    }
+  },
+  {
+    "name": "SystemSettings.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Settings",
+      "fr": "Paramètres Windows"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\ImmersiveControlPanel\\SystemSettings.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The Settings app of Windows.",
+      "fr": "L'application Paramètres de Windows."
+    }
+  },
+  {
+    "name": "UserOOBEBroker.exe",
+    "os": "Windows",
+    "title": {
+      "en": "First-run experience broker",
+      "fr": "Courtier de première utilisation"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\oobe\\UserOOBEBroker.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Shows first-run suggestions and setup screens.",
+      "fr": "Affiche les suggestions et écrans de configuration de première utilisation."
+    }
+  },
+  {
+    "name": "taskmgr.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Task Manager",
+      "fr": "Gestionnaire des tâches"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\taskmgr.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The built-in Windows tool to see and stop running programs.",
+      "fr": "L'outil intégré à Windows pour voir et arrêter les programmes en cours."
+    }
+  },
+  {
+    "name": "cmd.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Command Prompt",
+      "fr": "Invite de commandes"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\cmd.exe",
+      "%SystemRoot%\\SysWOW64\\cmd.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The classic Windows command-line window.",
+      "fr": "La fenêtre de ligne de commande classique de Windows."
+    }
+  },
+  {
+    "name": "powershell.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows PowerShell",
+      "fr": "Windows PowerShell"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "%SystemRoot%\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "A command-line shell and scripting tool used by administrators and installers.",
+      "fr": "Un interpréteur de commandes et de scripts utilisé par les administrateurs et les programmes d'installation."
+    }
+  },
+  {
+    "name": "notepad.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Notepad",
+      "fr": "Bloc-notes"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\notepad.exe",
+      "%SystemRoot%\\notepad.exe",
+      "%ProgramFiles%\\WindowsApps\\Microsoft.WindowsNotepad_*\\Notepad\\Notepad.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "The simple text editor of Windows.",
+      "fr": "L'éditeur de texte simple de Windows."
+    }
+  },
+  {
+    "name": "mmc.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Management Console",
+      "fr": "Console de gestion"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\mmc.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Hosts administration tools such as Device Manager and Services.",
+      "fr": "Héberge des outils d'administration comme le Gestionnaire de périphériques et les Services."
+    }
+  },
+  {
+    "name": "regedit.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Registry Editor",
+      "fr": "Éditeur du Registre"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\regedit.exe",
+      "%SystemRoot%\\System32\\regedit.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "A tool to view and change the Windows registry. Changes can break the system.",
+      "fr": "Un outil pour consulter et modifier le registre Windows. Une mauvaise modification peut endommager le système."
+    }
+  },
+  {
+    "name": "msiexec.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Installer",
+      "fr": "Windows Installer"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\msiexec.exe",
+      "%SystemRoot%\\SysWOW64\\msiexec.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Installs, repairs and removes programs delivered as MSI packages.",
+      "fr": "Installe, répare et supprime les programmes livrés sous forme de paquets MSI."
+    }
+  },
+  {
+    "name": "wsl.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Subsystem for Linux",
+      "fr": "Sous-système Windows pour Linux"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wsl.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Starts Linux distributions inside Windows.",
+      "fr": "Lance des distributions Linux à l'intérieur de Windows."
+    }
+  },
+  {
+    "name": "wslhost.exe",
+    "os": "Windows",
+    "title": {
+      "en": "WSL helper",
+      "fr": "Assistant WSL"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wslhost.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Connects a running Linux distribution of WSL to the Windows desktop.",
+      "fr": "Relie une distribution Linux de WSL en cours d'exécution au bureau Windows."
+    }
+  },
+  {
+    "name": "wslservice.exe",
+    "os": "Windows",
+    "title": {
+      "en": "WSL service",
+      "fr": "Service WSL"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\wslservice.exe",
+      "%ProgramFiles%\\WSL\\wslservice.exe"
+    ],
+    "expected_signer": "Microsoft*",
+    "description": {
+      "en": "Manages the virtual machine that runs Linux distributions in WSL.",
+      "fr": "Gère la machine virtuelle qui exécute les distributions Linux de WSL."
+    }
+  },
+  {
+    "name": "vmcompute.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Hyper-V Host Compute Service",
+      "fr": "Service de calcul hôte Hyper-V"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\vmcompute.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Creates and manages virtual machines and containers on this computer.",
+      "fr": "Crée et gère les machines virtuelles et conteneurs de cet ordinateur."
+    }
+  },
+  {
+    "name": "vmms.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Hyper-V Virtual Machine Management",
+      "fr": "Gestion des machines virtuelles Hyper-V"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\System32\\vmms.exe"
+    ],
+    "expected_signer": "Microsoft Windows",
+    "description": {
+      "en": "Manages Hyper-V virtual machines.",
+      "fr": "Gère les machines virtuelles Hyper-V."
+    }
+  },
+  {
+    "name": "mscorsvw.exe",
+    "os": "Windows",
+    "title": {
+      "en": ".NET Optimization Service",
+      "fr": "Service d'optimisation .NET"
+    },
+    "expected_paths": [
+      "%SystemRoot%\\Microsoft.NET\\Framework\\v*\\mscorsvw.exe",
+      "%SystemRoot%\\Microsoft.NET\\Framework64\\v*\\mscorsvw.exe"
+    ],
+    "expected_signer": "Microsoft*",
+    "description": {
+      "en": "Precompiles .NET programs in the background so they start faster. It is temporary.",
+      "fr": "Précompile les programmes .NET en arrière-plan pour qu'ils démarrent plus vite. C'est temporaire."
+    }
+  },
+  {
+    "name": "WindowsTerminal.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Windows Terminal",
+      "fr": "Terminal Windows"
+    },
+    "expected_paths": [
+      "%ProgramFiles%\\WindowsApps\\Microsoft.WindowsTerminal_*\\WindowsTerminal.exe",
+      "%LocalAppData%\\Microsoft\\WindowsApps\\WindowsTerminal.exe"
+    ],
+    "expected_signer": "Microsoft*",
+    "description": {
+      "en": "The modern window that hosts command-line shells such as PowerShell.",
+      "fr": "La fenêtre moderne qui héberge les interpréteurs de commandes comme PowerShell."
+    }
+  },
+  {
+    "name": "msedge.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Microsoft Edge",
+      "fr": "Microsoft Edge"
+    },
+    "expected_paths": [
+      "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+      "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe",
+      "%LocalAppData%\\Microsoft\\Edge\\Application\\msedge.exe"
+    ],
+    "expected_signer": "Microsoft Corporation",
+    "description": {
+      "en": "The Microsoft Edge web browser. It starts several processes, one per tab or extension.",
+      "fr": "Le navigateur web Microsoft Edge. Il lance plusieurs processus, un par onglet ou extension."
+    }
+  },
+  {
+    "name": "msedgewebview2.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Edge WebView2",
+      "fr": "Edge WebView2"
+    },
+    "expected_paths": [
+      "%ProgramFiles(x86)%\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe",
+      "%ProgramFiles%\\Microsoft\\EdgeWebView\\Application\\*\\msedgewebview2.exe",
+      "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\*\\msedgewebview2.exe"
+    ],
+    "expected_signer": "Microsoft Corporation",
+    "description": {
+      "en": "Lets applications show web content. Many apps embed it, so several copies are normal.",
+      "fr": "Permet aux applications d'afficher du contenu web. De nombreuses applications l'intègrent : plusieurs copies sont normales."
+    }
+  },
+  {
+    "name": "OneDrive.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Microsoft OneDrive",
+      "fr": "Microsoft OneDrive"
+    },
+    "expected_paths": [
+      "%LocalAppData%\\Microsoft\\OneDrive\\OneDrive.exe",
+      "%ProgramFiles%\\Microsoft OneDrive\\OneDrive.exe",
+      "%ProgramFiles(x86)%\\Microsoft OneDrive\\OneDrive.exe"
+    ],
+    "expected_signer": "Microsoft Corporation",
+    "description": {
+      "en": "Keeps your OneDrive files in sync with the cloud.",
+      "fr": "Synchronise vos fichiers OneDrive avec le nuage."
+    }
+  },
+  {
+    "name": "Code.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Visual Studio Code",
+      "fr": "Visual Studio Code"
+    },
+    "expected_paths": [
+      "%LocalAppData%\\Programs\\Microsoft VS Code\\Code.exe",
+      "%ProgramFiles%\\Microsoft VS Code\\Code.exe"
+    ],
+    "expected_signer": "Microsoft Corporation",
+    "description": {
+      "en": "The Visual Studio Code editor. It starts several helper processes for extensions and windows.",
+      "fr": "L'éditeur Visual Studio Code. Il lance plusieurs processus auxiliaires pour les extensions et les fenêtres."
+    }
+  },
+  {
+    "name": "chrome.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Google Chrome",
+      "fr": "Google Chrome"
+    },
+    "expected_paths": [
+      "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+      "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
+      "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"
+    ],
+    "expected_signer": "Google LLC",
+    "description": {
+      "en": "The Google Chrome web browser. It starts several processes, one per tab or extension.",
+      "fr": "Le navigateur web Google Chrome. Il lance plusieurs processus, un par onglet ou extension."
+    }
+  },
+  {
+    "name": "firefox.exe",
+    "os": "Windows",
+    "title": {
+      "en": "Mozilla Firefox",
+      "fr": "Mozilla Firefox"
+    },
+    "expected_paths": [
+      "%ProgramFiles%\\Mozilla Firefox\\firefox.exe",
+      "%ProgramFiles(x86)%\\Mozilla Firefox\\firefox.exe"
+    ],
+    "expected_signer": "Mozilla Corporation",
+    "description": {
+      "en": "The Firefox web browser. It starts several processes to keep tabs separate.",
+      "fr": "Le navigateur web Firefox. Il lance plusieurs processus pour isoler les onglets."
+    }
+  },
+  {
+    "name": "kthreadd",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel thread manager",
+      "fr": "Gestionnaire de threads du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Creates all the other kernel threads. It is part of Linux itself.",
+      "fr": "Crée tous les autres threads du noyau. Il fait partie de Linux lui-même."
+    }
+  },
+  {
+    "name": "kworker",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel worker",
+      "fr": "Travailleur du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "A generic worker of the kernel that runs deferred jobs for drivers and file systems. Many of them are normal.",
+      "fr": "Un travailleur générique du noyau qui exécute des tâches différées pour les pilotes et les systèmes de fichiers. Il y en a beaucoup, c'est normal."
+    }
+  },
+  {
+    "name": "ksoftirqd",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel soft interrupts",
+      "fr": "Interruptions logicielles du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Handles deferred hardware events, such as network packets, on one CPU core.",
+      "fr": "Traite sur un cœur du processeur les événements matériels différés, comme les paquets réseau."
+    }
+  },
+  {
+    "name": "migration",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel task migration",
+      "fr": "Migration de tâches du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Moves running programs between CPU cores to balance the load.",
+      "fr": "Déplace les programmes en cours entre les cœurs du processeur pour équilibrer la charge."
+    }
+  },
+  {
+    "name": "rcu_sched",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel RCU scheduler",
+      "fr": "Ordonnanceur RCU du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Internal kernel housekeeping that lets the kernel free data safely.",
+      "fr": "Tâche interne du noyau qui lui permet de libérer des données en toute sécurité."
+    }
+  },
+  {
+    "name": "rcu_preempt",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel RCU (preemptible)",
+      "fr": "RCU du noyau (préemptible)"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Internal kernel housekeeping that lets the kernel free data safely.",
+      "fr": "Tâche interne du noyau qui lui permet de libérer des données en toute sécurité."
+    }
+  },
+  {
+    "name": "kswapd",
+    "os": "Linux",
+    "title": {
+      "en": "Memory reclaim",
+      "fr": "Récupération de mémoire"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Frees memory by moving rarely used data to disk when RAM runs low. Constant activity means memory is short.",
+      "fr": "Libère de la mémoire en déplaçant sur le disque les données peu utilisées quand la RAM manque. Une activité constante indique un manque de mémoire."
+    }
+  },
+  {
+    "name": "kcompactd",
+    "os": "Linux",
+    "title": {
+      "en": "Memory compaction",
+      "fr": "Compactage de la mémoire"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Defragments memory so that large blocks stay available.",
+      "fr": "Défragmente la mémoire pour garder de grands blocs disponibles."
+    }
+  },
+  {
+    "name": "khugepaged",
+    "os": "Linux",
+    "title": {
+      "en": "Huge pages manager",
+      "fr": "Gestionnaire de grandes pages"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Merges small memory pages into large ones to speed up programs.",
+      "fr": "Fusionne de petites pages mémoire en grandes pages pour accélérer les programmes."
+    }
+  },
+  {
+    "name": "watchdog",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel watchdog",
+      "fr": "Surveillant du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Checks that each CPU core is still responding.",
+      "fr": "Vérifie que chaque cœur du processeur répond toujours."
+    }
+  },
+  {
+    "name": "cpuhp",
+    "os": "Linux",
+    "title": {
+      "en": "CPU hotplug",
+      "fr": "Branchement à chaud du processeur"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Helps the kernel switch CPU cores on and off.",
+      "fr": "Aide le noyau à activer et désactiver des cœurs du processeur."
+    }
+  },
+  {
+    "name": "jbd2",
+    "os": "Linux",
+    "title": {
+      "en": "File system journal",
+      "fr": "Journal du système de fichiers"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Writes the journal of an ext4 file system so data survives a crash.",
+      "fr": "Écrit le journal d'un système de fichiers ext4 pour que les données survivent à un plantage."
+    }
+  },
+  {
+    "name": "irq",
+    "os": "Linux",
+    "title": {
+      "en": "Interrupt handler",
+      "fr": "Gestionnaire d'interruptions"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Handles the signals of one hardware device in a dedicated kernel thread.",
+      "fr": "Traite les signaux d'un périphérique matériel dans un thread dédié du noyau."
+    }
+  },
+  {
+    "name": "kdevtmpfs",
+    "os": "Linux",
+    "title": {
+      "en": "Device files",
+      "fr": "Fichiers de périphériques"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Creates the device files under /dev.",
+      "fr": "Crée les fichiers de périphériques sous /dev."
+    }
+  },
+  {
+    "name": "kauditd",
+    "os": "Linux",
+    "title": {
+      "en": "Kernel audit",
+      "fr": "Audit du noyau"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Collects security audit events of the kernel.",
+      "fr": "Collecte les événements d'audit de sécurité du noyau."
+    }
+  },
+  {
+    "name": "ksmd",
+    "os": "Linux",
+    "title": {
+      "en": "Memory deduplication",
+      "fr": "Déduplication de la mémoire"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Merges identical memory pages to save RAM, often with virtual machines.",
+      "fr": "Fusionne les pages mémoire identiques pour économiser de la RAM, souvent avec des machines virtuelles."
+    }
+  },
+  {
+    "name": "oom_reaper",
+    "os": "Linux",
+    "title": {
+      "en": "Out-of-memory helper",
+      "fr": "Assistant mémoire saturée"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Frees the memory of a program that Linux had to stop because RAM ran out.",
+      "fr": "Libère la mémoire d'un programme que Linux a dû arrêter faute de RAM."
+    }
+  },
+  {
+    "name": "writeback",
+    "os": "Linux",
+    "title": {
+      "en": "Disk write-back",
+      "fr": "Écriture différée sur disque"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Writes modified data from memory to disk in the background.",
+      "fr": "Écrit en arrière-plan sur le disque les données modifiées en mémoire."
+    }
+  },
+  {
+    "name": "kblockd",
+    "os": "Linux",
+    "title": {
+      "en": "Block device worker",
+      "fr": "Travailleur des périphériques de bloc"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Helps the kernel send read and write requests to disks.",
+      "fr": "Aide le noyau à envoyer les requêtes de lecture et d'écriture aux disques."
+    }
+  },
+  {
+    "name": "idle_inject",
+    "os": "Linux",
+    "title": {
+      "en": "Idle injection",
+      "fr": "Injection d'inactivité"
+    },
+    "expected_paths": [
+      "(none)"
+    ],
+    "description": {
+      "en": "Forces short idle periods on a CPU core to keep it cool.",
+      "fr": "Impose de courtes périodes d'inactivité à un cœur du processeur pour le garder au frais."
+    }
+  },
+  {
+    "name": "systemd",
+    "os": "Linux",
+    "title": {
+      "en": "systemd",
+      "fr": "systemd"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd",
+      "/lib/systemd/systemd"
+    ],
+    "description": {
+      "en": "The first program started by Linux. It starts and supervises the services of the system and of your session.",
+      "fr": "Le premier programme lancé par Linux. Il démarre et supervise les services du système et de votre session."
+    }
+  },
+  {
+    "name": "systemd-journald",
+    "os": "Linux",
+    "title": {
+      "en": "System log service",
+      "fr": "Service de journal système"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-journald",
+      "/lib/systemd/systemd-journald"
+    ],
+    "description": {
+      "en": "Collects the log messages of the system and of the services.",
+      "fr": "Collecte les messages de journal du système et des services."
+    }
+  },
+  {
+    "name": "systemd-udevd",
+    "os": "Linux",
+    "title": {
+      "en": "Device manager",
+      "fr": "Gestionnaire de périphériques"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-udevd",
+      "/lib/systemd/systemd-udevd"
+    ],
+    "description": {
+      "en": "Detects hardware being plugged in and sets it up.",
+      "fr": "Détecte les périphériques branchés et les configure."
+    }
+  },
+  {
+    "name": "systemd-logind",
+    "os": "Linux",
+    "title": {
+      "en": "Login manager",
+      "fr": "Gestionnaire de connexions"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-logind",
+      "/lib/systemd/systemd-logind"
+    ],
+    "description": {
+      "en": "Tracks user sessions, seats and power buttons.",
+      "fr": "Suit les sessions utilisateur, les postes et les boutons d'alimentation."
+    }
+  },
+  {
+    "name": "systemd-resolved",
+    "os": "Linux",
+    "title": {
+      "en": "Name resolution",
+      "fr": "Résolution de noms"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-resolved",
+      "/lib/systemd/systemd-resolved"
+    ],
+    "description": {
+      "en": "Translates website names into network addresses and caches the answers.",
+      "fr": "Traduit les noms de sites web en adresses réseau et garde les réponses en cache."
+    }
+  },
+  {
+    "name": "systemd-timesyncd",
+    "os": "Linux",
+    "title": {
+      "en": "Clock synchronisation",
+      "fr": "Synchronisation de l'horloge"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-timesyncd",
+      "/lib/systemd/systemd-timesyncd"
+    ],
+    "description": {
+      "en": "Keeps the computer's clock accurate using network time servers.",
+      "fr": "Garde l'horloge de l'ordinateur à l'heure grâce à des serveurs de temps."
+    }
+  },
+  {
+    "name": "systemd-networkd",
+    "os": "Linux",
+    "title": {
+      "en": "Network manager (systemd)",
+      "fr": "Gestionnaire réseau (systemd)"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-networkd",
+      "/lib/systemd/systemd-networkd"
+    ],
+    "description": {
+      "en": "Configures network interfaces on systems that use systemd-networkd.",
+      "fr": "Configure les interfaces réseau sur les systèmes qui utilisent systemd-networkd."
+    }
+  },
+  {
+    "name": "systemd-oomd",
+    "os": "Linux",
+    "title": {
+      "en": "Out-of-memory daemon",
+      "fr": "Démon de mémoire saturée"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-oomd",
+      "/lib/systemd/systemd-oomd"
+    ],
+    "description": {
+      "en": "Stops memory-hungry programs early when memory is almost exhausted.",
+      "fr": "Arrête tôt les programmes gourmands en mémoire quand celle-ci est presque épuisée."
+    }
+  },
+  {
+    "name": "systemd-machined",
+    "os": "Linux",
+    "title": {
+      "en": "Virtual machine registry",
+      "fr": "Registre des machines virtuelles"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-machined",
+      "/lib/systemd/systemd-machined"
+    ],
+    "description": {
+      "en": "Keeps track of virtual machines and containers.",
+      "fr": "Garde la trace des machines virtuelles et des conteneurs."
+    }
+  },
+  {
+    "name": "systemd-userdbd",
+    "os": "Linux",
+    "title": {
+      "en": "User database service",
+      "fr": "Service de base d'utilisateurs"
+    },
+    "expected_paths": [
+      "/usr/lib/systemd/systemd-userdbd",
+      "/lib/systemd/systemd-userdbd"
+    ],
+    "description": {
+      "en": "Provides user and group information to other services.",
+      "fr": "Fournit des informations sur les utilisateurs et groupes aux autres services."
+    }
+  },
+  {
+    "name": "dbus-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "Message bus",
+      "fr": "Bus de messages"
+    },
+    "expected_paths": [
+      "/usr/**/dbus-daemon",
+      "/lib/**/dbus-daemon",
+      "/lib64/**/dbus-daemon",
+      "/bin/dbus-daemon",
+      "/sbin/dbus-daemon"
+    ],
+    "description": {
+      "en": "Lets programs and services on the computer talk to each other.",
+      "fr": "Permet aux programmes et services de l'ordinateur de communiquer entre eux."
+    }
+  },
+  {
+    "name": "dbus-broker",
+    "os": "Linux",
+    "title": {
+      "en": "Message bus (broker)",
+      "fr": "Bus de messages (broker)"
+    },
+    "expected_paths": [
+      "/usr/**/dbus-broker",
+      "/lib/**/dbus-broker",
+      "/lib64/**/dbus-broker",
+      "/bin/dbus-broker",
+      "/sbin/dbus-broker"
+    ],
+    "description": {
+      "en": "An alternative message bus that lets programs and services talk to each other.",
+      "fr": "Un bus de messages alternatif qui permet aux programmes et services de communiquer entre eux."
+    }
+  },
+  {
+    "name": "dbus-broker-launch",
+    "os": "Linux",
+    "title": {
+      "en": "Message bus launcher",
+      "fr": "Lanceur du bus de messages"
+    },
+    "expected_paths": [
+      "/usr/**/dbus-broker-launch",
+      "/lib/**/dbus-broker-launch",
+      "/lib64/**/dbus-broker-launch",
+      "/bin/dbus-broker-launch",
+      "/sbin/dbus-broker-launch"
+    ],
+    "description": {
+      "en": "Starts the message bus that programs and services use to talk to each other.",
+      "fr": "Démarre le bus de messages que les programmes et services utilisent pour communiquer."
+    }
+  },
+  {
+    "name": "NetworkManager",
+    "os": "Linux",
+    "title": {
+      "en": "Network manager",
+      "fr": "Gestionnaire de réseau"
+    },
+    "expected_paths": [
+      "/usr/**/NetworkManager",
+      "/lib/**/NetworkManager",
+      "/lib64/**/NetworkManager",
+      "/bin/NetworkManager",
+      "/sbin/NetworkManager"
+    ],
+    "description": {
+      "en": "Connects the computer to Wi-Fi, Ethernet and VPN networks.",
+      "fr": "Connecte l'ordinateur aux réseaux Wi-Fi, Ethernet et VPN."
+    }
+  },
+  {
+    "name": "wpa_supplicant",
+    "os": "Linux",
+    "title": {
+      "en": "Wi-Fi authentication",
+      "fr": "Authentification Wi-Fi"
+    },
+    "expected_paths": [
+      "/usr/**/wpa_supplicant",
+      "/lib/**/wpa_supplicant",
+      "/lib64/**/wpa_supplicant",
+      "/bin/wpa_supplicant",
+      "/sbin/wpa_supplicant"
+    ],
+    "description": {
+      "en": "Handles the secure connection to Wi-Fi networks.",
+      "fr": "Gère la connexion sécurisée aux réseaux Wi-Fi."
+    }
+  },
+  {
+    "name": "sshd",
+    "os": "Linux",
+    "title": {
+      "en": "SSH server",
+      "fr": "Serveur SSH"
+    },
+    "expected_paths": [
+      "/usr/**/sshd",
+      "/lib/**/sshd",
+      "/lib64/**/sshd",
+      "/bin/sshd",
+      "/sbin/sshd"
+    ],
+    "description": {
+      "en": "Lets other computers open a remote command-line session on this one.",
+      "fr": "Permet à d'autres ordinateurs d'ouvrir une session distante en ligne de commande sur celui-ci."
+    }
+  },
+  {
+    "name": "ssh-agent",
+    "os": "Linux",
+    "title": {
+      "en": "SSH key agent",
+      "fr": "Agent de clés SSH"
+    },
+    "expected_paths": [
+      "/usr/**/ssh-agent",
+      "/lib/**/ssh-agent",
+      "/lib64/**/ssh-agent",
+      "/bin/ssh-agent",
+      "/sbin/ssh-agent"
+    ],
+    "description": {
+      "en": "Keeps your unlocked SSH keys in memory so you do not retype the passphrase.",
+      "fr": "Garde vos clés SSH déverrouillées en mémoire pour ne pas ressaisir la phrase secrète."
+    }
+  },
+  {
+    "name": "cron",
+    "os": "Linux",
+    "title": {
+      "en": "Scheduled tasks",
+      "fr": "Tâches planifiées"
+    },
+    "expected_paths": [
+      "/usr/**/cron",
+      "/lib/**/cron",
+      "/lib64/**/cron",
+      "/bin/cron",
+      "/sbin/cron"
+    ],
+    "description": {
+      "en": "Runs jobs at fixed times, such as nightly clean-ups.",
+      "fr": "Exécute des tâches à heures fixes, comme les nettoyages nocturnes."
+    }
+  },
+  {
+    "name": "crond",
+    "os": "Linux",
+    "title": {
+      "en": "Scheduled tasks",
+      "fr": "Tâches planifiées"
+    },
+    "expected_paths": [
+      "/usr/**/crond",
+      "/lib/**/crond",
+      "/lib64/**/crond",
+      "/bin/crond",
+      "/sbin/crond"
+    ],
+    "description": {
+      "en": "Runs jobs at fixed times, such as nightly clean-ups.",
+      "fr": "Exécute des tâches à heures fixes, comme les nettoyages nocturnes."
+    }
+  },
+  {
+    "name": "rsyslogd",
+    "os": "Linux",
+    "title": {
+      "en": "System log writer",
+      "fr": "Écriture du journal système"
+    },
+    "expected_paths": [
+      "/usr/**/rsyslogd",
+      "/lib/**/rsyslogd",
+      "/lib64/**/rsyslogd",
+      "/bin/rsyslogd",
+      "/sbin/rsyslogd"
+    ],
+    "description": {
+      "en": "Writes system messages to log files under /var/log.",
+      "fr": "Écrit les messages du système dans les fichiers de journal sous /var/log."
+    }
+  },
+  {
+    "name": "polkitd",
+    "os": "Linux",
+    "title": {
+      "en": "Permission manager",
+      "fr": "Gestionnaire d'autorisations"
+    },
+    "expected_paths": [
+      "/usr/**/polkitd",
+      "/lib/**/polkitd",
+      "/lib64/**/polkitd",
+      "/bin/polkitd",
+      "/sbin/polkitd"
+    ],
+    "description": {
+      "en": "Decides whether a program may do administrative actions, such as mounting a disk.",
+      "fr": "Décide si un programme peut effectuer des actions d'administration, comme monter un disque."
+    }
+  },
+  {
+    "name": "udisksd",
+    "os": "Linux",
+    "title": {
+      "en": "Disk manager",
+      "fr": "Gestionnaire de disques"
+    },
+    "expected_paths": [
+      "/usr/**/udisksd",
+      "/lib/**/udisksd",
+      "/lib64/**/udisksd",
+      "/bin/udisksd",
+      "/sbin/udisksd"
+    ],
+    "description": {
+      "en": "Lets you mount and unmount USB sticks and disks without a password.",
+      "fr": "Permet de monter et démonter clés USB et disques sans mot de passe."
+    }
+  },
+  {
+    "name": "upowerd",
+    "os": "Linux",
+    "title": {
+      "en": "Power manager",
+      "fr": "Gestionnaire d'énergie"
+    },
+    "expected_paths": [
+      "/usr/**/upowerd",
+      "/lib/**/upowerd",
+      "/lib64/**/upowerd",
+      "/bin/upowerd",
+      "/sbin/upowerd"
+    ],
+    "description": {
+      "en": "Reports battery and power state to the desktop.",
+      "fr": "Indique au bureau l'état de la batterie et de l'alimentation."
+    }
+  },
+  {
+    "name": "avahi-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "Local network discovery",
+      "fr": "Découverte du réseau local"
+    },
+    "expected_paths": [
+      "/usr/**/avahi-daemon",
+      "/lib/**/avahi-daemon",
+      "/lib64/**/avahi-daemon",
+      "/bin/avahi-daemon",
+      "/sbin/avahi-daemon"
+    ],
+    "description": {
+      "en": "Finds printers and other devices on the local network.",
+      "fr": "Repère les imprimantes et autres appareils du réseau local."
+    }
+  },
+  {
+    "name": "bluetoothd",
+    "os": "Linux",
+    "title": {
+      "en": "Bluetooth service",
+      "fr": "Service Bluetooth"
+    },
+    "expected_paths": [
+      "/usr/**/bluetoothd",
+      "/lib/**/bluetoothd",
+      "/lib64/**/bluetoothd",
+      "/bin/bluetoothd",
+      "/sbin/bluetoothd"
+    ],
+    "description": {
+      "en": "Manages Bluetooth devices such as headphones and mice.",
+      "fr": "Gère les appareils Bluetooth comme les casques et les souris."
+    }
+  },
+  {
+    "name": "cupsd",
+    "os": "Linux",
+    "title": {
+      "en": "Print server",
+      "fr": "Serveur d'impression"
+    },
+    "expected_paths": [
+      "/usr/**/cupsd",
+      "/lib/**/cupsd",
+      "/lib64/**/cupsd",
+      "/bin/cupsd",
+      "/sbin/cupsd"
+    ],
+    "description": {
+      "en": "Manages printers and print jobs.",
+      "fr": "Gère les imprimantes et les travaux d'impression."
+    }
+  },
+  {
+    "name": "cups-browsed",
+    "os": "Linux",
+    "title": {
+      "en": "Network printer finder",
+      "fr": "Détection des imprimantes réseau"
+    },
+    "expected_paths": [
+      "/usr/**/cups-browsed",
+      "/lib/**/cups-browsed",
+      "/lib64/**/cups-browsed",
+      "/bin/cups-browsed",
+      "/sbin/cups-browsed"
+    ],
+    "description": {
+      "en": "Finds printers on the network and adds them automatically.",
+      "fr": "Repère les imprimantes du réseau et les ajoute automatiquement."
+    }
+  },
+  {
+    "name": "ModemManager",
+    "os": "Linux",
+    "title": {
+      "en": "Mobile broadband manager",
+      "fr": "Gestionnaire de réseau mobile"
+    },
+    "expected_paths": [
+      "/usr/**/ModemManager",
+      "/lib/**/ModemManager",
+      "/lib64/**/ModemManager",
+      "/bin/ModemManager",
+      "/sbin/ModemManager"
+    ],
+    "description": {
+      "en": "Manages mobile data modems and SIM cards.",
+      "fr": "Gère les modems de données mobiles et les cartes SIM."
+    }
+  },
+  {
+    "name": "gdm3",
+    "os": "Linux",
+    "title": {
+      "en": "Login screen (GDM)",
+      "fr": "Écran de connexion (GDM)"
+    },
+    "expected_paths": [
+      "/usr/**/gdm3",
+      "/lib/**/gdm3",
+      "/lib64/**/gdm3",
+      "/bin/gdm3",
+      "/sbin/gdm3"
+    ],
+    "description": {
+      "en": "Shows the graphical sign-in screen on GNOME desktops.",
+      "fr": "Affiche l'écran de connexion graphique des bureaux GNOME."
+    }
+  },
+  {
+    "name": "gdm",
+    "os": "Linux",
+    "title": {
+      "en": "Login screen (GDM)",
+      "fr": "Écran de connexion (GDM)"
+    },
+    "expected_paths": [
+      "/usr/**/gdm",
+      "/lib/**/gdm",
+      "/lib64/**/gdm",
+      "/bin/gdm",
+      "/sbin/gdm"
+    ],
+    "description": {
+      "en": "Shows the graphical sign-in screen on GNOME desktops.",
+      "fr": "Affiche l'écran de connexion graphique des bureaux GNOME."
+    }
+  },
+  {
+    "name": "gdm-session-worker",
+    "os": "Linux",
+    "title": {
+      "en": "Login session helper",
+      "fr": "Assistant de session de connexion"
+    },
+    "expected_paths": [
+      "/usr/**/gdm-session-worker",
+      "/lib/**/gdm-session-worker",
+      "/lib64/**/gdm-session-worker",
+      "/bin/gdm-session-worker",
+      "/sbin/gdm-session-worker"
+    ],
+    "description": {
+      "en": "Checks your password and starts your desktop session.",
+      "fr": "Vérifie votre mot de passe et démarre votre session de bureau."
+    }
+  },
+  {
+    "name": "lightdm",
+    "os": "Linux",
+    "title": {
+      "en": "Login screen (LightDM)",
+      "fr": "Écran de connexion (LightDM)"
+    },
+    "expected_paths": [
+      "/usr/**/lightdm",
+      "/lib/**/lightdm",
+      "/lib64/**/lightdm",
+      "/bin/lightdm",
+      "/sbin/lightdm"
+    ],
+    "description": {
+      "en": "Shows the graphical sign-in screen.",
+      "fr": "Affiche l'écran de connexion graphique."
+    }
+  },
+  {
+    "name": "sddm",
+    "os": "Linux",
+    "title": {
+      "en": "Login screen (SDDM)",
+      "fr": "Écran de connexion (SDDM)"
+    },
+    "expected_paths": [
+      "/usr/**/sddm",
+      "/lib/**/sddm",
+      "/lib64/**/sddm",
+      "/bin/sddm",
+      "/sbin/sddm"
+    ],
+    "description": {
+      "en": "Shows the graphical sign-in screen on KDE desktops.",
+      "fr": "Affiche l'écran de connexion graphique des bureaux KDE."
+    }
+  },
+  {
+    "name": "gnome-shell",
+    "os": "Linux",
+    "title": {
+      "en": "GNOME desktop",
+      "fr": "Bureau GNOME"
+    },
+    "expected_paths": [
+      "/usr/**/gnome-shell",
+      "/lib/**/gnome-shell",
+      "/lib64/**/gnome-shell",
+      "/bin/gnome-shell",
+      "/sbin/gnome-shell"
+    ],
+    "description": {
+      "en": "Draws the GNOME desktop: top bar, activities overview and window effects.",
+      "fr": "Dessine le bureau GNOME : barre supérieure, vue d'ensemble des activités et effets de fenêtres."
+    }
+  },
+  {
+    "name": "gnome-session-binary",
+    "os": "Linux",
+    "title": {
+      "en": "GNOME session",
+      "fr": "Session GNOME"
+    },
+    "expected_paths": [
+      "/usr/**/gnome-session-binary",
+      "/lib/**/gnome-session-binary",
+      "/lib64/**/gnome-session-binary",
+      "/bin/gnome-session-binary",
+      "/sbin/gnome-session-binary"
+    ],
+    "description": {
+      "en": "Starts and supervises the programs of your GNOME session.",
+      "fr": "Démarre et supervise les programmes de votre session GNOME."
+    }
+  },
+  {
+    "name": "gnome-keyring-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "Password keyring",
+      "fr": "Trousseau de mots de passe"
+    },
+    "expected_paths": [
+      "/usr/**/gnome-keyring-daemon",
+      "/lib/**/gnome-keyring-daemon",
+      "/lib64/**/gnome-keyring-daemon",
+      "/bin/gnome-keyring-daemon",
+      "/sbin/gnome-keyring-daemon"
+    ],
+    "description": {
+      "en": "Stores passwords and keys for your applications and unlocks them when you sign in.",
+      "fr": "Garde les mots de passe et clés de vos applications et les déverrouille à l'ouverture de session."
+    }
+  },
+  {
+    "name": "gnome-terminal-server",
+    "os": "Linux",
+    "title": {
+      "en": "Terminal windows",
+      "fr": "Fenêtres de terminal"
+    },
+    "expected_paths": [
+      "/usr/**/gnome-terminal-server",
+      "/lib/**/gnome-terminal-server",
+      "/lib64/**/gnome-terminal-server",
+      "/bin/gnome-terminal-server",
+      "/sbin/gnome-terminal-server"
+    ],
+    "description": {
+      "en": "The background process that shows the GNOME Terminal windows.",
+      "fr": "Le processus d'arrière-plan qui affiche les fenêtres de GNOME Terminal."
+    }
+  },
+  {
+    "name": "nautilus",
+    "os": "Linux",
+    "title": {
+      "en": "Files",
+      "fr": "Fichiers"
+    },
+    "expected_paths": [
+      "/usr/**/nautilus",
+      "/lib/**/nautilus",
+      "/lib64/**/nautilus",
+      "/bin/nautilus",
+      "/sbin/nautilus"
+    ],
+    "description": {
+      "en": "The GNOME file manager.",
+      "fr": "Le gestionnaire de fichiers de GNOME."
+    }
+  },
+  {
+    "name": "Xorg",
+    "os": "Linux",
+    "title": {
+      "en": "Graphical server (X11)",
+      "fr": "Serveur graphique (X11)"
+    },
+    "expected_paths": [
+      "/usr/**/Xorg",
+      "/lib/**/Xorg",
+      "/lib64/**/Xorg",
+      "/bin/Xorg",
+      "/sbin/Xorg"
+    ],
+    "description": {
+      "en": "Draws windows on the screen on desktops that use X11.",
+      "fr": "Dessine les fenêtres à l'écran sur les bureaux qui utilisent X11."
+    }
+  },
+  {
+    "name": "Xwayland",
+    "os": "Linux",
+    "title": {
+      "en": "X11 compatibility",
+      "fr": "Compatibilité X11"
+    },
+    "expected_paths": [
+      "/usr/**/Xwayland",
+      "/lib/**/Xwayland",
+      "/lib64/**/Xwayland",
+      "/bin/Xwayland",
+      "/sbin/Xwayland"
+    ],
+    "description": {
+      "en": "Lets older X11 applications run on a Wayland desktop.",
+      "fr": "Permet aux anciennes applications X11 de fonctionner sur un bureau Wayland."
+    }
+  },
+  {
+    "name": "pipewire",
+    "os": "Linux",
+    "title": {
+      "en": "Audio and video server",
+      "fr": "Serveur audio et vidéo"
+    },
+    "expected_paths": [
+      "/usr/**/pipewire",
+      "/lib/**/pipewire",
+      "/lib64/**/pipewire",
+      "/bin/pipewire",
+      "/sbin/pipewire"
+    ],
+    "description": {
+      "en": "Routes sound and video between applications and devices.",
+      "fr": "Achemine le son et la vidéo entre les applications et les périphériques."
+    }
+  },
+  {
+    "name": "pipewire-pulse",
+    "os": "Linux",
+    "title": {
+      "en": "PulseAudio compatibility",
+      "fr": "Compatibilité PulseAudio"
+    },
+    "expected_paths": [
+      "/usr/**/pipewire-pulse",
+      "/lib/**/pipewire-pulse",
+      "/lib64/**/pipewire-pulse",
+      "/bin/pipewire-pulse",
+      "/sbin/pipewire-pulse"
+    ],
+    "description": {
+      "en": "Lets applications written for PulseAudio use PipeWire.",
+      "fr": "Permet aux applications écrites pour PulseAudio d'utiliser PipeWire."
+    }
+  },
+  {
+    "name": "wireplumber",
+    "os": "Linux",
+    "title": {
+      "en": "PipeWire session manager",
+      "fr": "Gestionnaire de session PipeWire"
+    },
+    "expected_paths": [
+      "/usr/**/wireplumber",
+      "/lib/**/wireplumber",
+      "/lib64/**/wireplumber",
+      "/bin/wireplumber",
+      "/sbin/wireplumber"
+    ],
+    "description": {
+      "en": "Decides how sound and video devices are connected in PipeWire.",
+      "fr": "Décide comment les périphériques audio et vidéo sont connectés dans PipeWire."
+    }
+  },
+  {
+    "name": "pulseaudio",
+    "os": "Linux",
+    "title": {
+      "en": "Sound server",
+      "fr": "Serveur de son"
+    },
+    "expected_paths": [
+      "/usr/**/pulseaudio",
+      "/lib/**/pulseaudio",
+      "/lib64/**/pulseaudio",
+      "/bin/pulseaudio",
+      "/sbin/pulseaudio"
+    ],
+    "description": {
+      "en": "Mixes and routes sound between applications and speakers.",
+      "fr": "Mélange et achemine le son entre les applications et les haut-parleurs."
+    }
+  },
+  {
+    "name": "gvfsd",
+    "os": "Linux",
+    "title": {
+      "en": "Virtual file system",
+      "fr": "Système de fichiers virtuel"
+    },
+    "expected_paths": [
+      "/usr/**/gvfsd",
+      "/lib/**/gvfsd",
+      "/lib64/**/gvfsd",
+      "/bin/gvfsd",
+      "/sbin/gvfsd"
+    ],
+    "description": {
+      "en": "Lets the desktop open network shares, cameras and other special locations.",
+      "fr": "Permet au bureau d'ouvrir les partages réseau, appareils photo et autres emplacements spéciaux."
+    }
+  },
+  {
+    "name": "at-spi-bus-launcher",
+    "os": "Linux",
+    "title": {
+      "en": "Accessibility bus",
+      "fr": "Bus d'accessibilité"
+    },
+    "expected_paths": [
+      "/usr/**/at-spi-bus-launcher",
+      "/lib/**/at-spi-bus-launcher",
+      "/lib64/**/at-spi-bus-launcher",
+      "/bin/at-spi-bus-launcher",
+      "/sbin/at-spi-bus-launcher"
+    ],
+    "description": {
+      "en": "Starts the service that lets screen readers talk to applications.",
+      "fr": "Démarre le service qui permet aux lecteurs d'écran de communiquer avec les applications."
+    }
+  },
+  {
+    "name": "at-spi2-registryd",
+    "os": "Linux",
+    "title": {
+      "en": "Accessibility registry",
+      "fr": "Registre d'accessibilité"
+    },
+    "expected_paths": [
+      "/usr/**/at-spi2-registryd",
+      "/lib/**/at-spi2-registryd",
+      "/lib64/**/at-spi2-registryd",
+      "/bin/at-spi2-registryd",
+      "/sbin/at-spi2-registryd"
+    ],
+    "description": {
+      "en": "Keeps track of the applications that assistive tools can read.",
+      "fr": "Garde la liste des applications que les outils d'assistance peuvent lire."
+    }
+  },
+  {
+    "name": "xdg-desktop-portal",
+    "os": "Linux",
+    "title": {
+      "en": "Desktop portal",
+      "fr": "Portail de bureau"
+    },
+    "expected_paths": [
+      "/usr/**/xdg-desktop-portal",
+      "/lib/**/xdg-desktop-portal",
+      "/lib64/**/xdg-desktop-portal",
+      "/bin/xdg-desktop-portal",
+      "/sbin/xdg-desktop-portal"
+    ],
+    "description": {
+      "en": "Lets sandboxed applications ask for files, screen sharing and other desktop features.",
+      "fr": "Permet aux applications isolées de demander des fichiers, le partage d'écran et d'autres fonctions du bureau."
+    }
+  },
+  {
+    "name": "xdg-document-portal",
+    "os": "Linux",
+    "title": {
+      "en": "Document portal",
+      "fr": "Portail de documents"
+    },
+    "expected_paths": [
+      "/usr/**/xdg-document-portal",
+      "/lib/**/xdg-document-portal",
+      "/lib64/**/xdg-document-portal",
+      "/bin/xdg-document-portal",
+      "/sbin/xdg-document-portal"
+    ],
+    "description": {
+      "en": "Gives sandboxed applications controlled access to your documents.",
+      "fr": "Donne aux applications isolées un accès contrôlé à vos documents."
+    }
+  },
+  {
+    "name": "xdg-permission-store",
+    "os": "Linux",
+    "title": {
+      "en": "Permission store",
+      "fr": "Magasin d'autorisations"
+    },
+    "expected_paths": [
+      "/usr/**/xdg-permission-store",
+      "/lib/**/xdg-permission-store",
+      "/lib64/**/xdg-permission-store",
+      "/bin/xdg-permission-store",
+      "/sbin/xdg-permission-store"
+    ],
+    "description": {
+      "en": "Remembers the permissions granted to sandboxed applications.",
+      "fr": "Mémorise les autorisations accordées aux applications isolées."
+    }
+  },
+  {
+    "name": "dconf-service",
+    "os": "Linux",
+    "title": {
+      "en": "Settings database",
+      "fr": "Base de réglages"
+    },
+    "expected_paths": [
+      "/usr/**/dconf-service",
+      "/lib/**/dconf-service",
+      "/lib64/**/dconf-service",
+      "/bin/dconf-service",
+      "/sbin/dconf-service"
+    ],
+    "description": {
+      "en": "Stores the settings of desktop applications.",
+      "fr": "Stocke les réglages des applications du bureau."
+    }
+  },
+  {
+    "name": "ibus-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "Input method",
+      "fr": "Méthode de saisie"
+    },
+    "expected_paths": [
+      "/usr/**/ibus-daemon",
+      "/lib/**/ibus-daemon",
+      "/lib64/**/ibus-daemon",
+      "/bin/ibus-daemon",
+      "/sbin/ibus-daemon"
+    ],
+    "description": {
+      "en": "Handles keyboard layouts and input methods for languages such as Chinese or Japanese.",
+      "fr": "Gère les dispositions de clavier et les méthodes de saisie pour des langues comme le chinois ou le japonais."
+    }
+  },
+  {
+    "name": "snapd",
+    "os": "Linux",
+    "title": {
+      "en": "Snap package service",
+      "fr": "Service des paquets Snap"
+    },
+    "expected_paths": [
+      "/usr/**/snapd",
+      "/lib/**/snapd",
+      "/lib64/**/snapd",
+      "/bin/snapd",
+      "/sbin/snapd"
+    ],
+    "description": {
+      "en": "Installs and updates applications packaged as snaps.",
+      "fr": "Installe et met à jour les applications distribuées sous forme de snaps."
+    }
+  },
+  {
+    "name": "fwupd",
+    "os": "Linux",
+    "title": {
+      "en": "Firmware updates",
+      "fr": "Mises à jour de micrologiciels"
+    },
+    "expected_paths": [
+      "/usr/**/fwupd",
+      "/lib/**/fwupd",
+      "/lib64/**/fwupd",
+      "/bin/fwupd",
+      "/sbin/fwupd"
+    ],
+    "description": {
+      "en": "Checks for and installs firmware updates for your hardware.",
+      "fr": "Recherche et installe les mises à jour de micrologiciels de votre matériel."
+    }
+  },
+  {
+    "name": "packagekitd",
+    "os": "Linux",
+    "title": {
+      "en": "Software updates",
+      "fr": "Mises à jour logicielles"
+    },
+    "expected_paths": [
+      "/usr/**/packagekitd",
+      "/lib/**/packagekitd",
+      "/lib64/**/packagekitd",
+      "/bin/packagekitd",
+      "/sbin/packagekitd"
+    ],
+    "description": {
+      "en": "Installs and updates software on behalf of graphical tools.",
+      "fr": "Installe et met à jour les logiciels pour le compte des outils graphiques."
+    }
+  },
+  {
+    "name": "irqbalance",
+    "os": "Linux",
+    "title": {
+      "en": "Interrupt balancer",
+      "fr": "Répartiteur d'interruptions"
+    },
+    "expected_paths": [
+      "/usr/**/irqbalance",
+      "/lib/**/irqbalance",
+      "/lib64/**/irqbalance",
+      "/bin/irqbalance",
+      "/sbin/irqbalance"
+    ],
+    "description": {
+      "en": "Spreads hardware interrupts across CPU cores.",
+      "fr": "Répartit les interruptions matérielles entre les cœurs du processeur."
+    }
+  },
+  {
+    "name": "thermald",
+    "os": "Linux",
+    "title": {
+      "en": "Thermal manager",
+      "fr": "Gestion thermique"
+    },
+    "expected_paths": [
+      "/usr/**/thermald",
+      "/lib/**/thermald",
+      "/lib64/**/thermald",
+      "/bin/thermald",
+      "/sbin/thermald"
+    ],
+    "description": {
+      "en": "Keeps the processor temperature under control on Intel computers.",
+      "fr": "Maintient la température du processeur sous contrôle sur les ordinateurs Intel."
+    }
+  },
+  {
+    "name": "acpid",
+    "os": "Linux",
+    "title": {
+      "en": "Power events",
+      "fr": "Événements d'alimentation"
+    },
+    "expected_paths": [
+      "/usr/**/acpid",
+      "/lib/**/acpid",
+      "/lib64/**/acpid",
+      "/bin/acpid",
+      "/sbin/acpid"
+    ],
+    "description": {
+      "en": "Reacts to power buttons, lid closing and similar events.",
+      "fr": "Réagit aux boutons d'alimentation, à la fermeture du capot et à des événements similaires."
+    }
+  },
+  {
+    "name": "accounts-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "User accounts service",
+      "fr": "Service de comptes utilisateur"
+    },
+    "expected_paths": [
+      "/usr/**/accounts-daemon",
+      "/lib/**/accounts-daemon",
+      "/lib64/**/accounts-daemon",
+      "/bin/accounts-daemon",
+      "/sbin/accounts-daemon"
+    ],
+    "description": {
+      "en": "Provides information about user accounts to the desktop.",
+      "fr": "Fournit au bureau des informations sur les comptes utilisateur."
+    }
+  },
+  {
+    "name": "colord",
+    "os": "Linux",
+    "title": {
+      "en": "Colour profiles",
+      "fr": "Profils de couleurs"
+    },
+    "expected_paths": [
+      "/usr/**/colord",
+      "/lib/**/colord",
+      "/lib64/**/colord",
+      "/bin/colord",
+      "/sbin/colord"
+    ],
+    "description": {
+      "en": "Manages colour profiles for screens and printers.",
+      "fr": "Gère les profils de couleurs des écrans et imprimantes."
+    }
+  },
+  {
+    "name": "rtkit-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "Realtime priority helper",
+      "fr": "Assistant de priorité temps réel"
+    },
+    "expected_paths": [
+      "/usr/**/rtkit-daemon",
+      "/lib/**/rtkit-daemon",
+      "/lib64/**/rtkit-daemon",
+      "/bin/rtkit-daemon",
+      "/sbin/rtkit-daemon"
+    ],
+    "description": {
+      "en": "Gives audio programs a high priority so sound does not stutter.",
+      "fr": "Donne une priorité élevée aux programmes audio pour que le son ne saccade pas."
+    }
+  },
+  {
+    "name": "power-profiles-daemon",
+    "os": "Linux",
+    "title": {
+      "en": "Power profiles",
+      "fr": "Profils d'énergie"
+    },
+    "expected_paths": [
+      "/usr/**/power-profiles-daemon",
+      "/lib/**/power-profiles-daemon",
+      "/lib64/**/power-profiles-daemon",
+      "/bin/power-profiles-daemon",
+      "/sbin/power-profiles-daemon"
+    ],
+    "description": {
+      "en": "Switches between power saving, balanced and performance modes.",
+      "fr": "Bascule entre les modes économie d'énergie, équilibré et performance."
+    }
+  },
+  {
+    "name": "switcheroo-control",
+    "os": "Linux",
+    "title": {
+      "en": "Graphics switching",
+      "fr": "Bascule graphique"
+    },
+    "expected_paths": [
+      "/usr/**/switcheroo-control",
+      "/lib/**/switcheroo-control",
+      "/lib64/**/switcheroo-control",
+      "/bin/switcheroo-control",
+      "/sbin/switcheroo-control"
+    ],
+    "description": {
+      "en": "Lets applications choose between integrated and dedicated graphics cards.",
+      "fr": "Permet aux applications de choisir entre les cartes graphiques intégrée et dédiée."
+    }
+  },
+  {
+    "name": "chronyd",
+    "os": "Linux",
+    "title": {
+      "en": "Clock synchronisation (chrony)",
+      "fr": "Synchronisation de l'horloge (chrony)"
+    },
+    "expected_paths": [
+      "/usr/**/chronyd",
+      "/lib/**/chronyd",
+      "/lib64/**/chronyd",
+      "/bin/chronyd",
+      "/sbin/chronyd"
+    ],
+    "description": {
+      "en": "Keeps the computer's clock accurate using network time servers.",
+      "fr": "Garde l'horloge de l'ordinateur à l'heure grâce à des serveurs de temps."
+    }
+  },
+  {
+    "name": "ntpd",
+    "os": "Linux",
+    "title": {
+      "en": "Clock synchronisation (NTP)",
+      "fr": "Synchronisation de l'horloge (NTP)"
+    },
+    "expected_paths": [
+      "/usr/**/ntpd",
+      "/lib/**/ntpd",
+      "/lib64/**/ntpd",
+      "/bin/ntpd",
+      "/sbin/ntpd"
+    ],
+    "description": {
+      "en": "Keeps the computer's clock accurate using network time servers.",
+      "fr": "Garde l'horloge de l'ordinateur à l'heure grâce à des serveurs de temps."
+    }
+  },
+  {
+    "name": "dockerd",
+    "os": "Linux",
+    "title": {
+      "en": "Docker engine",
+      "fr": "Moteur Docker"
+    },
+    "expected_paths": [
+      "/usr/**/dockerd",
+      "/lib/**/dockerd",
+      "/lib64/**/dockerd",
+      "/bin/dockerd",
+      "/sbin/dockerd"
+    ],
+    "description": {
+      "en": "Runs and manages Docker containers.",
+      "fr": "Exécute et gère les conteneurs Docker."
+    }
+  },
+  {
+    "name": "containerd",
+    "os": "Linux",
+    "title": {
+      "en": "Container runtime",
+      "fr": "Environnement d'exécution de conteneurs"
+    },
+    "expected_paths": [
+      "/usr/**/containerd",
+      "/lib/**/containerd",
+      "/lib64/**/containerd",
+      "/bin/containerd",
+      "/sbin/containerd"
+    ],
+    "description": {
+      "en": "Starts and supervises containers on behalf of Docker or Kubernetes.",
+      "fr": "Démarre et supervise les conteneurs pour le compte de Docker ou de Kubernetes."
+    }
+  },
+  {
+    "name": "libvirtd",
+    "os": "Linux",
+    "title": {
+      "en": "Virtualization service",
+      "fr": "Service de virtualisation"
+    },
+    "expected_paths": [
+      "/usr/**/libvirtd",
+      "/lib/**/libvirtd",
+      "/lib64/**/libvirtd",
+      "/bin/libvirtd",
+      "/sbin/libvirtd"
+    ],
+    "description": {
+      "en": "Manages virtual machines (KVM/QEMU).",
+      "fr": "Gère les machines virtuelles (KVM/QEMU)."
+    }
+  },
+  {
+    "name": "nginx",
+    "os": "Linux",
+    "title": {
+      "en": "Nginx web server",
+      "fr": "Serveur web Nginx"
+    },
+    "expected_paths": [
+      "/usr/**/nginx",
+      "/lib/**/nginx",
+      "/lib64/**/nginx",
+      "/bin/nginx",
+      "/sbin/nginx"
+    ],
+    "description": {
+      "en": "Serves web pages and forwards web traffic.",
+      "fr": "Sert des pages web et redirige le trafic web."
+    }
+  },
+  {
+    "name": "apache2",
+    "os": "Linux",
+    "title": {
+      "en": "Apache web server",
+      "fr": "Serveur web Apache"
+    },
+    "expected_paths": [
+      "/usr/**/apache2",
+      "/lib/**/apache2",
+      "/lib64/**/apache2",
+      "/bin/apache2",
+      "/sbin/apache2"
+    ],
+    "description": {
+      "en": "Serves web pages.",
+      "fr": "Sert des pages web."
+    }
+  },
+  {
+    "name": "mysqld",
+    "os": "Linux",
+    "title": {
+      "en": "MySQL database",
+      "fr": "Base de données MySQL"
+    },
+    "expected_paths": [
+      "/usr/**/mysqld",
+      "/lib/**/mysqld",
+      "/lib64/**/mysqld",
+      "/bin/mysqld",
+      "/sbin/mysqld"
+    ],
+    "description": {
+      "en": "Stores data for applications and websites.",
+      "fr": "Stocke les données d'applications et de sites web."
+    }
+  },
+  {
+    "name": "mariadbd",
+    "os": "Linux",
+    "title": {
+      "en": "MariaDB database",
+      "fr": "Base de données MariaDB"
+    },
+    "expected_paths": [
+      "/usr/**/mariadbd",
+      "/lib/**/mariadbd",
+      "/lib64/**/mariadbd",
+      "/bin/mariadbd",
+      "/sbin/mariadbd"
+    ],
+    "description": {
+      "en": "Stores data for applications and websites.",
+      "fr": "Stocke les données d'applications et de sites web."
+    }
+  },
+  {
+    "name": "postgres",
+    "os": "Linux",
+    "title": {
+      "en": "PostgreSQL database",
+      "fr": "Base de données PostgreSQL"
+    },
+    "expected_paths": [
+      "/usr/**/postgres",
+      "/lib/**/postgres",
+      "/lib64/**/postgres",
+      "/bin/postgres",
+      "/sbin/postgres",
+      "/usr/lib/postgresql/**/postgres"
+    ],
+    "description": {
+      "en": "Stores data for applications and websites. Several processes are normal.",
+      "fr": "Stocke les données d'applications et de sites web. Plusieurs processus sont normaux."
+    }
+  },
+  {
+    "name": "redis-server",
+    "os": "Linux",
+    "title": {
+      "en": "Redis data store",
+      "fr": "Stockage Redis"
+    },
+    "expected_paths": [
+      "/usr/**/redis-server",
+      "/lib/**/redis-server",
+      "/lib64/**/redis-server",
+      "/bin/redis-server",
+      "/sbin/redis-server"
+    ],
+    "description": {
+      "en": "Keeps data in memory for fast access by applications.",
+      "fr": "Garde des données en mémoire pour un accès rapide par les applications."
+    }
+  },
+  {
+    "name": "bash",
+    "os": "Linux",
+    "title": {
+      "en": "Bash shell",
+      "fr": "Interpréteur Bash"
+    },
+    "expected_paths": [
+      "/usr/**/bash",
+      "/lib/**/bash",
+      "/lib64/**/bash",
+      "/bin/bash",
+      "/sbin/bash"
+    ],
+    "description": {
+      "en": "A command-line shell that runs your commands and scripts.",
+      "fr": "Un interpréteur de commandes qui exécute vos commandes et scripts."
+    }
+  },
+  {
+    "name": "zsh",
+    "os": "Linux",
+    "title": {
+      "en": "Zsh shell",
+      "fr": "Interpréteur Zsh"
+    },
+    "expected_paths": [
+      "/usr/**/zsh",
+      "/lib/**/zsh",
+      "/lib64/**/zsh",
+      "/bin/zsh",
+      "/sbin/zsh"
+    ],
+    "description": {
+      "en": "A command-line shell that runs your commands and scripts.",
+      "fr": "Un interpréteur de commandes qui exécute vos commandes et scripts."
+    }
+  },
+  {
+    "name": "dash",
+    "os": "Linux",
+    "title": {
+      "en": "Dash shell",
+      "fr": "Interpréteur Dash"
+    },
+    "expected_paths": [
+      "/usr/**/dash",
+      "/lib/**/dash",
+      "/lib64/**/dash",
+      "/bin/dash",
+      "/sbin/dash"
+    ],
+    "description": {
+      "en": "A small shell used to run system scripts.",
+      "fr": "Un petit interpréteur utilisé pour exécuter les scripts système."
+    }
+  },
+  {
+    "name": "login",
+    "os": "Linux",
+    "title": {
+      "en": "Login program",
+      "fr": "Programme de connexion"
+    },
+    "expected_paths": [
+      "/usr/**/login",
+      "/lib/**/login",
+      "/lib64/**/login",
+      "/bin/login",
+      "/sbin/login"
+    ],
+    "description": {
+      "en": "Asks for a user name and password on a text console.",
+      "fr": "Demande un nom d'utilisateur et un mot de passe sur une console texte."
+    }
+  },
+  {
+    "name": "agetty",
+    "os": "Linux",
+    "title": {
+      "en": "Console login prompt",
+      "fr": "Invite de connexion de la console"
+    },
+    "expected_paths": [
+      "/usr/**/agetty",
+      "/lib/**/agetty",
+      "/lib64/**/agetty",
+      "/bin/agetty",
+      "/sbin/agetty"
+    ],
+    "description": {
+      "en": "Shows the sign-in prompt on text consoles.",
+      "fr": "Affiche l'invite de connexion sur les consoles texte."
+    }
+  },
+  {
+    "name": "sudo",
+    "os": "Linux",
+    "title": {
+      "en": "Run as administrator",
+      "fr": "Exécuter en administrateur"
+    },
+    "expected_paths": [
+      "/usr/**/sudo",
+      "/lib/**/sudo",
+      "/lib64/**/sudo",
+      "/bin/sudo",
+      "/sbin/sudo"
+    ],
+    "description": {
+      "en": "Runs a command with administrator rights after checking your password.",
+      "fr": "Exécute une commande avec les droits d'administrateur après vérification de votre mot de passe."
+    }
+  },
+  {
+    "name": "tracker-miner-fs-3",
+    "os": "Linux",
+    "title": {
+      "en": "File indexer",
+      "fr": "Indexeur de fichiers"
+    },
+    "expected_paths": [
+      "/usr/**/tracker-miner-fs-3",
+      "/lib/**/tracker-miner-fs-3",
+      "/lib64/**/tracker-miner-fs-3",
+      "/bin/tracker-miner-fs-3",
+      "/sbin/tracker-miner-fs-3"
+    ],
+    "description": {
+      "en": "Indexes your files so desktop search is fast. It can be busy for a while after big changes.",
+      "fr": "Indexe vos fichiers pour que la recherche du bureau soit rapide. Il peut être occupé un moment après de gros changements."
+    }
+  },
+  {
+    "name": "localsearch-3",
+    "os": "Linux",
+    "title": {
+      "en": "File indexer",
+      "fr": "Indexeur de fichiers"
+    },
+    "expected_paths": [
+      "/usr/**/localsearch-3",
+      "/lib/**/localsearch-3",
+      "/lib64/**/localsearch-3",
+      "/bin/localsearch-3",
+      "/sbin/localsearch-3"
+    ],
+    "description": {
+      "en": "Indexes your files so desktop search is fast. It can be busy for a while after big changes.",
+      "fr": "Indexe vos fichiers pour que la recherche du bureau soit rapide. Il peut être occupé un moment après de gros changements."
+    }
+  }
+]

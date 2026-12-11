@@ -1,0 +1,206 @@
+//! Problems tab: safety positioning, ignore button and the list of ignore rules (T19).
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use egui_kittest::kittest::{NodeT, Queryable};
+use kernelpulse::ui::{App, Tab};
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind};
+use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
+use kernelpulse_core::identity::{AppIdentity, Signature};
+use kernelpulse_core::lang::Lang;
+
+const FOOTER_EN: &str = "not a replacement for an antivirus";
+const FOOTER_FR: &str = "ne remplace pas un antivirus";
+const HINT_EN: &str = "Scan it with your antivirus";
+const HINT_FR: &str = "Analysez-le avec votre antivirus";
+
+fn anomaly(pid: u32, name: &str, kind: AnomalyKind) -> Anomaly {
+    Anomaly {
+        pid,
+        name: name.to_string(),
+        kind,
+        severity: kind.default_severity(),
+        message: "injected anomaly".to_string(),
+        since: common::FIXTURE_TS - 60.0,
+    }
+}
+
+fn inject(app: &App, anomalies: Vec<Anomaly>) {
+    let mut shared = app.collector.shared.lock().expect("shared state");
+    shared.analyzer.active.extend(anomalies);
+}
+
+fn app_with(lang: Lang, anomalies: Vec<Anomaly>) -> App {
+    let mut settings = common::test_settings(None);
+    settings.language = Some(lang);
+    let app = App::new_for_test(settings, common::fixture_snapshot(), common::temp_db_path());
+    inject(&app, anomalies);
+    app
+}
+
+fn problems_harness(app: App) -> egui_kittest::Harness<'static, App> {
+    let mut app = app;
+    app.tab = Tab::Problems;
+    let mut harness = common::harness(app);
+    harness.run();
+    harness
+}
+
+/// An app whose process 801 runs from a real file, so that its hash can be computed.
+fn app_with_real_exe(anomalies: Vec<Anomaly>) -> (App, PathBuf) {
+    let exe = std::env::temp_dir().join(format!("kernelpulse-ignore-{}.bin", std::process::id()));
+    std::fs::write(&exe, b"not really an executable").expect("write the fake executable");
+    let mut snapshot = common::fixture_snapshot();
+    for p in &mut snapshot.processes {
+        if p.pid == 801 {
+            p.exe = Some(exe.display().to_string());
+        }
+    }
+    let app = App::new_for_test(
+        common::test_settings(None),
+        snapshot,
+        common::temp_db_path(),
+    );
+    inject(&app, anomalies);
+    (app, exe)
+}
+
+fn rules(app: &App) -> Vec<IgnoreRule> {
+    app.settings.read().expect("settings").ignore.clone()
+}
+
+fn identity(signature: Signature) -> AppIdentity {
+    AppIdentity {
+        display_name: "Firefox".into(),
+        publisher: None,
+        signature,
+        description: None,
+        icon_key: None,
+        package: None,
+        impersonation: None,
+    }
+}
+
+#[test]
+fn problems_tab_shows_disclaimer() {
+    for (lang, expected) in [(Lang::En, FOOTER_EN), (Lang::Fr, FOOTER_FR)] {
+        // With and without an active anomaly: the line is permanent.
+        for anomalies in [
+            vec![],
+            vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)],
+        ] {
+            let harness = problems_harness(app_with(lang, anomalies));
+            harness.get_by_label_contains(expected);
+        }
+    }
+}
+
+#[test]
+fn impersonation_alert_suggests_antivirus_scan() {
+    for (lang, hint) in [(Lang::En, HINT_EN), (Lang::Fr, HINT_FR)] {
+        let app = app_with(
+            lang,
+            vec![anomaly(801, "svchost", AnomalyKind::Impersonation)],
+        );
+        let harness = problems_harness(app);
+        let node = harness.get_by_label_contains(hint);
+        let text = node
+            .accesskit_node()
+            .value()
+            .expect("hint text")
+            .to_lowercase();
+        for forbidden in ["safe", "malicious", "sûr", "malveillant"] {
+            assert!(!text.contains(forbidden), "{forbidden:?} in {text:?}");
+        }
+    }
+    // No hint for a plain resource anomaly.
+    let harness = problems_harness(app_with(
+        Lang::En,
+        vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)],
+    ));
+    assert!(harness.query_by_label_contains(HINT_EN).is_none());
+}
+
+#[test]
+fn unsigned_new_application_suggests_antivirus_scan() {
+    let app = app_with(
+        Lang::En,
+        vec![anomaly(801, "firefox", AnomalyKind::NewApplication)],
+    );
+    let harness = problems_harness(app);
+    harness.get_by_label_contains(HINT_EN);
+}
+
+#[test]
+fn ignore_button_adds_rule() {
+    // Unsigned program: bound to the hash of the file, through the button.
+    let (app, exe) = app_with_real_exe(vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)]);
+    let mut harness = problems_harness(app);
+    harness.get_by_label("Ignore…").click();
+    harness.run();
+    harness.get_by_label_contains("every anomaly").click();
+    harness.run();
+    let added = rules(harness.state());
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].exe_path, exe.display().to_string());
+    assert_eq!(added[0].kind, None);
+    let expected = kernelpulse_core::identity::sha256(&exe).expect("hash");
+    assert_eq!(added[0].binding, IgnoreBinding::Sha256(expected));
+    let _ = std::fs::remove_file(&exe);
+
+    // Signed program: bound to the verified publisher, and only to the chosen kind.
+    let mut app = app_with(Lang::En, vec![]);
+    app.ignore_program(
+        Path::new("/opt/firefox/firefox"),
+        &identity(Signature::Verified {
+            signer: "Mozilla Corporation".into(),
+        }),
+        Some(AnomalyKind::MemoryHog),
+    )
+    .expect("signed program");
+    let added = rules(&app);
+    assert_eq!(added.len(), 1);
+    assert_eq!(
+        added[0].binding,
+        IgnoreBinding::Publisher("Mozilla Corporation".into())
+    );
+    assert_eq!(added[0].kind, Some(AnomalyKind::MemoryHog));
+    assert_eq!(added[0].display_name, "Firefox");
+}
+
+#[test]
+fn ignore_button_disabled_without_exe_path() {
+    // PID 999999 is not in the history: the executable path is unknown.
+    let harness = problems_harness(app_with(
+        Lang::En,
+        vec![anomaly(999_999, "ghost", AnomalyKind::MemoryHog)],
+    ));
+    let button = harness.get_by_label("Ignore…");
+    assert!(button.accesskit_node().is_disabled());
+    assert!(rules(harness.state()).is_empty());
+}
+
+#[test]
+fn ignored_rule_can_be_removed() {
+    let mut app = app_with(Lang::En, vec![]);
+    app.ignore_program(
+        Path::new("/opt/firefox/firefox"),
+        &identity(Signature::Verified {
+            signer: "Mozilla Corporation".into(),
+        }),
+        None,
+    )
+    .expect("signed program");
+    let mut harness = problems_harness(app);
+    harness.get_by_label_contains("Mozilla Corporation");
+    harness.get_by_label("Stop ignoring").click();
+    harness.run();
+    assert!(rules(harness.state()).is_empty());
+    assert!(
+        harness
+            .query_by_label_contains("Mozilla Corporation")
+            .is_none()
+    );
+}

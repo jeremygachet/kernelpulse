@@ -29,6 +29,9 @@ pub struct ProcSample {
 pub struct ProcSeries {
     pub pid: Pid,
     pub name: String,
+    /// Path of the executable, when the system reports it (it can be unreadable for a process
+    /// of another user). Refreshed on every collection.
+    pub exe: Option<String>,
     pub start_time: u64,
     pub first_seen: f64,
     pub last_seen: f64,
@@ -186,6 +189,7 @@ impl History {
                 ProcSeries {
                     pid: p.pid,
                     name: p.name.clone(),
+                    exe: None,
                     start_time: p.start_time,
                     first_seen: ts,
                     last_seen: ts,
@@ -194,6 +198,9 @@ impl History {
                 }
             });
             series.alive = true;
+            if p.exe.is_some() {
+                series.exe.clone_from(&p.exe);
+            }
             series.last_seen = ts;
             series.samples.push_back(sample);
         }

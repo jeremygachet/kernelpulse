@@ -29,7 +29,6 @@ use eframe::egui::{self, Key, RichText};
 
 use kernelpulse_core::actions::Action;
 use kernelpulse_core::config::{Settings, ThemePref};
-use kernelpulse_core::history::purge::DirectMaintenance;
 use kernelpulse_core::history::store::default_db_path;
 use kernelpulse_core::ipc::client::IpcMaintenance;
 use kernelpulse_core::ipc::{LiveState, MaintenanceRunner};
@@ -52,16 +51,16 @@ pub fn init_context(ctx: &egui::Context, pref: ThemePref, scale: f32) {
 fn maintenance_for(
     link: Option<&LiveLink>,
     db_path: &std::path::Path,
-    policy: kernelpulse_core::retention::RetentionPolicy,
+    settings: &Arc<RwLock<Settings>>,
 ) -> Arc<dyn MaintenanceRunner> {
     match link {
         Some(link) => Arc::new(IpcMaintenance::new(
             link.endpoint.clone(),
             link.policy.clone(),
         )),
-        None => Arc::new(DirectMaintenance {
+        None => Arc::new(retention_view::LocalMaintenance {
             db_path: db_path.to_path_buf(),
-            policy,
+            settings: settings.clone(),
         }),
     }
 }
@@ -135,12 +134,16 @@ pub struct App {
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
     pub settings_draft: Settings,
+    /// State of the retention section of the settings tab.
+    pub retention_ui: retention_view::RetentionUi,
     /// Theme preference and text scale (as bits) last applied to the egui context.
     applied_theme: Option<(ThemePref, u32)>,
     /// Language of the system, used while the settings do not choose one.
     system_lang: Lang,
     /// Whether choosing a language writes the settings file (off in tests).
     persist_language: bool,
+    /// Whether saving the settings writes the settings file (off in tests).
+    persist_settings: bool,
 }
 
 impl App {
@@ -161,6 +164,7 @@ impl App {
             i18n::resolve_lang(None, &i18n::system_locale),
         );
         app.persist_language = true;
+        app.persist_settings = true;
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -229,11 +233,7 @@ impl App {
             let shared = collector.shared.lock();
             shared.map_or((SourceMode::Fixed, None), |s| (s.mode, s.link.clone()))
         };
-        let policy = settings
-            .read()
-            .map(|s| s.retention.clone())
-            .unwrap_or_default();
-        let maintenance = maintenance_for(link.as_ref(), &db_path, policy);
+        let maintenance = maintenance_for(link.as_ref(), &db_path, &settings);
         Self {
             settings,
             collector,
@@ -253,9 +253,11 @@ impl App {
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
+            retention_ui: retention_view::RetentionUi::default(),
             applied_theme: None,
             system_lang,
             persist_language: false,
+            persist_settings: false,
         }
     }
 
@@ -295,12 +297,7 @@ impl App {
             return;
         }
         self.maintenance_mode = mode;
-        let policy = self
-            .settings
-            .read()
-            .map(|s| s.retention.clone())
-            .unwrap_or_default();
-        self.maintenance = maintenance_for(link.as_ref(), &self.db_path, policy);
+        self.maintenance = maintenance_for(link.as_ref(), &self.db_path, &self.settings);
     }
 
     /// Banner shown when the interface samples by itself: which of the two reasons it is decides
