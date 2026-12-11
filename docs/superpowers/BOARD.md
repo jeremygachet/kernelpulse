@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-11
 | Backlog | 22 |
 | Prêt | 2 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 6 |
-| Fusionné | 8 |
+| En revue (agent neuf) | 5 |
+| Fusionné | 9 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 8 / 38**
+**Fusionné : 9 / 38**
 
 ## Statuts
 
@@ -50,7 +50,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Fusionné | lot1-T01-workspace | c5796d5..5ddc2db | 2026-12-11 20:29 | Seul T01 édite le `Cargo.toml` racine |
 | T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Fusionné | lot1-T02-quality-gate | c97cdbf..9e6c779 | 2026-12-11 21:53 | |
-| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T03-bench | c97cdbf..238961e | 2026-12-11 21:47 | |
+| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Fusionné | lot1-T03-bench | c97cdbf..fb29c6f | 2026-12-11 22:00 | |
 | T00d | Thème et charte graphique | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T00d-theme | c97cdbf..169166b | 2026-12-11 21:47 | |
 
 ## Vague 1a
@@ -203,3 +203,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:51 — T08 : En revue (agent neuf) → Fusionné (fusion adcbd2f)
 - 2026-12-11 21:53 — T02 : En revue (agent neuf) → Fusionné (fusion 72f7b0e)
 - 2026-12-11 21:53 — T32 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:00 — T03 : En revue (agent neuf) → Fusionné (fusion 645700c)
