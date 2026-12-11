@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 20 |
-| Prêt | 0 |
+| Backlog | 19 |
+| Prêt | 1 |
 | En cours (agent) | 1 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 15 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 16 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 15 / 38**
+**Fusionné : 16 / 38**
 
 ## Statuts
 
@@ -61,7 +61,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | Fusionné | lot1-T05-retention-engine | c97cdbf..6e7aa7a | 2026-12-11 22:17 | |
 | T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Fusionné | lot1-T07-diag | c97cdbf..896342a | 2026-12-11 21:49 | |
 | T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Fusionné | lot1-T08-http-providers | c97cdbf..fc06162 | 2026-12-11 21:51 | |
-| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T09-claude-cli | c97cdbf..730aaa4 | 2026-12-11 21:50 | |
+| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Fusionné | lot1-T09-claude-cli | c97cdbf..a8a2e04 | 2026-12-11 22:26 | |
 
 ## Vague 1b
 
@@ -69,7 +69,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | En cours (agent) | lot1-T02b-i18n | — | 2026-12-11 22:17 | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
-| T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
+| T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Prêt | — | — | 2026-12-11 22:26 | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Fusionné | lot1-T11-autostart | 240e7ae..5f046f3 | 2026-12-11 22:24 | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | En revue (agent neuf) | lot1-T12-build-guide | c97cdbf..4b2f388 | 2026-12-11 21:50 | |
 
@@ -219,3 +219,5 @@ Le plus récent en dernier.
 - 2026-12-11 22:21 — T32 : En revue (agent neuf) → Fusionné (fusion faf865a)
 - 2026-12-11 22:21 — T11 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 22:24 — T11 : En revue (agent neuf) → Fusionné (fusion 40e3483)
+- 2026-12-11 22:26 — T09 : En revue (agent neuf) → Fusionné (fusion e372c8f)
+- 2026-12-11 22:26 — T10 : Backlog → Prêt (dépendances fusionnées)
