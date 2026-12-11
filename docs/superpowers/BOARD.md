@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 21 |
-| Prêt | 2 |
+| Backlog | 20 |
+| Prêt | 3 |
 | En cours (agent) | 1 |
-| En revue (agent neuf) | 4 |
-| Fusionné | 10 |
+| En revue (agent neuf) | 3 |
+| Fusionné | 11 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 10 / 38**
+**Fusionné : 11 / 38**
 
 ## Statuts
 
@@ -51,7 +51,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Fusionné | lot1-T01-workspace | c5796d5..5ddc2db | 2026-12-11 20:29 | Seul T01 édite le `Cargo.toml` racine |
 | T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Fusionné | lot1-T02-quality-gate | c97cdbf..9e6c779 | 2026-12-11 21:53 | |
 | T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Fusionné | lot1-T03-bench | c97cdbf..fb29c6f | 2026-12-11 22:00 | |
-| T00d | Thème et charte graphique | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T00d-theme | c97cdbf..169166b | 2026-12-11 21:47 | |
+| T00d | Thème et charte graphique | Sonnet medium | M | T01 | Fusionné | lot1-T00d-theme | c97cdbf..1d144d3 | 2026-12-11 22:05 | |
 
 ## Vague 1a
 
@@ -67,7 +67,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
+| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Prêt | — | — | 2026-12-11 22:05 | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Prêt | — | — | 2026-12-11 22:02 | |
@@ -207,3 +207,5 @@ Le plus récent en dernier.
 - 2026-12-11 22:02 — T04 : En revue (agent neuf) → Fusionné (fusion 121cc23)
 - 2026-12-11 22:02 — T11 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 22:03 — T18 : Prêt → En cours (agent)
+- 2026-12-11 22:05 — T00d : En revue (agent neuf) → Fusionné (fusion 87fc3ae)
+- 2026-12-11 22:05 — T02b : Backlog → Prêt (dépendances fusionnées)
