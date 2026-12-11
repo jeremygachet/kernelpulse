@@ -3,14 +3,19 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ViewportInfo};
-use kernelpulse::ui::live::Visibility;
+use kernelpulse::ui::live::{LiveLink, LiveSource, Visibility};
 use kernelpulse::ui::process_table::{PRIORITY_TTL, PriorityCache, PriorityProvider};
 use kernelpulse::ui::{App, should_subscribe};
+use kernelpulse_core::config::Settings;
+use kernelpulse_core::ipc::LiveState;
+use kernelpulse_core::ipc::client::PeerPolicy;
+use kernelpulse_core::ipc::server::{IpcServer, ServerConfig};
+use kernelpulse_core::ipc::transport::Endpoint;
 use kernelpulse_core::model::{Pid, ProcInfo, ProcState};
 
 /// A provider that counts how often it is asked.
@@ -202,4 +207,60 @@ fn window_state_reaches_the_live_source() {
         .minimized = Some(false);
     harness.step();
     assert!(visible.is_visible());
+}
+
+/// Waits up to `secs` seconds for the source to deliver a state.
+fn wait_for_view(source: &mut LiveSource, secs: u64) -> Option<kernelpulse::ui::live::LiveView> {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if let Some(view) = source.latest() {
+            return Some(view);
+        }
+    }
+    None
+}
+
+#[test]
+fn hidden_window_unsubscribes_from_the_collector() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!(
+        "kernelpulse-test-{}",
+        dir.path().file_name().unwrap().to_string_lossy()
+    );
+    let endpoint = Endpoint::in_dir(dir.path(), &name);
+    let live = Arc::new(RwLock::new(LiveState::from_snapshot(
+        common::fixture_snapshot(),
+    )));
+    let mut config = ServerConfig::new(
+        live.clone(),
+        Arc::new(AtomicU32::new(1000)),
+        Arc::new(RwLock::new(Settings::default())),
+        Arc::new(AtomicBool::new(false)),
+    );
+    config.endpoint = endpoint.clone();
+    let _server = IpcServer::start(config).unwrap();
+    let link = LiveLink {
+        endpoint,
+        policy: PeerPolicy {
+            expected_exes: vec![std::env::current_exe().unwrap()],
+            expected_sha256: None,
+        },
+    };
+
+    let mut source = LiveSource::connect(&link, 1000);
+    assert!(matches!(source, LiveSource::Collector { .. }));
+    assert!(wait_for_view(&mut source, 5).is_some(), "first state");
+
+    // Minimized: a new sample is published, and nothing reaches the interface.
+    source.set_subscribed(false);
+    live.write().unwrap().snapshot.system.ts += 10.0;
+    assert!(
+        wait_for_view(&mut source, 3).is_none(),
+        "the collector still pushes to a hidden window"
+    );
+
+    // Shown again: the current state arrives at once.
+    source.set_subscribed(true);
+    let view = wait_for_view(&mut source, 5).expect("state after resuming");
+    assert!((view.snapshot.system.ts - (common::FIXTURE_TS + 10.0)).abs() < 1e-6);
 }
