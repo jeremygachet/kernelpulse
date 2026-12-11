@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 19 |
 | Prêt | 0 |
-| En cours (agent) | 2 |
-| En revue (agent neuf) | 1 |
+| En cours (agent) | 1 |
+| En revue (agent neuf) | 2 |
 | Fusionné | 16 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -67,7 +67,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | En cours (agent) | lot1-T02b-i18n | — | 2026-12-11 22:17 | |
+| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | En revue (agent neuf) | lot1-T02b-i18n | 359ee04..9cb4d81 | 2026-12-11 22:37 | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | En cours (agent) | lot1-T10-keys | — | 2026-12-11 22:26 | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Fusionné | lot1-T11-autostart | 240e7ae..5f046f3 | 2026-12-11 22:24 | |
@@ -222,3 +222,4 @@ Le plus récent en dernier.
 - 2026-12-11 22:26 — T09 : En revue (agent neuf) → Fusionné (fusion e372c8f)
 - 2026-12-11 22:26 — T10 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 22:26 — T10 : Prêt → En cours (agent)
+- 2026-12-11 22:37 — T02b : En cours (agent) → En revue (agent neuf)
