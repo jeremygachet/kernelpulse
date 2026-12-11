@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 20 |
-| Prêt | 2 |
-| En cours (agent) | 1 |
+| Prêt | 1 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 3 |
 | Fusionné | 12 |
 | Bloqué | 0 |
@@ -70,7 +70,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Prêt | — | — | 2026-12-11 22:05 | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
-| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Prêt | — | — | 2026-12-11 22:02 | |
+| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | En cours (agent) | lot1-T11-autostart | — | 2026-12-11 22:11 | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | En revue (agent neuf) | lot1-T12-build-guide | c97cdbf..4b2f388 | 2026-12-11 21:50 | |
 
 ## Vague 2
@@ -212,3 +212,4 @@ Le plus récent en dernier.
 - 2026-12-11 22:07 — T32 : Prêt → En cours (agent)
 - 2026-12-11 22:07 — T18 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 22:11 — T18 : En revue (agent neuf) → Fusionné (fusion 1c8b250)
+- 2026-12-11 22:11 — T11 : Prêt → En cours (agent)
