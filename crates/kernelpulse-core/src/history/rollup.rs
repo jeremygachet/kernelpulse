@@ -90,6 +90,24 @@ ON CONFLICT(ts, name) DO UPDATE SET
 
 const PROCESS_COLUMNS: &str = "(ts, name, n, avg_cpu, max_cpu, avg_mem, max_mem, avg_read_bps, max_read_bps, avg_write_bps, max_write_bps, instances)";
 
+/// Process raw-to-minute roll-up. The statement has no lower time bound (older rows were
+/// already consumed), so the planner must be kept off `idx_proc_name`: it would scan every
+/// remaining raw row for each slice, which makes a long catch-up quadratic.
+fn process_raw_to_minute_sql() -> String {
+    format!(
+        "WITH per_instant AS (
+             SELECT ts, name, SUM(cpu) AS cpu, SUM(mem) AS mem, SUM(read_bps) AS r,
+                    SUM(write_bps) AS w, COUNT(*) AS inst
+             FROM process_samples WHERE ts < ?1 GROUP BY ts, name
+         )
+         INSERT INTO process_minute {PROCESS_COLUMNS}
+         SELECT CAST(ts / 60 AS INTEGER) * 60, name, COUNT(*), AVG(cpu), MAX(cpu), AVG(mem),
+                MAX(mem), AVG(r), MAX(r), AVG(w), MAX(w), MAX(inst)
+         FROM per_instant WHERE true GROUP BY 1, 2
+         {PROCESS_MERGE}"
+    )
+}
+
 /// Runs one roll-up of a source table into its destination, slice by slice.
 ///
 /// `min_sql` finds the oldest row below the cutoff; `apply` aggregates and deletes every row
@@ -159,18 +177,7 @@ impl Store {
             },
         )?;
 
-        let process_raw_to_minute = format!(
-            "WITH per_instant AS (
-                 SELECT ts, name, SUM(cpu) AS cpu, SUM(mem) AS mem, SUM(read_bps) AS r,
-                        SUM(write_bps) AS w, COUNT(*) AS inst
-                 FROM process_samples WHERE ts < ?1 GROUP BY ts, name
-             )
-             INSERT INTO process_minute {PROCESS_COLUMNS}
-             SELECT CAST(ts / 60 AS INTEGER) * 60, name, COUNT(*), AVG(cpu), MAX(cpu), AVG(mem),
-                    MAX(mem), AVG(r), MAX(r), AVG(w), MAX(w), MAX(inst)
-             FROM per_instant WHERE true GROUP BY 1, 2
-             {PROCESS_MERGE}"
-        );
+        let process_raw_to_minute = process_raw_to_minute_sql();
         let process_minute_to_hour = format!(
             "INSERT INTO process_hour {PROCESS_COLUMNS}
              SELECT CAST(ts / 3600 AS INTEGER) * 3600, name, SUM(n), SUM(avg_cpu * n) / SUM(n),
@@ -203,5 +210,48 @@ impl Store {
             },
         )?;
         Ok(stats)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::*;
+    use crate::history::schema;
+
+    fn plan(conn: &Connection, sql: &str) -> String {
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("plan");
+        stmt.query_map([0.0], |r| r.get::<_, String>(3))
+            .expect("rows")
+            .map(|r| r.expect("detail"))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    /// Every statement that reads or deletes raw process rows by time must be driven by the
+    /// time index, never by the (name, ts) index (a full scan of the remaining table per slice).
+    #[test]
+    fn process_raw_statements_use_the_time_index() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        schema::create_tables(&conn).expect("schema");
+        for sql in [
+            process_raw_to_minute_sql(),
+            "SELECT MIN(ts) FROM process_samples WHERE ts < ?1".to_owned(),
+            "DELETE FROM process_samples WHERE ts < ?1".to_owned(),
+        ] {
+            let detail = plan(&conn, &sql);
+            assert!(
+                detail.contains("USING INDEX idx_proc_ts")
+                    || detail.contains("USING COVERING INDEX idx_proc_ts"),
+                "statement must use idx_proc_ts, plan was: {detail}"
+            );
+            assert!(
+                !detail.contains("idx_proc_name"),
+                "statement must not scan idx_proc_name, plan was: {detail}"
+            );
+        }
     }
 }

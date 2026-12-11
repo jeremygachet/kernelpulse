@@ -322,6 +322,49 @@ fn rollup_minute_avg_and_max() {
     assert!(stats.system_minute_rows >= 1);
 }
 
+/// A migrated prototype database is one big raw backlog: several days of process rows get
+/// rolled up in many slices. Every row must be consumed, none lost or counted twice.
+#[test]
+fn process_rollup_catches_up_a_multi_day_backlog() {
+    const NAMES: usize = 20;
+    const STEP: f64 = 30.0;
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    let mut store = Store::open(&path).unwrap();
+    let c = raw(&path);
+    let first = NOW - 5.0 * DAY;
+    let instants = (2.0 * DAY / STEP) as usize;
+    let tx = c.unchecked_transaction().unwrap();
+    for i in 0..instants {
+        let ts = first + i as f64 * STEP;
+        for k in 0..NAMES {
+            insert_proc(&tx, ts, k as i64, &format!("prog{k}"), 10.0, 1_000);
+        }
+    }
+    tx.commit().unwrap();
+    assert_eq!(count(&c, "process_samples"), (instants * NAMES) as i64);
+
+    let stats = store.rollup(NOW, &RetentionPolicy::default()).unwrap();
+    assert_eq!(
+        count(&c, "process_samples"),
+        0,
+        "the whole backlog is consumed"
+    );
+    let minutes = (2.0 * DAY / 60.0) as usize;
+    assert_eq!(count(&c, "process_minute"), (minutes * NAMES) as i64);
+    assert!(stats.process_minute_rows >= minutes * NAMES);
+    let total: i64 = c
+        .query_row("SELECT SUM(n) FROM process_minute", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        total,
+        (instants * NAMES) as i64,
+        "every sample counted exactly once"
+    );
+    let again = store.rollup(NOW, &RetentionPolicy::default()).unwrap();
+    assert_eq!(again.process_minute_rows, 0);
+}
+
 #[test]
 fn rollup_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
