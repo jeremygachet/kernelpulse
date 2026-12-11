@@ -36,13 +36,12 @@ pub trait SecretStore: Send + Sync {
 pub struct KeyringStore;
 
 impl KeyringStore {
-    /// Name of the native backend in use.
-    pub fn backend_name() -> &'static str {
-        if cfg!(windows) {
-            "wincred"
-        } else {
-            "secret-service"
-        }
+    /// Debug description of the credential the keyring really builds, probed at run time
+    /// (lets tests tell the native store from keyring's in-memory mock). Fails when no OS
+    /// keyring is available.
+    pub fn backend_name() -> Result<String> {
+        let entry = Self::entry(ProviderKind::ClaudeApi)?;
+        Ok(format!("{:?}", entry.inner))
     }
 
     fn entry(kind: ProviderKind) -> Result<keyring::Entry> {
@@ -117,8 +116,12 @@ pub fn get_key_or_env(
     kind: ProviderKind,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<String>> {
-    if let Some(key) = store.get(kind)?.filter(|k| !k.trim().is_empty()) {
-        return Ok(Some(key));
+    match store.get(kind) {
+        Ok(Some(key)) if !key.trim().is_empty() => return Ok(Some(key)),
+        Ok(_) => {}
+        // Headless Linux without Secret Service, locked keyring...: the environment still
+        // works. The error is logged without any key material.
+        Err(e) => log::warn!("OS keyring unavailable, trying the environment: {e:#}"),
     }
     Ok(env_var_name(kind)
         .and_then(env)

@@ -94,13 +94,18 @@ fn collect_field_names(value: &serde_json::Value, out: &mut Vec<String>) {
 fn settings_json_never_contains_key() {
     // The settings schema has no field meant to hold a secret, whatever the values are.
     let mut settings = Settings::default();
-    settings.ai_models.insert(ProviderKind::GeminiApi, "gemini-model".into());
+    settings
+        .ai_models
+        .insert(ProviderKind::GeminiApi, "gemini-model".into());
     let value = serde_json::to_value(&settings).unwrap();
     let mut names = Vec::new();
     collect_field_names(&value, &mut names);
     for name in &names {
         for word in ["key", "secret", "token", "password", "credential"] {
-            assert!(!name.contains(word), "settings field `{name}` looks like a secret");
+            assert!(
+                !name.contains(word),
+                "settings field `{name}` looks like a secret"
+            );
         }
     }
     // And a stored key never reaches the serialized settings.
@@ -114,12 +119,11 @@ fn settings_json_never_contains_key() {
 fn production_store_is_not_the_mock_backend() {
     // Probed at run time from the credential the keyring really builds: the in-memory mock
     // store of keyring would show up here. No store at all (headless) is not a mock either.
-    match KeyringStore::backend_name() {
-        Ok(name) => assert!(
+    if let Ok(name) = KeyringStore::backend_name() {
+        assert!(
             !name.to_lowercase().contains("mock"),
             "mock keyring backend in use: {name}"
-        ),
-        Err(_) => {}
+        );
     }
 }
 
