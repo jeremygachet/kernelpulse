@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::provider::{AiError, AiProvider, AiReport, Timeouts};
+use crate::provider::{AiProvider, AiReport, Timeouts, http};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
@@ -57,7 +57,7 @@ impl AnthropicProvider {
                 .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
                 .trim_end_matches('/')
                 .to_string(),
-            agent: build_agent(timeouts),
+            agent: http::build_agent(timeouts),
         }
     }
 
@@ -75,55 +75,18 @@ impl AnthropicProvider {
 
     /// Sends `body` and returns the parsed JSON answer, or a typed error.
     fn post(&self, body: &Value) -> Result<Value> {
-        let mut resp = self
-            .agent
-            .post(format!("{}/v1/messages", self.base_url))
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", API_VERSION)
-            .header("anthropic-beta", FALLBACK_BETA)
-            .header("content-type", "application/json")
-            .send(body.to_string())
-            .map_err(map_transport_error)?;
-        let status = resp.status().as_u16();
-        let text = resp
-            .body_mut()
-            .read_to_string()
-            .map_err(map_transport_error)?;
-        if (200..300).contains(&status) {
-            let json = serde_json::from_str(&text)
-                .map_err(|_| AiError::Malformed("the response is not valid JSON".into()))?;
-            return Ok(json);
-        }
-        let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        let message = json
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown error")
-            .replace(&self.api_key, "[redacted]");
-        Err(match status {
-            401 | 403 => AiError::InvalidKey,
-            429 => AiError::RateLimited,
-            _ => AiError::Refused(format!("HTTP {status}: {message}")),
-        }
-        .into())
-    }
-}
-
-fn build_agent(timeouts: Timeouts) -> ureq::Agent {
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_connect(Some(timeouts.connect))
-            .timeout_global(Some(timeouts.global))
-            // Read the body of 4xx / 5xx answers: it carries the reason.
-            .http_status_as_error(false)
-            .build(),
-    )
-}
-
-fn map_transport_error(e: ureq::Error) -> AiError {
-    match e {
-        ureq::Error::Timeout(_) => AiError::Timeout,
-        other => AiError::Network(other.to_string()),
+        http::post_json(
+            &self.agent,
+            &format!("{}/v1/messages", self.base_url),
+            &[
+                ("x-api-key", &self.api_key),
+                ("anthropic-version", API_VERSION),
+                ("anthropic-beta", FALLBACK_BETA),
+            ],
+            &self.api_key,
+            body,
+            |_, _| None,
+        )
     }
 }
 

@@ -64,3 +64,71 @@ mod tests {
         assert_eq!(err.downcast_ref::<AiError>(), Some(&AiError::RateLimited));
     }
 }
+
+/// Shared HTTP plumbing of the raw-HTTP providers (Claude, Gemini).
+pub(crate) mod http {
+    use anyhow::Result;
+    use serde_json::Value;
+
+    use super::{AiError, Timeouts};
+
+    pub(crate) fn build_agent(timeouts: Timeouts) -> ureq::Agent {
+        ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(timeouts.connect))
+                .timeout_global(Some(timeouts.global))
+                // Read the body of 4xx / 5xx answers: it carries the reason.
+                .http_status_as_error(false)
+                .build(),
+        )
+    }
+
+    pub(crate) fn map_transport_error(e: ureq::Error) -> AiError {
+        match e {
+            ureq::Error::Timeout(_) => AiError::Timeout,
+            other => AiError::Network(other.to_string()),
+        }
+    }
+
+    /// POSTs `body` as JSON and returns the parsed answer. On a non-2xx status,
+    /// `classify(status, message)` may return a specific error; otherwise the
+    /// default mapping applies (401/403 invalid key, 429 rate limited, else refused).
+    /// The API key is redacted from server messages.
+    pub(crate) fn post_json(
+        agent: &ureq::Agent,
+        url: &str,
+        headers: &[(&str, &str)],
+        api_key: &str,
+        body: &Value,
+        classify: fn(u16, &str) -> Option<AiError>,
+    ) -> Result<Value> {
+        let mut req = agent.post(url).header("content-type", "application/json");
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        let mut resp = req.send(body.to_string()).map_err(map_transport_error)?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(map_transport_error)?;
+        if (200..300).contains(&status) {
+            let json = serde_json::from_str(&text)
+                .map_err(|_| AiError::Malformed("the response is not valid JSON".into()))?;
+            return Ok(json);
+        }
+        let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let message = json
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown error")
+            .replace(api_key, "[redacted]");
+        Err(classify(status, &message)
+            .unwrap_or_else(|| match status {
+                401 | 403 => AiError::InvalidKey,
+                429 => AiError::RateLimited,
+                _ => AiError::Refused(format!("HTTP {status}: {message}")),
+            })
+            .into())
+    }
+}
