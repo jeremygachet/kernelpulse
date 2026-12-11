@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 24 |
-| Prêt | 3 |
-| En cours (agent) | 7 |
+| Prêt | 2 |
+| En cours (agent) | 8 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 4 |
 | Bloqué | 0 |
@@ -61,7 +61,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | En cours (agent) | lot1-T05-retention-engine | — | 2026-12-11 21:41 | |
 | T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | En cours (agent) | lot1-T07-diag | — | 2026-12-11 21:34 | |
 | T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | En cours (agent) | lot1-T08-http-providers | — | 2026-12-11 21:46 | |
-| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | En cours (agent) | lot1-T09-claude-cli | — | 2026-12-11 21:47 | |
 
 ## Vague 1b
 
@@ -184,3 +184,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:42 — T02 : Prêt → En cours (agent)
 - 2026-12-11 21:44 — T03 : Prêt → En cours (agent)
 - 2026-12-11 21:46 — T08 : Prêt → En cours (agent)
+- 2026-12-11 21:47 — T09 : Prêt → En cours (agent)
