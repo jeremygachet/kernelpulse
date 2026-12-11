@@ -13,6 +13,12 @@ use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::ThemePref;
 use kernelpulse_core::lang::Lang;
+use std::sync::Mutex;
+
+/// Every snapshot builds its own wgpu device. Creating and using several Vulkan devices from
+/// parallel test threads crashes the Vulkan loader intermittently (SIGSEGV in
+/// `vkSetDebugUtilsObjectNameEXT`), so the rendering of the snapshots is serialised.
+static RENDER_LOCK: Mutex<()> = Mutex::new(());
 
 fn app_for(theme: ThemePref, lang: Lang) -> App {
     let mut settings = common::test_settings(Some(theme));
@@ -68,6 +74,9 @@ fn check(
     prepare: impl FnOnce(&mut App),
     mask: &[&str],
 ) {
+    let _render = RENDER_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = app_for(theme, lang);
     app.tab = tab;
     prepare(&mut app);

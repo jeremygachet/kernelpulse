@@ -59,13 +59,9 @@ const MESSAGE_CALLS: &[&str] = &[
     "unimplemented",
 ];
 
-// Named exclusions. Each one lists the task that removes it.
+// Named exclusion.
 
-/// Exclusion 1: the `SYSTEM_PROMPT` constant (crates/kernelpulse-ai/src/prompt.rs) is
-/// intentionally French for now; task T16 removes this.
-const EXCLUDED_CONST: &str = "SYSTEM_PROMPT";
-
-/// Exclusion 2: test literals that intentionally contain accents (secret-masking tests, for
+/// Exclusion: test literals that intentionally contain accents (secret-masking tests, for
 /// example `/home/élodie` and the `<masqué>` mask). Permanent, no task removes it.
 fn has_intentional_accent_literals(rel: &str) -> bool {
     rel == "crates/kernelpulse-core/src/redact.rs"
@@ -147,7 +143,6 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
     // Stack of enclosing delimiters, each holding the name of the call / macro that opened it.
     let mut stack: Vec<String> = Vec::new();
     let mut last_ident = String::new();
-    let mut skip_next_string = false;
     while i < c.len() {
         let ch = c[i];
         if ch == '\n' {
@@ -211,9 +206,7 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
             let text: String = c[s..j].iter().collect();
             i = j + 1 + hashes;
             let in_message = stack.iter().any(|n| MESSAGE_CALLS.contains(&n.as_str()));
-            if skip_next_string {
-                skip_next_string = false;
-            } else if in_message && !has_intentional_accent_literals(rel) {
+            if in_message && !has_intentional_accent_literals(rel) {
                 out.push((Kind::Message, text, l0));
             }
         } else if ch == '\'' {
@@ -235,9 +228,6 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
                 i += 1;
             }
             let id: String = c[s..i].iter().collect();
-            if id == EXCLUDED_CONST {
-                skip_next_string = true;
-            }
             out.push((Kind::Ident, id.clone(), line));
             last_ident = id;
         } else {
