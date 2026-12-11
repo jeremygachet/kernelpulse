@@ -87,15 +87,28 @@ impl LocationPolicy {
     }
 
     fn violation(&self, exe: &Path) -> Option<String> {
+        self.violation_with(exe, cfg!(windows))
+    }
+
+    /// `ignore_case` is true on Windows, where paths compare case-insensitively.
+    fn violation_with(&self, exe: &Path, ignore_case: bool) -> Option<String> {
+        let exe = normalize(exe);
         let groups = [
             ("a temporary folder", &self.temp_dirs),
             ("a downloads folder", &self.download_dirs),
         ];
         for (what, dirs) in groups {
             for dir in dirs {
-                // Compare against the folder as written and with its links resolved.
-                let resolved = dir.canonicalize().ok();
-                if exe.starts_with(dir) || resolved.as_ref().is_some_and(|r| exe.starts_with(r)) {
+                // Compare against the folder as written and with its links resolved
+                // (on Windows this also expands 8.3 short names such as JEREMY~1).
+                // Both forms go through `normalize`, like the executable.
+                let as_written = normalize(dir);
+                let resolved = dir.canonicalize().ok().map(strip_verbatim);
+                if starts_with_case(&exe, &as_written, ignore_case)
+                    || resolved
+                        .as_ref()
+                        .is_some_and(|r| starts_with_case(&exe, r, ignore_case))
+                {
                     return Some(format!(
                         "{} is inside {what} ({})",
                         exe.display(),
@@ -106,6 +119,23 @@ impl LocationPolicy {
         }
         None
     }
+}
+
+/// Strips the Windows verbatim prefix so every path compares in the same syntax.
+fn normalize(path: &Path) -> PathBuf {
+    strip_verbatim(path.to_path_buf())
+}
+
+/// `Path::starts_with` by components, optionally ignoring case.
+fn starts_with_case(path: &Path, base: &Path, ignore_case: bool) -> bool {
+    if !ignore_case {
+        return path.starts_with(base);
+    }
+    let lower = |c: std::path::Component| c.as_os_str().to_string_lossy().to_lowercase();
+    let mut p = path.components().map(lower);
+    base.components()
+        .map(lower)
+        .all(|b| p.next().as_ref() == Some(&b))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,10 +405,7 @@ mod location_tests {
             normalize(Path::new(r"\\?\C:\Temp")),
             PathBuf::from(r"C:\Temp")
         );
-        assert_eq!(
-            normalize(Path::new(r"C:\Temp")),
-            PathBuf::from(r"C:\Temp")
-        );
+        assert_eq!(normalize(Path::new(r"C:\Temp")), PathBuf::from(r"C:\Temp"));
     }
 
     #[test]
@@ -398,6 +425,10 @@ mod location_tests {
         let exe = Path::new("/users/jeremy/TEMP/x.exe");
         assert!(starts_with_case(exe, dir, true));
         assert!(!starts_with_case(exe, dir, false));
-        assert!(!starts_with_case(Path::new("/users/jeremy/Temporary/x"), dir, true));
+        assert!(!starts_with_case(
+            Path::new("/users/jeremy/Temporary/x"),
+            dir,
+            true
+        ));
     }
 }
