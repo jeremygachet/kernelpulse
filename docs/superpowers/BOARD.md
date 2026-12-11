@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-12
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 13 |
-| Prêt | 0 |
+| Backlog | 10 |
+| Prêt | 3 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 23 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 24 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 23 / 38**
+**Fusionné : 24 / 38**
 
 ## Statuts
 
@@ -77,7 +77,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | En revue (agent neuf) | lot1-T13-ipc | 46a6e89..028dd90 | 2026-12-11 23:49 | |
+| T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Fusionné | lot1-T13-ipc | 46a6e89..36b107d | 2026-12-12 00:31 | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Fusionné | lot1-T14-retention-ui | 46a6e89..7fc5aa3 | 2026-12-11 23:05 | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Fusionné | lot1-T18-capabilities | 645700c..3564b38 | 2026-12-11 22:11 | |
 | T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Fusionné | lot1-T28-identity | 46a6e89..6b39925 | 2026-12-11 23:28 | |
@@ -86,16 +86,16 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Backlog | — | — | — | |
+| T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Prêt | — | — | 2026-12-12 00:31 | |
 | T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | Fusionné | lot1-T16-ai-ui | 48df8a1..ebbb36b | 2026-12-12 00:14 | |
-| T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Backlog | — | — | — | |
+| T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Prêt | — | — | 2026-12-12 00:31 | |
 
 ## Vague 3
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Fusionné | lot1-T19-allowlist | 5cbbb19..3e2dd71 | 2026-12-12 00:00 | |
-| T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Backlog | — | — | — | |
+| T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Prêt | — | — | 2026-12-12 00:31 | |
 | T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
 | T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Fusionné | lot1-T30-timeline | 5cbbb19..cfc02d0 | 2026-12-11 23:57 | |
 
@@ -249,3 +249,7 @@ Le plus récent en dernier.
 - 2026-12-11 23:57 — T19 : En cours (agent) → En revue (agent neuf)
 - 2026-12-12 00:00 — T19 : En revue (agent neuf) → Fusionné (fusion 8481512)
 - 2026-12-12 00:14 — T16 : En revue (agent neuf) → Fusionné (fusion 8fbbd96)
+- 2026-12-12 00:31 — T13 : En revue (agent neuf) → Fusionné (fusion c7b8e9e)
+- 2026-12-12 00:31 — T15 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 00:31 — T17 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 00:31 — T20 : Backlog → Prêt (dépendances fusionnées)
