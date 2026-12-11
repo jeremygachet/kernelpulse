@@ -247,12 +247,15 @@ fn desktop_entries_of_launchers_do_not_label_unrelated_programs() {
     )
     .unwrap();
     let id = linux_with_desktop_dir(desktops.path());
-    for (path, expected) in [
-        ("/usr/bin/java", "java"),
-        ("/usr/bin/flatpak", "flatpak"),
-        ("/usr/bin/python3", "python3"),
-        ("/usr/bin/python3.12", "python3.12"),
+    for path in [
+        "/usr/bin/java",
+        "/usr/bin/flatpak",
+        "/usr/bin/python3",
+        "/usr/bin/python3.12",
     ] {
+        // The name is the file name after symlinks (`python3` may be `python3.14`).
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+        let expected = resolved.file_name().unwrap().to_string_lossy().into_owned();
         let identity = id.identify(Path::new(path), Lang::En);
         assert_eq!(identity.display_name, expected, "{path}");
         assert_eq!(identity.icon_key, None, "{path}");

@@ -214,10 +214,13 @@ mod imp {
             };
         }
         if trust.status == TRUST_E_NOSIGNATURE {
-            return if not_signed_error(trust.last_error) {
+            // `GetLastError` is only a hint (it can be stale or differ for catalog-signed
+            // system files), so it is not the only way to say "unsigned": the status itself
+            // is `TRUST_E_NOSIGNATURE` and the file can be read. Only a file that cannot be
+            // opened at all (access denied...) is reported as unavailable.
+            return if not_signed_error(trust.last_error) || std::fs::File::open(exe).is_ok() {
                 DirectResult::NoSignature
             } else {
-                // The subject could not be read at all (sharing violation, access denied...).
                 DirectResult::Unavailable
             };
         }

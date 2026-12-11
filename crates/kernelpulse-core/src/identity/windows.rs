@@ -92,8 +92,23 @@ fn genuine(env: &Env, entry: &'static Entry, path: &Path, name: String, lang: La
     let signature = if path.as_os_str().is_empty() {
         Signature::Unknown
     } else {
-        signature_of(env.verifier.as_ref(), path)
+        // A failed check (sharing violation, access denied...) may be transient: one retry.
+        match signature_of(env.verifier.as_ref(), path) {
+            Signature::Unknown => signature_of(env.verifier.as_ref(), path),
+            known => known,
+        }
     };
+    // The check itself failed: nothing proves a spoof, nothing proves the file is genuine.
+    // No impersonation alert, but no trusted description either.
+    let unverified = matches!(signature, Signature::Unknown)
+        && entry.expected_signer.is_some()
+        && !path.as_os_str().is_empty();
+    if unverified {
+        return AppIdentity {
+            signature,
+            ..bare(name)
+        };
+    }
     let signer_ok = match (&entry.expected_signer, &signature) {
         // Nothing expected, or nothing to verify (process without an executable file).
         (None, _) => true,

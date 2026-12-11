@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -162,6 +162,8 @@ impl Env {
 
 struct Cached {
     modified: Option<SystemTime>,
+    /// Set for an identity whose signature could not be checked: recomputed once passed.
+    retry_at: Option<Instant>,
     identity: AppIdentity,
 }
 
@@ -200,16 +202,21 @@ impl Identifier {
         let key = (exe.to_path_buf(), lang);
         if let Some(hit) = self.cache.lock().expect("identity cache").get(&key)
             && hit.modified == modified
+            && hit.retry_at.is_none_or(|at| Instant::now() < at)
         {
             return hit.identity.clone();
         }
         // Computed without holding the lock: it can be slow (signature check, dpkg).
         let identity = self.compute(exe, lang);
         self.computed.fetch_add(1, Ordering::SeqCst);
+        let unchecked = self.env.os == Os::Windows
+            && identity.signature == Signature::Unknown
+            && !exe.as_os_str().is_empty();
         self.cache.lock().expect("identity cache").insert(
             key,
             Cached {
                 modified,
+                retry_at: unchecked.then(|| Instant::now() + self.env.unknown_retry),
                 identity: identity.clone(),
             },
         );

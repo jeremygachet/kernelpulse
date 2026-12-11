@@ -215,11 +215,82 @@ enum Match {
     ExecPath,
 }
 
+/// Programs that run other programs: a desktop entry whose `Exec` is one of them (`java -jar
+/// game.jar`, `flatpak run org.x.App`, `python3 script.py`) says nothing about the program
+/// itself, so such entries never label a process by its file name.
+const GENERIC_LAUNCHERS: [&str; 33] = [
+    "java",
+    "javaw",
+    "python",
+    "perl",
+    "ruby",
+    "node",
+    "nodejs",
+    "php",
+    "lua",
+    "mono",
+    "dotnet",
+    "wine",
+    "wine64",
+    "wine-preloader",
+    "flatpak",
+    "snap",
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "env",
+    "sudo",
+    "pkexec",
+    "xdg-open",
+    "gtk-launch",
+    "gio",
+    "systemd-run",
+    "bwrap",
+    "electron",
+    "appimagelauncher",
+    "gamemoderun",
+    "xterm",
+];
+
+/// Whether `name` (a file name) is an interpreter or a launcher; versioned names such as
+/// `python3.12` count.
+fn is_generic_launcher(name: &str) -> bool {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let lowered = base.to_ascii_lowercase();
+    GENERIC_LAUNCHERS.contains(&lowered.as_str())
+}
+
+/// Folders only root can write to. A program found there is what its name says; anywhere else
+/// (`/tmp`, a home folder...) a file name proves nothing.
+const SYSTEM_FOLDERS: [&str; 10] = [
+    "/usr/",
+    "/bin/",
+    "/sbin/",
+    "/lib/",
+    "/lib32/",
+    "/lib64/",
+    "/libx32/",
+    "/opt/",
+    "/snap/",
+    "/var/lib/flatpak/",
+];
+
+fn in_system_folder(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    SYSTEM_FOLDERS.iter().any(|dir| text.starts_with(dir))
+}
+
 fn find_desktop_entry(env: &Env, exe: &Path, name: &str, lang: Lang) -> Option<DesktopEntry> {
-    if name.is_empty() {
+    if name.is_empty() || is_generic_launcher(name) {
         return None;
     }
     let exe_aliases = path_aliases(exe);
+    // File-name matches (`Exec=firefox`, `StartupWMClass=firefox`) are spoofable by any user
+    // who names a file the same: they only count for programs in root-owned folders. A full
+    // `Exec` path is exact and counts everywhere.
+    let name_matches_allowed = in_system_folder(exe);
     let mut best: Option<(Match, DesktopEntry)> = None;
     for dir in &env.desktop_dirs {
         let Ok(read) = std::fs::read_dir(dir) else {
@@ -238,7 +309,8 @@ fn find_desktop_entry(env: &Env, exe: &Path, name: &str, lang: Lang) -> Option<D
             let Some(parsed) = parse_desktop(&text, lang) else {
                 continue;
             };
-            let kind = match_kind(&parsed, &exe_aliases, name);
+            let kind = match_kind(&parsed, &exe_aliases, name)
+                .filter(|kind| *kind == Match::ExecPath || name_matches_allowed);
             if let Some(kind) = kind
                 && best.as_ref().is_none_or(|(b, _)| kind > *b)
             {
@@ -261,22 +333,27 @@ fn find_desktop_entry(env: &Env, exe: &Path, name: &str, lang: Lang) -> Option<D
 fn match_kind(parsed: &ParsedDesktop, exe_aliases: &[PathBuf], name: &str) -> Option<Match> {
     if let Some(command) = parsed.exec.first() {
         let command_path = Path::new(command);
-        if command_path.is_absolute() {
-            if path_aliases(command_path)
-                .iter()
-                .any(|a| exe_aliases.contains(a))
-            {
-                return Some(Match::ExecPath);
+        // An entry that launches an interpreter or a launcher does not describe `name`.
+        let launcher = command_path
+            .file_name()
+            .is_some_and(|f| is_generic_launcher(&f.to_string_lossy()));
+        if !launcher {
+            if command_path.is_absolute() {
+                if path_aliases(command_path)
+                    .iter()
+                    .any(|a| exe_aliases.contains(a))
+                {
+                    return Some(Match::ExecPath);
+                }
+                if command_path
+                    .file_name()
+                    .is_some_and(|f| f.to_string_lossy() == name)
+                {
+                    return Some(Match::ExecName);
+                }
+            } else if command == name {
+                return Some(Match::ExecName);
             }
-        } else if command == name {
-            return Some(Match::ExecName);
-        }
-        if command_path.is_absolute()
-            && command_path
-                .file_name()
-                .is_some_and(|f| f.to_string_lossy() == name)
-        {
-            return Some(Match::ExecName);
         }
     }
     if parsed
