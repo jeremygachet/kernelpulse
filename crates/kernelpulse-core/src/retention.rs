@@ -37,29 +37,67 @@ pub struct RetentionPolicy {
 }
 
 impl RetentionPolicy {
-    /// Values of a preset.
-    ///
-    /// Provisional: Light, LongTerm and Custom return the Standard values until T06 gives them
-    /// their own.
+    /// Values of a preset. `Custom` has no values of its own: it returns the Standard values as a
+    /// starting point for the user to edit.
     pub fn preset(preset: Preset) -> Self {
+        let tiers = |raw_hours, minute_days, hour_days| Tiers {
+            raw_hours,
+            minute_days,
+            hour_days,
+        };
         match preset {
-            Preset::Standard | Preset::Light | Preset::LongTerm | Preset::Custom => Self {
-                system: Tiers {
-                    raw_hours: 24,
-                    minute_days: 30,
-                    hour_days: 365,
-                },
-                process: Tiers {
-                    raw_hours: 6,
-                    minute_days: 14,
-                    hour_days: 90,
-                },
+            Preset::Light => Self {
+                system: tiers(6, 7, 30),
+                process: tiers(2, 3, 14),
+                events_days: 14,
+                anomalies_days: 30,
+                max_db_mb: 100,
+            },
+            Preset::Standard | Preset::Custom => Self {
+                system: tiers(24, 30, 365),
+                process: tiers(6, 14, 90),
                 events_days: 30,
                 anomalies_days: 90,
                 max_db_mb: 300,
             },
+            Preset::LongTerm => Self {
+                system: tiers(48, 90, 730),
+                process: tiers(24, 30, 365),
+                events_days: 90,
+                anomalies_days: 365,
+                max_db_mb: 1000,
+            },
         }
     }
+}
+
+/// Average on-disk size of one system sample row (bytes).
+const SYSTEM_ROW_BYTES: f64 = 120.0;
+/// Average on-disk size of one per-process row (bytes).
+const PROCESS_ROW_BYTES: f64 = 60.0;
+/// Average on-disk size of one event or anomaly row (bytes).
+const EVENT_ROW_BYTES: f64 = 300.0;
+/// Assumed events (and anomalies) recorded per day.
+const EVENTS_PER_DAY: f64 = 100.0;
+
+/// Rough size of the database once every tier of `p` is full: average row size times the number
+/// of rows of each tier. The result never decreases when a duration grows.
+pub fn estimate_db_bytes(
+    p: &RetentionPolicy,
+    system_interval_s: f64,
+    process_interval_s: f64,
+    top_n: usize,
+) -> u64 {
+    let rows = |t: &Tiers, interval_s: f64| {
+        let raw = f64::from(t.raw_hours) * 3600.0 / interval_s.max(1.0);
+        let minute = f64::from(t.minute_days) * 1440.0;
+        let hour = f64::from(t.hour_days) * 24.0;
+        raw + minute + hour
+    };
+    let system = rows(&p.system, system_interval_s) * SYSTEM_ROW_BYTES;
+    let process = rows(&p.process, process_interval_s) * top_n as f64 * PROCESS_ROW_BYTES;
+    let events = f64::from(p.events_days + p.anomalies_days) * EVENTS_PER_DAY * EVENT_ROW_BYTES;
+    (system + process + events) as u64
 }
 
 impl Default for RetentionPolicy {
