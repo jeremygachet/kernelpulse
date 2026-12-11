@@ -10,6 +10,31 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("problems.col.program", "Program"),
     ("problems.col.severity", "Severity"),
     ("problems.col.since", "Since"),
+    ("problems.ignore", "Ignore…"),
+    (
+        "problems.ignore.all_kinds",
+        "Ignore every anomaly of this program",
+    ),
+    (
+        "problems.ignore.failed",
+        "Could not ignore this program: {error}",
+    ),
+    (
+        "problems.ignore.no_path",
+        "The path of this program is unknown: it may have ended, or the rights are not sufficient.",
+    ),
+    (
+        "problems.ignore.this_kind",
+        "Ignore this kind of anomaly for this program",
+    ),
+    ("problems.ignored.all_kinds", "any anomaly"),
+    ("problems.ignored.bound_publisher", "signed by {publisher}"),
+    (
+        "problems.ignored.bound_sha256",
+        "this exact file (SHA-256 {hash}…)",
+    ),
+    ("problems.ignored.remove", "Stop ignoring"),
+    ("problems.ignored.title", "Ignored programs"),
     ("problems.kind.crash_loop", "Crash / restart loop"),
     ("problems.kind.fork_bomb", "Child process explosion"),
     ("problems.kind.impersonation", "Probable impersonation"),
