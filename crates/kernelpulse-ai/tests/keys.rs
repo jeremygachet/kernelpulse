@@ -73,23 +73,84 @@ fn env_var_fallback_when_no_keyring_entry() {
     );
 }
 
+fn collect_field_names(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (name, inner) in map {
+                out.push(name.to_lowercase());
+                collect_field_names(inner, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for inner in items {
+                collect_field_names(inner, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[test]
 fn settings_json_never_contains_key() {
+    // The settings schema has no field meant to hold a secret, whatever the values are.
+    let mut settings = Settings::default();
+    settings.ai_models.insert(ProviderKind::GeminiApi, "gemini-model".into());
+    let value = serde_json::to_value(&settings).unwrap();
+    let mut names = Vec::new();
+    collect_field_names(&value, &mut names);
+    for name in &names {
+        for word in ["key", "secret", "token", "password", "credential"] {
+            assert!(!name.contains(word), "settings field `{name}` looks like a secret");
+        }
+    }
+    // And a stored key never reaches the serialized settings.
     let store = MemoryStore::default();
     store.set(ProviderKind::ClaudeApi, KEY).unwrap();
-    let json = serde_json::to_string(&Settings::default()).unwrap();
+    let json = serde_json::to_string(&settings).unwrap();
     assert!(!json.contains(KEY));
-    assert!(!json.contains("SECRET"));
 }
 
 #[test]
 fn production_store_is_not_the_mock_backend() {
-    let name = KeyringStore::backend_name();
-    assert!(
-        ["secret-service", "wincred"].contains(&name),
-        "unexpected backend {name}"
+    // Probed at run time from the credential the keyring really builds: the in-memory mock
+    // store of keyring would show up here. No store at all (headless) is not a mock either.
+    match KeyringStore::backend_name() {
+        Ok(name) => assert!(
+            !name.to_lowercase().contains("mock"),
+            "mock keyring backend in use: {name}"
+        ),
+        Err(_) => {}
+    }
+}
+
+struct FailingStore;
+
+impl SecretStore for FailingStore {
+    fn get(&self, _: ProviderKind) -> anyhow::Result<Option<String>> {
+        Err(anyhow::anyhow!("no Secret Service"))
+    }
+    fn set(&self, _: ProviderKind, _: &str) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("no Secret Service"))
+    }
+    fn delete(&self, _: ProviderKind) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("no Secret Service"))
+    }
+}
+
+#[test]
+fn env_fallback_when_the_keyring_is_unavailable() {
+    let env = |name: &str| (name == "ANTHROPIC_API_KEY").then(|| "from-env".to_string());
+    assert_eq!(
+        get_key_or_env(&FailingStore, ProviderKind::ClaudeApi, &env)
+            .unwrap()
+            .as_deref(),
+        Some("from-env")
     );
-    assert_ne!(name, "mock");
+    // No environment variable either: no key, not an error (the caller reports it missing).
+    assert_eq!(
+        get_key_or_env(&FailingStore, ProviderKind::ClaudeApi, &no_env).unwrap(),
+        None
+    );
 }
 
 /// Real round trip against the OS keyring; run by hand on a desktop session (T26).
