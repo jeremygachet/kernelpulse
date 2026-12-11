@@ -1,0 +1,265 @@
+//! Guards the "code is written in English" rule: comments, identifiers and error / log / panic
+//! messages under `src/` must contain neither French accents nor common French words.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const ACCENTS: &str = "éèêàùçôîÉÈÊÀÙÇÔÎ";
+
+/// Closed list of common French words (whole word, case-insensitive).
+const FRENCH_WORDS: &[&str] = &[
+    "le", "la", "les", "des", "pour", "avec", "dans", "une", "sans", "est", "sont", "cette",
+    "vers", "mais", "quand", "lorsque", "ainsi", "donc",
+];
+
+/// Macros / calls whose string literals are error, log or panic messages.
+const MESSAGE_CALLS: &[&str] = &[
+    "anyhow",
+    "bail",
+    "ensure",
+    "panic",
+    "expect",
+    "context",
+    "with_context",
+    "error",
+    "warn",
+    "info",
+    "debug",
+    "trace",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "unreachable",
+    "todo",
+    "unimplemented",
+];
+
+// Named exclusions. Each one lists the task that removes it.
+
+/// Exclusion 1: string literals displayed by the UI are not checked here; task T02b moves them
+/// into the translation catalogs and removes this exclusion.
+fn is_ui_file(rel: &str) -> bool {
+    rel.starts_with("src/ui/")
+}
+
+/// Exclusion 2: the `SYSTEM_PROMPT` constant (src/ai/mod.rs, later
+/// crates/kernelpulse-ai/src/prompt.rs) is intentionally French for now; task T16 removes this.
+const EXCLUDED_CONST: &str = "SYSTEM_PROMPT";
+
+/// Exclusion 3: test literals that intentionally contain accents (secret-masking tests, for
+/// example `/home/élodie` and the `<masqué>` mask). Permanent, no task removes it.
+fn has_intentional_accent_literals(rel: &str) -> bool {
+    rel == "src/ai/redact.rs"
+}
+
+#[derive(Debug, PartialEq)]
+enum Kind {
+    Comment,
+    Ident,
+    Message,
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// Splits text into lowercase words (letters only; `_` and camelCase boundaries split words).
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            if c.is_uppercase() && prev_lower && !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            prev_lower = c.is_lowercase();
+            cur.extend(c.to_lowercase());
+        } else {
+            prev_lower = false;
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn french_problem(text: &str) -> Option<String> {
+    if let Some(c) = text.chars().find(|c| ACCENTS.contains(*c)) {
+        return Some(format!("accent '{c}'"));
+    }
+    words(text)
+        .into_iter()
+        .find(|w| FRENCH_WORDS.contains(&w.as_str()))
+        .map(|w| format!("French word '{w}'"))
+}
+
+fn is_string_start(c: &[char], i: usize) -> bool {
+    // Prefix (b, r, br) followed by optional hashes and a quote, not part of a longer identifier.
+    if i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_') {
+        return false;
+    }
+    let mut j = i;
+    while j < c.len() && matches!(c[j], 'r' | 'b') && j - i < 2 {
+        j += 1;
+    }
+    while j < c.len() && c[j] == '#' {
+        j += 1;
+    }
+    j < c.len() && c[j] == '"' && j > i
+}
+
+/// Minimal Rust lexer: returns (kind, text, line) for the items that must be English.
+fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
+    let c: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let (mut i, mut line) = (0, 1);
+    // Stack of enclosing delimiters, each holding the name of the call / macro that opened it.
+    let mut stack: Vec<String> = Vec::new();
+    let mut last_ident = String::new();
+    let mut skip_next_string = false;
+    while i < c.len() {
+        let ch = c[i];
+        if ch == '\n' {
+            line += 1;
+            i += 1;
+        } else if ch == '/' && c.get(i + 1) == Some(&'/') {
+            let s = i;
+            while i < c.len() && c[i] != '\n' {
+                i += 1;
+            }
+            out.push((Kind::Comment, c[s..i].iter().collect(), line));
+        } else if ch == '/' && c.get(i + 1) == Some(&'*') {
+            let (s, l0) = (i, line);
+            let mut depth = 0;
+            while i < c.len() {
+                if c[i] == '/' && c.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if c[i] == '*' && c.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    if c[i] == '\n' {
+                        line += 1;
+                    }
+                    i += 1;
+                }
+            }
+            out.push((Kind::Comment, c[s..i].iter().collect(), l0));
+        } else if ch == '"' || (matches!(ch, 'r' | 'b') && is_string_start(&c, i)) {
+            // String literal (plain, byte or raw).
+            let l0 = line;
+            let mut j = i;
+            while c[j] != '"' && c[j] != '#' {
+                j += 1;
+            }
+            let raw = c[i..j].contains(&'r');
+            let mut hashes = 0;
+            while c[j] == '#' {
+                hashes += 1;
+                j += 1;
+            }
+            j += 1; // opening quote
+            let s = j;
+            loop {
+                if c[j] == '\n' {
+                    line += 1;
+                }
+                if !raw && c[j] == '\\' {
+                    j += 2;
+                    continue;
+                }
+                if c[j] == '"' && c[j + 1..].iter().take(hashes).all(|&h| h == '#') {
+                    break;
+                }
+                j += 1;
+            }
+            let text: String = c[s..j].iter().collect();
+            i = j + 1 + hashes;
+            let in_message = stack.iter().any(|n| MESSAGE_CALLS.contains(&n.as_str()));
+            if skip_next_string {
+                skip_next_string = false;
+            } else if in_message && !is_ui_file(rel) && !has_intentional_accent_literals(rel) {
+                out.push((Kind::Message, text, l0));
+            }
+        } else if ch == '\'' {
+            // Char literal or lifetime.
+            if c.get(i + 1) == Some(&'\\') {
+                i += 2;
+                while c[i] != '\'' {
+                    i += 1;
+                }
+                i += 1;
+            } else if c.get(i + 2) == Some(&'\'') {
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if ch.is_alphabetic() || ch == '_' {
+            let s = i;
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
+                i += 1;
+            }
+            let id: String = c[s..i].iter().collect();
+            if id == EXCLUDED_CONST {
+                skip_next_string = true;
+            }
+            out.push((Kind::Ident, id.clone(), line));
+            last_ident = id;
+        } else {
+            if matches!(ch, '(' | '[' | '{') {
+                stack.push(last_ident.clone());
+            } else if matches!(ch, ')' | ']' | '}') {
+                stack.pop();
+            }
+            if !matches!(ch, '!' | ':' | ' ') {
+                last_ident.clear();
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn no_french_in_code() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files);
+    assert!(!files.is_empty(), "no source files found");
+    let mut problems = Vec::new();
+    for f in files {
+        let rel = f
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let src = fs::read_to_string(&f).unwrap();
+        for (kind, text, line) in scan(&rel, &src) {
+            if let Some(why) = french_problem(&text) {
+                problems.push(format!("{rel}:{line} [{kind:?}] {why}: {}", text.trim()));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "French found in code:\n{}",
+        problems.join("\n")
+    );
+}
