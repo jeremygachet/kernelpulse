@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 13 |
 | Prêt | 0 |
-| En cours (agent) | 2 |
-| En revue (agent neuf) | 3 |
+| En cours (agent) | 1 |
+| En revue (agent neuf) | 4 |
 | Fusionné | 20 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -97,7 +97,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | En cours (agent) | lot1-T19-allowlist | — | 2026-12-11 23:28 | |
 | T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Backlog | — | — | — | |
 | T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
-| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | En cours (agent) | lot1-T30-timeline | — | 2026-12-11 23:28 | |
+| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | En revue (agent neuf) | lot1-T30-timeline | 5cbbb19..cfc02d0 | 2026-12-11 23:54 | |
 
 ## Vague 3b
 
@@ -244,3 +244,4 @@ Le plus récent en dernier.
 - 2026-12-11 23:28 — T30 : Prêt → En cours (agent)
 - 2026-12-11 23:41 — T16 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 23:49 — T13 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 23:54 — T30 : En cours (agent) → En revue (agent neuf)
