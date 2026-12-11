@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 23 |
 | Prêt | 1 |
-| En cours (agent) | 3 |
-| En revue (agent neuf) | 5 |
+| En cours (agent) | 2 |
+| En revue (agent neuf) | 6 |
 | Fusionné | 6 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -71,7 +71,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
-| T12 | Guide de compilation locale | Haiku low | S | T01 | En cours (agent) | lot1-T12-build-guide | — | 2026-12-11 21:47 | |
+| T12 | Guide de compilation locale | Haiku low | S | T01 | En revue (agent neuf) | lot1-T12-build-guide | c97cdbf..4b2f388 | 2026-12-11 21:50 | |
 
 ## Vague 2
 
@@ -197,3 +197,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:49 — T07 : En revue (agent neuf) → Fusionné (fusion 2061bdd)
 - 2026-12-11 21:49 — T18 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-11 21:50 — T06 : En revue (agent neuf) → Fusionné (fusion ea25982)
+- 2026-12-11 21:50 — T12 : En cours (agent) → En revue (agent neuf)
