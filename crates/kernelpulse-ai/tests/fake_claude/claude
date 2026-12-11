@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fake `claude` CLI for tests. Behaviour is chosen by the `mode` file next to this script;
+# observations are written next to it too (args, cwd, stdin, pids).
+D="$(dirname "$0")"
+MODE="$(cat "$D/mode")"
+printf '%s\n' "$@" > "$D/args"
+pwd > "$D/cwd"
+case "$1" in
+  --version) echo "9.9.9 (Claude Code)"; exit 0 ;;
+esac
+case "$MODE" in
+  success)
+    cat > "$D/stdin"
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"hello report","usage":{"input_tokens":3,"output_tokens":5},"modelUsage":{"claude-fake-1":{"inputTokens":3}}}'
+    ;;
+  fail)
+    cat > /dev/null
+    echo "boom: cannot read /home/alice/secret/config" >&2
+    exit 3
+    ;;
+  hang)
+    # A grandchild in the same process group, then the shell is replaced by `sleep`.
+    sleep 60 &
+    echo "$!" > "$D/child.pid"
+    echo "$$" > "$D/main.pid"
+    exec sleep 60
+    ;;
+esac
