@@ -119,6 +119,80 @@ fn store_error_is_reported_not_fatal() {
     }
 }
 
+/// Renames a table of the database behind the collector, which makes the writes to it fail.
+fn rename_table(db: &Path, from: &str, to: &str) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+        .unwrap();
+}
+
+#[test]
+fn write_failure_is_kept_until_a_write_succeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, observer, clock) = collector_on(db.clone(), vec![]);
+    let error = || observer.live.read().unwrap().status.store_error.clone();
+
+    // Cycle 1 writes the system row (first write of the run) and works.
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(error(), None);
+
+    rename_table(&db, "system_samples", "system_samples_away");
+    // Cycle 2 attempts no write (system rows every 10 s, processes every 30 s): nothing to report.
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(error(), None);
+    // Cycle 3 writes the system row and fails.
+    clock.advance(5.0);
+    collector.cycle();
+    assert!(error().is_some(), "the failed write is reported");
+    // Cycle 4 attempts no write: the failure must not be cleared by the mere absence of a write.
+    clock.advance(5.0);
+    collector.cycle();
+    assert!(
+        error().is_some(),
+        "a cycle without any write does not clear the error"
+    );
+
+    rename_table(&db, "system_samples_away", "system_samples");
+    // Cycle 5 writes the system row again: the error clears.
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(error(), None, "a successful write clears the error");
+}
+
+#[test]
+fn maintenance_failure_is_kept_until_a_maintenance_succeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, observer, clock) = collector_on(db.clone(), vec![]);
+    let error = || observer.live.read().unwrap().status.store_error.clone();
+
+    clock.advance(5.0);
+    collector.cycle();
+    rename_table(&db, "anomalies", "anomalies_away");
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    assert!(
+        error().is_some_and(|e| e.contains("maintenance failed")),
+        "the failed maintenance is reported"
+    );
+    // The system rows written by the next cycles succeed: they must not hide the failure.
+    for _ in 0..3 {
+        clock.advance(5.0);
+        collector.cycle();
+        assert!(error().is_some(), "successful writes do not clear it");
+    }
+
+    rename_table(&db, "anomalies_away", "anomalies");
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(error(), None, "a successful maintenance clears it");
+}
+
 #[test]
 fn process_rows_written_every_30s_not_every_cycle() {
     let dir = tempfile::tempdir().unwrap();

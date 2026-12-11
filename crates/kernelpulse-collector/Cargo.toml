@@ -36,3 +36,5 @@ auto-launch.workspace = true
 [dev-dependencies]
 kernelpulse-core = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
+# Tests break the schema of a live database to provoke write and maintenance failures.
+rusqlite.workspace = true
