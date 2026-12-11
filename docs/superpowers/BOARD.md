@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 23 |
 | Prêt | 1 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 7 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 8 |
 | Fusionné | 6 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -57,7 +57,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T04 | Collecteur sans interface | Sonnet high | L | T01 | En cours (agent) | lot1-T04-collector | — | 2026-12-11 21:28 | |
+| T04 | Collecteur sans interface | Sonnet high | L | T01 | En revue (agent neuf) | lot1-T04-collector | c97cdbf..b3a5b26 | 2026-12-11 21:50 | |
 | T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | En revue (agent neuf) | lot1-T05-retention-engine | c97cdbf..87271dc | 2026-12-11 21:47 | |
 | T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Fusionné | lot1-T07-diag | c97cdbf..896342a | 2026-12-11 21:49 | |
 | T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T08-http-providers | c97cdbf..f0e2493 | 2026-12-11 21:47 | |
@@ -199,3 +199,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:50 — T06 : En revue (agent neuf) → Fusionné (fusion ea25982)
 - 2026-12-11 21:50 — T12 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:50 — T09 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:50 — T04 : En cours (agent) → En revue (agent neuf)
