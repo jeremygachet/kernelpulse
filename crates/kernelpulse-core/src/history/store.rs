@@ -4,74 +4,54 @@
 //! ([`Store::open_read_only`]) and goes through a `MaintenanceRunner` for any purge.
 //! Two documented exceptions: the migration at opening writes briefly, and `DirectMaintenance`
 //! writes when no collector runs.
+//!
+//! Secrets at rest: every command line written by this module goes through
+//! [`redact_for_storage`](crate::redact::redact_for_storage) here, so no caller can forget it,
+//! and the database file is restricted to its owner.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
+use super::schema;
 use crate::analyzer::Anomaly;
 use crate::ipc::MaintenanceReport;
 use crate::model::{ProcEvent, Snapshot};
+use crate::platform::fs_perms::restrict_to_owner;
+use crate::redact::redact_for_storage;
 use crate::retention::RetentionPolicy;
 
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS system_samples (
-    ts        REAL NOT NULL,
-    cpu       REAL NOT NULL,
-    mem_used  INTEGER NOT NULL,
-    mem_total INTEGER NOT NULL,
-    swap_used INTEGER NOT NULL,
-    load1     REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_system_ts ON system_samples(ts);
+pub use super::purge::DirectMaintenance;
 
-CREATE TABLE IF NOT EXISTS process_samples (
-    ts        REAL NOT NULL,
-    pid       INTEGER NOT NULL,
-    name      TEXT NOT NULL,
-    cpu       REAL NOT NULL,
-    mem       INTEGER NOT NULL,
-    read_bps  REAL NOT NULL,
-    write_bps REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_proc_ts ON process_samples(ts);
-CREATE INDEX IF NOT EXISTS idx_proc_name ON process_samples(name, ts);
-
-CREATE TABLE IF NOT EXISTS process_events (
-    ts       REAL NOT NULL,
-    pid      INTEGER NOT NULL,
-    name     TEXT NOT NULL,
-    kind     TEXT NOT NULL,
-    lifetime REAL NOT NULL,
-    cmd      TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_events_ts ON process_events(ts);
-
-CREATE TABLE IF NOT EXISTS anomalies (
-    ts       REAL NOT NULL,
-    pid      INTEGER NOT NULL,
-    name     TEXT NOT NULL,
-    kind     TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    message  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_anomalies_ts ON anomalies(ts);
-"#;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// The WAL file is truncated back to this size after a checkpoint, so that it does not keep
+/// the size of its biggest burst (bytes).
+const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
+/// `PRAGMA auto_vacuum` value of the incremental mode.
+const AUTO_VACUUM_INCREMENTAL: i64 = 2;
+const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
 
 pub struct Store {
-    conn: Connection,
+    pub(super) conn: Connection,
+    /// File of the database; `None` for an in-memory one.
+    path: Option<PathBuf>,
 }
 
 /// Aggregated consumption of a program over a period.
 #[derive(Debug, Clone)]
 pub struct TopConsumer {
     pub name: String,
+    /// Mean CPU of the program (all its instances added) over the sampling instants.
     pub avg_cpu: f64,
     pub max_cpu: f64,
     pub avg_mem: f64,
     pub max_mem: i64,
+    /// Number of sampling instants.
     pub samples: i64,
+    /// Distinct PIDs seen in the raw samples, or the largest number of simultaneous instances
+    /// recorded by the roll-ups, whichever is greater.
     pub distinct_pids: i64,
 }
 
@@ -98,32 +78,188 @@ pub fn default_db_path() -> PathBuf {
     crate::config::data_dir().join("history.sqlite3")
 }
 
-impl Store {
-    pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+/// Free space on the volume that holds `path` (bytes), `None` if it cannot be determined.
+fn default_free_space(path: &Path) -> Option<u64> {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let dir = dir.unwrap_or_else(|| Path::new("."));
+    let dir = dir.canonicalize().ok()?;
+    #[cfg(windows)]
+    let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
+    disks
+        .iter()
+        .filter(|d| dir.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| d.available_space())
+}
+
+/// Creates the data folder (`0700` / owner-only ACL, only the folders created here) and the
+/// database file (`0600` / owner-only ACL, created empty before SQLite touches it so that it is
+/// never visible with looser permissions), and tightens an existing file.
+fn prepare_location(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let mut missing = Vec::new();
+        let mut cur = Some(parent);
+        while let Some(dir) = cur.filter(|d| !d.exists()) {
+            missing.push(dir);
+            cur = dir.parent();
         }
-        let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        std::fs::create_dir_all(parent)?;
+        for dir in missing {
+            restrict_logged(dir);
+        }
+    }
+    if !path.exists() {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(path) {
+            Ok(_) => {}
+            // Another process created it in the meantime.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    restrict_logged(path);
+    Ok(())
+}
+
+/// Restricts a path to its owner. A file system that cannot hold permissions (FAT, some network
+/// shares) must not make the history unusable: the failure is logged.
+fn restrict_logged(path: &Path) {
+    if let Err(e) = restrict_to_owner(path) {
+        log::warn!("cannot restrict {} to its owner: {e:#}", path.display());
+    }
+}
+
+/// Path of a file SQLite keeps next to the database (`-wal`, `-shm`).
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Runs `op`, retrying while another process holds a lock SQLite does not wait for (changing
+/// the journal mode, for one, can fail with `SQLITE_BUSY` without consulting the busy handler).
+fn retry_busy<T>(mut op: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let mut attempts = 0;
+    loop {
+        match op() {
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if matches!(e.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+                    && attempts < 100 =>
+            {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// One-off conversion of an existing database to `auto_vacuum = INCREMENTAL`: a full `VACUUM`,
+/// blocking, outside any transaction, which writes a copy of the database (plus the WAL) next to
+/// it. Done only if the free space is at least twice the size on disk; otherwise postponed to
+/// the next opening, with a warning. Never fails the opening.
+fn convert_to_incremental_vacuum(
+    conn: &Connection,
+    path: &Path,
+    free_space: &dyn Fn(&Path) -> Option<u64>,
+) {
+    match schema::auto_vacuum_mode(conn) {
+        Ok(AUTO_VACUUM_INCREMENTAL) | Err(_) => return,
+        Ok(_) => {}
+    }
+    let on_disk = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let needed = (on_disk(path) + on_disk(&sidecar(path, "-wal"))).saturating_mul(2);
+    match free_space(path) {
+        Some(free) if free >= needed => {
+            let result = conn
+                .pragma_update(None, "auto_vacuum", AUTO_VACUUM_INCREMENTAL)
+                .and_then(|()| conn.execute_batch("VACUUM;"));
+            match result {
+                Ok(()) => log::info!("history database converted to incremental auto-vacuum"),
+                Err(e) => log::warn!("incremental auto-vacuum conversion failed, postponed: {e}"),
+            }
+        }
+        Some(free) => log::warn!(
+            "incremental auto-vacuum conversion postponed: {free} bytes free, {needed} needed"
+        ),
+        None => {
+            log::warn!("incremental auto-vacuum conversion postponed: free disk space unknown")
+        }
+    }
+}
+
+impl Store {
+    /// Opens (creating and migrating if needed) the history database for writing.
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_free_space(path, &default_free_space)
+    }
+
+    /// Same as [`Store::open`], with the free-space probe injected (tests).
+    ///
+    /// A v1 database (the prototype's, `user_version` 0) is migrated to v2 in one transaction,
+    /// then converted to `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole
+    /// file: it is blocking and may need up to twice the size of the database in free disk
+    /// space, so it runs only if `free_space(path)` reports at least that much. Otherwise it is
+    /// postponed (and logged) to a later opening.
+    pub fn open_with_free_space(
+        path: &Path,
+        free_space: &dyn Fn(&Path) -> Option<u64>,
+    ) -> Result<Self> {
+        prepare_location(path)?;
+        let mut conn = Connection::open(path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        if !schema::has_tables(&conn)? {
+            // A new database is created incremental from the start (before WAL and tables).
+            retry_busy(|| conn.pragma_update(None, "auto_vacuum", AUTO_VACUUM_INCREMENTAL))?;
+        }
+        retry_busy(|| conn.pragma_update(None, "journal_mode", "WAL"))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch(SCHEMA)?;
-        Ok(Self { conn })
+        conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
+        schema::migrate(&mut conn)?;
+        for suffix in ["-wal", "-shm"] {
+            let side = sidecar(path, suffix);
+            if side.exists() {
+                restrict_logged(&side);
+            }
+        }
+        convert_to_incremental_vacuum(&conn, path, free_space);
+        Ok(Self {
+            conn,
+            path: Some(path.to_path_buf()),
+        })
     }
 
     /// Opens an existing database without write access. Fails if the file does not exist.
+    ///
+    /// A database older than schema v2 is migrated first, through a short write opening.
     pub fn open_read_only(path: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(Self { conn })
+        let open = || Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY);
+        let probe = open()?;
+        probe.busy_timeout(BUSY_TIMEOUT)?;
+        let outdated = schema::user_version(&probe)? < schema::SCHEMA_VERSION;
+        drop(probe);
+        if outdated {
+            drop(Self::open(path)?);
+        }
+        let conn = open()?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(Self {
+            conn,
+            path: Some(path.to_path_buf()),
+        })
     }
 
     /// In-memory database, for tests (also exposed to other crates by the `test-util` feature).
     #[cfg(any(test, feature = "test-util"))]
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        conn.execute_batch(SCHEMA)?;
-        Ok(Self { conn })
+        schema::create_tables(&conn)?;
+        conn.pragma_update(None, "user_version", schema::SCHEMA_VERSION)?;
+        Ok(Self { conn, path: None })
     }
 
     /// Records a sample: the system + the `top_n` most resource-hungry processes
@@ -164,6 +300,7 @@ impl Store {
         Ok(())
     }
 
+    /// Records process events. Command lines are masked and capped here (R4).
     pub fn record_events(&mut self, events: &[ProcEvent]) -> Result<()> {
         if events.is_empty() {
             return Ok(());
@@ -180,7 +317,7 @@ impl Store {
                     e.name,
                     e.kind.as_str(),
                     e.lifetime,
-                    e.cmd
+                    redact_for_storage(&e.cmd)
                 ])?;
             }
         }
@@ -212,51 +349,81 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes data older than `retention_days`.
-    pub fn purge(&mut self, now: f64, retention_days: u32) -> Result<usize> {
-        let cutoff = now - retention_days as f64 * 86_400.0;
-        let mut n = 0;
-        for table in [
-            "system_samples",
-            "process_samples",
-            "process_events",
-            "anomalies",
-        ] {
-            n += self.conn.execute(
-                &format!("DELETE FROM {table} WHERE ts < ?1"),
-                params![cutoff],
-            )?;
-        }
-        Ok(n)
-    }
-
-    /// Periodic maintenance of the database, called by the collector every 10 minutes.
-    ///
-    /// For now it applies the former purge: everything older than `events_days` goes. T05 plugs
-    /// the roll-ups, the purge by tier and the size ceiling in here.
+    /// Periodic maintenance of the database, called by the collector every 10 minutes and by
+    /// `DirectMaintenance`: roll-ups, purge of what is expired, size ceiling, then a bounded
+    /// recovery of the free pages. The time of the run is stored in `meta`
+    /// (see [`Store::last_maintenance_ts`]).
     pub fn maintenance(&mut self, now: f64, policy: &RetentionPolicy) -> Result<MaintenanceReport> {
-        let purged = self.purge(now, policy.events_days)?;
+        self.rollup(now, policy)?;
+        let purged = self.purge(now, policy)?;
+        let capped = self.enforce_size_cap(u64::from(policy.max_db_mb) * 1024 * 1024)?;
+        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![META_LAST_MAINTENANCE, now.to_string()],
+        )?;
         Ok(MaintenanceReport {
-            purged_rows: purged as u64,
+            purged_rows: (purged + capped) as u64,
             size_bytes: self.size_bytes()?,
         })
     }
 
-    /// Size of the database (pages in use, excluding the WAL file), in bytes.
+    /// Time (epoch seconds) of the last complete maintenance run, if any.
+    pub fn last_maintenance_ts(&self) -> Result<Option<f64>> {
+        let value: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_LAST_MAINTENANCE],
+                |r| r.get(0),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })?;
+        Ok(value.and_then(|v| v.parse().ok()))
+    }
+
+    /// Size of the database on disk: pages of the main file plus the WAL file, in bytes.
     pub fn size_bytes(&self) -> Result<u64> {
-        let bytes: i64 = self.conn.query_row(
+        let pages: i64 = self.conn.query_row(
             "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
             [],
             |r| r.get(0),
         )?;
-        Ok(bytes.max(0) as u64)
+        let wal = self
+            .path
+            .as_deref()
+            .and_then(|p| std::fs::metadata(sidecar(p, "-wal")).ok())
+            .map_or(0, |m| m.len());
+        Ok(pages.max(0) as u64 + wal)
     }
 
+    /// Biggest consumers of the period, by program. Reads every tier that covers the period
+    /// (raw samples, minute and hour roll-ups), each weighted by the number of samples it
+    /// stands for.
     pub fn top_consumers(&self, since: f64, limit: usize) -> Result<Vec<TopConsumer>> {
         let mut stmt = self.conn.prepare(
-            "SELECT name, AVG(cpu), MAX(cpu), AVG(mem), MAX(mem), COUNT(*), COUNT(DISTINCT pid)
-             FROM process_samples WHERE ts >= ?1
-             GROUP BY name ORDER BY SUM(cpu) DESC LIMIT ?2",
+            "WITH raw AS (
+                 SELECT ts, name, SUM(cpu) AS cpu, SUM(mem) AS mem, COUNT(*) AS inst
+                 FROM process_samples WHERE ts >= ?1 GROUP BY ts, name
+             ), u(name, avg_cpu, max_cpu, avg_mem, max_mem, w, inst) AS (
+                 SELECT name, cpu, cpu, mem, mem, 1, inst FROM raw
+                 UNION ALL
+                 SELECT name, avg_cpu, max_cpu, avg_mem, max_mem, n, instances
+                 FROM process_minute WHERE ts >= ?1
+                 UNION ALL
+                 SELECT name, avg_cpu, max_cpu, avg_mem, max_mem, n, instances
+                 FROM process_hour WHERE ts >= ?1
+             ), pids AS (
+                 SELECT name, COUNT(DISTINCT pid) AS n FROM process_samples WHERE ts >= ?1 GROUP BY name
+             )
+             SELECT u.name, SUM(avg_cpu * w) / SUM(w), MAX(max_cpu), SUM(avg_mem * w) / SUM(w),
+                    MAX(max_mem), SUM(w), MAX(MAX(inst), COALESCE(pids.n, 0))
+             FROM u LEFT JOIN pids ON pids.name = u.name
+             GROUP BY u.name ORDER BY SUM(avg_cpu * w) DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![since, limit as i64], |r| {
             Ok(TopConsumer {
@@ -272,7 +439,9 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// System curve downsampled to `buckets` points: (ts, mean cpu, mean memory).
+    /// System curve downsampled to `buckets` points: (ts, mean cpu, mean memory). Reads the raw
+    /// samples and the minute and hour roll-ups that cover the period (the tiers never overlap),
+    /// each weighted by the number of samples it stands for.
     pub fn system_curve(
         &self,
         since: f64,
@@ -281,8 +450,16 @@ impl Store {
     ) -> Result<Vec<(f64, f64, f64)>> {
         let width = ((until - since) / buckets.max(1) as f64).max(1.0);
         let mut stmt = self.conn.prepare(
-            "SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, AVG(ts), AVG(cpu), AVG(mem_used)
-             FROM system_samples WHERE ts >= ?1 AND ts <= ?3 GROUP BY b ORDER BY b",
+            "WITH u(ts, cpu, mem, w) AS (
+                 SELECT ts, cpu, mem_used, 1 FROM system_samples WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_minute WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_hour WHERE ts >= ?1 AND ts <= ?3
+             )
+             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+             FROM u GROUP BY b ORDER BY b",
         )?;
         let rows = stmt.query_map(params![since, width, until], |r| {
             Ok((r.get(1)?, r.get(2)?, r.get(3)?))
@@ -290,7 +467,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// CPU / memory curve of a program (by name) over the period.
+    /// CPU / memory curve of a program (by name) over the period, from every tier that covers it.
     pub fn program_curve(
         &self,
         name: &str,
@@ -300,8 +477,17 @@ impl Store {
         let until = crate::model::now_ts();
         let width = ((until - since) / buckets.max(1) as f64).max(1.0);
         let mut stmt = self.conn.prepare(
-            "SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, AVG(ts), SUM(cpu) / COUNT(DISTINCT ts), SUM(mem) / COUNT(DISTINCT ts)
-             FROM process_samples WHERE ts >= ?1 AND name = ?3 GROUP BY b ORDER BY b",
+            "WITH u(ts, cpu, mem, w) AS (
+                 SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
+                 WHERE ts >= ?1 AND name = ?3 GROUP BY ts
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
+             )
+             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+             FROM u GROUP BY b ORDER BY b",
         )?;
         let rows = stmt.query_map(params![since, width, name], |r| {
             Ok((r.get(1)?, r.get(2)?, r.get(3)?))
