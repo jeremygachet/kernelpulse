@@ -37,33 +37,147 @@ pub struct RetentionPolicy {
 }
 
 impl RetentionPolicy {
-    /// Values of a preset.
-    ///
-    /// Provisional: Light, LongTerm and Custom return the Standard values until T06 gives them
-    /// their own.
+    /// Values of a preset. `Custom` has no values of its own: it returns the Standard values as a
+    /// starting point for the user to edit.
     pub fn preset(preset: Preset) -> Self {
+        let tiers = |raw_hours, minute_days, hour_days| Tiers {
+            raw_hours,
+            minute_days,
+            hour_days,
+        };
         match preset {
-            Preset::Standard | Preset::Light | Preset::LongTerm | Preset::Custom => Self {
-                system: Tiers {
-                    raw_hours: 24,
-                    minute_days: 30,
-                    hour_days: 365,
-                },
-                process: Tiers {
-                    raw_hours: 6,
-                    minute_days: 14,
-                    hour_days: 90,
-                },
+            Preset::Light => Self {
+                system: tiers(6, 7, 30),
+                process: tiers(2, 3, 14),
+                events_days: 14,
+                anomalies_days: 30,
+                max_db_mb: 100,
+            },
+            Preset::Standard | Preset::Custom => Self {
+                system: tiers(24, 30, 365),
+                process: tiers(6, 14, 90),
                 events_days: 30,
                 anomalies_days: 90,
                 max_db_mb: 300,
+            },
+            Preset::LongTerm => Self {
+                system: tiers(48, 90, 730),
+                process: tiers(24, 30, 365),
+                events_days: 90,
+                anomalies_days: 365,
+                max_db_mb: 1000,
             },
         }
     }
 }
 
+/// Average on-disk size of one system sample row (bytes).
+const SYSTEM_ROW_BYTES: f64 = 120.0;
+/// Average on-disk size of one per-process row (bytes).
+const PROCESS_ROW_BYTES: f64 = 60.0;
+/// Average on-disk size of one event or anomaly row (bytes).
+const EVENT_ROW_BYTES: f64 = 300.0;
+/// Assumed events (and anomalies) recorded per day.
+const EVENTS_PER_DAY: f64 = 100.0;
+
+/// Rough size of the database once every tier of `p` is full: average row size times the number
+/// of rows of each tier. The result never decreases when a duration grows.
+pub fn estimate_db_bytes(
+    p: &RetentionPolicy,
+    system_interval_s: f64,
+    process_interval_s: f64,
+    top_n: usize,
+) -> u64 {
+    let rows = |t: &Tiers, interval_s: f64| {
+        let raw = f64::from(t.raw_hours) * 3600.0 / interval_s.max(1.0);
+        let minute = f64::from(t.minute_days) * 1440.0;
+        let hour = f64::from(t.hour_days) * 24.0;
+        raw + minute + hour
+    };
+    let system = rows(&p.system, system_interval_s) * SYSTEM_ROW_BYTES;
+    let process = rows(&p.process, process_interval_s) * top_n as f64 * PROCESS_ROW_BYTES;
+    let events = f64::from(p.events_days + p.anomalies_days) * EVENTS_PER_DAY * EVENT_ROW_BYTES;
+    (system + process + events) as u64
+}
+
 impl Default for RetentionPolicy {
     fn default() -> Self {
         Self::preset(Preset::Standard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(raw_hours: u32, minute_days: u32, hour_days: u32) -> Tiers {
+        Tiers {
+            raw_hours,
+            minute_days,
+            hour_days,
+        }
+    }
+
+    #[test]
+    fn presets_have_exact_values() {
+        let light = RetentionPolicy::preset(Preset::Light);
+        assert_eq!(light.system, t(6, 7, 30));
+        assert_eq!(light.process, t(2, 3, 14));
+        assert_eq!(
+            (light.events_days, light.anomalies_days, light.max_db_mb),
+            (14, 30, 100)
+        );
+        let std = RetentionPolicy::preset(Preset::Standard);
+        assert_eq!(std.system, t(24, 30, 365));
+        assert_eq!(std.process, t(6, 14, 90));
+        assert_eq!(
+            (std.events_days, std.anomalies_days, std.max_db_mb),
+            (30, 90, 300)
+        );
+        let long = RetentionPolicy::preset(Preset::LongTerm);
+        assert_eq!(long.system, t(48, 90, 730));
+        assert_eq!(long.process, t(24, 30, 365));
+        assert_eq!(
+            (long.events_days, long.anomalies_days, long.max_db_mb),
+            (90, 365, 1000)
+        );
+    }
+
+    #[test]
+    fn estimate_is_monotonic() {
+        let base = RetentionPolicy::preset(Preset::Standard);
+        let e0 = estimate_db_bytes(&base, 10.0, 30.0, 30);
+        let bumps: [fn(&mut RetentionPolicy); 10] = [
+            |p| p.system.raw_hours += 1,
+            |p| p.system.minute_days += 1,
+            |p| p.system.hour_days += 1,
+            |p| p.process.raw_hours += 1,
+            |p| p.process.minute_days += 1,
+            |p| p.process.hour_days += 1,
+            |p| p.events_days += 1,
+            |p| p.anomalies_days += 1,
+            |p| p.system.raw_hours += 100,
+            |p| p.process.hour_days += 100,
+        ];
+        for bump in bumps {
+            let mut p = base.clone();
+            bump(&mut p);
+            assert!(estimate_db_bytes(&p, 10.0, 30.0, 30) >= e0);
+        }
+    }
+
+    #[test]
+    fn estimate_standard_order_of_magnitude() {
+        let p = RetentionPolicy::preset(Preset::Standard);
+        let b = estimate_db_bytes(&p, 10.0, 30.0, 30);
+        assert!((20_000_000..=300_000_000).contains(&b), "{b}");
+    }
+
+    #[test]
+    fn custom_preset_returns_current_values() {
+        assert_eq!(
+            RetentionPolicy::preset(Preset::Custom),
+            RetentionPolicy::default()
+        );
     }
 }
