@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 34 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 3 |
 | Bloqué | 0 |
@@ -48,7 +48,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Prêt | lot1-T01-workspace | — | 2026-12-11 19:47 | Seul T01 édite le `Cargo.toml` racine |
+| T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | En cours (agent) | lot1-T01-workspace | — | 2026-12-11 19:48 | Seul T01 édite le `Cargo.toml` racine |
 | T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T00d | Thème et charte graphique | Sonnet medium | M | T01 | Backlog | — | — | — | |
@@ -164,3 +164,4 @@ Le plus récent en dernier.
 - 2026-12-11 19:40 — T01 : Backlog → Prêt (ordonnancement par dépendances adopté à la demande de Jeremy ; colonne Dépend de mise à jour ; T00, T00b, T00c fusionnées)
 - 2026-12-11 19:41 — T01 : Prêt → En cours (agent)
 - 2026-12-11 19:47 — T01 : En cours (agent) → Prêt (workflow arrêté puis relancé ; à la demande de Jeremy, T01, T05, T13, T23 et T24 passent d'Opus high à Sonnet high (relecteurs Sonnet high))
+- 2026-12-11 19:48 — T01 : Prêt → En cours (agent)
