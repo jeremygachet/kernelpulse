@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-11
 | Backlog | 20 |
 | Prêt | 0 |
 | En cours (agent) | 1 |
-| En revue (agent neuf) | 3 |
-| Fusionné | 14 |
+| En revue (agent neuf) | 2 |
+| Fusionné | 15 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 14 / 38**
+**Fusionné : 15 / 38**
 
 ## Statuts
 
@@ -70,7 +70,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | En cours (agent) | lot1-T02b-i18n | — | 2026-12-11 22:17 | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
-| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | En revue (agent neuf) | lot1-T11-autostart | 240e7ae..7e5c68f | 2026-12-11 22:21 | |
+| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Fusionné | lot1-T11-autostart | 240e7ae..5f046f3 | 2026-12-11 22:24 | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | En revue (agent neuf) | lot1-T12-build-guide | c97cdbf..4b2f388 | 2026-12-11 21:50 | |
 
 ## Vague 2
@@ -218,3 +218,4 @@ Le plus récent en dernier.
 - 2026-12-11 22:17 — T32 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 22:21 — T32 : En revue (agent neuf) → Fusionné (fusion faf865a)
 - 2026-12-11 22:21 — T11 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 22:24 — T11 : En revue (agent neuf) → Fusionné (fusion 40e3483)
