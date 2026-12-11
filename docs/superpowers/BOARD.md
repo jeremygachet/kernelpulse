@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 24 |
-| Prêt | 0 |
+| Backlog | 23 |
+| Prêt | 1 |
 | En cours (agent) | 3 |
-| En revue (agent neuf) | 7 |
-| Fusionné | 4 |
+| En revue (agent neuf) | 6 |
+| Fusionné | 5 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 4 / 38**
+**Fusionné : 5 / 38**
 
 ## Statuts
 
@@ -59,7 +59,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T04 | Collecteur sans interface | Sonnet high | L | T01 | En cours (agent) | lot1-T04-collector | — | 2026-12-11 21:28 | |
 | T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | En revue (agent neuf) | lot1-T05-retention-engine | c97cdbf..87271dc | 2026-12-11 21:47 | |
-| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | En revue (agent neuf) | lot1-T07-diag | c97cdbf..896342a | 2026-12-11 21:47 | |
+| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Fusionné | lot1-T07-diag | c97cdbf..896342a | 2026-12-11 21:49 | |
 | T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T08-http-providers | c97cdbf..f0e2493 | 2026-12-11 21:47 | |
 | T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | En cours (agent) | lot1-T09-claude-cli | — | 2026-12-11 21:47 | |
 
@@ -79,7 +79,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T13 | IPC collecteur ↔ interface | Sonnet high | L | T04, T05, T11, T02b | Backlog | — | — | — | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Backlog | — | — | — | |
-| T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Backlog | — | — | — | |
+| T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Prêt | — | — | 2026-12-11 21:49 | |
 | T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Backlog | — | — | — | |
 
 ## Vague 2b
@@ -194,3 +194,5 @@ Le plus récent en dernier.
 - 2026-12-11 21:47 — T06 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:47 — T08 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:47 — T00d : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:49 — T07 : En revue (agent neuf) → Fusionné (fusion 2061bdd)
+- 2026-12-11 21:49 — T18 : Backlog → Prêt (dépendances fusionnées)
