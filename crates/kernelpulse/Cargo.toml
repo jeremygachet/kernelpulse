@@ -42,6 +42,11 @@ sys-locale.workspace = true
 # Optional: T02b decides whether the catalogs use a perfect-hash map.
 phf = { workspace = true, optional = true }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Client-side window decorations on Wayland (GNOME/Mutter has no server-side ones); eframe's old
+# default enabled them through `winit/default`.
+winit = { workspace = true, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
+
 [dev-dependencies]
 kernelpulse-core = { workspace = true, features = ["test-util"] }
 egui_kittest.workspace = true

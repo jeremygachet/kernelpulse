@@ -39,6 +39,10 @@ eframe = { version = "0.38", default-features = false, features = [
     "x11",
     "wayland",
 ] }
+# eframe's own default enabled `winit/default`; without `wayland-csd-adwaita` winit draws no client-side
+# title bar on GNOME/Mutter Wayland (no way to move or close the window). `kernelpulse` enables the
+# two features below on Linux only.
+winit = { version = "0.30", default-features = false }
 egui_extras = { version = "0.38", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 egui_plot = "0.39"
