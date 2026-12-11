@@ -1,3 +1,5 @@
+[English](APPCONTROL.md) | Français
+
 # AppControl → KernelPulse : comparaison et plan du mode simple
 
 *Étude du 6 décembre 2026. Version anglaise : `APPCONTROL.md` (produite par la tâche T00b).*
