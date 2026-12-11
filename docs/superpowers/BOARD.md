@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-11
 |---|---|
 | Backlog | 24 |
 | Prêt | 0 |
-| En cours (agent) | 4 |
-| En revue (agent neuf) | 6 |
+| En cours (agent) | 3 |
+| En revue (agent neuf) | 7 |
 | Fusionné | 4 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -51,7 +51,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Fusionné | lot1-T01-workspace | c5796d5..5ddc2db | 2026-12-11 20:29 | Seul T01 édite le `Cargo.toml` racine |
 | T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T02-quality-gate | c97cdbf..0eef8b6 | 2026-12-11 21:47 | |
 | T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T03-bench | c97cdbf..238961e | 2026-12-11 21:47 | |
-| T00d | Thème et charte graphique | Sonnet medium | M | T01 | En cours (agent) | lot1-T00d-theme | — | 2026-12-11 21:39 | |
+| T00d | Thème et charte graphique | Sonnet medium | M | T01 | En revue (agent neuf) | lot1-T00d-theme | c97cdbf..169166b | 2026-12-11 21:47 | |
 
 ## Vague 1a
 
@@ -193,3 +193,4 @@ Le plus récent en dernier.
 - 2026-12-11 21:47 — T07 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:47 — T06 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 21:47 — T08 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 21:47 — T00d : En cours (agent) → En revue (agent neuf)
