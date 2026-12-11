@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 20 |
-| Prêt | 3 |
-| En cours (agent) | 1 |
+| Prêt | 2 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 3 |
 | Fusionné | 11 |
 | Bloqué | 0 |
@@ -117,7 +117,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | Prêt | — | — | 2026-12-11 21:53 | Lancée tôt (ordonnancement par dépendances) |
+| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | En cours (agent) | lot1-T32-supply-chain | — | 2026-12-11 22:07 | Lancée tôt (ordonnancement par dépendances) |
 
 ## Vague 4b
 
@@ -209,3 +209,4 @@ Le plus récent en dernier.
 - 2026-12-11 22:03 — T18 : Prêt → En cours (agent)
 - 2026-12-11 22:05 — T00d : En revue (agent neuf) → Fusionné (fusion 87fc3ae)
 - 2026-12-11 22:05 — T02b : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 22:07 — T32 : Prêt → En cours (agent)
