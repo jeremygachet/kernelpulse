@@ -38,7 +38,14 @@ pub fn fmt_seconds_axis(v: f64) -> String {
 
 /// Horizontal axis label for a graph whose `x` values are minutes relative to now.
 pub fn fmt_minutes_axis(v: f64) -> String {
-    format!("{v:.0} s")
+    // Round to a tenth of a minute; never print "-0".
+    let v = (v * 10.0).round() / 10.0;
+    let v = if v == 0.0 { 0.0 } else { v };
+    if v.fract() == 0.0 {
+        format!("{v:.0} min")
+    } else {
+        format!("{v:.1} min")
+    }
 }
 
 /// Time graph; `x` is expressed relative to now (negative values), in the unit that `x_fmt`

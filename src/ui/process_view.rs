@@ -34,24 +34,40 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     ui.horizontal_top(|ui| {
         // CPU cores (in 1 to 4 columns, like htop).
         let core_w = ((avail * 0.55) / cols as f32 - 60.0).max(80.0);
-        ui.vertical(|ui| {
-            egui::Grid::new("cores")
-                .num_columns(cols)
-                .spacing([8.0, 2.0])
-                .show(ui, |ui| {
-                    let rows = cores.div_ceil(cols);
-                    for r in 0..rows {
-                        for c in 0..cols {
-                            let i = c * rows + r;
-                            if let Some(u) = s.per_core.get(i) {
-                                meter(ui, &format!("{i}"), u / 100.0, format!("{u:5.1}%"), core_w);
+        let cores_height = ui
+            .vertical(|ui| {
+                egui::Grid::new("cores")
+                    .num_columns(cols)
+                    .spacing([8.0, 2.0])
+                    .show(ui, |ui| {
+                        let rows = cores.div_ceil(cols);
+                        for r in 0..rows {
+                            for c in 0..cols {
+                                let i = c * rows + r;
+                                if let Some(u) = s.per_core.get(i) {
+                                    meter(
+                                        ui,
+                                        &format!("{i}"),
+                                        u / 100.0,
+                                        format!("{u:5.1}%"),
+                                        core_w,
+                                    );
+                                }
                             }
+                            ui.end_row();
                         }
-                        ui.end_row();
-                    }
-                });
-        });
-        ui.separator();
+                    });
+            })
+            .response
+            .rect
+            .height();
+        // A plain `ui.separator()` would stretch over the whole height left in the panel.
+        let (sep, _) = ui.allocate_exact_size(egui::vec2(12.0, cores_height), egui::Sense::hover());
+        ui.painter().vline(
+            sep.center().x,
+            sep.y_range(),
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
         ui.vertical(|ui| {
             let w = (avail * 0.30).max(160.0);
             meter(
@@ -538,8 +554,9 @@ fn details_panel(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         }
     });
     ui.horizontal(|ui| {
-        ui.label("Priorité (nice)");
-        ui.add(egui::Slider::new(&mut app.nice_value, -20..=19));
+        let label = ui.label("Priorité (nice)");
+        ui.add(egui::Slider::new(&mut app.nice_value, -20..=19))
+            .labelled_by(label.id);
         if ui.button("Appliquer").clicked() {
             match actions::set_priority(pid, app.nice_value) {
                 Ok(()) => app.notify(
