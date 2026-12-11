@@ -159,6 +159,26 @@ pub fn summarize(samples: &[BenchSample], secs: f64) -> BenchReport {
     }
 }
 
+/// Seconds covered by the samples (timestamp of the last one); the write rate is extrapolated
+/// from this, not from the requested duration.
+pub fn elapsed_secs(samples: &[BenchSample]) -> f64 {
+    samples.last().map_or(0.0, |s| s.ts)
+}
+
+/// True when the target died early: fewer samples than the `secs` window holds, tolerating one
+/// missed tick (timing jitter).
+pub fn exited_early(samples: usize, secs: u64, interval_ms: u64) -> bool {
+    let ticks = (secs * 1000).checked_div(interval_ms).unwrap_or(0) as usize;
+    samples + 1 < ticks
+}
+
+/// Virtual display servers started by `xvfb-run`; they are infrastructure, not the target, so
+/// they are left out of the measured totals.
+pub fn is_display_server(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("xvfb") || n == "xorg"
+}
+
 /// Totals over `root` and all its descendants (the interface may run under `xvfb-run`).
 fn tree_totals(sys: &System, root: Pid) -> (f32, u64, u64) {
     let mut members: HashSet<Pid> = HashSet::from([root]);
@@ -177,6 +197,9 @@ fn tree_totals(sys: &System, root: Pid) -> (f32, u64, u64) {
     let (mut rss, mut written) = (0, 0);
     for pid in &members {
         if let Some(p) = sys.process(*pid) {
+            if is_display_server(&p.name().to_string_lossy()) {
+                continue;
+            }
             cpu += p.cpu_usage();
             rss += p.memory();
             written += p.disk_usage().total_written_bytes;
@@ -361,7 +384,8 @@ pub fn run(args: &[String]) -> Result<()> {
         o.secs, o.interval_ms
     );
     let samples = sample_command(&program, &launch_args, o.secs, o.interval_ms)?;
-    let report = summarize(&samples, o.secs as f64);
+    let report = summarize(&samples, elapsed_secs(&samples));
+    let died = exited_early(samples.len(), o.secs, o.interval_ms);
 
     let dir = workspace_root().join("target").join("bench");
     std::fs::create_dir_all(&dir)?;
@@ -378,6 +402,13 @@ pub fn run(args: &[String]) -> Result<()> {
         path.display()
     );
 
+    if died && o.gate {
+        bail!(
+            "the target exited early ({} of {} expected samples): the measurement is not valid",
+            samples.len(),
+            o.secs * 1000 / o.interval_ms
+        );
+    }
     if let (true, Some(target)) = (o.gate, o.target) {
         let failures = check_budget(&report, &budget_for(target));
         if !failures.is_empty() {
