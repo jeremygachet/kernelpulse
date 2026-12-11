@@ -17,6 +17,15 @@ fn processes_tab_shows_table() {
     let row = harness.get_by_label("firefox");
     let window = common::WINDOW_SIZE.y;
     assert!(header.rect().max.y <= window, "table header is off screen");
+    assert!(
+        header.rect().min.y < window / 2.0,
+        "table starts at y = {}, below the middle of the window",
+        header.rect().min.y
+    );
+    assert!(
+        harness.query_all_by_label_contains("--fixture").count() >= 10,
+        "fewer than 10 process rows are visible"
+    );
     assert!(row.rect().max.y <= window, "first rows are off screen");
 }
 
