@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-11
 | Backlog | 36 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 1 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 2 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 1 / 38**
+**Fusionné : 2 / 38**
 
 ## Statuts
 
@@ -38,7 +38,7 @@ Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les t�
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T00 | Code du prototype en anglais | Sonnet low | S | — | En revue (agent neuf) | lot1-T00-english-code | 4783fa9..32100b6 | 2026-12-11 19:21 | |
+| T00 | Code du prototype en anglais | Sonnet low | S | — | Fusionné | lot1-T00-english-code | 4783fa9..7ca3a6d | 2026-12-11 19:29 | |
 | T00b | Documentation bilingue | Haiku medium | S | — | Fusionné | lot1-T00b-bilingual-docs | 4783fa9..091a951 | 2026-12-11 19:24 | Parallèle à T00 |
 | T00c | Réparer les écrans + harnais de test GUI | Sonnet high | M | T00 | Backlog | — | — | — | |
 
@@ -155,3 +155,4 @@ Le plus récent en dernier.
 - 2026-12-11 19:17 — T00b : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 19:21 — T00 : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 19:24 — T00b : En revue (agent neuf) → Fusionné (fusion 9931b52)
+- 2026-12-11 19:29 — T00 : En revue (agent neuf) → Fusionné (fusion db79746)
