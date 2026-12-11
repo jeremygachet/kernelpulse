@@ -364,6 +364,7 @@ pub fn fixture_snapshot() -> Snapshot {
             .count(),
         host_name: "testhost".to_string(),
         os_name: "TestOS 1.0".to_string(),
+        ..Default::default()
     };
     Snapshot { system, processes }
 }

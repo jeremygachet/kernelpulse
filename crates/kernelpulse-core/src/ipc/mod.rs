@@ -36,6 +36,9 @@ pub enum Request {
     MaintenanceNow,
 }
 
+// `Live` carries a whole snapshot, far larger than the other variants. Boxing it would change how
+// every producer builds the message, for no gain: a response lives for one send.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Response {
     Hello {

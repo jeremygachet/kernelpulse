@@ -69,6 +69,7 @@ fn sample_snapshot() -> Snapshot {
             running_count: 1,
             host_name: "host".into(),
             os_name: "Linux".into(),
+            ..Default::default()
         },
         processes: vec![sample_process()],
     }
