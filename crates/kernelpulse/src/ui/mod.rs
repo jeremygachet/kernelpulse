@@ -29,19 +29,41 @@ use eframe::egui::{self, Key, RichText};
 
 use kernelpulse_core::actions::Action;
 use kernelpulse_core::config::{Settings, ThemePref};
+use kernelpulse_core::history::purge::DirectMaintenance;
 use kernelpulse_core::history::store::default_db_path;
+use kernelpulse_core::ipc::client::IpcMaintenance;
+use kernelpulse_core::ipc::{LiveState, MaintenanceRunner};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, Snapshot};
 
 use crate::i18n;
 use crate::tr;
-use live::Collector;
+use live::{Collector, FallbackReason, LiveLink, LiveSource, SourceMode};
 
 /// Installs the fonts and applies the theme and the text scale. Called once when the window is
 /// created (and by the test harness); afterwards [`App`] re-applies them when the settings change.
 pub fn init_context(ctx: &egui::Context, pref: ThemePref, scale: f32) {
     theme::install_fonts(ctx);
     theme::apply(ctx, pref, scale);
+}
+
+/// The maintenance runner that fits the way the data is obtained: the collector does it when one
+/// is connected (it is the only writer), the interface itself otherwise.
+fn maintenance_for(
+    link: Option<&LiveLink>,
+    db_path: &std::path::Path,
+    policy: kernelpulse_core::retention::RetentionPolicy,
+) -> Arc<dyn MaintenanceRunner> {
+    match link {
+        Some(link) => Arc::new(IpcMaintenance::new(
+            link.endpoint.clone(),
+            link.policy.clone(),
+        )),
+        None => Arc::new(DirectMaintenance {
+            db_path: db_path.to_path_buf(),
+            policy,
+        }),
+    }
 }
 
 /// Key under which the height of the meters panel of the Processes tab is stored in the egui
@@ -91,6 +113,11 @@ pub struct PendingAction {
 pub struct App {
     pub settings: Arc<RwLock<Settings>>,
     pub collector: Collector,
+    /// Maintenance of the history database: asked of the collector over IPC while one runs, done
+    /// directly (nobody else writes) otherwise.
+    pub maintenance: Arc<dyn MaintenanceRunner>,
+    /// The source mode `maintenance` was chosen for.
+    maintenance_mode: SourceMode,
     /// History database read by the History and AI tabs.
     pub db_path: PathBuf,
     pub tab: Tab,
@@ -123,7 +150,9 @@ impl App {
         let draft = settings.clone();
         let settings = Arc::new(RwLock::new(settings));
         let db_path = default_db_path();
-        let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), db_path.clone());
+        let refresh_ms = draft.refresh_ms;
+        let source = LiveSource::connect(&LiveLink::for_current_user(), refresh_ms);
+        let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), source);
         let mut app = Self::with_parts(
             settings,
             draft,
@@ -139,8 +168,8 @@ impl App {
         app
     }
 
-    /// App for tests: no `CreationContext`, no collector thread, and neither the real settings
-    /// nor the real history database are touched.
+    /// App for tests: no `CreationContext`, no collector thread (the source is `Fixed`), and
+    /// neither the real settings nor the real history database are touched.
     pub fn new_for_test(settings: Settings, snapshot: Snapshot, db_path: PathBuf) -> Self {
         Self::new_for_test_with_locale(settings, snapshot, db_path, &|| None)
     }
@@ -152,11 +181,35 @@ impl App {
         db_path: PathBuf,
         read_locale: &dyn Fn() -> Option<String>,
     ) -> Self {
+        let source = LiveSource::Fixed(LiveState::from_snapshot(snapshot.clone()));
+        Self::new_for_test_with_source_and_locale(settings, snapshot, db_path, source, read_locale)
+    }
+
+    /// Like [`App::new_for_test`], with an explicit live source. Nothing is sampled: `snapshot`
+    /// is what the screens show (a `Fixed` source shows its own), and the source decides the
+    /// banner and the kind of maintenance.
+    pub fn new_for_test_with_source(
+        settings: Settings,
+        snapshot: Snapshot,
+        db_path: PathBuf,
+        source: LiveSource,
+    ) -> Self {
+        Self::new_for_test_with_source_and_locale(settings, snapshot, db_path, source, &|| None)
+    }
+
+    fn new_for_test_with_source_and_locale(
+        settings: Settings,
+        snapshot: Snapshot,
+        db_path: PathBuf,
+        source: LiveSource,
+        read_locale: &dyn Fn() -> Option<String>,
+    ) -> Self {
         let draft = settings.clone();
+        let collector = Collector::without_thread(settings.memory_window_secs, &source, snapshot);
         let mut app = Self::with_parts(
             Arc::new(RwLock::new(settings)),
             draft,
-            Collector::fixed(snapshot),
+            collector,
             db_path,
             i18n::resolve_lang(None, read_locale),
         );
@@ -172,9 +225,20 @@ impl App {
         db_path: PathBuf,
         system_lang: Lang,
     ) -> Self {
+        let (mode, link) = {
+            let shared = collector.shared.lock();
+            shared.map_or((SourceMode::Fixed, None), |s| (s.mode, s.link.clone()))
+        };
+        let policy = settings
+            .read()
+            .map(|s| s.retention.clone())
+            .unwrap_or_default();
+        let maintenance = maintenance_for(link.as_ref(), &db_path, policy);
         Self {
             settings,
             collector,
+            maintenance,
+            maintenance_mode: mode,
             db_path,
             tab: Tab::Processes,
             filter: String::new(),
@@ -218,6 +282,48 @@ impl App {
         {
             self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
         }
+    }
+
+    /// Switches `maintenance` when the source switched between the collector and the interface's
+    /// own sampling. Only a change is acted on: a runner put there by hand stays.
+    fn sync_maintenance(&mut self) {
+        let (mode, link) = match self.collector.shared.lock() {
+            Ok(shared) => (shared.mode, shared.link.clone()),
+            Err(_) => return,
+        };
+        if mode == self.maintenance_mode {
+            return;
+        }
+        self.maintenance_mode = mode;
+        let policy = self
+            .settings
+            .read()
+            .map(|s| s.retention.clone())
+            .unwrap_or_default();
+        self.maintenance = maintenance_for(link.as_ref(), &self.db_path, policy);
+    }
+
+    /// Banner shown when the interface samples by itself: which of the two reasons it is decides
+    /// the text, and a refused collector is a stronger warning than an absent one.
+    fn source_banner(&mut self, ui: &mut egui::Ui) {
+        let mode = self
+            .collector
+            .shared
+            .lock()
+            .map_or(SourceMode::Fixed, |s| s.mode);
+        let (level, text) = match mode {
+            SourceMode::InProcess(FallbackReason::NoCollector) => {
+                (theme::Level::Warn, tr!("common.banner.collector_absent"))
+            }
+            SourceMode::InProcess(FallbackReason::PeerRejected) => {
+                (theme::Level::Crit, tr!("common.banner.collector_rejected"))
+            }
+            SourceMode::Collector | SourceMode::Fixed => return,
+        };
+        let t = theme::current(ui.ctx());
+        egui::Panel::top("source_banner").show(ui, |ui| {
+            ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
+        });
     }
 
     /// Re-applies the theme and the text scale when the settings changed.
@@ -411,7 +517,9 @@ impl eframe::App for App {
         i18n::set_lang(self.current_lang());
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
+        self.sync_maintenance();
         self.top_bar(ui);
+        self.source_banner(ui);
         self.status_bar(ui);
         confirm::show(self, &ctx);
         match self.tab {

@@ -20,11 +20,12 @@ use kernelpulse_core::ipc::{LiveState, MaintenanceReport};
 
 /// A collector running inside the test process, publishing the fixture snapshot.
 struct Collector {
+    // Field order is drop order: the server goes first, its folder last.
+    server: IpcServer,
     _dir: tempfile::TempDir,
     endpoint: Endpoint,
     maintenance_now: Arc<AtomicBool>,
     log: Arc<MaintenanceLog>,
-    server: IpcServer,
 }
 
 fn endpoint_in(dir: &tempfile::TempDir) -> Endpoint {

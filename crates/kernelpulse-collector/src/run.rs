@@ -19,6 +19,7 @@ use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
+use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
 use kernelpulse_core::model::{Pid, ProcEvent, Snapshot};
 use kernelpulse_core::sampler::Sampler;
@@ -36,6 +37,9 @@ pub struct RunContext {
     pub live: Arc<RwLock<LiveState>>,
     /// Set to ask for a maintenance run at the next iteration.
     pub maintenance_now: Arc<AtomicBool>,
+    /// Outcome of the maintenance runs that were asked for, read by the IPC server to answer
+    /// the interface that asked.
+    pub maintenance_log: Arc<MaintenanceLog>,
     /// Stable warning keys found at startup (for example `autostart_hash_changed`).
     pub startup_warnings: Vec<String>,
 }
@@ -50,8 +54,22 @@ impl RunContext {
             cadence: Arc::new(AtomicU32::new(cadence)),
             live: Arc::new(RwLock::new(LiveState::default())),
             maintenance_now: Arc::new(AtomicBool::new(false)),
+            maintenance_log: Arc::new(MaintenanceLog::default()),
             startup_warnings,
         }
+    }
+
+    /// The configuration of the IPC server that serves this collector: it shares the live
+    /// state, the cadence, the settings and the maintenance request of the context.
+    pub fn ipc_config(&self) -> ServerConfig {
+        let mut config = ServerConfig::new(
+            self.live.clone(),
+            self.cadence.clone(),
+            self.settings.clone(),
+            self.maintenance_now.clone(),
+        );
+        config.maintenance_log = self.maintenance_log.clone();
+        config
     }
 }
 
@@ -406,10 +424,17 @@ impl Collector {
     }
 
     fn maintain(&mut self, ts: f64) {
+        // A request is taken even when there is nothing to run it on, so that the interface
+        // that asked is told instead of waiting.
+        let requested = self.ctx.maintenance_now.swap(false, Ordering::SeqCst);
         if self.store.is_none() {
+            if requested {
+                self.ctx
+                    .maintenance_log
+                    .record(Err("the history database is not available".to_string()));
+            }
             return;
         }
-        let requested = self.ctx.maintenance_now.swap(false, Ordering::SeqCst);
         let due_at = *self
             .next_maintenance
             .get_or_insert(ts + FIRST_MAINTENANCE_DELAY_SECS);
@@ -421,13 +446,19 @@ impl Collector {
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        match store.maintenance(ts, &policy) {
+        let outcome = store.maintenance(ts, &policy);
+        match &outcome {
             Ok(report) => {
                 self.last_maintenance_ts = Some(ts);
                 self.store_bytes = report.size_bytes;
                 self.maintenance_error = None;
             }
             Err(e) => self.maintenance_error = Some(format!("maintenance failed: {e:#}")),
+        }
+        if requested {
+            self.ctx
+                .maintenance_log
+                .record(outcome.map_err(|e| format!("maintenance failed: {e:#}")));
         }
         self.refresh_store_error();
     }
@@ -518,12 +549,21 @@ fn resolved_db_path() -> PathBuf {
     dir.join(name)
 }
 
-/// Runs the collector on the real clock and the default database until `ctx.shutdown` is set.
+/// Runs the collector on the real clock and the default database until `ctx.shutdown` is set,
+/// and serves the interface over local IPC. A collector that cannot listen (another one holds the
+/// socket, no usable folder) still samples and records: only the live view is missing.
 pub fn run(ctx: RunContext) -> Result<()> {
+    let _ipc = match IpcServer::start(ctx.ipc_config()) {
+        Ok(server) => Some(server),
+        Err(e) => {
+            log::warn!("the interface cannot connect to this collector: {e}");
+            None
+        }
+    };
     run_with(ctx, resolved_db_path(), Sampler::new()?)
 }
 
-/// Like [`run`], with an explicit database and sampler.
+/// Like [`run`], with an explicit database and sampler, and no IPC server.
 pub fn run_with(ctx: RunContext, db_path: PathBuf, sampler: Sampler) -> Result<()> {
     let shutdown = ctx.shutdown.clone();
     let cadence = ctx.cadence.clone();

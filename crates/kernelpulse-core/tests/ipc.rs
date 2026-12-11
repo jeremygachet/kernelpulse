@@ -3,7 +3,7 @@
 //! authentication of the server by the client (R6).
 
 use std::io::{Cursor, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -11,10 +11,13 @@ use std::time::{Duration, Instant};
 
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{AutostartRecord, Settings};
-use kernelpulse_core::ipc::client::{IpcClient, IpcMaintenance, PeerPolicy};
+use kernelpulse_core::ipc::client::{
+    IpcClient, IpcMaintenance, PeerInspector, PeerPolicy, SystemInspector, sha256_file,
+};
 use kernelpulse_core::ipc::server::{IpcServer, MAX_CLIENTS, MaintenanceLog, ServerConfig};
 use kernelpulse_core::ipc::transport::{
-    Endpoint, FrameReader, IpcError, MAX_FRAME_BYTES, connect_stream, read_frame, write_frame,
+    Endpoint, FrameReader, IpcError, MAX_FRAME_BYTES, Stream, connect_stream, read_frame,
+    write_frame,
 };
 use kernelpulse_core::ipc::{
     CollectorStatus, LiveState, MaintenanceReport, MaintenanceRunner, PROTO_VERSION, Request,
@@ -102,14 +105,15 @@ fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
 
 /// A server on a private endpoint, with handles on everything the collector shares with it.
 struct Rig {
-    dir: tempfile::TempDir,
+    // Field order is drop order: the server goes first, its folder last.
+    server: IpcServer,
+    _dir: tempfile::TempDir,
     endpoint: Endpoint,
     live: Arc<RwLock<LiveState>>,
     cadence: Arc<AtomicU32>,
     settings: Arc<RwLock<Settings>>,
     maintenance_now: Arc<AtomicBool>,
     log: Arc<MaintenanceLog>,
-    server: IpcServer,
 }
 
 fn rig() -> Rig {
@@ -140,7 +144,7 @@ fn rig_with(tweak: impl FnOnce(&mut ServerConfig)) -> Rig {
     tweak(&mut config);
     let server = IpcServer::start(config).expect("the server starts");
     Rig {
-        dir,
+        _dir: dir,
         endpoint,
         live,
         cadence,
@@ -813,6 +817,24 @@ fn client_rejects_server_with_unexpected_executable() {
     assert_eq!(rig.server.bytes_received(), 0);
 }
 
+/// Asks the system who the server is, but answers for the hash itself: hashing the whole test
+/// binary (hundreds of MiB once instrumented) would make the tests crawl.
+struct KnownHash(String);
+
+impl PeerInspector for KnownHash {
+    fn server_pid(&self, stream: &Stream) -> Option<u32> {
+        SystemInspector.server_pid(stream)
+    }
+
+    fn exe_path(&self, pid: u32) -> Option<PathBuf> {
+        SystemInspector.exe_path(pid)
+    }
+
+    fn sha256_of(&self, _exe: &Path) -> std::io::Result<String> {
+        Ok(self.0.clone())
+    }
+}
+
 #[test]
 fn client_rejects_peer_with_wrong_hash() {
     let rig = rig();
@@ -820,7 +842,9 @@ fn client_rejects_peer_with_wrong_hash() {
         expected_exes: vec![std::env::current_exe().unwrap()],
         expected_sha256: Some("0".repeat(64)),
     };
-    let err = IpcClient::connect(&rig.endpoint, &policy).expect_err("refused");
+    let hash = "a1".repeat(32);
+    let err =
+        IpcClient::connect_with(&rig.endpoint, &policy, &KnownHash(hash)).expect_err("refused");
     assert!(matches!(err, IpcError::UntrustedPeer { .. }), "got {err:?}");
     thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.server.bytes_received(), 0);
@@ -828,18 +852,25 @@ fn client_rejects_peer_with_wrong_hash() {
 
 #[test]
 fn client_accepts_peer_with_matching_hash() {
-    use sha2::{Digest, Sha256};
     let rig = rig();
-    let bytes = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-    let hash: String = Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     let policy = PeerPolicy {
         expected_exes: vec![std::env::current_exe().unwrap()],
-        expected_sha256: Some(hash),
+        expected_sha256: Some("A1".repeat(32)),
     };
-    IpcClient::connect(&rig.endpoint, &policy).expect("the hash matches");
+    // The comparison ignores the case of the hex digits.
+    let hash = "a1".repeat(32);
+    IpcClient::connect_with(&rig.endpoint, &policy, &KnownHash(hash)).expect("the hash matches");
+}
+
+#[test]
+fn sha256_file_matches_the_known_vector() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("abc.bin");
+    std::fs::write(&file, b"abc").unwrap();
+    assert_eq!(
+        sha256_file(&file).unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
 }
 
 #[test]
