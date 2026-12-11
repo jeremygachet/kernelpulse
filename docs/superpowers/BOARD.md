@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-11
 | Statut | Nombre |
 |---|---|
 | Backlog | 36 |
-| Prêt | 2 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 0 |
 | Bloqué | 0 |
@@ -38,8 +38,8 @@ Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les t�
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T00 | Code du prototype en anglais | Sonnet low | S | — | Prêt | — | — | — | |
-| T00b | Documentation bilingue | Haiku medium | S | — | Prêt | — | — | — | Parallèle à T00 |
+| T00 | Code du prototype en anglais | Sonnet low | S | — | En cours (agent) | lot1/T00-english-code | — | 2026-12-11 19:09 | |
+| T00b | Documentation bilingue | Haiku medium | S | — | En cours (agent) | lot1/T00b-bilingual-docs | — | 2026-12-11 19:09 | Parallèle à T00 |
 | T00c | Réparer les écrans + harnais de test GUI | Sonnet high | M | T00 | Backlog | — | — | — | |
 
 ## Vague 0.5
@@ -150,3 +150,5 @@ Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans u
 Le plus récent en dernier.
 
 - 2026-12-11 — tableau créé localement, état initial.
+- 2026-12-11 19:09 — T00 : Prêt → En cours (agent) (lancement vague 0)
+- 2026-12-11 19:09 — T00b : Prêt → En cours (agent) (lancement vague 0)
