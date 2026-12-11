@@ -542,4 +542,294 @@ mod tests {
         assert!(a.run(&h, &[], 1, &cfg).is_empty());
         assert_eq!(a.active.len(), 1);
     }
+
+    // ---- Ignore rules (T19) ----
+
+    use crate::config::{IgnoreBinding, IgnoreRule, Os};
+    use crate::identity::{AppIdentity, IdentityLookup, Signature};
+    use crate::model::{ProcInfo, Snapshot, SystemStats};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const ENCODER: &str = "/opt/build/encoder";
+
+    /// Scripted identity of every executable; counts the questions it is asked.
+    struct FakeLookup {
+        publisher: Option<String>,
+        hash: Option<String>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl FakeLookup {
+        fn new(publisher: Option<&str>, hash: Option<&str>) -> (Self, Arc<AtomicUsize>) {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let lookup = Self {
+                publisher: publisher.map(str::to_string),
+                hash: hash.map(str::to_string),
+                calls: calls.clone(),
+            };
+            (lookup, calls)
+        }
+    }
+
+    impl IdentityLookup for FakeLookup {
+        fn publisher(&self, _exe: &Path) -> Option<String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.publisher.clone()
+        }
+        fn sha256(&self, _exe: &Path) -> Option<String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.hash.clone()
+        }
+    }
+
+    fn proc_info(exe: &str, mem: u64) -> ProcInfo {
+        ProcInfo {
+            pid: 7,
+            ppid: Some(1),
+            name: Path::new(exe)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            exe: Some(exe.to_string()),
+            cmd: vec![],
+            user: None,
+            state: ProcState::Running,
+            cpu: 99.0,
+            mem,
+            vmem: 0,
+            threads: None,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: 1,
+            run_time: 0,
+            nice: None,
+        }
+    }
+
+    /// A program that has been burning the CPU for 40 s (and holding `mem` bytes of memory).
+    fn busy_history(exe: &str, mem: u64) -> History {
+        let mut h = History::new(600.0);
+        for i in 0..40 {
+            let snap = Snapshot {
+                system: SystemStats {
+                    ts: i as f64,
+                    ..Default::default()
+                },
+                processes: vec![proc_info(exe, mem)],
+            };
+            h.push(&snap);
+        }
+        h
+    }
+
+    fn rule(path: &str, binding: IgnoreBinding, kind: Option<AnomalyKind>) -> IgnoreRule {
+        IgnoreRule {
+            display_name: "encoder".into(),
+            exe_path: path.into(),
+            binding,
+            kind,
+        }
+    }
+
+    fn settings_with(rules: Vec<IgnoreRule>) -> Settings {
+        Settings {
+            ignore: rules,
+            ..Settings::default()
+        }
+    }
+
+    fn analyzer_with(publisher: Option<&str>, hash: Option<&str>) -> (Analyzer, Arc<AtomicUsize>) {
+        let (lookup, calls) = FakeLookup::new(publisher, hash);
+        (Analyzer::new().with_identity(Box::new(lookup)), calls)
+    }
+
+    fn kinds(a: &Analyzer) -> Vec<AnomalyKind> {
+        a.active.iter().map(|x| x.kind).collect()
+    }
+
+    #[test]
+    fn ignored_program_never_reported() {
+        for binding in [
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            IgnoreBinding::Sha256("ab".repeat(32)),
+        ] {
+            let h = busy_history(ENCODER, 10);
+            let cfg = settings_with(vec![rule(ENCODER, binding, None)]);
+            let (mut a, _) = analyzer_with(Some("Acme Corp"), Some(&"ab".repeat(32)));
+            assert!(a.run(&h, &[], 1 << 40, &cfg).is_empty());
+            assert!(a.active.is_empty());
+        }
+        // Without the rule the same program is reported.
+        let h = busy_history(ENCODER, 10);
+        let (mut a, _) = analyzer_with(Some("Acme Corp"), None);
+        assert_eq!(a.run(&h, &[], 1 << 40, &Settings::default()).len(), 1);
+    }
+
+    #[test]
+    fn ignore_one_kind_keeps_others() {
+        // Burning the CPU and holding 60 % of the memory: two anomalies.
+        let h = busy_history(ENCODER, 600);
+        let ignore_cpu = rule(
+            ENCODER,
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            Some(AnomalyKind::SustainedCpu),
+        );
+        let cfg = settings_with(vec![ignore_cpu]);
+        let (mut a, _) = analyzer_with(Some("Acme Corp"), None);
+        let fresh = a.run(&h, &[], 1000, &cfg);
+        assert_eq!(kinds(&a), vec![AnomalyKind::MemoryHog]);
+        assert_eq!(fresh.len(), 1);
+    }
+
+    fn matches(rule: &IgnoreRule, exe: &str, os: Os) -> bool {
+        let ctx = IgnoreContext {
+            exe_path: exe,
+            publisher: Some("Acme Corp"),
+            sha256: None,
+        };
+        rule.matches(&ctx, AnomalyKind::SustainedCpu, os)
+    }
+
+    #[test]
+    fn ignore_matching_is_case_insensitive_on_windows_only() {
+        let r = rule(
+            r"C:\Tools\Encoder.exe",
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        );
+        assert!(matches(&r, r"C:\Tools\Encoder.exe", Os::Windows));
+        assert!(matches(&r, r"c:\tools\encoder.EXE", Os::Windows));
+        assert!(!matches(&r, r"c:\tools\encoder.EXE", Os::Linux));
+        assert!(matches(&r, r"C:\Tools\Encoder.exe", Os::Linux));
+    }
+
+    #[test]
+    fn name_alone_never_matches() {
+        let r = rule(ENCODER, IgnoreBinding::Publisher("Acme Corp".into()), None);
+        let ctx = IgnoreContext {
+            exe_path: "encoder",
+            publisher: Some("Acme Corp"),
+            sha256: None,
+        };
+        assert!(!r.matches(&ctx, AnomalyKind::SustainedCpu, Os::Linux));
+    }
+
+    #[test]
+    fn renamed_binary_does_not_inherit_ignore() {
+        let cfg = settings_with(vec![rule(
+            ENCODER,
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )]);
+        for other in ["/tmp/encoder", "/opt/build/encoder2"] {
+            let h = busy_history(other, 10);
+            let (mut a, _) = analyzer_with(Some("Acme Corp"), Some("ff"));
+            assert_eq!(
+                a.run(&h, &[], 1 << 40, &cfg).len(),
+                1,
+                "{other} must be reported"
+            );
+        }
+    }
+
+    #[test]
+    fn ignore_survives_update_of_signed_app() {
+        let cfg = settings_with(vec![rule(
+            "/opt/firefox/firefox",
+            IgnoreBinding::Publisher("Mozilla Corporation".into()),
+            None,
+        )]);
+        let h = busy_history("/opt/firefox/firefox", 10);
+        // New content (new hash), same verified publisher.
+        let (mut a, _) = analyzer_with(Some("Mozilla Corporation"), Some("new-hash"));
+        assert!(a.run(&h, &[], 1 << 40, &cfg).is_empty());
+    }
+
+    #[test]
+    fn publisher_rule_rejects_changed_publisher() {
+        let cfg = settings_with(vec![rule(
+            ENCODER,
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )]);
+        for publisher in [Some("Evil Corp"), None] {
+            let h = busy_history(ENCODER, 10);
+            let (mut a, _) = analyzer_with(publisher, Some("ff"));
+            assert_eq!(a.run(&h, &[], 1 << 40, &cfg).len(), 1, "{publisher:?}");
+        }
+    }
+
+    #[test]
+    fn modified_binary_at_same_path_is_not_ignored() {
+        let cfg = settings_with(vec![rule(
+            ENCODER,
+            IgnoreBinding::Sha256("aa".repeat(32)),
+            None,
+        )]);
+        let h = busy_history(ENCODER, 10);
+        let (mut a, _) = analyzer_with(None, Some(&"bb".repeat(32)));
+        assert_eq!(a.run(&h, &[], 1 << 40, &cfg).len(), 1);
+        // Unreadable file: the rule does not match either.
+        let h = busy_history(ENCODER, 10);
+        let (mut a, _) = analyzer_with(None, None);
+        assert_eq!(a.run(&h, &[], 1 << 40, &cfg).len(), 1);
+    }
+
+    #[test]
+    fn ignore_check_prefilters_by_path() {
+        let cfg = settings_with(vec![rule(
+            ENCODER,
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )]);
+        let h = busy_history("/usr/bin/other", 10);
+        let (mut a, calls) = analyzer_with(Some("Acme Corp"), Some("ff"));
+        assert_eq!(a.run(&h, &[], 1 << 40, &cfg).len(), 1);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "no identity for another path"
+        );
+        // Same path: the identity is consulted.
+        let h = busy_history(ENCODER, 10);
+        let (mut a, calls) = analyzer_with(Some("Acme Corp"), Some("ff"));
+        a.run(&h, &[], 1 << 40, &cfg);
+        assert!(calls.load(Ordering::SeqCst) > 0);
+    }
+
+    fn identity(signature: Signature) -> AppIdentity {
+        AppIdentity {
+            display_name: "Encoder".into(),
+            publisher: None,
+            signature,
+            description: None,
+            icon_key: None,
+            package: None,
+            impersonation: None,
+        }
+    }
+
+    #[test]
+    fn for_executable_binds_to_publisher_when_signed_else_to_hash() {
+        let exe = PathBuf::from(ENCODER);
+        let signed = identity(Signature::Verified {
+            signer: "Acme Corp".into(),
+        });
+        let r = IgnoreRule::for_executable(&exe, &signed, || panic!("no hash for a signed app"))
+            .unwrap();
+        assert_eq!(r.binding, IgnoreBinding::Publisher("Acme Corp".into()));
+        assert_eq!(r.exe_path, ENCODER);
+        assert_eq!(r.kind, None);
+        for sig in [Signature::Unsigned, Signature::Unknown] {
+            let r =
+                IgnoreRule::for_executable(&exe, &identity(sig), || Ok("cd".repeat(32))).unwrap();
+            assert_eq!(r.binding, IgnoreBinding::Sha256("cd".repeat(32)));
+        }
+        let err = IgnoreRule::for_executable(&exe, &identity(Signature::Unsigned), || {
+            anyhow::bail!("unreadable")
+        });
+        assert!(err.is_err());
+    }
 }
