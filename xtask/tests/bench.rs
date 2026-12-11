@@ -4,7 +4,10 @@
 #[path = "../src/bench.rs"]
 mod bench;
 
-use bench::{BenchReport, BenchSample, Target, budget_for, check_budget, sample_command, summarize};
+use bench::{
+    BenchReport, BenchSample, Target, budget_for, check_budget, elapsed_secs, exited_early,
+    is_display_server, sample_command, summarize,
+};
 
 const MB: u64 = 1024 * 1024;
 
@@ -83,4 +86,32 @@ fn bench_runs_fake_binary_and_reports() {
     assert_eq!(samples.len(), 3);
     assert!(samples.windows(2).all(|w| w[1].ts > w[0].ts));
     assert!(samples.iter().any(|s| s.rss_bytes > 0));
+}
+
+#[test]
+fn write_rate_uses_elapsed_time_not_requested() {
+    // 10 MB written over 10 s elapsed, even though 60 s were requested.
+    let samples = [sample(5.0, 0.0, 1, 5), sample(10.0, 0.0, 1, 10)];
+    let elapsed = elapsed_secs(&samples);
+    assert!((elapsed - 10.0).abs() < 1e-9);
+    let r = summarize(&samples, elapsed);
+    assert!((r.disk_write_mb_per_day - 86_400.0).abs() < 1.0);
+    assert_eq!(elapsed_secs(&[]), 0.0);
+}
+
+#[test]
+fn early_exit_is_detected() {
+    // 60 s at 1000 ms expects 60 samples; 5 samples means the target died.
+    assert!(exited_early(5, 60, 1000));
+    assert!(!exited_early(60, 60, 1000));
+    assert!(!exited_early(59, 60, 1000), "one missed tick is tolerated");
+}
+
+#[test]
+fn display_server_processes_are_recognised() {
+    assert!(is_display_server("Xvfb"));
+    assert!(is_display_server("Xvfb-run"));
+    assert!(is_display_server("Xorg"));
+    assert!(!is_display_server("kernelpulse"));
+    assert!(!is_display_server("sleep"));
 }
