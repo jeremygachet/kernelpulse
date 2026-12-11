@@ -332,4 +332,52 @@ mod tests {
         assert!(!ctx.contains("alice"));
         assert!(ctx.contains("worker"));
     }
+
+    #[test]
+    fn past_anomalies_print_readable_labels_not_keys() {
+        let p = ProcInfo {
+            pid: 7,
+            ppid: Some(1),
+            name: "worker".into(),
+            exe: None,
+            cmd: vec![],
+            user: None,
+            state: ProcState::Running,
+            cpu: 1.0,
+            mem: 1024,
+            vmem: 2048,
+            threads: None,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: 0,
+            run_time: 100,
+            nice: None,
+        };
+        let sys = SystemStats::default();
+        let past = |kind: &str, severity: &str| StoredAnomaly {
+            ts: 0.0,
+            pid: 7,
+            name: "worker".into(),
+            kind: kind.into(),
+            severity: severity.into(),
+            message: "m".into(),
+        };
+        let ctx = build(&ContextInput {
+            proc_: &p,
+            parent: None,
+            children: vec![],
+            system: &sys,
+            series: None,
+            active_anomalies: vec![],
+            past_anomalies: vec![
+                past(AnomalyKind::MemoryHog.label_key(), Severity::Warning.label_key()),
+                past("Legacy kind", "Legacy severity"),
+            ],
+            starts_24h: None,
+            user_question: String::new(),
+        });
+        assert!(!ctx.contains("problems."), "{ctx}");
+        assert!(ctx.contains("Attention — Mémoire excessive : m"), "{ctx}");
+        assert!(ctx.contains("Legacy severity — Legacy kind : m"), "{ctx}");
+    }
 }
