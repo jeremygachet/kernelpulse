@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-12
 | Statut | Nombre |
 |---|---|
 | Backlog | 10 |
-| Prêt | 3 |
-| En cours (agent) | 0 |
+| Prêt | 2 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 1 |
 | Fusionné | 24 |
 | Bloqué | 0 |
@@ -86,7 +86,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Prêt | — | — | 2026-12-12 00:31 | |
+| T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | En cours (agent) | lot1-T15-diagnostic-ui | — | 2026-12-12 00:32 | |
 | T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | Fusionné | lot1-T16-ai-ui | 48df8a1..ebbb36b | 2026-12-12 00:14 | |
 | T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Prêt | — | — | 2026-12-12 00:31 | |
 
@@ -253,3 +253,4 @@ Le plus récent en dernier.
 - 2026-12-12 00:31 — T15 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 00:31 — T17 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 00:31 — T20 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 00:32 — T15 : Prêt → En cours (agent)
