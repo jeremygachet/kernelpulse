@@ -98,7 +98,7 @@ fn process_raw_to_minute_sql() -> String {
         "WITH per_instant AS (
              SELECT ts, name, SUM(cpu) AS cpu, SUM(mem) AS mem, SUM(read_bps) AS r,
                     SUM(write_bps) AS w, COUNT(*) AS inst
-             FROM process_samples WHERE ts < ?1 GROUP BY ts, name
+             FROM process_samples INDEXED BY idx_proc_ts WHERE ts < ?1 GROUP BY ts, name
          )
          INSERT INTO process_minute {PROCESS_COLUMNS}
          SELECT CAST(ts / 60 AS INTEGER) * 60, name, COUNT(*), AVG(cpu), MAX(cpu), AVG(mem),
