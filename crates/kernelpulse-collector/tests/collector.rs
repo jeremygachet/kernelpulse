@@ -1,0 +1,308 @@
+//! Tests of the headless collector: lock, loop, persistence cadence, status, priority.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kernelpulse_collector::lock::InstanceLock;
+use kernelpulse_collector::run::{Collector, RunContext};
+use kernelpulse_collector::{CappedLog, Cli, data_dir_with_env, parse_args};
+use kernelpulse_core::config::Settings;
+use kernelpulse_core::history::store::Store;
+use kernelpulse_core::sampler::{Clock, Sampler};
+
+const BASE_WALL: f64 = 1_700_000_000.0;
+
+/// Clock that only moves when the test says so.
+#[derive(Clone)]
+struct TestClock(Arc<AtomicU64>);
+
+impl TestClock {
+    fn new() -> Self {
+        Self(Arc::new(AtomicU64::new(0f64.to_bits())))
+    }
+
+    fn advance(&self, secs: f64) {
+        let now = f64::from_bits(self.0.load(Ordering::SeqCst));
+        self.0.store((now + secs).to_bits(), Ordering::SeqCst);
+    }
+
+    fn elapsed(&self) -> f64 {
+        f64::from_bits(self.0.load(Ordering::SeqCst))
+    }
+}
+
+impl Clock for TestClock {
+    fn now_wall(&self) -> f64 {
+        BASE_WALL + self.elapsed()
+    }
+
+    fn now_mono(&self) -> f64 {
+        self.elapsed()
+    }
+}
+
+fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, TestClock) {
+    let clock = TestClock::new();
+    let sampler = Sampler::with_clock(Box::new(clock.clone())).unwrap();
+    let ctx = RunContext::new(Settings::default(), warnings);
+    // The collector shares the context's `Arc`s: keep a second handle for the assertions.
+    let observer = RunContext {
+        settings: ctx.settings.clone(),
+        shutdown: ctx.shutdown.clone(),
+        cadence: ctx.cadence.clone(),
+        live: ctx.live.clone(),
+        maintenance_now: ctx.maintenance_now.clone(),
+        startup_warnings: ctx.startup_warnings.clone(),
+    };
+    (Collector::new(ctx, db, sampler), observer, clock)
+}
+
+#[test]
+fn second_instance_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = InstanceLock::acquire(dir.path()).expect("the first instance gets the lock");
+    assert!(
+        InstanceLock::acquire(dir.path()).is_err(),
+        "a second instance must be refused"
+    );
+    drop(first);
+    assert!(
+        InstanceLock::acquire(dir.path()).is_ok(),
+        "the lock is released when its owner goes away"
+    );
+}
+
+#[test]
+fn once_mode_writes_one_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .arg("--once")
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        // Keeps the child away from the real settings of the user (Linux).
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .status()
+        .expect("the collector binary starts");
+    assert!(status.success(), "--once exits cleanly: {status}");
+    let store = Store::open_read_only(&dir.path().join("history.sqlite3")).unwrap();
+    assert_eq!(store.sample_counts().unwrap().system_rows, 1);
+}
+
+#[test]
+fn store_error_is_reported_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    // A directory cannot be created under an ordinary file, even as root.
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    let (mut collector, observer, clock) = collector_on(blocker.join("history.sqlite3"), vec![]);
+
+    let mut last_ts = 0.0;
+    for _ in 0..3 {
+        clock.advance(5.0);
+        collector.cycle();
+        let live = observer.live.read().unwrap();
+        assert!(
+            live.status.store_error.is_some(),
+            "the failure is reported in the status"
+        );
+        assert!(
+            live.status.last_sample_ts > last_ts,
+            "the loop keeps sampling"
+        );
+        assert!(
+            !live.snapshot.processes.is_empty(),
+            "snapshots keep flowing"
+        );
+        last_ts = live.status.last_sample_ts;
+    }
+}
+
+#[test]
+fn process_rows_written_every_30s_not_every_cycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, _observer, clock) = collector_on(db.clone(), vec![]);
+
+    // 60 cycles of 5 s = 300 s, default settings (system every 10 s, processes every 30 s).
+    for _ in 0..60 {
+        clock.advance(5.0);
+        collector.cycle();
+    }
+    let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert_eq!(counts.system_rows, 30, "one system row every 10 s");
+    assert_eq!(counts.process_writes, 10, "one process write every 30 s");
+    assert!(counts.process_rows >= 10);
+}
+
+#[test]
+fn status_reports_self_cpu_and_rss() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut collector, observer, clock) = collector_on(dir.path().join("h.sqlite3"), vec![]);
+    clock.advance(5.0);
+    collector.cycle();
+    let live = observer.live.read().unwrap();
+    assert!(live.status.self_rss > 0, "the collector sees its own RSS");
+    assert!(live.status.self_cpu.is_finite() && live.status.self_cpu >= 0.0);
+    assert_eq!(live.status.pid, std::process::id());
+    assert_eq!(live.status.interval_ms, 5000);
+    assert!(live.status.store_error.is_none());
+    assert!(live.status.store_bytes > 0);
+    assert!(live.status.last_sample_ts > BASE_WALL);
+}
+
+#[test]
+fn startup_warnings_are_exposed_in_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut collector, observer, clock) = collector_on(
+        dir.path().join("h.sqlite3"),
+        vec!["autostart_hash_changed".to_string()],
+    );
+    for _ in 0..3 {
+        clock.advance(5.0);
+        collector.cycle();
+        let live = observer.live.read().unwrap();
+        assert_eq!(live.status.warnings, vec!["autostart_hash_changed"]);
+    }
+}
+
+#[test]
+fn maintenance_runs_on_request_and_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut collector, observer, clock) = collector_on(dir.path().join("h.sqlite3"), vec![]);
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(
+        observer.live.read().unwrap().status.last_maintenance_ts,
+        None
+    );
+
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    let live = observer.live.read().unwrap();
+    assert_eq!(
+        live.status.last_maintenance_ts,
+        Some(BASE_WALL + 10.0),
+        "maintenance ran at the second cycle"
+    );
+    assert!(
+        !observer.maintenance_now.load(Ordering::SeqCst),
+        "flag consumed"
+    );
+}
+
+#[test]
+fn cadence_is_read_live_by_the_cycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut collector, observer, clock) = collector_on(dir.path().join("h.sqlite3"), vec![]);
+    observer.cadence.store(1000, Ordering::SeqCst);
+    clock.advance(1.0);
+    collector.cycle();
+    assert_eq!(observer.live.read().unwrap().status.interval_ms, 1000);
+}
+
+#[test]
+fn finish_flushes_the_pending_process_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, _observer, clock) = collector_on(db.clone(), vec![]);
+    clock.advance(5.0);
+    collector.cycle();
+    let before = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert_eq!(before.process_writes, 0, "nothing is due after one cycle");
+    collector.finish();
+    let after = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert_eq!(after.process_writes, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn own_priority_is_lowered() {
+    use kernelpulse_core::platform::priority::{current_nice, lower_own_priority};
+    // The nice value is per thread on Linux: lower it on a throw-away thread.
+    std::thread::spawn(|| {
+        lower_own_priority().expect("lowering the priority needs no privilege");
+        let nice = current_nice().expect("getpriority works on Linux");
+        assert!(nice >= 10, "nice is {nice}");
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn no_gui_dependency() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "-p",
+            "kernelpulse-collector",
+            "--locked",
+            "--prefix",
+            "none",
+        ])
+        .current_dir(manifest_dir)
+        .output()
+        .expect("cargo tree runs");
+    assert!(
+        out.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tree = String::from_utf8_lossy(&out.stdout);
+    for forbidden in ["egui", "eframe", "winit", "tokio"] {
+        assert!(
+            !tree.lines().any(|l| l.starts_with(forbidden)),
+            "the collector must not depend on {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn arguments_are_parsed_strictly() {
+    let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(parse_args(&args(&[])), Ok(Cli::default()));
+    assert_eq!(
+        parse_args(&args(&["--foreground", "--once"])),
+        Ok(Cli {
+            foreground: true,
+            once: true
+        })
+    );
+    assert!(parse_args(&args(&["--bogus"])).is_err());
+}
+
+#[test]
+fn data_dir_can_be_overridden_by_the_injected_environment() {
+    let env = |k: &str| (k == "KERNELPULSE_DATA_DIR").then(|| "/somewhere/else".to_string());
+    assert_eq!(data_dir_with_env(&env), PathBuf::from("/somewhere/else"));
+    let empty = |k: &str| (k == "KERNELPULSE_DATA_DIR").then(String::new);
+    assert_eq!(
+        data_dir_with_env(&empty),
+        kernelpulse_core::config::data_dir(),
+        "an empty value is ignored"
+    );
+}
+
+#[test]
+fn log_file_is_capped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("collector.log");
+    let mut log = CappedLog::open(&path, 1024).unwrap();
+    for i in 0..200 {
+        writeln!(log, "line {i:04} {}", "x".repeat(40)).unwrap();
+    }
+    log.flush().unwrap();
+    let size = std::fs::metadata(&path).unwrap().len();
+    assert!(size > 0 && size <= 1024, "size {size}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("line 0199"), "the newest line survives");
+    assert!(!text.contains("line 0000"), "the oldest lines are dropped");
+
+    // An oversized file left by a previous run is truncated when reopened.
+    std::fs::write(&path, vec![b'y'; 5000]).unwrap();
+    drop(CappedLog::open(&path, 1024).unwrap());
+    assert!(std::fs::metadata(&path).unwrap().len() <= 1024);
+}
