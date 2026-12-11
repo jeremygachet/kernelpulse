@@ -278,4 +278,14 @@ mod tests {
         );
         assert_eq!(redact_home("/usr/bin/x"), "/usr/bin/x");
     }
+
+    #[test]
+    fn redacts_non_ascii_home() {
+        assert_eq!(redact_home("/home/élodie/x"), "/home/<user>/x");
+        assert_eq!(
+            redact_home("C:\\Users\\Zoë\\a.exe"),
+            "C:\\Users\\<user>\\a.exe"
+        );
+        assert_eq!(redact_home("/home/élodie"), "/home/<user>");
+    }
 }
