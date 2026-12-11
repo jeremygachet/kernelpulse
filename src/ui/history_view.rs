@@ -1,4 +1,4 @@
-//! Onglet « Historique » : données persistées (SQLite).
+//! "History" tab: persisted data (SQLite).
 
 use std::time::Instant;
 
@@ -37,7 +37,7 @@ impl Period {
     }
 }
 
-/// (horodatage, CPU %, mémoire) agrégés par intervalle.
+/// (timestamp, CPU %, memory) aggregated by interval.
 type Curve = Vec<(f64, f64, f64)>;
 
 #[derive(Default)]
@@ -122,7 +122,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .map(|g| g.snapshot.system.mem_total)
         .unwrap_or(0);
     let h = &mut app.history;
-    // Rechargement automatique toutes les 15 s.
+    // Automatic reload every 15 s.
     if h.loaded_at.is_none_or(|t| t.elapsed().as_secs() >= 15) {
         h.reload();
     }

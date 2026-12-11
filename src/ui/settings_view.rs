@@ -1,4 +1,4 @@
-//! Onglet « Paramètres ».
+//! "Settings" tab.
 
 use eframe::egui::{self, RichText};
 

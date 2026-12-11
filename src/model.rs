@@ -1,15 +1,15 @@
-//! Types de données partagés entre la collecte, l'historique, l'analyse et l'interface.
+//! Data types shared between the collector, the history, the analyzer and the UI.
 
 use serde::{Deserialize, Serialize};
 
 pub type Pid = u32;
 
-/// État simplifié d'un processus (indépendant de la plateforme).
+/// Simplified process state (platform independent).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProcState {
     Running,
     Sleeping,
-    /// Sommeil non interruptible (état `D` sous Linux) : souvent bloqué sur une I/O.
+    /// Uninterruptible sleep (`D` state on Linux): often blocked on I/O.
     DiskSleep,
     Stopped,
     Zombie,
@@ -18,7 +18,7 @@ pub enum ProcState {
 }
 
 impl ProcState {
-    /// Lettre façon `ps` / htop.
+    /// Single-letter code, `ps` / htop style.
     pub fn letter(self) -> &'static str {
         match self {
             ProcState::Running => "R",
@@ -44,7 +44,7 @@ impl ProcState {
     }
 }
 
-/// Photo d'un processus à un instant donné.
+/// Snapshot of a process at a given instant.
 #[derive(Debug, Clone)]
 pub struct ProcInfo {
     pub pid: Pid,
@@ -54,22 +54,22 @@ pub struct ProcInfo {
     pub cmd: Vec<String>,
     pub user: Option<String>,
     pub state: ProcState,
-    /// CPU en % d'un cœur (comme htop : peut dépasser 100 %).
+    /// CPU in % of one core (like htop: can exceed 100 %).
     pub cpu: f32,
-    /// Mémoire résidente (octets).
+    /// Resident memory (bytes).
     pub mem: u64,
-    /// Mémoire virtuelle (octets).
+    /// Virtual memory (bytes).
     pub vmem: u64,
     pub threads: Option<usize>,
-    /// Débit de lecture disque (octets/s).
+    /// Disk read rate (bytes/s).
     pub read_bps: f64,
-    /// Débit d'écriture disque (octets/s).
+    /// Disk write rate (bytes/s).
     pub write_bps: f64,
-    /// Date de démarrage (secondes Unix).
+    /// Start time (Unix seconds).
     pub start_time: u64,
-    /// Durée d'exécution (secondes).
+    /// Run time (seconds).
     pub run_time: u64,
-    /// Priorité façon `nice` (-20..19 ; classe de priorité convertie sous Windows).
+    /// `nice`-style priority (-20..19; priority class converted on Windows).
     pub nice: Option<i32>,
 }
 
@@ -83,7 +83,7 @@ impl ProcInfo {
     }
 }
 
-/// Métriques globales du système.
+/// Global system metrics.
 #[derive(Debug, Clone, Default)]
 pub struct SystemStats {
     /// Horodatage (secondes Unix, fractionnaire).
@@ -103,14 +103,14 @@ pub struct SystemStats {
     pub os_name: String,
 }
 
-/// Une collecte complète : système + processus.
+/// A complete collection: system + processes.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub system: SystemStats,
     pub processes: Vec<ProcInfo>,
 }
 
-/// Événement de cycle de vie d'un processus.
+/// Process lifecycle event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcEventKind {
     Started,
@@ -132,7 +132,7 @@ pub struct ProcEvent {
     pub pid: Pid,
     pub name: String,
     pub kind: ProcEventKind,
-    /// Durée de vie connue au moment de l'événement (secondes).
+    /// Lifetime known at the time of the event (seconds).
     pub lifetime: f64,
     pub cmd: String,
 }
@@ -144,7 +144,7 @@ pub fn now_ts() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Formatage lisible d'une taille en octets (Kio, Mio, Gio…).
+/// Human-readable size in bytes (KiB, MiB, GiB...).
 pub fn fmt_bytes(b: u64) -> String {
     const UNITS: [&str; 6] = ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
     let mut v = b as f64;
@@ -168,7 +168,7 @@ pub fn fmt_rate(bps: f64) -> String {
     }
 }
 
-/// Durée au format htop : `1d 02:03:04` ou `02:03:04`.
+/// Duration in htop format: `1d 02:03:04` or `02:03:04`.
 pub fn fmt_duration(secs: u64) -> String {
     let d = secs / 86_400;
     let h = (secs % 86_400) / 3600;

@@ -1,4 +1,4 @@
-//! Fournisseur Claude (API Anthropic Messages, HTTP brut — pas de SDK Rust officiel).
+//! Claude provider (Anthropic Messages API, raw HTTP, no official Rust SDK).
 
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use super::{AiProvider, AiReport};
 
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2026-10-21";
-/// Repli automatique côté serveur si le modèle principal décline la requête.
+/// Automatic server-side fallback if the main model declines the request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
 pub struct AnthropicProvider {
@@ -26,7 +26,7 @@ impl AnthropicProvider {
             .filter(|k| !k.trim().is_empty())
             .ok_or_else(|| anyhow!("variable d'environnement ANTHROPIC_API_KEY absente"))?;
         let client = reqwest::blocking::Client::builder()
-            // Raisonnement adaptatif : une analyse peut prendre plusieurs minutes.
+            // Adaptive reasoning: an analysis can take several minutes.
             .timeout(Duration::from_secs(600))
             .build()?;
         Ok(Self {
@@ -50,14 +50,14 @@ impl AnthropicProvider {
     }
 }
 
-/// Extrait le texte et les métadonnées d'une réponse Messages.
+/// Extracts the text and metadata of a Messages response.
 pub fn parse_response(v: &Value) -> Result<AiReport> {
     if v.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
         let why = v
             .pointer("/stop_details/explanation")
             .and_then(Value::as_str)
             .unwrap_or("aucune explication fournie");
-        bail!("le modèle a décliné la demande : {why}");
+        bail!("the model declined the request: {why}");
     }
     let text = v
         .get("content")
@@ -72,7 +72,7 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
         })
         .unwrap_or_default();
     if text.trim().is_empty() {
-        bail!("réponse vide du modèle");
+        bail!("empty response from the model");
     }
     let mut out = AiReport {
         text,
@@ -108,9 +108,9 @@ impl AiProvider for AnthropicProvider {
             .header("content-type", "application/json")
             .json(&self.request_body(system_prompt, context))
             .send()
-            .context("connexion à l'API Anthropic")?;
+            .context("connecting to the Anthropic API")?;
         let status = resp.status();
-        let body: Value = resp.json().context("réponse JSON invalide")?;
+        let body: Value = resp.json().context("invalid JSON response")?;
         if !status.is_success() {
             let msg = body
                 .pointer("/error/message")
@@ -154,7 +154,7 @@ mod tests {
             parse_response(&v)
                 .unwrap_err()
                 .to_string()
-                .contains("décliné")
+                .contains("declined")
         );
     }
 

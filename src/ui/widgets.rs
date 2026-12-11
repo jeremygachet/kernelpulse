@@ -1,9 +1,9 @@
-//! Petits composants réutilisables : jauges, graphes, rendu Markdown minimal.
+//! Small reusable components: gauges, graphs, minimal Markdown rendering.
 
 use eframe::egui::{self, Color32, RichText};
 use egui_plot::{Legend, Line, Plot, PlotPoints};
 
-/// Couleur selon le taux d'utilisation (vert → orange → rouge), à la htop.
+/// Color by usage rate (green -> orange -> red), htop style.
 pub fn usage_color(frac: f32) -> Color32 {
     if frac < 0.5 {
         Color32::from_rgb(80, 180, 90)
@@ -14,7 +14,7 @@ pub fn usage_color(frac: f32) -> Color32 {
     }
 }
 
-/// Jauge horizontale avec libellé.
+/// Horizontal gauge with a label.
 pub fn meter(ui: &mut egui::Ui, label: &str, frac: f32, text: String, width: f32) {
     ui.horizontal(|ui| {
         ui.add_sized(
@@ -31,7 +31,7 @@ pub fn meter(ui: &mut egui::Ui, label: &str, frac: f32, text: String, width: f32
     });
 }
 
-/// Graphe temporel ; `x` est exprimé en secondes relatives à maintenant (valeurs négatives).
+/// Time graph; `x` is expressed in seconds relative to now (negative values).
 pub fn time_plot(
     ui: &mut egui::Ui,
     id: &str,
@@ -68,7 +68,7 @@ pub fn relative(points: Vec<[f64; 2]>, now: f64) -> Vec<[f64; 2]> {
     points.into_iter().map(|[t, v]| [t - now, v]).collect()
 }
 
-/// Rendu Markdown très simplifié (titres, listes, gras) — suffisant pour les rapports IA.
+/// Very simplified Markdown rendering (headings, lists, bold), enough for AI reports.
 pub fn markdown(ui: &mut egui::Ui, text: &str) {
     for line in text.lines() {
         let trimmed = line.trim_start();
@@ -81,7 +81,7 @@ pub fn markdown(ui: &mut egui::Ui, text: &str) {
             ui.add_space(6.0);
             ui.label(RichText::new(strip_bold(h)).strong().size(19.0));
         } else if trimmed.starts_with("```") {
-            // délimiteurs de bloc de code : ignorés
+            // code block delimiters: ignored
         } else if trimmed.is_empty() {
             ui.add_space(4.0);
         } else {
@@ -98,7 +98,7 @@ pub fn markdown(ui: &mut egui::Ui, text: &str) {
                 if !bullet.is_empty() {
                     ui.label(bullet);
                 }
-                // Alternance texte normal / **gras** / `code`.
+                // Alternates plain text / **bold** / `code`.
                 for (i, part) in body.split("**").enumerate() {
                     for (j, seg) in part.split('`').enumerate() {
                         if seg.is_empty() {

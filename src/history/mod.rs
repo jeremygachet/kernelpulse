@@ -1,4 +1,4 @@
-//! Historique : tampon circulaire en mémoire (graphes, détection) + stockage SQLite persistant.
+//! History: in-memory ring buffer (graphs, detection) + persistent SQLite storage.
 
 pub mod store;
 
@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, Snapshot};
 
-/// Échantillon d'un processus.
+/// Sample of a process.
 #[derive(Debug, Clone, Copy)]
 pub struct ProcSample {
     pub ts: f64,
@@ -18,8 +18,8 @@ pub struct ProcSample {
     pub children: usize,
 }
 
-/// Série temporelle d'un processus (identifié par PID + date de démarrage pour éviter
-/// la confusion lors de la réutilisation d'un PID).
+/// Time series of a process (identified by PID + start time to avoid
+/// confusion when a PID is reused).
 #[derive(Debug, Clone)]
 pub struct ProcSeries {
     pub pid: Pid,
@@ -65,12 +65,12 @@ pub struct SystemSample {
     pub mem_used: u64,
 }
 
-/// Historique en mémoire sur une fenêtre glissante.
+/// In-memory history over a sliding window.
 pub struct History {
     pub window_secs: f64,
     pub system: VecDeque<SystemSample>,
     pub procs: HashMap<Pid, ProcSeries>,
-    /// Événements récents (démarrages / arrêts) — conservés sur la fenêtre.
+    /// Recent events (starts / stops), kept over the window.
     pub events: VecDeque<ProcEvent>,
     initialized: bool,
 }
@@ -86,7 +86,7 @@ impl History {
         }
     }
 
-    /// Intègre une nouvelle collecte et renvoie les événements de cycle de vie détectés.
+    /// Integrates a new collection and returns the detected lifecycle events.
     pub fn push(&mut self, snap: &Snapshot) -> Vec<ProcEvent> {
         let ts = snap.system.ts;
         let mut new_events = Vec::new();
@@ -97,7 +97,7 @@ impl History {
             mem_used: snap.system.mem_used,
         });
 
-        // Nombre d'enfants directs par PID.
+        // Number of direct children per PID.
         let mut children: HashMap<Pid, usize> = HashMap::new();
         for p in &snap.processes {
             if let Some(pp) = p.ppid {
@@ -124,7 +124,7 @@ impl History {
                 .get(&p.pid)
                 .is_some_and(|s| s.start_time != p.start_time);
             if reused {
-                // PID réutilisé : l'ancien processus est terminé.
+                // Reused PID: the old process has ended.
                 if let Some(old) = self.procs.remove(&p.pid) {
                     new_events.push(exit_event(&old, ts));
                 }
@@ -155,7 +155,7 @@ impl History {
             series.samples.push_back(sample);
         }
 
-        // Processus disparus → événement de fin, puis suppression.
+        // Processes that disappeared: end event, then removal.
         let dead: Vec<Pid> = self
             .procs
             .iter()
@@ -246,7 +246,7 @@ mod tests {
         let mut h = History::new(60.0);
         assert!(
             h.push(&snap(0.0, vec![proc(10, 1)])).is_empty(),
-            "pas d'événement à l'initialisation"
+            "no event at initialization"
         );
         let ev = h.push(&snap(1.0, vec![proc(10, 1), proc(11, 2)]));
         assert_eq!(ev.len(), 1);

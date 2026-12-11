@@ -1,4 +1,4 @@
-//! Paramètres de l'application, persistés en JSON dans le répertoire de configuration.
+//! Application settings, persisted as JSON in the configuration directory.
 
 use std::path::PathBuf;
 
@@ -7,27 +7,27 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Thresholds {
-    /// CPU (% d'un cœur) au-delà duquel un processus est « chaud ».
+    /// CPU (% of one core) above which a process is "hot".
     pub cpu_sustained_pct: f32,
-    /// Durée minimale (s) au-dessus du seuil CPU pour lever une alerte.
+    /// Minimum duration (s) above the CPU threshold to raise an alert.
     pub cpu_sustained_secs: f64,
-    /// Part de la RAM totale déclenchant un avertissement.
+    /// Share of total RAM that triggers a warning.
     pub mem_share_warn: f64,
-    /// Part de la RAM totale déclenchant une alerte critique.
+    /// Share of total RAM that triggers a critical alert.
     pub mem_share_crit: f64,
-    /// Fenêtre d'observation pour la détection de fuite mémoire (s).
+    /// Observation window for memory leak detection (s).
     pub leak_window_secs: f64,
-    /// Croissance minimale (octets/min) pour suspecter une fuite.
+    /// Minimum growth (bytes/min) to suspect a leak.
     pub leak_min_bytes_per_min: f64,
-    /// Débit disque soutenu (octets/s) considéré comme une tempête d'I/O.
+    /// Sustained disk throughput (bytes/s) considered an I/O storm.
     pub io_bps: f64,
     pub io_sustained_secs: f64,
-    /// Durée minimale en état `D` / zombie avant alerte (s).
+    /// Minimum duration in `D` / zombie state before an alert (s).
     pub stuck_secs: f64,
-    /// Nombre de terminaisons rapides du même programme pour une boucle de crash.
+    /// Number of quick terminations of the same program for a crash loop.
     pub crash_loop_count: usize,
     pub crash_loop_window_secs: f64,
-    /// Nombre d'enfants directs déclenchant une alerte (fork bomb).
+    /// Number of direct children that triggers an alert (fork bomb).
     pub max_children: usize,
 }
 
@@ -53,20 +53,20 @@ impl Default for Thresholds {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Intervalle de rafraîchissement (ms).
+    /// Refresh interval (ms).
     pub refresh_ms: u64,
-    /// Durée conservée en mémoire pour les graphes (s).
+    /// Duration kept in memory for the graphs (s).
     pub memory_window_secs: f64,
-    /// Intervalle d'écriture dans l'historique SQLite (s).
+    /// Write interval to the SQLite history (s).
     pub persist_every_secs: f64,
-    /// Rétention de l'historique persistant (jours).
+    /// Retention of the persistent history (days).
     pub retention_days: u32,
-    /// Nombre maximal de processus enregistrés par échantillon persistant.
+    /// Maximum number of processes recorded per persistent sample.
     pub persist_top_n: usize,
     pub thresholds: Thresholds,
-    /// Modèle Claude utilisé pour l'analyse IA.
+    /// Claude model used for the AI analysis.
     pub ai_model: String,
-    /// Niveau d'effort de raisonnement (low | medium | high | xhigh | max).
+    /// Reasoning effort level (low | medium | high | xhigh | max).
     pub ai_effort: String,
 }
 
@@ -108,8 +108,8 @@ impl Settings {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        let path = config_path()
-            .ok_or_else(|| anyhow::anyhow!("répertoire de configuration introuvable"))?;
+        let path =
+            config_path().ok_or_else(|| anyhow::anyhow!("configuration directory not found"))?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

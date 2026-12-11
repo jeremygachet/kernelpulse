@@ -1,6 +1,6 @@
-//! Détection heuristique de processus problématiques.
+//! Heuristic detection of problematic processes.
 //!
-//! Chaque règle est une fonction pure sur la série d'un processus, testable isolément.
+//! Each rule is a pure function on a process's series, testable in isolation.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -59,12 +59,12 @@ pub struct Anomaly {
     pub kind: AnomalyKind,
     pub severity: Severity,
     pub message: String,
-    /// Date de première détection (secondes Unix).
+    /// First detection time (Unix seconds).
     pub since: f64,
 }
 
-/// Durée (s) pendant laquelle la condition est vraie sans interruption, en remontant depuis
-/// l'échantillon le plus récent.
+/// Duration (s) for which the condition holds without interruption, going back from
+/// the most recent sample.
 fn trailing_duration(samples: &VecDeque<ProcSample>, cond: impl Fn(&ProcSample) -> bool) -> f64 {
     let Some(last) = samples.back() else {
         return 0.0;
@@ -83,7 +83,7 @@ fn trailing_duration(samples: &VecDeque<ProcSample>, cond: impl Fn(&ProcSample) 
     last.ts - start
 }
 
-/// Régression linéaire simple : renvoie (pente, coefficient de détermination R²).
+/// Simple linear regression: returns (slope, coefficient of determination R²).
 pub fn linear_regression(points: &[(f64, f64)]) -> Option<(f64, f64)> {
     let n = points.len() as f64;
     if points.len() < 3 {
@@ -163,7 +163,7 @@ pub fn check_memory_leak(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, St
         .filter(|x| x.ts >= window_start)
         .map(|x| (x.ts, x.mem as f64))
         .collect();
-    // Il faut au moins ~80 % de la fenêtre observée pour conclure.
+    // At least ~80 % of the observed window is needed to conclude.
     let span = pts.last()?.0 - pts.first()?.0;
     if span < t.leak_window_secs * 0.8 {
         return None;
@@ -238,8 +238,8 @@ pub fn check_fork_bomb(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, Stri
     ))
 }
 
-/// Analyseur avec état : conserve les dates de première détection et l'historique des
-/// terminaisons rapides (boucles de crash).
+/// Stateful analyzer: keeps the first-detection times and the history of
+/// quick terminations (crash loops).
 pub struct Analyzer {
     first_seen: HashMap<(Pid, AnomalyKind), f64>,
     short_exits: HashMap<String, VecDeque<f64>>,
@@ -261,7 +261,7 @@ impl Analyzer {
         }
     }
 
-    /// Analyse l'historique et renvoie les anomalies **nouvellement** apparues.
+    /// Analyzes the history and returns the **newly** appeared anomalies.
     pub fn run(
         &mut self,
         h: &History,
@@ -309,7 +309,7 @@ impl Analyzer {
             );
         }
 
-        // Boucles de crash : terminaisons rapides répétées d'un même programme.
+        // Crash loops: repeated quick terminations of the same program.
         for e in events
             .iter()
             .filter(|e| e.kind == ProcEventKind::Exited && e.lifetime < 30.0)
@@ -328,7 +328,7 @@ impl Analyzer {
         });
         for (name, q) in &self.short_exits {
             if q.len() >= t.crash_loop_count {
-                // Le PID courant éventuel du programme (sinon 0).
+                // The program's current PID, if any (otherwise 0).
                 let pid = h
                     .procs
                     .values()
@@ -349,7 +349,7 @@ impl Analyzer {
             }
         }
 
-        // Conserver la date de première détection et identifier les nouvelles anomalies.
+        // Keep the first-detection time and identify the new anomalies.
         let keys: HashSet<(Pid, AnomalyKind)> = found.iter().map(|f| (f.0, f.2)).collect();
         self.first_seen.retain(|k, _| keys.contains(k));
         let mut fresh = Vec::new();
@@ -427,7 +427,7 @@ mod tests {
         assert!(check_sustained_cpu(&short, &t).is_none());
         let long = series((0..40).map(|i| sample(i as f64, 99.0, 0)).collect());
         assert_eq!(check_sustained_cpu(&long, &t).unwrap().0, Severity::Warning);
-        // Une baisse récente remet le compteur à zéro.
+        // A recent drop resets the counter to zero.
         let mut s: Vec<_> = (0..40).map(|i| sample(i as f64, 99.0, 0)).collect();
         s.push(sample(40.0, 5.0, 0));
         assert!(check_sustained_cpu(&series(s), &t).is_none());
@@ -437,21 +437,21 @@ mod tests {
     fn detects_linear_memory_growth() {
         let t = Thresholds::default();
         let base = 100 * 1024 * 1024u64;
-        // +5 Mio/min pendant 5 min, échantillon chaque seconde.
+        // +5 MiB/min for 5 min, one sample per second.
         let leak = series(
             (0..=300)
                 .map(|i| sample(i as f64, 1.0, base + i * 5 * 1024 * 1024 / 60))
                 .collect(),
         );
         assert!(check_memory_leak(&leak, &t).is_some());
-        // Mémoire stable : rien.
+        // Stable memory: nothing.
         let stable = series(
             (0..=300)
                 .map(|i| sample(i as f64, 1.0, base + (i % 7) * 1024))
                 .collect(),
         );
         assert!(check_memory_leak(&stable, &t).is_none());
-        // Fenêtre insuffisante : rien.
+        // Insufficient window: nothing.
         let young = series(
             (0..=60)
                 .map(|i| sample(i as f64, 1.0, base + i * 1024 * 1024))
@@ -497,7 +497,7 @@ mod tests {
         let fresh = a.run(&h, &events, 1, &t);
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].kind, AnomalyKind::CrashLoop);
-        // Pas de doublon au cycle suivant : l'anomalie reste active mais n'est plus « nouvelle ».
+        // No duplicate on the next cycle: the anomaly stays active but is no longer "new".
         assert!(a.run(&h, &[], 1, &t).is_empty());
         assert_eq!(a.active.len(), 1);
     }

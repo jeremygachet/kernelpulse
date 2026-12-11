@@ -1,6 +1,6 @@
-//! Stockage persistant de l'historique (SQLite, mode WAL).
+//! Persistent history storage (SQLite, WAL mode).
 //!
-//! Le thread de collecte écrit ; l'interface ouvre sa propre connexion en lecture.
+//! The collector thread writes; the UI opens its own read connection.
 
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,7 @@ pub struct Store {
     conn: Connection,
 }
 
-/// Consommation agrégée d'un programme sur une période.
+/// Aggregated consumption of a program over a period.
 #[derive(Debug, Clone)]
 pub struct TopConsumer {
     pub name: String,
@@ -113,8 +113,8 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// Enregistre un échantillon : le système + les `top_n` processus les plus gourmands
-    /// (union du top CPU et du top mémoire).
+    /// Records a sample: the system + the `top_n` most resource-hungry processes
+    /// (union of the top CPU and the top memory).
     pub fn record_snapshot(&mut self, snap: &Snapshot, top_n: usize) -> Result<()> {
         let s = &snap.system;
         let tx = self.conn.transaction()?;
@@ -199,7 +199,7 @@ impl Store {
         Ok(())
     }
 
-    /// Supprime les données plus anciennes que `retention_days`.
+    /// Deletes data older than `retention_days`.
     pub fn purge(&mut self, now: f64, retention_days: u32) -> Result<usize> {
         let cutoff = now - retention_days as f64 * 86_400.0;
         let mut n = 0;
@@ -237,7 +237,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Courbe système sous-échantillonnée en `buckets` points : (ts, cpu moyen, mémoire moyenne).
+    /// System curve downsampled to `buckets` points: (ts, mean cpu, mean memory).
     pub fn system_curve(
         &self,
         since: f64,
@@ -255,7 +255,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Courbe CPU / mémoire d'un programme (par nom) sur la période.
+    /// CPU / memory curve of a program (by name) over the period.
     pub fn program_curve(
         &self,
         name: &str,
@@ -307,7 +307,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Anomalies passées d'un programme donné (utile au contexte de l'analyse IA).
+    /// Past anomalies of a given program (useful for the AI analysis context).
     pub fn anomalies_for(&self, name: &str, limit: usize) -> Result<Vec<StoredAnomaly>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts, pid, name, kind, severity, message FROM anomalies WHERE name = ?1 ORDER BY ts DESC LIMIT ?2",
@@ -325,7 +325,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Nombre de démarrages d'un programme depuis `since`.
+    /// Number of starts of a program since `since`.
     pub fn start_count(&self, name: &str, since: f64) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM process_events WHERE name = ?1 AND kind = 'start' AND ts >= ?2",
@@ -382,7 +382,7 @@ mod tests {
         let top = store.top_consumers(0.0, 10).unwrap();
         assert_eq!(top[0].name, "busy");
         assert!((top[0].avg_cpu - 80.0).abs() < 1e-6);
-        // "idle" n'est ni dans le top CPU ni dans le top mémoire (top_n = 1).
+        // "idle" is in neither the top CPU nor the top memory (top_n = 1).
         assert!(top.iter().all(|t| t.name != "idle"));
         assert!(top.iter().any(|t| t.name == "fat"));
 
