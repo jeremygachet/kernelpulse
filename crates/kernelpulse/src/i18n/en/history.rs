@@ -1,5 +1,37 @@
 //! Owned by T02b.
 //!
-//! English catalog, domain `history`: (key, text) pairs.
+//! English catalog, domain `history`: (key, text) pairs sorted by key.
 
-pub const ENTRIES: &[(&str, &str)] = &[];
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("history.close_program", "Close the program curve"),
+    ("history.col.anomaly", "Anomaly"),
+    ("history.col.avg_cpu", "Avg CPU"),
+    ("history.col.avg_mem", "Avg mem."),
+    ("history.col.date", "Date"),
+    ("history.col.detail", "Detail"),
+    ("history.col.instances", "Instances"),
+    ("history.col.lifetime", "Lifetime"),
+    ("history.col.max_cpu", "Max CPU"),
+    ("history.col.max_mem", "Max mem."),
+    ("history.col.pid", "PID"),
+    ("history.col.program", "Program"),
+    ("history.col.samples", "Samples"),
+    ("history.col.severity", "Severity"),
+    ("history.col.type", "Type"),
+    ("history.database", "Database: {path}"),
+    ("history.event.end", "end"),
+    ("history.event.start", "start"),
+    ("history.open_error", "Cannot open the history: {error}"),
+    ("history.period.day", "24 h"),
+    ("history.period.hour", "1 h"),
+    ("history.period.six_hours", "6 h"),
+    ("history.period.week", "7 d"),
+    ("history.program_title", "Program '{name}' (CPU % / memory)"),
+    ("history.refresh", "Refresh"),
+    ("history.series.memory", "Memory"),
+    ("history.sub.anomalies", "Past anomalies ({n})"),
+    ("history.sub.consumers", "Top consumers"),
+    ("history.sub.events", "Starts / exits ({n})"),
+    ("history.system_plot", "System (horizontal axis in minutes)"),
+    ("history.title", "History"),
+];

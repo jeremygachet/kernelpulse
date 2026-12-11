@@ -30,8 +30,11 @@ use eframe::egui::{self, Key, RichText};
 use kernelpulse_core::actions::Action;
 use kernelpulse_core::config::{Settings, ThemePref};
 use kernelpulse_core::history::store::default_db_path;
+use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, Snapshot};
 
+use crate::i18n;
+use crate::tr;
 use live::Collector;
 
 /// Installs the fonts and applies the theme and the text scale. Called once when the window is
@@ -107,6 +110,10 @@ pub struct App {
     pub settings_draft: Settings,
     /// Theme preference and text scale (as bits) last applied to the egui context.
     applied_theme: Option<(ThemePref, u32)>,
+    /// Language of the system, used while the settings do not choose one.
+    system_lang: Lang,
+    /// Whether choosing a language writes the settings file (off in tests).
+    persist_language: bool,
 }
 
 impl App {
@@ -117,7 +124,14 @@ impl App {
         let settings = Arc::new(RwLock::new(settings));
         let db_path = default_db_path();
         let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), db_path.clone());
-        let mut app = Self::with_parts(settings, draft, collector, db_path);
+        let mut app = Self::with_parts(
+            settings,
+            draft,
+            collector,
+            db_path,
+            i18n::resolve_lang(None, &i18n::system_locale),
+        );
+        app.persist_language = true;
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -128,12 +142,23 @@ impl App {
     /// App for tests: no `CreationContext`, no collector thread, and neither the real settings
     /// nor the real history database are touched.
     pub fn new_for_test(settings: Settings, snapshot: Snapshot, db_path: PathBuf) -> Self {
+        Self::new_for_test_with_locale(settings, snapshot, db_path, &|| None)
+    }
+
+    /// Like [`App::new_for_test`], with the system locale injected (no read of the machine's).
+    pub fn new_for_test_with_locale(
+        settings: Settings,
+        snapshot: Snapshot,
+        db_path: PathBuf,
+        read_locale: &dyn Fn() -> Option<String>,
+    ) -> Self {
         let draft = settings.clone();
         let mut app = Self::with_parts(
             Arc::new(RwLock::new(settings)),
             draft,
             Collector::fixed(snapshot),
             db_path,
+            i18n::resolve_lang(None, read_locale),
         );
         // No test depends on the environment of the machine it runs on.
         app.ai.force_key_present(false);
@@ -145,6 +170,7 @@ impl App {
         draft: Settings,
         collector: Collector,
         db_path: PathBuf,
+        system_lang: Lang,
     ) -> Self {
         Self {
             settings,
@@ -164,6 +190,33 @@ impl App {
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
             applied_theme: None,
+            system_lang,
+            persist_language: false,
+        }
+    }
+
+    /// Language the interface is shown in: the chosen one, otherwise the system's.
+    pub fn current_lang(&self) -> Lang {
+        let chosen = self.settings.read().ok().and_then(|s| s.language);
+        chosen.unwrap_or(self.system_lang)
+    }
+
+    /// Chooses the interface language (`None` follows the system), effective on the next frame
+    /// without a restart, and remembered in the settings file.
+    pub fn set_language(&mut self, language: Option<Lang>) {
+        self.settings_draft.language = language;
+        let snapshot = match self.settings.write() {
+            Ok(mut s) => {
+                s.language = language;
+                s.clone()
+            }
+            Err(_) => return,
+        };
+        i18n::set_lang(language.unwrap_or(self.system_lang));
+        if self.persist_language
+            && let Err(e) = snapshot.save()
+        {
+            self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
         }
     }
 
@@ -242,36 +295,61 @@ impl App {
                 ui.label(theme::semibold("Pulse").size(22.0).color(t.accent));
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.separator();
-                ui.selectable_value(&mut self.tab, Tab::Processes, "Processus");
+                ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
                 let label = if problems > 0 {
                     let (level, strong) = if critical {
                         (theme::Level::Crit, true)
                     } else {
                         (theme::Level::Warn, false)
                     };
-                    let txt = format!("{} Problèmes ({problems})", level.icon());
+                    let txt = format!(
+                        "{} {}",
+                        level.icon(),
+                        tr!("common.tab.problems_count", n = problems)
+                    );
                     let rt = RichText::new(txt).color(level.color(&t));
                     if strong { rt.strong() } else { rt }
                 } else {
-                    RichText::new("Problèmes")
+                    RichText::new(tr!("common.tab.problems"))
                 };
                 ui.selectable_value(&mut self.tab, Tab::Problems, label);
-                ui.selectable_value(&mut self.tab, Tab::History, "Historique");
-                ui.selectable_value(&mut self.tab, Tab::Ai, "Analyse IA");
-                ui.selectable_value(&mut self.tab, Tab::Settings, "Paramètres");
+                ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
+                ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
+                ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let paused = self.collector.paused.load(Ordering::Relaxed);
                     let txt = if paused {
-                        format!("{} Reprendre", icons::PLAY)
+                        format!("{} {}", icons::PLAY, tr!("common.resume"))
                     } else {
-                        format!("{} Pause", icons::PAUSE)
+                        format!("{} {}", icons::PAUSE, tr!("common.pause"))
                     };
                     if ui
                         .button(txt)
-                        .on_hover_text("Geler l'affichage (htop : Z)")
+                        .on_hover_text(tr!("common.pause_tooltip"))
                         .clicked()
                     {
                         self.collector.paused.store(!paused, Ordering::Relaxed);
+                    }
+                    // Right to left: "EN" is drawn first, so the selector reads "FR | EN".
+                    let current = self.current_lang();
+                    let mut pick = None;
+                    for (lang, label) in [
+                        (Lang::En, tr!("common.lang.en")),
+                        (Lang::Fr, tr!("common.lang.fr")),
+                    ] {
+                        if ui
+                            .selectable_label(current == lang, label)
+                            .on_hover_text(tr!("common.lang.tooltip"))
+                            .clicked()
+                        {
+                            pick = Some(lang);
+                        }
+                        if lang == Lang::En {
+                            ui.label("|");
+                        }
+                    }
+                    if let Some(lang) = pick {
+                        self.set_language(Some(lang));
                     }
                 });
             });
@@ -283,11 +361,11 @@ impl App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (k, v) in [
-                    ("F3", "Rechercher"),
-                    ("F5", "Arbre"),
-                    ("F6", "Inverser tri"),
-                    ("Suppr", "Terminer"),
-                    ("F9", "Tuer"),
+                    ("F3", tr!("common.key.search")),
+                    ("F5", tr!("common.key.tree")),
+                    ("F6", tr!("common.key.reverse_sort")),
+                    (tr!("common.key.delete"), tr!("common.key.terminate")),
+                    ("F9", tr!("common.key.kill")),
                 ] {
                     ui.label(
                         RichText::new(k)
@@ -303,8 +381,9 @@ impl App {
                 {
                     ui.label(
                         RichText::new(format!(
-                            "{} Historique indisponible : {e}",
-                            theme::Level::Crit.icon()
+                            "{} {}",
+                            theme::Level::Crit.icon(),
+                            tr!("common.history_unavailable", error = e)
                         ))
                         .color(t.crit),
                     );
@@ -329,6 +408,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        i18n::set_lang(self.current_lang());
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
         self.top_bar(ui);

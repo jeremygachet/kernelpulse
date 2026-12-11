@@ -1,4 +1,4 @@
-//! Reference screenshots of every screen in both themes, per operating system
+//! Reference screenshots of every screen in both themes and both languages, per operating system
 //! (`tests/snapshots/<os>/`). Re-record with `UPDATE_SNAPSHOTS=true cargo test --test ui_snapshots`.
 //!
 //! The Windows references are recorded by T26: until `snapshots/windows/` exists, these tests
@@ -12,9 +12,12 @@ use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::ThemePref;
+use kernelpulse_core::lang::Lang;
 
-fn app_for(theme: ThemePref) -> App {
-    let mut app = common::test_app(Some(theme));
+fn app_for(theme: ThemePref, lang: Lang) -> App {
+    let mut settings = common::test_settings(Some(theme));
+    settings.language = Some(lang);
+    let mut app = App::new_for_test(settings, common::fixture_snapshot(), common::temp_db_path());
     // The AI tab reads the environment for the API key: freeze it.
     app.ai.force_key_present(false);
     app
@@ -57,8 +60,15 @@ fn inject_anomalies(app: &App) {
     }
 }
 
-fn check(name: &str, theme: ThemePref, tab: Tab, prepare: impl FnOnce(&mut App), mask: &[&str]) {
-    let mut app = app_for(theme);
+fn check(
+    name: &str,
+    theme: ThemePref,
+    lang: Lang,
+    tab: Tab,
+    prepare: impl FnOnce(&mut App),
+    mask: &[&str],
+) {
+    let mut app = app_for(theme, lang);
     app.tab = tab;
     prepare(&mut app);
     let mut harness = common::harness(app);
@@ -76,7 +86,7 @@ fn check(name: &str, theme: ThemePref, tab: Tab, prepare: impl FnOnce(&mut App),
 }
 
 macro_rules! screen {
-    ($name:ident, $tab:expr, $prepare:expr, $mask:expr) => {
+    ($name:ident, $tab:expr, $prepare:expr, $mask_en:expr, $mask_fr:expr) => {
         mod $name {
             use super::*;
 
@@ -86,9 +96,10 @@ macro_rules! screen {
                 check(
                     concat!(stringify!($name), "_dark"),
                     ThemePref::Dark,
+                    Lang::En,
                     $tab,
                     $prepare,
-                    $mask,
+                    $mask_en,
                 );
             }
 
@@ -98,23 +109,57 @@ macro_rules! screen {
                 check(
                     concat!(stringify!($name), "_light"),
                     ThemePref::Light,
+                    Lang::En,
                     $tab,
                     $prepare,
-                    $mask,
+                    $mask_en,
+                );
+            }
+
+            #[test]
+            #[cfg_attr(windows, ignore = "Windows reference snapshots are recorded by T26")]
+            fn fr_dark() {
+                check(
+                    concat!(stringify!($name), "_fr_dark"),
+                    ThemePref::Dark,
+                    Lang::Fr,
+                    $tab,
+                    $prepare,
+                    $mask_fr,
+                );
+            }
+
+            #[test]
+            #[cfg_attr(windows, ignore = "Windows reference snapshots are recorded by T26")]
+            fn fr_light() {
+                check(
+                    concat!(stringify!($name), "_fr_light"),
+                    ThemePref::Light,
+                    Lang::Fr,
+                    $tab,
+                    $prepare,
+                    $mask_fr,
                 );
             }
         }
     };
 }
 
-screen!(processes, Tab::Processes, |_| {}, &[]);
+screen!(processes, Tab::Processes, |_| {}, &[], &[]);
 screen!(
     processes_details,
     Tab::Processes,
     |app| app.selected = Some(801),
+    &["Started"],
     &["Démarré"]
 );
-screen!(problems, Tab::Problems, |app| inject_anomalies(app), &[]);
-screen!(history, Tab::History, |_| {}, &["Base :"]);
-screen!(ai, Tab::Ai, |app| app.ai.target = Some(801), &[]);
-screen!(settings, Tab::Settings, |_| {}, &[]);
+screen!(
+    problems,
+    Tab::Problems,
+    |app| inject_anomalies(app),
+    &[],
+    &[]
+);
+screen!(history, Tab::History, |_| {}, &["Database:"], &["Base :"]);
+screen!(ai, Tab::Ai, |app| app.ai.target = Some(801), &[], &[]);
+screen!(settings, Tab::Settings, |_| {}, &[], &[]);

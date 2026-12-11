@@ -398,16 +398,11 @@ fn text_scale_is_clamped() {
 fn settings_tab_offers_theme_and_text_size() {
     let mut harness = screen_harness(Tab::Settings, ThemePref::Dark);
     harness.run();
-    harness.get_by_label("Système");
-    harness.get_by_label("Clair");
-    harness.get_by_label("Sombre");
+    harness.get_by_label("System");
+    harness.get_by_label("Light");
+    harness.get_by_label("Dark");
     // The slider and its value field both carry the label.
-    assert!(
-        harness
-            .query_all_by_label_contains("Taille du texte")
-            .count()
-            >= 1
-    );
+    assert!(harness.query_all_by_label_contains("Text size").count() >= 1);
 }
 
 // ---------------------------------------------------------------------------------------------

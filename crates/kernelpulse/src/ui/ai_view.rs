@@ -8,6 +8,7 @@ use eframe::egui::{self, RichText};
 use super::theme::{self, Level};
 use super::widgets::markdown;
 use super::{App, icons};
+use crate::tr;
 use kernelpulse_ai::context::{ContextInput, build};
 use kernelpulse_ai::{AiReport, SYSTEM_PROMPT, default_provider};
 use kernelpulse_core::config::ProviderKind;
@@ -53,7 +54,7 @@ impl AiUi {
             Err(TryRecvError::Disconnected) => {
                 self.result = Some((
                     target_label.to_string(),
-                    Err("le thread d'analyse s'est arrêté".into()),
+                    Err(tr!("ai.thread_stopped").to_string()),
                 ));
                 self.running = None;
             }
@@ -115,57 +116,62 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = theme::current(ui.ctx());
 
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.heading("Analyse IA d'un processus");
-        ui.label(
-            RichText::new(format!(
-                "Modèle : {model} (effort {effort}). Rien n'est envoyé sans votre clic : le dossier transmis est affiché ci-dessous, secrets de la ligne de commande et noms d'utilisateur masqués."
-            ))
-            .weak(),
-        );
+        ui.heading(tr!("ai.title"));
+        ui.label(RichText::new(tr!("ai.intro", model = &model, effort = &effort)).weak());
         if !key_present {
             ui.label(
-                RichText::new(format!(
-                    "{} Définissez la variable d'environnement ANTHROPIC_API_KEY puis relancez l'application pour activer l'analyse.",
-                    Level::Warn.icon()
-                ))
-                .color(t.warn),
+                RichText::new(format!("{} {}", Level::Warn.icon(), tr!("ai.no_key"))).color(t.warn),
             );
         }
         ui.separator();
 
         let Some(pid) = app.ai.target else {
-            ui.label("Choisissez un processus : clic droit dans la table puis « Analyser avec l'IA », ou bouton du panneau de détail.");
+            ui.label(tr!("ai.pick"));
             return;
         };
         let Some(label) = target_label.clone() else {
-            ui.label(format!("Le processus {pid} n'existe plus."));
+            ui.label(tr!("ai.gone", pid = pid));
             return;
         };
-        ui.label(RichText::new(format!("Cible : {label}")).strong().size(16.0));
+        ui.label(
+            RichText::new(tr!("ai.target", label = &label))
+                .strong()
+                .size(16.0),
+        );
         ui.horizontal(|ui| {
-            ui.label("Question (facultatif) :");
+            ui.label(tr!("ai.question"));
             ui.add(
                 egui::TextEdit::singleline(&mut app.ai.question)
-                    .hint_text("ex. Pourquoi consomme-t-il autant de mémoire depuis ce matin ?")
+                    .hint_text(tr!("ai.question_hint"))
                     .desired_width(520.0),
             );
         });
         ui.horizontal(|ui| {
-            if ui.button(format!("{} Préparer / rafraîchir le dossier", icons::CLIPBOARD_TEXT)).clicked() {
+            if ui
+                .button(format!("{} {}", icons::CLIPBOARD_TEXT, tr!("ai.prepare")))
+                .clicked()
+            {
                 app.ai.context = prepare_context(app, pid, &app.ai.question.clone());
                 app.ai.show_context = true;
             }
             let can_send = key_present && app.ai.context.is_some() && app.ai.running.is_none();
             let send = ui
-                .add_enabled(can_send, egui::Button::new(RichText::new(format!("{} Envoyer à Claude", icons::ROCKET_LAUNCH)).strong()))
-                .on_disabled_hover_text("Préparez d'abord le dossier (et configurez la clé API).");
+                .add_enabled(
+                    can_send,
+                    egui::Button::new(
+                        RichText::new(format!("{} {}", icons::ROCKET_LAUNCH, tr!("ai.send")))
+                            .strong(),
+                    ),
+                )
+                .on_disabled_hover_text(tr!("ai.send_disabled"));
             if send.clicked()
                 && let Some(context) = app.ai.context.clone()
             {
                 let (tx, rx) = channel();
                 let (m, e) = (model.clone(), effort.clone());
                 std::thread::spawn(move || {
-                    let r = default_provider(&m, &e).and_then(|p| p.analyze(SYSTEM_PROMPT, &context));
+                    let r =
+                        default_provider(&m, &e).and_then(|p| p.analyze(SYSTEM_PROMPT, &context));
                     let _ = tx.send(r);
                 });
                 app.ai.running = Some((rx, Instant::now()));
@@ -173,46 +179,58 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             if let Some((_, started)) = &app.ai.running {
                 ui.spinner();
-                ui.label(format!("Analyse en cours… {} s", started.elapsed().as_secs()));
+                ui.label(tr!("ai.running", n = started.elapsed().as_secs()));
             }
         });
 
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if let Some(c) = &app.ai.context {
-                egui::CollapsingHeader::new("Dossier transmis au modèle")
-                    .open(Some(app.ai.show_context))
-                    .show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(c).monospace().small()).selectable(true));
-                    })
-                    .header_response
-                    .clicked()
-                    .then(|| app.ai.show_context = !app.ai.show_context);
-            }
-            if let Some((who, res)) = &app.ai.result {
-                ui.separator();
-                match res {
-                    Ok(r) => {
-                        ui.label(
-                            RichText::new(format!(
-                                "Rapport pour {who} — {} — {} jetons en entrée / {} en sortie",
-                                r.model, r.input_tokens, r.output_tokens
-                            ))
-                            .weak(),
-                        );
-                        if ui.small_button("Copier le rapport").clicked() {
-                            ui.ctx().copy_text(r.text.clone());
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if let Some(c) = &app.ai.context {
+                    egui::CollapsingHeader::new(tr!("ai.dossier"))
+                        .open(Some(app.ai.show_context))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(c).monospace().small())
+                                    .selectable(true),
+                            );
+                        })
+                        .header_response
+                        .clicked()
+                        .then(|| app.ai.show_context = !app.ai.show_context);
+                }
+                if let Some((who, res)) = &app.ai.result {
+                    ui.separator();
+                    match res {
+                        Ok(r) => {
+                            ui.label(
+                                RichText::new(tr!(
+                                    "ai.report",
+                                    who = who,
+                                    model = &r.model,
+                                    input = r.input_tokens,
+                                    output = r.output_tokens
+                                ))
+                                .weak(),
+                            );
+                            if ui.small_button(tr!("ai.copy")).clicked() {
+                                ui.ctx().copy_text(r.text.clone());
+                            }
+                            ui.add_space(4.0);
+                            markdown(ui, &r.text);
                         }
-                        ui.add_space(4.0);
-                        markdown(ui, &r.text);
-                    }
-                    Err(e) => {
-                        ui.label(
-                            RichText::new(format!("{} Échec de l'analyse : {e}", Level::Crit.icon()))
+                        Err(e) => {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {}",
+                                    Level::Crit.icon(),
+                                    tr!("ai.failed", error = e)
+                                ))
                                 .color(t.crit),
-                        );
+                            );
+                        }
                     }
                 }
-            }
-        });
+            });
     });
 }
