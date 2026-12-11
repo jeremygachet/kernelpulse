@@ -18,7 +18,7 @@ pub mod redact;
 
 use anyhow::Result;
 
-pub use prompt::SYSTEM_PROMPT;
+pub use prompt::system_prompt;
 pub use provider::{AiError, AiProvider, AiReport, ProviderKind, Timeouts};
 
 /// Default configured provider (key read from the environment).

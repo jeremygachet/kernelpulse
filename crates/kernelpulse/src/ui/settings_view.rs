@@ -2,10 +2,11 @@
 
 use eframe::egui::{self, RichText};
 
-use super::theme::{SCALE_MAX, SCALE_MIN};
+use super::ai_view::{AiUi, KeyState, Notice, error_text, provider_name};
+use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
 use super::{App, icons};
 use crate::tr;
-use kernelpulse_core::config::{ProviderKind, Settings, ThemePref};
+use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings, ThemePref};
 use kernelpulse_core::lang::Lang;
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -17,7 +18,208 @@ fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> eg
     ui.end_row();
 }
 
+/// Drops blank model names (the provider default applies) and keeps the Claude API entry the
+/// settings promise to have.
+fn normalize_ai_models(s: &mut Settings) {
+    for model in s.ai_models.values_mut() {
+        *model = model.trim().to_string();
+    }
+    s.ai_models.retain(|_, m| !m.is_empty());
+    s.ai_models
+        .entry(ProviderKind::ClaudeApi)
+        .or_insert_with(|| DEFAULT_CLAUDE_MODEL.to_string());
+}
+
+/// Colored one-line message of the AI section.
+fn notice_line(ui: &mut egui::Ui, notice: &Notice) {
+    let t = theme::current(ui.ctx());
+    let (level, text) = match notice {
+        Notice::KeySaved => (Level::Ok, tr!("settings.ai_key_saved").to_string()),
+        Notice::KeyDeleted => (Level::Ok, tr!("settings.ai_key_deleted").to_string()),
+        Notice::KeySaveFailed(e) => (
+            Level::Crit,
+            tr!("settings.ai_key_save_failed", error = format!("{e:#}")),
+        ),
+        Notice::KeyDeleteFailed(e) => (
+            Level::Crit,
+            tr!("settings.ai_key_delete_failed", error = format!("{e:#}")),
+        ),
+        Notice::TestOk(detail) => (Level::Ok, tr!("settings.ai_test_ok", detail = detail)),
+        Notice::TestFailed(e) => (
+            Level::Crit,
+            tr!("settings.ai_test_failed", error = error_text(e)),
+        ),
+    };
+    ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
+}
+
+/// The AI section: provider, model, API key (kept in the OS keyring, never in the settings),
+/// and the connection test. Everything that can block (keyring, network, PATH) runs on a worker
+/// thread.
+fn ai_section(ui: &mut egui::Ui, d: &mut Settings, ai: &mut AiUi, lang: Lang) {
+    ai.poll_job();
+    ai.ensure_status(ui.ctx());
+    let t = theme::current(ui.ctx());
+    ui.heading(tr!("settings.ai"));
+    let kind = d.ai_provider;
+    egui::Grid::new("ai")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            ui.label(tr!("settings.ai_provider"));
+            ui.horizontal(|ui| {
+                for &choice in ProviderKind::ALL {
+                    ui.selectable_value(&mut d.ai_provider, choice, provider_name(choice));
+                }
+            });
+            ui.end_row();
+
+            if kind == ProviderKind::ClaudeCodeCli {
+                ui.label(tr!("settings.ai_cli"));
+                let line = match ai.status.as_ref() {
+                    None => RichText::new(tr!("settings.ai_checking")),
+                    Some(s) => match s.cli() {
+                        Some(path) => RichText::new(format!(
+                            "{} {}",
+                            Level::Ok.icon(),
+                            tr!("settings.ai_cli_found", path = path.display())
+                        ))
+                        .color(t.ok),
+                        None => RichText::new(format!(
+                            "{} {}",
+                            Level::Warn.icon(),
+                            tr!("settings.ai_cli_missing")
+                        ))
+                        .color(t.warn),
+                    },
+                };
+                ui.label(line);
+                ui.end_row();
+                return;
+            }
+
+            let mut model = d.ai_models.get(&kind).cloned().unwrap_or_default();
+            let default_model = match kind {
+                ProviderKind::ClaudeApi => DEFAULT_CLAUDE_MODEL,
+                _ => tr!("ai.model_default"),
+            };
+            row(ui, tr!("settings.ai_model"), |ui| {
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut model)
+                        .hint_text(default_model)
+                        .desired_width(260.0),
+                );
+                if r.changed() {
+                    d.ai_models.insert(kind, model.clone());
+                }
+                r
+            });
+            if kind == ProviderKind::ClaudeApi {
+                row(ui, tr!("settings.ai_effort"), |ui| {
+                    egui::ComboBox::from_id_salt("effort")
+                        .selected_text(d.ai_effort.clone())
+                        .show_ui(ui, |ui| {
+                            for e in ["low", "medium", "high", "xhigh", "max"] {
+                                ui.selectable_value(&mut d.ai_effort, e.to_string(), e);
+                            }
+                        })
+                        .response
+                });
+            }
+
+            let label = ui.label(tr!("settings.ai_key"));
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut ai.key_input)
+                        .password(true)
+                        .hint_text(tr!("settings.ai_key_hint"))
+                        .desired_width(260.0),
+                );
+                field.labelled_by(label.id);
+                let can_save = !ai.busy() && !ai.key_input.trim().is_empty();
+                let save = ui.add_enabled(
+                    can_save,
+                    egui::Button::new(format!(
+                        "{} {}",
+                        icons::FLOPPY_DISK,
+                        tr!("settings.ai_key_save")
+                    )),
+                );
+                if save.clicked() {
+                    ai.save_key(ui.ctx(), kind);
+                }
+                let delete = ui.add_enabled(
+                    !ai.busy(),
+                    egui::Button::new(format!(
+                        "{} {}",
+                        icons::TRASH,
+                        tr!("settings.ai_key_delete")
+                    )),
+                );
+                if delete.clicked() {
+                    ai.delete_key(ui.ctx(), kind);
+                }
+            });
+            ui.end_row();
+
+            ui.label("");
+            let state = match ai.status.as_ref() {
+                None => RichText::new(tr!("settings.ai_checking")),
+                Some(s) => match s.key(kind) {
+                    KeyState::Stored => RichText::new(format!(
+                        "{} {}",
+                        Level::Ok.icon(),
+                        tr!("settings.ai_key_stored")
+                    ))
+                    .color(t.ok),
+                    KeyState::FromEnv => RichText::new(format!(
+                        "{} {}",
+                        Level::Info.icon(),
+                        tr!("settings.ai_key_env")
+                    ))
+                    .color(t.info),
+                    KeyState::Missing => RichText::new(format!(
+                        "{} {}",
+                        Level::Warn.icon(),
+                        tr!("settings.ai_key_missing")
+                    ))
+                    .color(t.warn),
+                    KeyState::Unavailable => RichText::new(format!(
+                        "{} {}",
+                        Level::Warn.icon(),
+                        tr!("settings.ai_key_unavailable")
+                    ))
+                    .color(t.warn),
+                },
+            };
+            ui.label(state);
+            ui.end_row();
+        });
+    if kind != ProviderKind::ClaudeCodeCli {
+        ui.label(RichText::new(tr!("settings.ai_key_note")).weak());
+    }
+    ui.horizontal(|ui| {
+        let test = ui.add_enabled(
+            !ai.busy(),
+            egui::Button::new(format!(
+                "{} {}",
+                icons::ARROWS_CLOCKWISE,
+                tr!("settings.ai_test")
+            )),
+        );
+        if test.clicked() {
+            ai.test_connection(ui.ctx(), d.clone(), lang);
+        }
+        if ai.testing {
+            ui.label(tr!("settings.ai_testing"));
+        } else if let Some(notice) = &ai.notice {
+            notice_line(ui, notice);
+        }
+    });
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.current_lang();
     let mut language_pick: Option<Option<Lang>> = None;
     let current_language = app.settings.read().ok().and_then(|s| s.language);
     egui::CentralPanel::default().show(ui, |ui| {
@@ -158,28 +360,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
 
             ui.add_space(8.0);
-            ui.heading(tr!("settings.ai"));
-            egui::Grid::new("ai")
-                .num_columns(2)
-                .spacing([16.0, 6.0])
-                .show(ui, |ui| {
-                    row(ui, tr!("settings.ai_model"), |ui| {
-                        ui.text_edit_singleline(
-                            d.ai_models.entry(ProviderKind::ClaudeApi).or_default(),
-                        )
-                    });
-                    row(ui, tr!("settings.ai_effort"), |ui| {
-                        egui::ComboBox::from_id_salt("effort")
-                            .selected_text(d.ai_effort.clone())
-                            .show_ui(ui, |ui| {
-                                for e in ["low", "medium", "high", "xhigh", "max"] {
-                                    ui.selectable_value(&mut d.ai_effort, e.to_string(), e);
-                                }
-                            })
-                            .response
-                    });
-                });
-            ui.label(RichText::new(tr!("settings.ai_key_note")).weak());
+            ai_section(ui, &mut app.settings_draft, &mut app.ai, lang);
 
             ui.add_space(12.0);
             let mut save = false;
@@ -200,7 +381,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.settings_draft.language = language;
             }
             if save {
-                let s = app.settings_draft.clone();
+                let mut s = app.settings_draft.clone();
+                normalize_ai_models(&mut s);
+                app.settings_draft.ai_models = s.ai_models.clone();
                 if let Ok(mut w) = app.settings.write() {
                     *w = s.clone();
                 }

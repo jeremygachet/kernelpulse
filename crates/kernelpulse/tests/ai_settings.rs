@@ -138,7 +138,8 @@ fn key_from_environment_is_reported() {
     let mut harness = common::harness(app);
     show_ai_section(&mut harness);
     wait_until(&mut harness, "the environment key is reported", |h| {
-        h.query_by_label_contains("environment variable").is_some()
+        h.query_by_label_contains("the key of an environment variable")
+            .is_some()
     });
 }
 
