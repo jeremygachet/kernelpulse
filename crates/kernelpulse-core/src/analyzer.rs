@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Settings, Thresholds};
 use crate::history::{History, ProcSample, ProcSeries};
+use crate::lang::Lang;
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, fmt_bytes, fmt_rate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -18,11 +19,12 @@ pub enum Severity {
 }
 
 impl Severity {
-    pub fn label(self) -> &'static str {
+    /// Catalog key (domain `problems`) of the localized severity name.
+    pub fn label_key(self) -> &'static str {
         match self {
-            Severity::Info => "Info",
-            Severity::Warning => "Attention",
-            Severity::Critical => "Critique",
+            Severity::Info => "problems.severity.info",
+            Severity::Warning => "problems.severity.warning",
+            Severity::Critical => "problems.severity.critical",
         }
     }
 }
@@ -68,18 +70,19 @@ impl AnomalyKind {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    /// Catalog key (domain `problems`) of the localized anomaly name.
+    pub fn label_key(self) -> &'static str {
         match self {
-            AnomalyKind::SustainedCpu => "CPU soutenu",
-            AnomalyKind::MemoryHog => "Mémoire excessive",
-            AnomalyKind::MemoryLeak => "Fuite mémoire probable",
-            AnomalyKind::Zombie => "Zombie",
-            AnomalyKind::StuckIo => "Bloqué en I/O",
-            AnomalyKind::IoStorm => "Tempête d'I/O disque",
-            AnomalyKind::CrashLoop => "Boucle de crash / redémarrage",
-            AnomalyKind::ForkBomb => "Explosion de processus enfants",
-            AnomalyKind::Impersonation => "Usurpation d'identité probable",
-            AnomalyKind::NewApplication => "Nouvelle application",
+            AnomalyKind::SustainedCpu => "problems.kind.sustained_cpu",
+            AnomalyKind::MemoryHog => "problems.kind.memory_hog",
+            AnomalyKind::MemoryLeak => "problems.kind.memory_leak",
+            AnomalyKind::Zombie => "problems.kind.zombie",
+            AnomalyKind::StuckIo => "problems.kind.stuck_io",
+            AnomalyKind::IoStorm => "problems.kind.io_storm",
+            AnomalyKind::CrashLoop => "problems.kind.crash_loop",
+            AnomalyKind::ForkBomb => "problems.kind.fork_bomb",
+            AnomalyKind::Impersonation => "problems.kind.impersonation",
+            AnomalyKind::NewApplication => "problems.kind.new_application",
         }
     }
 }
@@ -155,7 +158,7 @@ pub fn check_sustained_cpu(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, 
     };
     Some((
         sev,
-        format!("{avg:.0} % CPU depuis {d:.0} s (boucle active, calcul intensif ?)"),
+        format!("{avg:.0} % CPU for {d:.0} s (busy loop, heavy computation?)"),
     ))
 }
 
@@ -179,8 +182,8 @@ pub fn check_memory_hog(
     Some((
         sev,
         format!(
-            "{} soit {:.0} % de la RAM",
-            fmt_bytes(last.mem),
+            "{} or {:.0} % of the RAM",
+            fmt_bytes(last.mem, Lang::En),
             share * 100.0
         ),
     ))
@@ -215,9 +218,9 @@ pub fn check_memory_leak(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, St
     Some((
         sev,
         format!(
-            "croissance régulière de {}/min (+{} en {:.0} min, R² = {r2:.2})",
-            fmt_bytes(per_min as u64),
-            fmt_bytes(growth as u64),
+            "steady growth of {}/min (+{} over {:.0} min, R² = {r2:.2})",
+            fmt_bytes(per_min as u64, Lang::En),
+            fmt_bytes(growth as u64, Lang::En),
             span / 60.0
         ),
     ))
@@ -237,9 +240,9 @@ pub fn check_io_storm(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, Strin
     Some((
         Severity::Warning,
         format!(
-            "lecture {} / écriture {} depuis {d:.0} s",
-            fmt_rate(last.read_bps),
-            fmt_rate(last.write_bps)
+            "read {} / write {} for {d:.0} s",
+            fmt_rate(last.read_bps, Lang::En),
+            fmt_rate(last.write_bps, Lang::En)
         ),
     ))
 }
@@ -264,7 +267,7 @@ pub fn check_fork_bomb(s: &ProcSeries, t: &Thresholds) -> Option<(Severity, Stri
     Some((
         sev,
         format!(
-            "{} processus enfants directs (il y a ~10 échantillons : {earlier})",
+            "{} direct child processes (~10 samples ago: {earlier})",
             last.children
         ),
     ))
@@ -330,14 +333,19 @@ impl Analyzer {
                     };
                     (
                         sev,
-                        format!("processus terminé non récolté par son parent depuis {d:.0} s"),
+                        format!("finished, not collected by its parent for {d:.0} s"),
                     )
                 }),
             );
             add(
                 AnomalyKind::StuckIo,
                 check_state(s, ProcState::DiskSleep, t).map(|d| {
-                    (Severity::Warning, format!("sommeil non interruptible (D) depuis {d:.0} s : disque, NFS ou pilote bloqué ?"))
+                    (
+                        Severity::Warning,
+                        format!(
+                            "uninterruptible sleep (D) for {d:.0} s: blocked disk, NFS or driver?"
+                        ),
+                    )
                 }),
             );
         }

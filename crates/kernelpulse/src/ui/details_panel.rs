@@ -4,15 +4,18 @@ use eframe::egui::{self, RichText};
 
 use super::live::Shared;
 use super::theme::{self, Level, Series};
-use super::widgets::{fmt_seconds_axis, relative, time_plot};
+use super::widgets::{
+    fmt_bytes, fmt_duration, fmt_num, fmt_rate, fmt_seconds_axis, relative, time_plot,
+};
 use super::{App, PendingAction, Tab, icons};
+use crate::tr;
 use kernelpulse_core::actions::{self, Action};
-use kernelpulse_core::model::{Pid, fmt_bytes, fmt_duration, fmt_rate};
+use kernelpulse_core::model::Pid;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     let Some(p) = g.snapshot.processes.iter().find(|p| p.pid == pid) else {
-        ui.label("Le processus sélectionné s'est terminé.");
-        if ui.button("Fermer").clicked() {
+        ui.label(tr!("process.details.gone"));
+        if ui.button(tr!("process.details.close")).clicked() {
             app.selected = None;
         }
         return;
@@ -20,7 +23,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     ui.horizontal(|ui| {
         ui.heading(&p.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if theme::icon_button(ui, icons::X, "Fermer le panneau").clicked() {
+            if theme::icon_button(ui, icons::X, tr!("process.details.close_panel")).clicked() {
                 app.selected = None;
             }
         });
@@ -35,32 +38,46 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                 ui.end_row();
             };
             kv(
-                "PID / PPID",
+                tr!("process.details.pids"),
                 format!(
                     "{} / {}",
                     p.pid,
                     p.ppid.map(|x| x.to_string()).unwrap_or("—".into())
                 ),
             );
-            kv("Utilisateur", p.user.clone().unwrap_or("?".into()));
             kv(
-                "État",
-                format!("{} ({})", p.state.label(), p.state.letter()),
+                tr!("process.details.user"),
+                p.user.clone().unwrap_or("?".into()),
             );
-            kv("CPU", format!("{:.1} %", p.cpu));
             kv(
-                "Mémoire",
-                format!("{} (virtuelle {})", fmt_bytes(p.mem), fmt_bytes(p.vmem)),
+                tr!("process.details.state"),
+                format!("{} ({})", tr!(p.state.label_key()), p.state.letter()),
+            );
+            kv(
+                tr!("process.details.cpu"),
+                tr!("common.percent", n = fmt_num(f64::from(p.cpu), 1)),
+            );
+            kv(
+                tr!("process.details.memory"),
+                tr!(
+                    "process.details.memory_value",
+                    rss = fmt_bytes(p.mem),
+                    virt = fmt_bytes(p.vmem)
+                ),
             );
             if let Some(t) = p.threads {
-                kv("Threads", t.to_string());
+                kv(tr!("process.details.threads"), t.to_string());
             }
             kv(
-                "Disque",
-                format!("L {} / É {}", fmt_rate(p.read_bps), fmt_rate(p.write_bps)),
+                tr!("process.details.disk"),
+                tr!(
+                    "process.details.disk_value",
+                    read = fmt_rate(p.read_bps),
+                    write = fmt_rate(p.write_bps)
+                ),
             );
             kv(
-                "Démarré",
+                tr!("process.details.started"),
                 chrono::DateTime::from_timestamp(p.start_time as i64, 0)
                     .map(|d| {
                         d.with_timezone(&chrono::Local)
@@ -69,9 +86,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                     })
                     .unwrap_or_default(),
             );
-            kv("Durée", fmt_duration(p.run_time));
-            kv("Exécutable", p.exe.clone().unwrap_or("?".into()));
-            kv("Commande", p.command_line());
+            kv(tr!("process.details.duration"), fmt_duration(p.run_time));
+            kv(
+                tr!("process.details.exe"),
+                p.exe.clone().unwrap_or("?".into()),
+            );
+            kv(tr!("process.details.command"), p.command_line());
         });
 
     let anomalies: Vec<_> = g.analyzer.for_pid(pid).collect();
@@ -84,7 +104,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                 RichText::new(format!(
                     "{} {} : {}",
                     level.icon(),
-                    a.kind.label(),
+                    tr!(a.kind.label_key()),
                     a.message
                 ))
                 .color(level.color(&t)),
@@ -95,22 +115,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     if let Some(series) = g.history.series(pid) {
         let now = g.snapshot.system.ts;
         ui.add_space(4.0);
-        ui.label(RichText::new("CPU (%)").strong());
+        ui.label(RichText::new(tr!("process.details.plot_cpu")).strong());
         time_plot(
             ui,
             "p_cpu",
             90.0,
-            vec![("CPU", relative(series.cpu_points(), now), Series::Cpu)],
+            vec![(
+                tr!("process.plot.cpu"),
+                relative(series.cpu_points(), now),
+                Series::Cpu,
+            )],
             Some(100.0),
             fmt_seconds_axis,
             |v| format!("{v:.0}"),
         );
-        ui.label(RichText::new("Mémoire résidente").strong());
+        ui.label(RichText::new(tr!("process.details.plot_rss")).strong());
         time_plot(
             ui,
             "p_mem",
             90.0,
-            vec![("RSS", relative(series.mem_points(), now), Series::Memory)],
+            vec![(
+                tr!("process.details.series_rss"),
+                relative(series.mem_points(), now),
+                Series::Memory,
+            )],
             None,
             fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
@@ -118,22 +146,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         let (r, w) = series.io_points();
         // One plot per direction: both are disk series, and a series is told apart by its
         // stroke, so two lines of the same series would be ambiguous.
-        ui.label(RichText::new("Disque : lecture").strong());
+        ui.label(RichText::new(tr!("process.details.plot_read")).strong());
         time_plot(
             ui,
             "p_io_read",
             70.0,
-            vec![("Lecture", relative(r, now), Series::Disk)],
+            vec![(
+                tr!("process.details.series_read"),
+                relative(r, now),
+                Series::Disk,
+            )],
             None,
             fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
         );
-        ui.label(RichText::new("Disque : écriture").strong());
+        ui.label(RichText::new(tr!("process.details.plot_write")).strong());
         time_plot(
             ui,
             "p_io_write",
             70.0,
-            vec![("Écriture", relative(w, now), Series::Disk)],
+            vec![(
+                tr!("process.details.series_write"),
+                relative(w, now),
+                Series::Disk,
+            )],
             None,
             fmt_seconds_axis,
             |v| fmt_bytes(v.max(0.0) as u64),
@@ -148,7 +184,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
             Action::Suspend,
             Action::Resume,
         ] {
-            if ui.button(a.label()).clicked() {
+            if ui.button(tr!(a.label_key())).clicked() {
                 app.pending = Some(PendingAction {
                     pid,
                     name: p.name.clone(),
@@ -158,13 +194,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         }
     });
     ui.horizontal(|ui| {
-        let label = ui.label("Priorité (nice)");
+        let label = ui.label(tr!("process.details.nice"));
         ui.add(egui::Slider::new(&mut app.nice_value, -20..=19))
             .labelled_by(label.id);
-        if ui.button("Appliquer").clicked() {
+        if ui.button(tr!("process.details.nice_apply")).clicked() {
             match actions::set_priority(pid, app.nice_value) {
                 Ok(()) => app.notify(
-                    format!("Priorité de {pid} réglée à {}", app.nice_value),
+                    tr!(
+                        "process.details.nice_set",
+                        pid = pid,
+                        value = app.nice_value
+                    ),
                     false,
                 ),
                 Err(e) => app.notify(format!("{e:#}"), true),
@@ -173,7 +213,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
     });
     ui.add_space(6.0);
     if ui
-        .button(RichText::new(format!("{} Analyser avec l'IA…", icons::SPARKLE)).strong())
+        .button(RichText::new(format!("{} {}", icons::SPARKLE, tr!("process.analyze"))).strong())
         .clicked()
     {
         app.ai.target = Some(pid);

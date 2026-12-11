@@ -3,9 +3,62 @@
 use std::fmt::Write as _;
 
 use kernelpulse_core::analyzer::Anomaly;
+use kernelpulse_core::analyzer::{AnomalyKind, Severity};
 use kernelpulse_core::history::ProcSeries;
 use kernelpulse_core::history::store::StoredAnomaly;
-use kernelpulse_core::model::{ProcInfo, SystemStats, fmt_bytes, fmt_duration, fmt_rate};
+use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::{
+    ProcInfo, ProcState, SystemStats, fmt_bytes, fmt_duration, fmt_rate,
+};
+
+// The dossier is still written in French until T16 rewrites it: these helpers keep its output
+// as it was while the core formatters take a language.
+fn fmt_bytes_fr(b: u64) -> String {
+    fmt_bytes(b, Lang::Fr)
+}
+
+fn fmt_rate_fr(bps: f64) -> String {
+    fmt_rate(bps, Lang::Fr)
+}
+
+fn fmt_duration_fr(secs: u64) -> String {
+    fmt_duration(secs, Lang::Fr)
+}
+
+fn state_label_fr(state: ProcState) -> &'static str {
+    match state {
+        ProcState::Running => "En cours",
+        ProcState::Sleeping => "En attente",
+        ProcState::DiskSleep => "Bloqué (I/O)",
+        ProcState::Stopped => "Arrêté",
+        ProcState::Zombie => "Zombie",
+        ProcState::Idle => "Inactif",
+        ProcState::Other => "Autre",
+    }
+}
+
+fn severity_label_fr(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Info => "Info",
+        Severity::Warning => "Attention",
+        Severity::Critical => "Critique",
+    }
+}
+
+fn kind_label_fr(kind: AnomalyKind) -> &'static str {
+    match kind {
+        AnomalyKind::SustainedCpu => "CPU soutenu",
+        AnomalyKind::MemoryHog => "Mémoire excessive",
+        AnomalyKind::MemoryLeak => "Fuite mémoire probable",
+        AnomalyKind::Zombie => "Zombie",
+        AnomalyKind::StuckIo => "Bloqué en I/O",
+        AnomalyKind::IoStorm => "Tempête d'I/O disque",
+        AnomalyKind::CrashLoop => "Boucle de crash / redémarrage",
+        AnomalyKind::ForkBomb => "Explosion de processus enfants",
+        AnomalyKind::Impersonation => "Usurpation d'identité probable",
+        AnomalyKind::NewApplication => "Nouvelle application",
+    }
+}
 
 use crate::redact::{redact_args, redact_home};
 
@@ -37,7 +90,7 @@ fn line_for(p: &ProcInfo) -> String {
         p.pid,
         p.name,
         p.cpu,
-        fmt_bytes(p.mem),
+        fmt_bytes_fr(p.mem),
         if cmd.is_empty() {
             "(commande inconnue)".into()
         } else {
@@ -75,21 +128,21 @@ pub fn build(i: &ContextInput) -> String {
     let _ = writeln!(
         o,
         "- Mémoire : {} / {}",
-        fmt_bytes(s.mem_used),
-        fmt_bytes(s.mem_total)
+        fmt_bytes_fr(s.mem_used),
+        fmt_bytes_fr(s.mem_total)
     );
     let _ = writeln!(
         o,
         "- Swap : {} / {}",
-        fmt_bytes(s.swap_used),
-        fmt_bytes(s.swap_total)
+        fmt_bytes_fr(s.swap_used),
+        fmt_bytes_fr(s.swap_total)
     );
     let _ = writeln!(
         o,
         "- Charge : {:.2} {:.2} {:.2}",
         s.load[0], s.load[1], s.load[2]
     );
-    let _ = writeln!(o, "- Uptime : {}\n", fmt_duration(s.uptime));
+    let _ = writeln!(o, "- Uptime : {}\n", fmt_duration_fr(s.uptime));
 
     let _ = writeln!(o, "## Identité");
     let _ = writeln!(o, "- Nom : {}", p.name);
@@ -117,8 +170,13 @@ pub fn build(i: &ContextInput) -> String {
         None => "inconnu".into(),
     };
     let _ = writeln!(o, "- Compte : {user}");
-    let _ = writeln!(o, "- État : {} ({})", p.state.label(), p.state.letter());
-    let _ = writeln!(o, "- Durée d'exécution : {}", fmt_duration(p.run_time));
+    let _ = writeln!(
+        o,
+        "- État : {} ({})",
+        state_label_fr(p.state),
+        p.state.letter()
+    );
+    let _ = writeln!(o, "- Durée d'exécution : {}", fmt_duration_fr(p.run_time));
     if let Some(t) = p.threads {
         let _ = writeln!(o, "- Threads : {t}");
     }
@@ -129,19 +187,19 @@ pub fn build(i: &ContextInput) -> String {
     let _ = writeln!(
         o,
         "- Mémoire résidente : {} ({:.1} % de la RAM), virtuelle : {}",
-        fmt_bytes(p.mem),
+        fmt_bytes_fr(p.mem),
         if s.mem_total > 0 {
             p.mem as f64 * 100.0 / s.mem_total as f64
         } else {
             0.0
         },
-        fmt_bytes(p.vmem)
+        fmt_bytes_fr(p.vmem)
     );
     let _ = writeln!(
         o,
         "- Disque : lecture {}, écriture {}\n",
-        fmt_rate(p.read_bps),
-        fmt_rate(p.write_bps)
+        fmt_rate_fr(p.read_bps),
+        fmt_rate_fr(p.write_bps)
     );
 
     if let Some(series) = i.series
@@ -163,9 +221,9 @@ pub fn build(i: &ContextInput) -> String {
         let _ = writeln!(
             o,
             "- Mémoire : début {}, fin {}, max {}",
-            fmt_bytes(first.mem),
-            fmt_bytes(last.mem),
-            fmt_bytes(series.max_mem())
+            fmt_bytes_fr(first.mem),
+            fmt_bytes_fr(last.mem),
+            fmt_bytes_fr(series.max_mem())
         );
         // Curve summarized in ~12 points to give the trend without drowning the model.
         let step = (series.samples.len() / 12).max(1);
@@ -178,7 +236,7 @@ pub fn build(i: &ContextInput) -> String {
                     "t+{:.0}s: {:.0}% / {}",
                     x.ts - first.ts,
                     x.cpu,
-                    fmt_bytes(x.mem)
+                    fmt_bytes_fr(x.mem)
                 )
             })
             .collect();
@@ -211,8 +269,8 @@ pub fn build(i: &ContextInput) -> String {
         let _ = writeln!(
             o,
             "- [actif] {} — {} : {}",
-            a.severity.label(),
-            a.kind.label(),
+            severity_label_fr(a.severity),
+            kind_label_fr(a.kind),
             a.message
         );
     }

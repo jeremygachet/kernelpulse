@@ -4,9 +4,9 @@ use eframe::egui::{self, RichText};
 
 use super::live::Shared;
 use super::theme::{self, Series};
-use super::widgets::{fmt_seconds_axis, meter, time_plot};
+use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_seconds_axis, meter, time_plot};
 use super::{App, details_panel, icons, process_table};
-use kernelpulse_core::model::{fmt_bytes, fmt_duration};
+use crate::tr;
 
 fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     let s = &g.snapshot.system;
@@ -37,7 +37,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
                                         ui,
                                         &format!("{i}"),
                                         u / 100.0,
-                                        format!("{u:5.1}%"),
+                                        format!("{:>5}%", fmt_num(f64::from(*u), 1)),
                                         core_w,
                                     );
                                 }
@@ -63,9 +63,9 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             let w = (right - 46.0 - 190.0).clamp(80.0, avail * 0.30);
             meter(
                 ui,
-                "CPU",
+                tr!("process.meter.cpu"),
                 s.cpu_total / 100.0,
-                format!("{:.1}%", s.cpu_total),
+                format!("{}%", fmt_num(f64::from(s.cpu_total), 1)),
                 w,
             );
             let mf = if s.mem_total > 0 {
@@ -75,7 +75,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             };
             meter(
                 ui,
-                "Mem",
+                tr!("process.meter.mem"),
                 mf,
                 format!("{} / {}", fmt_bytes(s.mem_used), fmt_bytes(s.mem_total)),
                 w,
@@ -87,22 +87,22 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             };
             meter(
                 ui,
-                "Swp",
+                tr!("process.meter.swap"),
                 sf,
                 format!("{} / {}", fmt_bytes(s.swap_used), fmt_bytes(s.swap_total)),
                 w,
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new(format!(
-                    "Tâches : {} ({} thr), {} en cours   Charge : {:.2} {:.2} {:.2}   Uptime : {}",
-                    s.proc_count,
-                    s.thread_count,
-                    s.running_count,
-                    s.load[0],
-                    s.load[1],
-                    s.load[2],
-                    fmt_duration(s.uptime)
+                RichText::new(tr!(
+                    "process.summary",
+                    procs = s.proc_count,
+                    threads = s.thread_count,
+                    running = s.running_count,
+                    l1 = fmt_num(s.load[0], 2),
+                    l2 = fmt_num(s.load[1], 2),
+                    l3 = fmt_num(s.load[2], 2),
+                    uptime = fmt_duration(s.uptime)
                 ))
                 .monospace(),
             );
@@ -136,8 +136,8 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
         "sys_plot",
         90.0,
         vec![
-            ("CPU %", cpu, Series::Cpu),
-            ("Mémoire %", mem, Series::Memory),
+            (tr!("process.plot.cpu"), cpu, Series::Cpu),
+            (tr!("process.plot.memory"), mem, Series::Memory),
         ],
         Some(100.0),
         fmt_seconds_axis,
@@ -169,7 +169,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.label(icons::MAGNIFYING_GLASS);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut app.filter)
-                    .hint_text("Filtrer : nom, PID, commande, utilisateur (F3)")
+                    .hint_text(tr!("process.filter_hint"))
                     .desired_width(320.0),
             );
             if app.focus_filter {
@@ -177,13 +177,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.focus_filter = false;
             }
             if !app.filter.is_empty()
-                && theme::icon_button(ui, icons::X, "Effacer le filtre").clicked()
+                && theme::icon_button(ui, icons::X, tr!("process.filter_clear")).clicked()
             {
                 app.filter.clear();
             }
             ui.separator();
-            ui.checkbox(&mut app.tree, "Arborescence (F5)");
-            ui.label(RichText::new(format!("{} processus", g.snapshot.processes.len())).weak());
+            ui.checkbox(&mut app.tree, tr!("process.tree"));
+            ui.label(RichText::new(tr!("process.count", n = g.snapshot.processes.len())).weak());
         });
         ui.separator();
         process_table::show(app, ui, &g);

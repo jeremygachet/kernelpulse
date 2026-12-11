@@ -1,5 +1,39 @@
 //! Owned by T02b; extended by T19 and T29.
 //!
-//! French catalog, domain `problems`: (key, text) pairs.
+//! French catalog, domain `problems`: (key, text) pairs sorted by key.
 
-pub const ENTRIES: &[(&str, &str)] = &[];
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("problems.analyze", "Analyser (IA)"),
+    ("problems.col.anomaly", "Anomalie"),
+    ("problems.col.detail", "Détail"),
+    ("problems.col.pid", "PID"),
+    ("problems.col.program", "Programme"),
+    ("problems.col.severity", "Gravité"),
+    ("problems.col.since", "Depuis"),
+    ("problems.kind.crash_loop", "Boucle de crash / redémarrage"),
+    ("problems.kind.fork_bomb", "Explosion de processus enfants"),
+    (
+        "problems.kind.impersonation",
+        "Usurpation d'identité probable",
+    ),
+    ("problems.kind.io_storm", "Tempête d'I/O disque"),
+    ("problems.kind.memory_hog", "Mémoire excessive"),
+    ("problems.kind.memory_leak", "Fuite mémoire probable"),
+    ("problems.kind.new_application", "Nouvelle application"),
+    ("problems.kind.stuck_io", "Bloqué en I/O"),
+    ("problems.kind.sustained_cpu", "CPU soutenu"),
+    ("problems.kind.zombie", "Zombie"),
+    ("problems.none", "Aucune anomalie active."),
+    (
+        "problems.rules",
+        "Règles : CPU soutenu, mémoire excessive, fuite mémoire (régression linéaire), zombie, blocage I/O, tempête d'I/O, boucle de crash, explosion d'enfants. Seuils réglables dans Paramètres.",
+    ),
+    ("problems.severity.critical", "Critique"),
+    ("problems.severity.info", "Info"),
+    ("problems.severity.warning", "Attention"),
+    (
+        "problems.title",
+        "Processus problématiques (détection en temps réel)",
+    ),
+    ("problems.view", "Voir"),
+];

@@ -23,14 +23,15 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn label(self) -> &'static str {
+    /// Catalog key (domain `process`) of the localized action name.
+    pub fn label_key(self) -> &'static str {
         match self {
-            Action::Terminate => "Terminer (SIGTERM)",
-            Action::Kill => "Tuer (SIGKILL)",
-            Action::Suspend => "Suspendre (SIGSTOP)",
-            Action::Resume => "Reprendre (SIGCONT)",
-            Action::Hangup => "Recharger (SIGHUP)",
-            Action::Interrupt => "Interrompre (SIGINT)",
+            Action::Terminate => "process.action.terminate",
+            Action::Kill => "process.action.kill",
+            Action::Suspend => "process.action.suspend",
+            Action::Resume => "process.action.resume",
+            Action::Hangup => "process.action.hangup",
+            Action::Interrupt => "process.action.interrupt",
         }
     }
 
@@ -79,7 +80,7 @@ pub fn send(pid: Pid, action: Action) -> Result<()> {
                 bail!("failed to stop the process: insufficient permissions?")
             }
         }
-        None => bail!("'{}' is not supported on this platform", action.label()),
+        None => bail!("'{}' is not supported on this platform", action.label_key()),
     }
 }
 

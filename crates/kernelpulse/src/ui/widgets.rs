@@ -4,6 +4,28 @@ use eframe::egui::{self, CornerRadius, RichText};
 use egui_plot::{Legend, Line, LineStyle, Plot, PlotPoints};
 
 use super::theme::{self, Level, Series, StrokeStyle};
+use crate::i18n;
+use kernelpulse_core::model;
+
+/// Size in bytes, formatted for the current language.
+pub fn fmt_bytes(b: u64) -> String {
+    model::fmt_bytes(b, i18n::lang())
+}
+
+/// Throughput in bytes per second, formatted for the current language.
+pub fn fmt_rate(bps: f64) -> String {
+    model::fmt_rate(bps, i18n::lang())
+}
+
+/// Duration (htop format), formatted for the current language.
+pub fn fmt_duration(secs: u64) -> String {
+    model::fmt_duration(secs, i18n::lang())
+}
+
+/// Number with `decimals` fraction digits and the separators of the current language.
+pub fn fmt_num(v: f64, decimals: usize) -> String {
+    model::fmt_number(v, decimals, i18n::lang())
+}
 
 /// Level of a usage rate: below 50 % ok, 50 to 80 % warning, above 80 % critical.
 pub fn usage_level(frac: f32) -> Level {

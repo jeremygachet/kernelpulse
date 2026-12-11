@@ -202,8 +202,8 @@ impl Store {
                     a.since,
                     a.pid,
                     a.name,
-                    a.kind.label(),
-                    a.severity.label(),
+                    a.kind.label_key(),
+                    a.severity.label_key(),
                     a.message
                 ])?;
             }

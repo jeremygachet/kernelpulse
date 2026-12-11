@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lang::Lang;
+
 pub type Pid = u32;
 
 /// Simplified process state (platform independent).
@@ -32,15 +34,16 @@ impl ProcState {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    /// Catalog key (domain `process`) of the localized state name.
+    pub fn label_key(self) -> &'static str {
         match self {
-            ProcState::Running => "En cours",
-            ProcState::Sleeping => "En attente",
-            ProcState::DiskSleep => "Bloqué (I/O)",
-            ProcState::Stopped => "Arrêté",
-            ProcState::Zombie => "Zombie",
-            ProcState::Idle => "Inactif",
-            ProcState::Other => "Autre",
+            ProcState::Running => "process.state.running",
+            ProcState::Sleeping => "process.state.sleeping",
+            ProcState::DiskSleep => "process.state.disk_sleep",
+            ProcState::Stopped => "process.state.stopped",
+            ProcState::Zombie => "process.state.zombie",
+            ProcState::Idle => "process.state.idle",
+            ProcState::Other => "process.state.other",
         }
     }
 }
@@ -202,38 +205,79 @@ pub fn now_ts() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Human-readable size in bytes (KiB, MiB, GiB...).
-pub fn fmt_bytes(b: u64) -> String {
-    const UNITS: [&str; 6] = ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
+/// Formats a number with `decimals` fraction digits and the separators of `lang`: `1,234.5` in
+/// English, `1 234,5` in French (plain space as group separator).
+pub fn fmt_number(v: f64, decimals: usize, lang: Lang) -> String {
+    let raw = format!("{v:.decimals$}");
+    let (sign, unsigned) = match raw.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", raw.as_str()),
+    };
+    let (int_part, frac_part) = match unsigned.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (unsigned, None),
+    };
+    let (group, point) = match lang {
+        Lang::En => (',', '.'),
+        Lang::Fr => (' ', ','),
+    };
+    let mut out = String::with_capacity(raw.len() + int_part.len() / 3 + 1);
+    out.push_str(sign);
+    for (i, c) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            out.push(group);
+        }
+        out.push(c);
+    }
+    if let Some(f) = frac_part {
+        out.push(point);
+        out.push_str(f);
+    }
+    out
+}
+
+/// Human-readable size in bytes: binary units, named `KiB` / `MiB` in English and `Kio` / `Mio`
+/// in French.
+pub fn fmt_bytes(b: u64, lang: Lang) -> String {
+    const UNITS_EN: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    const UNITS_FR: [&str; 6] = ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
+    let units = match lang {
+        Lang::En => UNITS_EN,
+        Lang::Fr => UNITS_FR,
+    };
     let mut v = b as f64;
     let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
+    while v >= 1024.0 && u < units.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
     if u == 0 {
-        format!("{b} o")
+        format!("{} {}", fmt_number(b as f64, 0, lang), units[0])
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{} {}", fmt_number(v, 1, lang), units[u])
     }
 }
 
-pub fn fmt_rate(bps: f64) -> String {
+pub fn fmt_rate(bps: f64, lang: Lang) -> String {
     if bps < 1.0 {
         "0".into()
     } else {
-        format!("{}/s", fmt_bytes(bps as u64))
+        format!("{}/s", fmt_bytes(bps as u64, lang))
     }
 }
 
-/// Duration in htop format: `1d 02:03:04` or `02:03:04`.
-pub fn fmt_duration(secs: u64) -> String {
+/// Duration in htop format: `1d 02:03:04` (`1j 02:03:04` in French) or `02:03:04`.
+pub fn fmt_duration(secs: u64, lang: Lang) -> String {
     let d = secs / 86_400;
     let h = (secs % 86_400) / 3600;
     let m = (secs % 3600) / 60;
     let s = secs % 60;
     if d > 0 {
-        format!("{d}j {h:02}:{m:02}:{s:02}")
+        let day = match lang {
+            Lang::En => 'd',
+            Lang::Fr => 'j',
+        };
+        format!("{d}{day} {h:02}:{m:02}:{s:02}")
     } else {
         format!("{h:02}:{m:02}:{s:02}")
     }

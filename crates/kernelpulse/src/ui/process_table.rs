@@ -7,11 +7,12 @@ use egui_extras::{Column, TableBuilder};
 
 use super::live::Shared;
 use super::theme::{self, Level};
-use super::widgets::usage_level;
+use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
 use super::{App, PendingAction, SortKey, Tab, icons};
+use crate::tr;
 use kernelpulse_core::actions::{self, Action};
 use kernelpulse_core::analyzer::Severity;
-use kernelpulse_core::model::{Pid, ProcInfo, ProcState, fmt_bytes, fmt_duration, fmt_rate};
+use kernelpulse_core::model::{Pid, ProcInfo, ProcState};
 
 fn compare(a: &ProcInfo, b: &ProcInfo, key: SortKey) -> std::cmp::Ordering {
     match key {
@@ -96,19 +97,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     let mut selected_row: Option<egui::Rect> = None;
 
     let headers: [(&str, Option<SortKey>); 12] = [
-        ("PID", Some(SortKey::Pid)),
-        ("Utilisateur", Some(SortKey::User)),
+        (tr!("process.col.pid"), Some(SortKey::Pid)),
+        (tr!("process.col.user"), Some(SortKey::User)),
         // Sorting by priority is disabled until T17: the sampler no longer reads it for every process.
-        ("NI", None),
-        ("S", Some(SortKey::State)),
-        ("CPU%", Some(SortKey::Cpu)),
-        ("Mém", Some(SortKey::Mem)),
-        ("Thr", Some(SortKey::Threads)),
-        ("Lecture", Some(SortKey::Read)),
-        ("Écriture", Some(SortKey::Write)),
-        ("Durée", Some(SortKey::Time)),
-        ("Nom", Some(SortKey::Name)),
-        ("Commande", None),
+        (tr!("process.col.nice"), None),
+        (tr!("process.col.state"), Some(SortKey::State)),
+        (tr!("process.col.cpu"), Some(SortKey::Cpu)),
+        (tr!("process.col.mem"), Some(SortKey::Mem)),
+        (tr!("process.col.threads"), Some(SortKey::Threads)),
+        (tr!("process.col.read"), Some(SortKey::Read)),
+        (tr!("process.col.write"), Some(SortKey::Write)),
+        (tr!("process.col.time"), Some(SortKey::Time)),
+        (tr!("process.col.name"), Some(SortKey::Name)),
+        (tr!("process.col.command"), None),
     ];
 
     let mut clicked: Option<Pid> = None;
@@ -191,17 +192,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                         _ => t.text_muted,
                     };
                     ui.label(RichText::new(p.state.letter()).monospace().color(c))
-                        .on_hover_text(p.state.label());
+                        .on_hover_text(tr!(p.state.label_key()));
                 });
                 row.col(|ui| {
                     let frac = p.cpu / 100.0;
-                    let rt = RichText::new(format!("{:5.1}", p.cpu)).monospace();
+                    let rt =
+                        RichText::new(format!("{:>5}", fmt_num(f64::from(p.cpu), 1))).monospace();
                     ui.label(if frac > 0.5 {
                         rt.color(usage_level(frac.min(1.0)).color(&t))
                     } else {
                         rt
                     })
-                    .on_hover_text(format!("{:.1} % de la capacité totale", p.cpu / ncores));
+                    .on_hover_text(tr!(
+                        "process.cpu_hover",
+                        pct = fmt_num(f64::from(p.cpu / ncores), 1)
+                    ));
                 });
                 row.col(|ui| {
                     ui.monospace(fmt_bytes(p.mem));
@@ -251,7 +256,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     ui.label(RichText::new(format!("{} ({})", p.name, p.pid)).strong());
                     ui.separator();
                     for a in Action::all() {
-                        if ui.button(a.label()).clicked() {
+                        if ui.button(tr!(a.label_key())).clicked() {
                             ctx_action = Some(PendingAction {
                                 pid: p.pid,
                                 name: p.name.clone(),
@@ -262,7 +267,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     }
                     ui.separator();
                     if ui
-                        .button(format!("{} Analyser avec l'IA…", icons::SPARKLE))
+                        .button(format!("{} {}", icons::SPARKLE, tr!("process.analyze")))
                         .clicked()
                     {
                         analyze = Some(p.pid);

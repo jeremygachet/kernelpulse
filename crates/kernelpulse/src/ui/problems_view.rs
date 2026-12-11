@@ -4,8 +4,10 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::theme::{self, Level};
+use super::widgets::fmt_duration;
 use super::{App, Tab};
-use kernelpulse_core::model::{Pid, fmt_duration};
+use crate::tr;
+use kernelpulse_core::model::Pid;
 
 pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let shared = app.collector.shared.clone();
@@ -14,12 +16,12 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let mut analyze: Option<Pid> = None;
     let t = theme::current(ui.ctx());
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.heading("Processus problématiques (détection en temps réel)");
-        ui.label(RichText::new("Règles : CPU soutenu, mémoire excessive, fuite mémoire (régression linéaire), zombie, blocage I/O, tempête d'I/O, boucle de crash, explosion d'enfants. Seuils réglables dans Paramètres.").weak());
+        ui.heading(tr!("problems.title"));
+        ui.label(RichText::new(tr!("problems.rules")).weak());
         ui.separator();
         if g.analyzer.active.is_empty() {
             ui.label(
-                RichText::new(format!("{} Aucune anomalie active.", Level::Ok.icon()))
+                RichText::new(format!("{} {}", Level::Ok.icon(), tr!("problems.none")))
                     .color(t.ok)
                     .size(16.0),
             );
@@ -36,7 +38,15 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .column(Column::remainder().clip(true))
             .column(Column::initial(150.0))
             .header(20.0, |mut h| {
-                for t in ["Gravité", "Anomalie", "PID", "Programme", "Depuis", "Détail", ""] {
+                for t in [
+                    tr!("problems.col.severity"),
+                    tr!("problems.col.anomaly"),
+                    tr!("problems.col.pid"),
+                    tr!("problems.col.program"),
+                    tr!("problems.col.since"),
+                    tr!("problems.col.detail"),
+                    "",
+                ] {
                     h.col(|ui| {
                         ui.strong(t);
                     });
@@ -47,13 +57,17 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 for a in &g.analyzer.active {
                     body.row(22.0, |mut row| {
                         row.col(|ui| {
-                            theme::badge(ui, Level::from(a.severity), a.severity.label());
+                            theme::badge(ui, Level::from(a.severity), tr!(a.severity.label_key()));
                         });
                         row.col(|ui| {
-                            ui.label(a.kind.label());
+                            ui.label(tr!(a.kind.label_key()));
                         });
                         row.col(|ui| {
-                            ui.monospace(if a.pid == 0 { "—".into() } else { a.pid.to_string() });
+                            ui.monospace(if a.pid == 0 {
+                                "—".into()
+                            } else {
+                                a.pid.to_string()
+                            });
                         });
                         row.col(|ui| {
                             ui.label(&a.name);
@@ -67,10 +81,10 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                         row.col(|ui| {
                             if a.pid != 0 {
                                 ui.horizontal(|ui| {
-                                    if ui.small_button("Voir").clicked() {
+                                    if ui.small_button(tr!("problems.view")).clicked() {
                                         goto = Some(a.pid);
                                     }
-                                    if ui.small_button("Analyser (IA)").clicked() {
+                                    if ui.small_button(tr!("problems.analyze")).clicked() {
                                         analyze = Some(a.pid);
                                     }
                                 });
