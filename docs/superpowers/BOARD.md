@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-12
 |---|---|
 | Backlog | 10 |
 | Prêt | 0 |
-| En cours (agent) | 3 |
-| En revue (agent neuf) | 1 |
+| En cours (agent) | 2 |
+| En revue (agent neuf) | 2 |
 | Fusionné | 24 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -95,7 +95,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Fusionné | lot1-T19-allowlist | 5cbbb19..3e2dd71 | 2026-12-12 00:00 | |
-| T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | En cours (agent) | lot1-T20-notifications | — | 2026-12-12 00:32 | |
+| T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | En revue (agent neuf) | lot1-T20-notifications | a84e36c..1bdd4c3 | 2026-12-12 00:49 | |
 | T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
 | T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Fusionné | lot1-T30-timeline | 5cbbb19..cfc02d0 | 2026-12-11 23:57 | |
 
@@ -256,3 +256,4 @@ Le plus récent en dernier.
 - 2026-12-12 00:32 — T15 : Prêt → En cours (agent)
 - 2026-12-12 00:32 — T17 : Prêt → En cours (agent)
 - 2026-12-12 00:32 — T20 : Prêt → En cours (agent)
+- 2026-12-12 00:49 — T20 : En cours (agent) → En revue (agent neuf)
