@@ -15,6 +15,51 @@ pub fn current_uid() -> Option<u32> {
     }
 }
 
+/// Whether the process runs with administrator rights: effective UID 0 on Unix, an elevated
+/// token on Windows.
+pub fn is_elevated() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(windows)]
+    {
+        windows_is_elevated()
+    }
+}
+
+#[cfg(windows)]
+fn windows_is_elevated() -> bool {
+    use std::ffi::c_void;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: the out-buffer is a TOKEN_ELEVATION owned by this function with the size passed to
+    // the API; the token handle is closed on every path.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut returned = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast::<c_void>(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
 /// Stable identifier of the current user, safe to embed in a socket or pipe name: only ASCII
 /// letters, digits, `-` and `_`. The UID on Unix; the user name and the SID of the process
 /// token on Windows. Never empty.
