@@ -918,3 +918,146 @@ fn exe_path_of_current_process_is_current_exe() {
         std::env::current_exe().unwrap().canonicalize().unwrap()
     );
 }
+
+// ---------------------------------------------------------------------- I/O deadlines
+//
+// Named pipes (Windows) have no read/write timeouts: the transport bounds every operation with
+// a watchdog that cancels the pending I/O at the deadline. The watchdog is plain code, tested
+// here with a stand-in for the cancellation of the pipe.
+
+mod io_deadlines {
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use kernelpulse_core::ipc::transport::watchdog::{Cancel, Watchdog};
+
+    /// Cancels by sending a message to the channel the "blocked read" waits on; the first
+    /// `ignored` calls do nothing (a cancellation that lands before the operation started).
+    struct ChannelCancel {
+        tx: Mutex<mpsc::Sender<()>>,
+        calls: Arc<AtomicUsize>,
+        ignored: usize,
+    }
+
+    impl Cancel for ChannelCancel {
+        fn cancel(&self) {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n >= self.ignored {
+                let _ = self.tx.lock().unwrap().send(());
+            }
+        }
+    }
+
+    fn rig(ignored: usize) -> (Watchdog, mpsc::Receiver<()>, Arc<AtomicUsize>) {
+        let (tx, rx) = mpsc::channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let watchdog = Watchdog::spawn(ChannelCancel {
+            tx: Mutex::new(tx),
+            calls: calls.clone(),
+            ignored,
+        })
+        .unwrap();
+        (watchdog, rx, calls)
+    }
+
+    #[test]
+    fn watchdog_cancels_a_blocked_operation_at_the_deadline() {
+        let (watchdog, rx, _) = rig(0);
+        let started = Instant::now();
+        let armed = watchdog.arm(Duration::from_millis(80));
+        // The "read": blocks until the cancellation arrives.
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("the watchdog cancelled the operation");
+        let elapsed = started.elapsed();
+        assert!(armed.fired());
+        assert!(
+            elapsed >= Duration::from_millis(70),
+            "not before the deadline: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "soon after it: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn watchdog_stays_quiet_when_the_operation_finishes_in_time() {
+        let (watchdog, _rx, calls) = rig(0);
+        let armed = watchdog.arm(Duration::from_millis(100));
+        assert!(!armed.fired());
+        let result = armed.finish(Ok(7usize));
+        assert_eq!(result.unwrap(), 7);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "a disarmed deadline never fires"
+        );
+    }
+
+    #[test]
+    fn watchdog_repeats_a_cancellation_that_landed_before_the_operation() {
+        let (watchdog, rx, calls) = rig(2);
+        let _armed = watchdog.arm(Duration::from_millis(30));
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("the cancellation is repeated until the operation ends");
+        assert!(calls.load(Ordering::SeqCst) >= 3);
+    }
+
+    #[test]
+    fn watchdog_rearms_for_every_operation() {
+        let (watchdog, rx, calls) = rig(0);
+        let first = watchdog.arm(Duration::from_millis(40));
+        assert_eq!(first.finish(Ok(())).ok(), Some(()));
+        // A second, longer operation is not hit by the first deadline.
+        let second = watchdog.arm(Duration::from_millis(400));
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+        assert!(!second.fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn finish_reports_a_cancelled_operation_as_timed_out() {
+        let (watchdog, rx, _) = rig(0);
+        let armed = watchdog.arm(Duration::from_millis(20));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Whatever error the system gives for a cancelled operation, the caller sees a timeout.
+        let err = armed
+            .finish::<usize>(Err(io::Error::from_raw_os_error(995)))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn finish_keeps_a_result_that_completed_despite_the_cancellation() {
+        let (watchdog, rx, _) = rig(0);
+        let armed = watchdog.arm(Duration::from_millis(20));
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(armed.finish(Ok(3usize)).unwrap(), 3);
+    }
+
+    #[test]
+    fn finish_keeps_the_errors_of_an_operation_that_was_not_cancelled() {
+        let (watchdog, _rx, _) = rig(0);
+        let armed = watchdog.arm(Duration::from_secs(5));
+        let err = armed
+            .finish::<usize>(Err(io::ErrorKind::BrokenPipe.into()))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn dropping_the_watchdog_ends_its_thread_promptly() {
+        let (watchdog, _rx, calls) = rig(0);
+        let armed = watchdog.arm(Duration::from_millis(50));
+        drop(armed);
+        let started = Instant::now();
+        drop(watchdog);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+}

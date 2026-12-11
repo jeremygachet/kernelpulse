@@ -88,6 +88,39 @@ fn foreign_link(endpoint: &Endpoint) -> LiveLink {
     }
 }
 
+/// A real history database in its own folder, and a way to tell whether anything touched it.
+struct GuardedDb {
+    // Held for its drop (the folder goes away with it).
+    dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl GuardedDb {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        // Creates the schema, then closes (and checkpoints) the database.
+        drop(kernelpulse_core::history::store::Store::open(&path).unwrap());
+        Self { dir, path }
+    }
+
+    /// Name and content of every file in the folder (database, journal, WAL...).
+    fn fingerprint(&self) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    }
+}
+
 /// A link to an endpoint nobody listens on.
 fn absent_link() -> LiveLink {
     let dir = tempfile::tempdir().unwrap();
@@ -118,21 +151,33 @@ fn new_for_test_uses_a_fixed_source() {
 
 #[test]
 fn gui_falls_back_when_no_collector() {
-    let db = common::temp_db_path();
-    let source = LiveSource::connect(&absent_link(), 1000);
+    let db = GuardedDb::new();
+    let before = db.fingerprint();
+    assert!(!before.is_empty(), "the guard watches a real database");
+    let app = App::new_for_test_with_source(
+        common::test_settings(None),
+        common::fixture_snapshot(),
+        db.path.clone(),
+        LiveSource::connect(&absent_link(), 300),
+    );
     assert!(
         matches!(
-            source,
-            LiveSource::InProcess {
-                fallback: FallbackReason::NoCollector,
-                ..
-            }
+            app.collector.shared.lock().unwrap().mode,
+            SourceMode::InProcess(FallbackReason::NoCollector)
         ),
         "no server: the interface samples by itself"
     );
-    assert!(
-        !db.exists(),
-        "the in-process source never writes a database"
+    // The interface runs on its own for a while: the source samples and the app draws frames.
+    let mut harness = common::harness(app);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(1500) {
+        harness.run();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        db.fingerprint(),
+        before,
+        "the in-process source never writes the database"
     );
 }
 
@@ -162,19 +207,28 @@ fn rejected_collector_falls_back_in_process_with_warning() {
         ),
         "a refused collector is not treated as an absent one"
     );
-    let db = common::temp_db_path();
-    assert!(!db.exists(), "nothing is written to the database");
+    let db = GuardedDb::new();
+    let before = db.fingerprint();
 
     // The banner says so, in plain words.
     let app = App::new_for_test_with_source(
         common::test_settings(None),
         common::fixture_snapshot(),
-        db,
+        db.path.clone(),
         source,
     );
     let mut harness = common::harness(app);
-    harness.run();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(1500) {
+        harness.run();
+        std::thread::sleep(Duration::from_millis(50));
+    }
     harness.get_by_label_contains("unexpected program");
+    assert_eq!(
+        db.fingerprint(),
+        before,
+        "nothing is written to the database"
+    );
     assert!(
         harness
             .query_by_label_contains("history is not being recorded")
