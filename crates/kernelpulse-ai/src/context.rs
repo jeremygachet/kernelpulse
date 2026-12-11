@@ -60,6 +60,21 @@ fn kind_label_fr(kind: AnomalyKind) -> &'static str {
     }
 }
 
+/// Stored anomalies hold label keys; legacy rows may hold plain text, shown as is.
+fn stored_severity_fr(stored: &str) -> &str {
+    [Severity::Info, Severity::Warning, Severity::Critical]
+        .into_iter()
+        .find(|s| s.label_key() == stored)
+        .map_or(stored, |s| severity_label_fr(s))
+}
+
+fn stored_kind_fr(stored: &str) -> &str {
+    AnomalyKind::ALL
+        .iter()
+        .find(|k| k.label_key() == stored)
+        .map_or(stored, |k| kind_label_fr(*k))
+}
+
 use crate::redact::{redact_args, redact_home};
 
 pub struct ContextInput<'a> {
@@ -281,7 +296,9 @@ pub fn build(i: &ContextInput) -> String {
         let _ = writeln!(
             o,
             "- [passé {when}] {} — {} : {}",
-            a.severity, a.kind, a.message
+            stored_severity_fr(&a.severity),
+            stored_kind_fr(&a.kind),
+            a.message
         );
     }
     o
@@ -370,14 +387,22 @@ mod tests {
             series: None,
             active_anomalies: vec![],
             past_anomalies: vec![
-                past(AnomalyKind::MemoryHog.label_key(), Severity::Warning.label_key()),
+                past(
+                    AnomalyKind::MemoryHog.label_key(),
+                    Severity::Warning.label_key(),
+                ),
                 past("Legacy kind", "Legacy severity"),
             ],
             starts_24h: None,
             user_question: String::new(),
         });
         assert!(!ctx.contains("problems."), "{ctx}");
-        assert!(ctx.contains("Attention — Mémoire excessive : m"), "{ctx}");
+        let expected = format!(
+            "{} — {} : m",
+            severity_label_fr(Severity::Warning),
+            kind_label_fr(AnomalyKind::MemoryHog)
+        );
+        assert!(ctx.contains(&expected), "{ctx}");
         assert!(ctx.contains("Legacy severity — Legacy kind : m"), "{ctx}");
     }
 }
