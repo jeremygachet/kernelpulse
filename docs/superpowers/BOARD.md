@@ -10,8 +10,8 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 35 |
-| Prêt | 0 |
+| Backlog | 34 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 3 |
@@ -32,7 +32,9 @@ Dernière mise à jour : 2026-12-11
 | Bloqué | Arrêtée, raison obligatoire dans Note. |
 | Abandonné | Retirée du lot, raison dans Note. |
 
-Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les tâches dont elle dépend sont Fusionnées **et** (b) toutes les tâches des vagues précédentes (ordre du plan) sont Fusionnées ou Abandonnées, car le plan ne démarre une vague qu'une fois la précédente fusionnée. Une dépendance Abandonnée ne débloque rien d'elle-même : elle compte comme satisfaite seulement si sa Note dit « sans impact aval » ; sinon Jeremy ajuste la colonne Dépend de des tâches concernées, et le changement est inscrit au Journal.
+Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les tâches dont elle dépend sont Fusionnées **et** (b) toutes les tâches des vagues précédentes (ordre du plan) sont Fusionnées ou Abandonnées, car le plan ne démarre une vague qu'une fois la précédente fusionnée. Une dépendance Abandonnée ne débloque rien d'elle-même : elle compte comme satisfaite seulement si sa Note dit « sans impact aval » ; sinon Jeremy ajuste la colonne Dépend de des tâches concernées, et le changement est inscrit au Journal.
+
+**Règle en vigueur depuis le 2026-12-11 (demande de Jeremy : optimiser au maximum le temps de développement) :** ordonnancement par dépendances, sans barrière de vague. Une tâche passe à Prêt dès que toutes les tâches de sa colonne Dépend de sont Fusionnées. La colonne Dépend de réunit les dépendances de données du plan, l'ordre imposé par les fichiers partagés (« après Txx ») et quelques arêtes de sécurité (T28, T30 et T13 après T02b ; T10 après T05). T32 dépend seulement de T01 et T02 ; T23 et T24 attendent toutes les autres tâches. Les vagues restent comme regroupement de lecture.
 
 ## Vague 0
 
@@ -46,7 +48,7 @@ Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les t�
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T01 | Workspace en crates, contrats partagés, squelette complet | Opus high | L | T00, T00b, T00c | Backlog | — | — | — | Seul T01 édite le `Cargo.toml` racine |
+| T01 | Workspace en crates, contrats partagés, squelette complet | Opus high | L | T00, T00b, T00c | Prêt | — | — | 2026-12-11 19:40 | Seul T01 édite le `Cargo.toml` racine |
 | T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Backlog | — | — | — | |
 | T00d | Thème et charte graphique | Sonnet medium | M | T01 | Backlog | — | — | — | |
@@ -65,37 +67,37 @@ Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les t�
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T02b | Interface bilingue français / anglais | Sonnet medium | M | T01, T00d, T07 | Backlog | — | — | — | |
+| T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Backlog | — | — | — | |
-| T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T01, T08, T09 | Backlog | — | — | — | |
-| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T01, T04 | Backlog | — | — | — | |
+| T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
+| T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
 | T12 | Guide de compilation locale | Haiku low | S | T01 | Backlog | — | — | — | |
 
 ## Vague 2
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T13 | IPC collecteur ↔ interface | Opus high | L | T01, T04, T05, T11 | Backlog | — | — | — | |
+| T13 | IPC collecteur ↔ interface | Opus high | L | T04, T05, T11, T02b | Backlog | — | — | — | |
 | T14 | Interface : réglages de rétention | Sonnet medium | M | T05, T06, T02b | Backlog | — | — | — | |
 | T18 | Capacités et utilisateur courant | Sonnet medium | M | T07 | Backlog | — | — | — | |
-| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T01 | Backlog | — | — | — | |
+| T28 | Identification conviviale des applications (M2) | Sonnet high | L | T00d, T02b | Backlog | — | — | — | |
 
 ## Vague 2b
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Backlog | — | — | — | |
-| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T01, T02b, T08, T09, T10, T14 | Backlog | — | — | — | |
+| T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | Backlog | — | — | — | |
 | T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | Backlog | — | — | — | |
 
 ## Vague 3
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T01, T02b, T28 | Backlog | — | — | — | |
+| T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Backlog | — | — | — | |
 | T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Backlog | — | — | — | |
 | T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Backlog | — | — | — | |
-| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28 | Backlog | — | — | — | |
+| T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Backlog | — | — | — | |
 
 ## Vague 3b
 
@@ -115,14 +117,14 @@ Règle : une tâche passe de Backlog à Prêt uniquement quand (a) toutes les t�
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02, T22, T31 | Backlog | — | — | — | Données : T01, T02 ; T22 et T31 ajoutées par l'ordre des vagues (chemin critique T31 → T32) |
+| T32 | Publication et chaîne d'approvisionnement | Sonnet low | M | T01, T02 | Backlog | — | — | — | Données : T01, T02 ; T22 et T31 ajoutées par l'ordre des vagues (chemin critique T31 → T32) |
 
 ## Vague 4b
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T23 | Revue de sécurité | Opus high | M | T32 | Backlog | — | — | — | Parallèle à T24 |
-| T24 | Revue globale de la branche | Opus high | M | T32 | Backlog | — | — | — | Parallèle à T23 |
+| T23 | Revue de sécurité | Opus high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T24 |
+| T24 | Revue globale de la branche | Opus high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T23 |
 
 ## Vague 4c
 
@@ -159,3 +161,4 @@ Le plus récent en dernier.
 - 2026-12-11 19:29 — T00c : Backlog → En cours (agent)
 - 2026-12-11 19:38 — T00c : En cours (agent) → En revue (agent neuf)
 - 2026-12-11 19:40 — T00c : En revue (agent neuf) → Fusionné (fusion 6ecaca6)
+- 2026-12-11 19:40 — T01 : Backlog → Prêt (ordonnancement par dépendances adopté à la demande de Jeremy ; colonne Dépend de mise à jour ; T00, T00b, T00c fusionnées)
