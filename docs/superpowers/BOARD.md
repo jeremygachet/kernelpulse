@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-11
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 34 |
-| Prêt | 0 |
+| Backlog | 24 |
+| Prêt | 10 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 3 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 4 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 3 / 38**
+**Fusionné : 4 / 38**
 
 ## Statuts
 
@@ -48,30 +48,30 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | En revue (agent neuf) | lot1-T01-workspace | c5796d5..6b773f6 | 2026-12-11 20:14 | Seul T01 édite le `Cargo.toml` racine |
-| T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Backlog | — | — | — | |
-| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Backlog | — | — | — | |
-| T00d | Thème et charte graphique | Sonnet medium | M | T01 | Backlog | — | — | — | |
+| T01 | Workspace en crates, contrats partagés, squelette complet | Sonnet high | L | T00, T00b, T00c | Fusionné | lot1-T01-workspace | c5796d5..5ddc2db | 2026-12-11 20:29 | Seul T01 édite le `Cargo.toml` racine |
+| T02 | Porte qualité locale `cargo xtask check` | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T03 | Banc de mesure des ressources | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T00d | Thème et charte graphique | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
 
 ## Vague 1a
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T04 | Collecteur sans interface | Sonnet high | L | T01 | Backlog | — | — | — | |
-| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | Backlog | — | — | — | |
-| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Backlog | — | — | — | |
-| T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Backlog | — | — | — | |
-| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Backlog | — | — | — | |
+| T04 | Collecteur sans interface | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T05 | Moteur de rétention (schéma v2, agrégation, purge, plafond) | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T07 | Diagnostic : inventaire et activité | Sonnet high | L | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T08 | Fournisseurs HTTP : Claude API (ureq) et Gemini API | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
+| T09 | Fournisseur Claude Code CLI | Sonnet medium | M | T01 | Prêt | — | — | 2026-12-11 20:29 | |
 
 ## Vague 1b
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T02b | Interface bilingue français / anglais | Sonnet medium | M | T00d, T07 | Backlog | — | — | — | |
-| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Backlog | — | — | — | |
+| T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Backlog | — | — | — | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Backlog | — | — | — | |
-| T12 | Guide de compilation locale | Haiku low | S | T01 | Backlog | — | — | — | |
+| T12 | Guide de compilation locale | Haiku low | S | T01 | Prêt | — | — | 2026-12-11 20:29 | |
 
 ## Vague 2
 
@@ -166,3 +166,14 @@ Le plus récent en dernier.
 - 2026-12-11 19:47 — T01 : En cours (agent) → Prêt (workflow arrêté puis relancé ; à la demande de Jeremy, T01, T05, T13, T23 et T24 passent d'Opus high à Sonnet high (relecteurs Sonnet high))
 - 2026-12-11 19:48 — T01 : Prêt → En cours (agent)
 - 2026-12-11 20:14 — T01 : En cours (agent) → En revue (agent neuf)
+- 2026-12-11 20:29 — T01 : En revue (agent neuf) → Fusionné (fusion 4322164)
+- 2026-12-11 20:29 — T02 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T03 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T00d : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T04 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T05 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T07 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T08 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T09 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T06 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-11 20:29 — T12 : Backlog → Prêt (dépendances fusionnées)
