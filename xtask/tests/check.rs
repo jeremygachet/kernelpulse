@@ -52,7 +52,7 @@ fn fails_when_french_doc_missing() {
     let root = TempDir::new().unwrap();
     write(root.path(), "docs/x.md", "# X\n");
     let output = xtask()
-        .args(["check", "--fast", "--offline", "--root"])
+        .args(["check", "--docs-only", "--root"])
         .arg(root.path())
         .output()
         .unwrap();
@@ -66,11 +66,66 @@ fn plan_directory_is_excluded_from_bilingual_check() {
     let root = TempDir::new().unwrap();
     write(root.path(), "docs/superpowers/plans/p.md", "# Plan\n");
     let output = xtask()
-        .args(["check", "--fast", "--offline", "--root"])
+        .args(["check", "--docs-only", "--root"])
         .arg(root.path())
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn missing_cargo_toml_fails_instead_of_skipping() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "docs/superpowers/plans/p.md", "# Plan\n");
+    let output = xtask()
+        .args(["check", "--fast", "--offline", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("--docs-only"), "{}", text(&output));
+}
+
+#[test]
+fn docs_only_skips_cargo_steps_loudly() {
+    let root = TempDir::new().unwrap();
+    let output = xtask()
+        .args(["check", "--docs-only", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("SKIPPED"), "{text}");
+    assert!(text.contains("--docs-only"), "{text}");
+}
+
+#[test]
+fn default_root_is_workspace_root_when_run_from_subdir() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "Cargo.toml", "[workspace]\nmembers = []\n");
+    // Only visible when the whole workspace is scanned, not just the working directory.
+    write(root.path(), "other/y.md", "# Y\n");
+    fs::create_dir_all(root.path().join("docs")).unwrap();
+    let output = xtask()
+        .args(["check", "--fast", "--offline"])
+        .current_dir(root.path().join("docs"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("y.fr.md"), "{}", text(&output));
+}
+
+#[test]
+fn no_workspace_above_cwd_is_an_error() {
+    let root = TempDir::new().unwrap();
+    let output = xtask()
+        .args(["check", "--fast", "--offline"])
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("workspace"), "{}", text(&output));
 }
 
 #[test]
