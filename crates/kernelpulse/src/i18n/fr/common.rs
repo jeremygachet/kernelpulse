@@ -4,6 +4,14 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     (
+        "common.banner.collector_absent",
+        "Collecteur absent : historique non enregistré.",
+    ),
+    (
+        "common.banner.collector_rejected",
+        "Collecteur refusé : programme inattendu. Mode local sans historique.",
+    ),
+    (
         "common.history_unavailable",
         "Historique indisponible : {error}",
     ),

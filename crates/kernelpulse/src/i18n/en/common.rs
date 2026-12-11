@@ -3,6 +3,14 @@
 //! English catalog, domain `common`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "common.banner.collector_absent",
+        "Collector not running: history is not being recorded.",
+    ),
+    (
+        "common.banner.collector_rejected",
+        "Collector refused: unexpected program. Local mode without history.",
+    ),
     ("common.history_unavailable", "History unavailable: {error}"),
     ("common.key.delete", "Del"),
     ("common.key.kill", "Kill"),

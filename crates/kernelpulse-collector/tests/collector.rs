@@ -55,6 +55,7 @@ fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, T
         cadence: ctx.cadence.clone(),
         live: ctx.live.clone(),
         maintenance_now: ctx.maintenance_now.clone(),
+        maintenance_log: ctx.maintenance_log.clone(),
         startup_warnings: ctx.startup_warnings.clone(),
     };
     (Collector::new(ctx, db, sampler), observer, clock)

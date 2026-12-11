@@ -10,6 +10,8 @@ pub mod client;
 pub mod server;
 pub mod transport;
 
+pub use transport::IpcError;
+
 use serde::{Deserialize, Serialize};
 
 use crate::analyzer::Anomaly;
@@ -89,6 +91,16 @@ pub struct LiveState {
     pub anomalies: Vec<Anomaly>,
     pub events: Vec<ProcEvent>,
     pub status: CollectorStatus,
+}
+
+impl LiveState {
+    /// A state that holds `snapshot` and nothing else (no anomaly, no event, default status).
+    pub fn from_snapshot(snapshot: Snapshot) -> Self {
+        Self {
+            snapshot,
+            ..Self::default()
+        }
+    }
 }
 
 /// Runs the maintenance of the database on behalf of the interface, which never writes to the
