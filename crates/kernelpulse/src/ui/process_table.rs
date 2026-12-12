@@ -364,7 +364,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     let mut ctx_action: Option<PendingAction> = None;
     let mut analyze: Option<Pid> = None;
 
+    // egui_extras stores the widths by column position: keying the state by the shown columns, in
+    // order, gives every layout its own widths, so hiding or moving a column does not hand its
+    // width to the column that takes its place.
     let mut builder = TableBuilder::new(ui)
+        .id_salt(("process_table", &shown))
         .striped(true)
         .resizable(true)
         .sense(egui::Sense::click())
