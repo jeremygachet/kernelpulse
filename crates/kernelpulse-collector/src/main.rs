@@ -13,6 +13,7 @@ use kernelpulse_collector::{
     CappedLog, Cli, LOG_CAP_BYTES, RunContext, USAGE, data_dir_with_env, parse_args, run, run_once,
 };
 use kernelpulse_core::config::Settings;
+use kernelpulse_core::platform::console::attach_parent_console;
 use kernelpulse_core::platform::priority::lower_own_priority;
 use kernelpulse_core::platform::shutdown::{install_handler, mark_complete};
 
@@ -20,6 +21,10 @@ const DEFAULT_LOG_FILTER: &str = "warn,kernelpulse_collector=info,kernelpulse_co
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        // Windows: no console in this build; output is for the terminal that ran the command.
+        attach_parent_console();
+    }
     if let [flag] = args.as_slice()
         && let Some(code) = autostart_command(flag)
     {

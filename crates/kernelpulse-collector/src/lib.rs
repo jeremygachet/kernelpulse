@@ -19,10 +19,15 @@ pub use run::{Collector, RunContext, run, run_once, run_with};
 /// Text printed for an unknown argument.
 pub const USAGE: &str = "\
 Usage: kernelpulse-collector [--foreground] [--once]
+       kernelpulse-collector --install-autostart | --uninstall-autostart | --autostart-status
 
-  --foreground  Stay attached to the terminal (Linux: log to stderr; Windows has no console,
-                the log always goes to collector.log in the data directory).
-  --once        Take one sample, write it to the history and exit.";
+  --foreground          Stay attached to the terminal (Linux: log to stderr; Windows has no
+                        console, the log always goes to collector.log in the data directory).
+  --once                Take one sample, write it to the history and exit.
+  --install-autostart   Start the collector with your session (refused from a temporary or
+                        downloads folder), then exit.
+  --uninstall-autostart Remove the automatic start, then exit.
+  --autostart-status    Tell whether the automatic start is installed and the binary unchanged.";
 
 /// Command line of the collector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

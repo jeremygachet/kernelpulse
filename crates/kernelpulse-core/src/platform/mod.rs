@@ -4,6 +4,7 @@
 //! here and denies it everywhere else). Every `unsafe` block carries a `// SAFETY:` comment.
 
 pub mod child_kill;
+pub mod console;
 pub mod fs_perms;
 pub mod idle;
 pub mod peer_cred;
