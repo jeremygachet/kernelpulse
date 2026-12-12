@@ -52,7 +52,8 @@ impl LocalizedText {
 pub enum Signature {
     /// Authenticode signature checked (directly or through a security catalog).
     Verified { signer: String },
-    /// The file exists and carries no valid signature, and no package manager owns it.
+    /// The file exists and carries no valid signature (Windows), or a package manager was asked
+    /// and none owns it (Linux).
     Unsigned,
     /// Installed by a package manager (Linux). Says who ships the file, not that it is safe.
     Packaged { manager: String },
@@ -124,8 +125,9 @@ pub struct Env {
     /// Icon roots: theme folders containing `hicolor/<size>/apps` and flat folders such as
     /// `/usr/share/pixmaps` (Linux).
     pub icon_roots: Vec<PathBuf>,
-    /// Ask `dpkg -S` which package owns a file (Linux).
-    pub use_dpkg: bool,
+    /// Ask the installed package managers (`dpkg -S`, `rpm -qf`, `pacman -Qo`) which package
+    /// owns a file (Linux). When off, or when none is installed, ownership is unknown.
+    pub use_package_managers: bool,
     /// How long an identity whose signature could not be checked is kept before the check is
     /// tried again (Windows).
     pub unknown_retry: Duration,
@@ -141,7 +143,7 @@ impl Env {
             vars: Arc::new(|_| None),
             desktop_dirs: Vec::new(),
             icon_roots: Vec::new(),
-            use_dpkg: false,
+            use_package_managers: false,
             unknown_retry: Duration::from_secs(30),
         }
     }
@@ -154,7 +156,7 @@ impl Env {
         if os == Os::Linux {
             env.desktop_dirs = linux::default_desktop_dirs(&|name| std::env::var(name).ok());
             env.icon_roots = linux::default_icon_roots(&|name| std::env::var(name).ok());
-            env.use_dpkg = true;
+            env.use_package_managers = true;
         }
         env
     }

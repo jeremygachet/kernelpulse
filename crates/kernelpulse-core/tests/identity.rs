@@ -305,6 +305,11 @@ fn dpkg_owned_binary_is_packaged() {
 
 #[test]
 fn unknown_binary_in_tmp_is_unsigned() {
+    if !dpkg_available() {
+        // Without a package manager to ask, the answer is `Unknown` (see CR14 test below).
+        eprintln!("skipped: dpkg is not installed on this machine");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let exe = dir.path().join("mystery-tool");
     std::fs::write(&exe, b"not a real program").unwrap();

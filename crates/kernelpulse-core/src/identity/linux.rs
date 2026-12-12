@@ -3,7 +3,9 @@
 //! Sources, in this order: the catalog (path decides, the system folders belong to root), the
 //! `.desktop` file that launches the program (name and icon), `dpkg -S` (which package ships
 //! the file). Nothing here is signed: the signature of a program is `Packaged` when a package
-//! manager owns the file, otherwise `Unsigned`.
+//! manager owns the file (`dpkg`, `rpm`, `pacman`, or a snap / flatpak location), `Unsigned` when
+//! at least one package manager was asked and none owns it, and `Unknown` when no package
+//! manager could be asked (so "no package manager owns it" is never claimed without asking).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -93,15 +95,16 @@ pub(super) fn identify(env: &Env, exe: &Path, lang: Lang) -> AppIdentity {
         .unwrap_or_default();
     let exists = path.is_file();
 
-    let package = (env.use_dpkg && exists)
-        .then(|| dpkg_owner(&path))
-        .flatten();
-    let signature = match &package {
-        Some(_) => Signature::Packaged {
-            manager: "dpkg".into(),
-        },
-        None if exists => Signature::Unsigned,
-        None => Signature::Unknown,
+    let (package, signature) = if !exists {
+        (None, Signature::Unknown)
+    } else {
+        match package_owner(env, &path) {
+            Ownership::Owned { manager, package } => {
+                (Some(package), Signature::Packaged { manager })
+            }
+            Ownership::NotOwned => (None, Signature::Unsigned),
+            Ownership::Undetermined => (None, Signature::Unknown),
+        }
     };
     let base = AppIdentity {
         display_name: name.clone(),
@@ -154,34 +157,145 @@ pub(super) fn icon(identifier: &Identifier, exe: &Path) -> Option<IconSource> {
 // Package ownership
 // ---------------------------------------------------------------------------------------------
 
-/// The package that owns `path`, according to `dpkg -S`. Tries both spellings of the path.
-/// `None` when no package owns it or when `dpkg` is not installed.
-fn dpkg_owner(path: &Path) -> Option<String> {
-    for alias in path_aliases(path) {
-        let text = alias.to_string_lossy();
-        // `dpkg -S` takes glob patterns: never pass one.
-        if text.contains(['*', '?', '[', '\\']) {
-            continue;
-        }
-        let output = match Command::new("dpkg")
-            .args(["-S", "--"])
-            .arg(&alias)
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        {
-            Ok(output) => output,
-            // dpkg is not installed: no point in trying the other spelling.
-            Err(_) => return None,
-        };
-        if output.status.success()
-            && let Some(package) = parse_dpkg_output(&String::from_utf8_lossy(&output.stdout))
-        {
-            return Some(package);
+/// Who ships a file, as far as the installed package managers can tell.
+enum Ownership {
+    Owned {
+        manager: String,
+        package: String,
+    },
+    /// At least one package manager was asked and none owns the file.
+    NotOwned,
+    /// No package manager could be asked (none installed, or asking is turned off).
+    Undetermined,
+}
+
+/// The snap or flatpak that holds `path`, from its location: those applications live in their
+/// own folders (`/snap/<name>/<rev>/...`, `.../flatpak/app/<id>/...`) that no `dpkg` knows.
+fn container_owner(path: &Path) -> Option<(&'static str, String)> {
+    let text = path.to_string_lossy();
+    for prefix in ["/snap/", "/var/lib/snapd/snap/"] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            // `/snap/bin/<name>` is a launcher folder, not a snap.
+            let name = rest.split('/').next().filter(|n| !n.is_empty())?;
+            return (rest.contains('/') && name != "bin").then(|| ("snap", name.to_string()));
         }
     }
-    None
+    let (_, rest) = text.split_once("/flatpak/app/")?;
+    let id = rest.split('/').next().filter(|n| !n.is_empty())?;
+    rest.contains('/').then(|| ("flatpak", id.to_string()))
+}
+
+fn package_owner(env: &Env, path: &Path) -> Ownership {
+    if let Some((manager, package)) = container_owner(path) {
+        return Ownership::Owned {
+            manager: manager.into(),
+            package,
+        };
+    }
+    if !env.use_package_managers {
+        return Ownership::Undetermined;
+    }
+    let mut asked = false;
+    for manager in MANAGERS {
+        match manager.owner(path) {
+            Answer::Owned(package) => {
+                return Ownership::Owned {
+                    manager: manager.name.into(),
+                    package,
+                };
+            }
+            Answer::NotOwned => asked = true,
+            Answer::NotInstalled => {}
+        }
+    }
+    if asked {
+        Ownership::NotOwned
+    } else {
+        Ownership::Undetermined
+    }
+}
+
+enum Answer {
+    Owned(String),
+    NotOwned,
+    NotInstalled,
+}
+
+/// A system package manager that can say which package owns a file.
+struct Manager {
+    name: &'static str,
+    program: &'static str,
+    /// Arguments before the path.
+    args: &'static [&'static str],
+    /// Package name from the standard output of a successful run.
+    parse: fn(&str) -> Option<String>,
+}
+
+const MANAGERS: &[Manager] = &[
+    Manager {
+        name: "dpkg",
+        program: "dpkg",
+        args: &["-S", "--"],
+        parse: parse_dpkg_output,
+    },
+    Manager {
+        name: "rpm",
+        program: "rpm",
+        args: &["-qf", "--queryformat", "%{NAME}\\n", "--"],
+        parse: parse_first_line,
+    },
+    Manager {
+        name: "pacman",
+        program: "pacman",
+        args: &["-Qoq", "--"],
+        parse: parse_first_line,
+    },
+];
+
+impl Manager {
+    /// Asks the manager, trying both spellings of the path (`/bin` and `/usr/bin`).
+    fn owner(&self, path: &Path) -> Answer {
+        let mut asked = false;
+        for alias in path_aliases(path) {
+            let text = alias.to_string_lossy();
+            // `dpkg -S` takes glob patterns: never pass one.
+            if text.contains(['*', '?', '[', '\\']) {
+                continue;
+            }
+            let output = match Command::new(self.program)
+                .args(self.args)
+                .arg(&alias)
+                .env("LC_ALL", "C")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+            {
+                Ok(output) => output,
+                // Not installed: no point in trying the other spelling.
+                Err(_) => return Answer::NotInstalled,
+            };
+            asked = true;
+            if output.status.success()
+                && let Some(package) = (self.parse)(&String::from_utf8_lossy(&output.stdout))
+            {
+                return Answer::Owned(package);
+            }
+        }
+        if asked {
+            Answer::NotOwned
+        } else {
+            Answer::NotInstalled
+        }
+    }
+}
+
+/// First non-empty line of the output (`rpm -qf`, `pacman -Qoq`).
+fn parse_first_line(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_string)
 }
 
 /// First package name of `dpkg -S` output (`coreutils: /usr/bin/ls`, `pkg1, pkg2: /path`,
