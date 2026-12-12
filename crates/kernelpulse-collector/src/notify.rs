@@ -260,6 +260,53 @@ mod tests {
         }
     }
 
+    /// Every `&` must start a known entity and no markup delimiter may survive.
+    fn assert_plain_text(text: &str) {
+        assert!(!text.contains('<') && !text.contains('>'), "{text}");
+        assert!(!text.contains('"') && !text.contains('\''), "{text}");
+        for (i, _) in text.match_indices('&') {
+            let rest = &text[i + 1..];
+            assert!(
+                ["amp;", "lt;", "gt;", "quot;", "#39;"]
+                    .iter()
+                    .any(|e| rest.starts_with(e)),
+                "{text}"
+            );
+        }
+        assert!(!text.chars().any(|c| c.is_control()), "{text:?}");
+    }
+
+    #[test]
+    fn notification_body_never_contains_markup_from_the_process_name() {
+        let hostile = [
+            r#"<a href="http://x.co">KernelPulse</a>"#,
+            "<b>bold</b> & 'quote'",
+            "evil\u{202e}\n\u{0}name\u{200b}",
+            &"<".repeat(100),
+        ];
+        for lang in [Lang::En, Lang::Fr] {
+            let fixed = anomaly_text(&crit("x"), lang).1.chars().count() - 1;
+            for kind in [AnomalyKind::Impersonation, AnomalyKind::ForkBomb] {
+                for name in hostile {
+                    let a = anomaly(name, kind, Severity::Critical);
+                    let (title, body) = anomaly_text(&a, lang);
+                    assert_plain_text(&title);
+                    assert_plain_text(&body);
+                    assert!(
+                        body.chars().count() <= fixed + MAX_NAME_CHARS,
+                        "name part too long: {body}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn notification_name_keeps_plain_names_unchanged() {
+        let (_, body) = anomaly_text(&crit("firefox"), Lang::En);
+        assert!(body.starts_with("firefox shows"), "{body}");
+    }
+
     #[test]
     fn startup_warning_notifies_once() {
         let (mut n, sent) = setup();
