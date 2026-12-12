@@ -391,3 +391,86 @@ fn observe_executable_reports_new_known_changed() {
     assert_eq!(observe(11, 2.0, 8.0), Observation::Changed);
     assert_eq!(observe(11, 2.0, 9.0), Observation::Known);
 }
+
+// ------------------------------------------------- failing writes (CR05)
+
+impl Fixture {
+    /// Makes the database refuse some writes, the way a lock held past the busy timeout does.
+    fn sabotage(&self, trigger_sql: &str) {
+        let conn = rusqlite::Connection::open(self.dir.path().join("history.sqlite3")).unwrap();
+        conn.execute_batch(trigger_sql).unwrap();
+    }
+
+    fn repair(&self) {
+        let conn = rusqlite::Connection::open(self.dir.path().join("history.sqlite3")).unwrap();
+        conn.execute_batch("DROP TRIGGER IF EXISTS sabotage")
+            .unwrap();
+    }
+}
+
+const REFUSE_GAMMA_INSERT: &str = "CREATE TRIGGER sabotage BEFORE INSERT ON known_executables
+     WHEN NEW.name = 'gamma' BEGIN SELECT RAISE(ABORT, 'database is locked'); END";
+
+#[test]
+fn failed_registration_is_retried_and_alerts_later() {
+    let mut f = fixture(Os::Linux);
+    f.baseline(&[proc(1, "alpha", "/opt/alpha/alpha")]);
+    f.sabotage(REFUSE_GAMMA_INSERT);
+    let procs = [
+        proc(1, "alpha", "/opt/alpha/alpha"),
+        proc(6, "beta", "/opt/beta/beta"),
+        proc(7, "gamma", "/opt/gamma/gamma"),
+    ];
+    // One process cannot be registered: the others are still reported.
+    let first = f
+        .watcher
+        .observe(&f.store, &procs, 1010.0)
+        .expect("a failed registration must not drop the other processes");
+    assert_eq!(kinds(&first), vec![AnomalyKind::NewApplication]);
+    assert_eq!(first[0].name, "beta");
+    // The store works again: the same running process is looked at again and reported.
+    f.repair();
+    let second = f.observe(&procs, 1020.0);
+    assert_eq!(kinds(&second), vec![AnomalyKind::NewApplication]);
+    assert_eq!(second[0].name, "gamma");
+}
+
+#[test]
+fn failed_publisher_write_does_not_lose_the_alert() {
+    let mut f = fixture(Os::Linux);
+    f.baseline(&[proc(1, "alpha", "/opt/alpha/alpha")]);
+    f.sabotage(
+        "CREATE TRIGGER sabotage BEFORE UPDATE OF publisher ON known_executables
+         BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+    );
+    f.probe.set_signature(Signature::Verified {
+        signer: "Acme".into(),
+    });
+    let out = f
+        .watcher
+        .observe(&f.store, &[proc(7, "gamma", "/opt/gamma/gamma")], 1010.0)
+        .expect("the publisher is display-only: failing to store it is not an error");
+    assert_eq!(kinds(&out), vec![AnomalyKind::NewApplication]);
+}
+
+#[test]
+fn failed_baseline_registration_does_not_end_the_baseline() {
+    let mut f = fixture(Os::Linux);
+    // Create the table, then refuse gamma during the very first collection.
+    f.store
+        .observe_executable(Path::new("/opt/x/x"), "x", 1, 1.0, 1.0)
+        .unwrap();
+    f.sabotage(REFUSE_GAMMA_INSERT);
+    let procs = [
+        proc(1, "alpha", "/opt/alpha/alpha"),
+        proc(7, "gamma", "/opt/gamma/gamma"),
+    ];
+    let _ = f.watcher.observe(&f.store, &procs, 1000.0);
+    f.repair();
+    // Still the baseline: the program that was already running is registered without an alert.
+    assert!(f.observe(&procs, 1010.0).is_empty());
+    assert_eq!(
+        kinds(&f.observe(&[proc(9, "delta", "/opt/delta/delta")], 1020.0)),
+        vec![AnomalyKind::NewApplication]
+    );
+}
