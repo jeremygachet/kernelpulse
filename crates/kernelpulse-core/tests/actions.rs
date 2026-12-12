@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::actions::{
-    Action, ActionError, ProcTarget, ProtectedList, Protection, protection, send_checked,
-    send_group_checked, send_tree_checked,
+    Action, ActionError, ProcTarget, ProtectedList, Protection, get_priority, protection,
+    send_checked, send_group_checked, send_tree_checked, set_priority,
 };
 use kernelpulse_core::config::Os;
 use kernelpulse_core::model::{Pid, ProcInfo, ProcState};
@@ -315,6 +315,45 @@ fn refuses_a_large_start_time_shift_on_linux() {
         "got {result:?}"
     );
     assert!(alive(sleeper.pid()), "the process must be left intact");
+}
+
+#[test]
+fn set_priority_changes_the_priority_of_a_child() {
+    let sleeper = Sleeper::spawn();
+    set_priority(&sleeper.target(), 5).expect("raise the nice value of the child");
+    assert_eq!(get_priority(sleeper.pid()), Some(5));
+}
+
+#[test]
+fn set_priority_refuses_a_reused_pid() {
+    let sleeper = Sleeper::spawn();
+    let before = get_priority(sleeper.pid());
+    let mut target = sleeper.target();
+    target.start_time += 1_000;
+    let result = set_priority(&target, 19);
+    assert_eq!(result, Err(ActionError::PidReused));
+    assert_eq!(get_priority(sleeper.pid()), before, "priority left intact");
+}
+
+#[test]
+fn set_priority_refuses_a_process_that_is_gone() {
+    let mut sleeper = Sleeper::spawn();
+    let target = sleeper.target();
+    sleeper.child.kill().expect("kill the sleeper");
+    sleeper.child.wait().expect("reap the sleeper");
+    assert_eq!(set_priority(&target, 5), Err(ActionError::ProcessGone));
+}
+
+/// PID 0 means "the calling thread" to `setpriority`: it must never be a valid target.
+#[test]
+fn set_priority_refuses_pid_zero() {
+    let target = ProcTarget {
+        pid: 0,
+        start_time: 0,
+        name: "idle".to_string(),
+    };
+    assert_eq!(set_priority(&target, 19), Err(ActionError::ProcessGone));
+    assert_eq!(get_priority(0), None);
 }
 
 #[test]

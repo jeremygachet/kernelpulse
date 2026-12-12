@@ -225,6 +225,13 @@ mod imp {
 mod tests {
     use super::*;
 
+    /// PID 0 means "the calling thread" to `setpriority` and `getpriority`: it is no process.
+    #[test]
+    fn priority_of_pid_zero_is_refused() {
+        assert!(set_priority(0, 19).is_err());
+        assert_eq!(get_priority(0), None);
+    }
+
     #[test]
     fn own_priority_is_readable() {
         assert!(get_priority(std::process::id()).is_some());
