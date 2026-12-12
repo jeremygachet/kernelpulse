@@ -233,6 +233,22 @@ mod tests {
         });
     }
 
+    /// A guard whose leader the caller reaped and declared so must not signal the group any
+    /// more, neither on `kill` nor on drop.
+    #[test]
+    fn a_guard_marked_reaped_signals_nothing() {
+        let (mut shell, leftover) = shell_with_leftover();
+        let guard = attach(&shell);
+        shell.wait().expect("reap the shell");
+        guard.mark_reaped();
+        guard.kill();
+        drop(guard);
+        std::thread::sleep(Duration::from_millis(200));
+        let survived = alive(leftover);
+        stop(leftover);
+        assert!(survived, "the group of a reaped leader must not be signalled");
+    }
+
     /// `kill_tree` on a child that was already reaped must not signal its group id: the number
     /// may have been recycled as the group of an unrelated program.
     #[test]
