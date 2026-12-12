@@ -16,14 +16,5 @@ pub mod prompt;
 pub mod provider;
 pub mod redact;
 
-use anyhow::Result;
-
 pub use prompt::system_prompt;
 pub use provider::{AiError, AiProvider, AiReport, ProviderKind, Timeouts};
-
-/// Default configured provider (key read from the environment).
-pub fn default_provider(model: &str, effort: &str) -> Result<Box<dyn AiProvider>> {
-    Ok(Box::new(anthropic::AnthropicProvider::from_env(
-        model, effort,
-    )?))
-}
