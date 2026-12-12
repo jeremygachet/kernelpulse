@@ -26,6 +26,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Collector stopped \u{2014} live data only",
     ),
     (
+        "diagnostic.collector.connecting",
+        "Looking for the collector\u{2026}",
+    ),
+    (
         "diagnostic.collector.consumption",
         "Collector usage: CPU {cpu} %, memory {mem}",
     ),

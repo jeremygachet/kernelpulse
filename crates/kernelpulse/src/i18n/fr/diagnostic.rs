@@ -26,6 +26,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Collecteur arrêté \u{2014} données en direct uniquement",
     ),
     (
+        "diagnostic.collector.connecting",
+        "Recherche du collecteur\u{2026}",
+    ),
+    (
         "diagnostic.collector.consumption",
         "Consommation du collecteur : CPU {cpu} %, mémoire {mem}",
     ),

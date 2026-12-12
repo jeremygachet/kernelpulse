@@ -215,7 +215,9 @@ impl App {
         let settings = Arc::new(RwLock::new(settings));
         let db_path = default_db_path();
         let refresh_ms = draft.refresh_ms;
-        let source = LiveSource::connect(&LiveLink::for_current_user(), refresh_ms);
+        // The thread of the source looks for the collector: a slow or stuck one must not keep
+        // the window from opening.
+        let source = LiveSource::connecting(LiveLink::for_current_user(), refresh_ms);
         let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), source);
         let mut app = Self::with_parts(
             settings,
@@ -475,7 +477,7 @@ impl App {
             SourceMode::InProcess(FallbackReason::PeerRejected) => {
                 (theme::Level::Crit, tr!("common.banner.collector_rejected"))
             }
-            SourceMode::Collector | SourceMode::Fixed => return,
+            SourceMode::Connecting | SourceMode::Collector | SourceMode::Fixed => return,
         };
         let t = theme::current(ui.ctx());
         egui::Panel::top("source_banner").show(ui, |ui| {
