@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-12
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 2 |
+| Backlog | 1 |
 | Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 35 |
+| Fusionné | 36 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 35 / 38**
+**Fusionné : 36 / 38**
 
 ## Statuts
 
@@ -130,8 +130,8 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T25 | Mesures finales Linux | Sonnet low | S | T23, T24 | Prêt | — | — | 2026-12-12 10:43 | |
-| T26 | Validation manuelle (vous) | Manuel (Jeremy) | — | T25 | Backlog | — | — | — | Pas de taille dans le plan ; porte de publication Windows |
+| T25 | Mesures finales Linux | Sonnet low | S | T23, T24 | Fusionné | lot1-T25-linux-measurements | 4fc3cf2..8ed7f7b | 2026-12-12 11:54 | Mesures faites : budgets NON tenus (collecteur CPU 1,85 %, écritures 587 Mo/j ; interface 5,4 % CPU, 115 Mo et croissant) |
+| T26 | Validation manuelle (vous) | Manuel (Jeremy) | — | T25 | Prêt | — | — | 2026-12-12 11:54 | Pas de taille dans le plan ; porte de publication Windows |
 | T27 | Publication GitHub | Haiku low | S | T26, T32 | Backlog | — | — | — | Exige aussi le feu vert explicite de Jeremy dans le chat |
 
 ## Procédure de mise à jour
@@ -288,3 +288,5 @@ Le plus récent en dernier.
 - 2026-12-12 07:34 — T23 : Prêt → Fusionné (fusion 1752eec)
 - 2026-12-12 10:43 — T24 : Prêt → Fusionné (revue globale livrée, correctifs fusionnés jusqu'à f3639a6)
 - 2026-12-12 10:43 — T25 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 11:54 — T25 : Prêt → Fusionné (fusion 65becb1 — budgets non tenus, arrêt pour décision produit)
+- 2026-12-12 11:54 — T26 : Backlog → Prêt (dépendances fusionnées)
