@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
+use super::columns::{ColumnConfig, ColumnId};
 use super::live::Shared;
 use super::theme::{self, Series};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_seconds_axis, meter, time_plot};
@@ -156,12 +157,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::store_meters_panel_height(ui.ctx(), meters.response.rect.height());
 
     if let Some(pid) = app.selected {
-        egui::Panel::right("details")
-            .default_size(420.0)
+        let panel = egui::Panel::right("details")
+            .default_size(app.panel_width)
             .resizable(true)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| details_panel::show(app, ui, &g, pid));
             });
+        app.panel_width = panel.response.rect.width();
     }
 
     egui::CentralPanel::default().show(ui, |ui| {
@@ -183,9 +185,54 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.separator();
             ui.checkbox(&mut app.tree, tr!("process.tree"));
+            columns_menu(app, ui);
             ui.label(RichText::new(tr!("process.count", n = g.snapshot.processes.len())).weak());
         });
         ui.separator();
         process_table::show(app, ui, &g);
     });
+}
+
+/// Menu to show, hide and reorder the columns of the table.
+fn columns_menu(app: &mut App, ui: &mut egui::Ui) {
+    ui.menu_button(
+        format!("{} {}", icons::SLIDERS_HORIZONTAL, tr!("process.columns")),
+        |ui| {
+            let mut moved: Option<(ColumnId, usize)> = None;
+            let order = app.columns.order.clone();
+            for (i, id) in order.iter().copied().enumerate() {
+                ui.horizontal(|ui| {
+                    let mut shown = app.columns.is_visible(id);
+                    if ui.checkbox(&mut shown, tr!(id.label_key())).changed() {
+                        app.columns.set_visible(id, shown);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if i + 1 < order.len()
+                            && theme::icon_button(
+                                ui,
+                                icons::CARET_DOWN,
+                                tr!("process.columns.down"),
+                            )
+                            .clicked()
+                        {
+                            moved = Some((id, i + 1));
+                        }
+                        if i > 0
+                            && theme::icon_button(ui, icons::CARET_UP, tr!("process.columns.up"))
+                                .clicked()
+                        {
+                            moved = Some((id, i - 1));
+                        }
+                    });
+                });
+            }
+            if let Some((id, to)) = moved {
+                app.columns.move_column(id, to);
+            }
+            ui.separator();
+            if ui.button(tr!("process.columns.reset")).clicked() {
+                app.columns = ColumnConfig::default();
+            }
+        },
+    );
 }

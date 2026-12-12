@@ -85,7 +85,7 @@ fn store_meters_panel_height(ctx: &egui::Context, height: f32) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(METERS_HEIGHT_KEY), height));
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     Processes,
     Problems,
@@ -94,7 +94,7 @@ pub enum Tab {
     Settings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SortKey {
     Pid,
     User,
@@ -133,6 +133,12 @@ pub struct App {
     pub tree: bool,
     pub sort: SortKey,
     pub sort_desc: bool,
+    /// Shown columns and their order.
+    pub columns: columns::ColumnConfig,
+    /// Width of the details panel, remembered between launches.
+    pub panel_width: f32,
+    /// Grouping of the processes by program (used by T22; remembered here).
+    pub group_by_program: bool,
     pub selected: Option<Pid>,
     pub pending: Option<PendingAction>,
     pub nice_value: i32,
@@ -172,6 +178,9 @@ impl App {
             db_path,
             i18n::resolve_lang(None, &i18n::system_locale),
         );
+        if let Some(storage) = cc.storage {
+            app.restore_state(storage);
+        }
         app.persist_language = true;
         app.persist_settings = true;
         app.set_priority_provider(Box::new(SystemPriority));
@@ -256,6 +265,9 @@ impl App {
             tree: false,
             sort: SortKey::Cpu,
             sort_desc: true,
+            columns: columns::ColumnConfig::default(),
+            panel_width: columns::DEFAULT_PANEL_WIDTH,
+            group_by_program: false,
             selected: None,
             pending: None,
             nice_value: 0,
@@ -271,6 +283,32 @@ impl App {
             persist_language: false,
             persist_settings: false,
         }
+    }
+
+    /// What the table remembers between launches.
+    pub fn table_state(&self) -> columns::TableState {
+        columns::TableState {
+            columns: self.columns.clone(),
+            sort: (self.sort, self.sort_desc),
+            tab: self.tab,
+            panel_width: self.panel_width,
+            group_by_program: self.group_by_program,
+        }
+    }
+
+    /// Writes the remembered table state to `storage`.
+    pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
+        self.table_state().save(storage);
+    }
+
+    /// Restores the remembered table state from `storage` (defaults when missing or damaged).
+    pub fn restore_state(&mut self, storage: &dyn eframe::Storage) {
+        let state = columns::TableState::load(storage);
+        self.columns = state.columns;
+        (self.sort, self.sort_desc) = state.sort;
+        self.tab = state.tab;
+        self.panel_width = state.panel_width;
+        self.group_by_program = state.group_by_program;
     }
 
     /// Replaces where the priority of the displayed processes is read (tests count the calls).
@@ -526,6 +564,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.save_state(storage);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // Tell the live source whether anybody can see the window.

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::columns::ColumnId;
 use super::live::Shared;
 use super::theme::{self, Level};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
@@ -205,44 +206,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     let now = Instant::now();
     app.priority_cache.prune(now);
 
-    let headers: [(&str, Option<SortKey>); 12] = [
-        (tr!("process.col.pid"), Some(SortKey::Pid)),
-        (tr!("process.col.user"), Some(SortKey::User)),
-        (tr!("process.col.nice"), Some(SortKey::Priority)),
-        (tr!("process.col.state"), Some(SortKey::State)),
-        (tr!("process.col.cpu"), Some(SortKey::Cpu)),
-        (tr!("process.col.mem"), Some(SortKey::Mem)),
-        (tr!("process.col.threads"), Some(SortKey::Threads)),
-        (tr!("process.col.read"), Some(SortKey::Read)),
-        (tr!("process.col.write"), Some(SortKey::Write)),
-        (tr!("process.col.time"), Some(SortKey::Time)),
-        (tr!("process.col.name"), Some(SortKey::Name)),
-        (tr!("process.col.command"), None),
-    ];
+    let shown = app.columns.shown();
 
     let mut clicked: Option<Pid> = None;
     let mut ctx_action: Option<PendingAction> = None;
     let mut analyze: Option<Pid> = None;
 
-    let table = TableBuilder::new(ui)
+    let mut builder = TableBuilder::new(ui)
         .striped(true)
         .resizable(true)
         .sense(egui::Sense::click())
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::initial(64.0).at_least(40.0))
-        .column(Column::initial(90.0).at_least(40.0).clip(true))
-        .column(Column::initial(32.0))
-        .column(Column::initial(22.0))
-        .column(Column::initial(56.0))
-        .column(Column::initial(78.0))
-        .column(Column::initial(40.0))
-        .column(Column::initial(76.0))
-        .column(Column::initial(76.0))
-        .column(Column::initial(80.0))
-        .column(Column::initial(170.0).clip(true))
-        .column(Column::remainder().clip(true))
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+    for (i, id) in shown.iter().enumerate() {
+        let (width, clip) = id.initial_width();
+        builder = builder.column(if i + 1 == shown.len() {
+            // The last shown column takes what is left.
+            Column::remainder().clip(true)
+        } else {
+            let mut column = Column::initial(width).clip(clip);
+            if matches!(id, ColumnId::Pid | ColumnId::User) {
+                column = column.at_least(40.0);
+            }
+            column
+        });
+    }
+    let table = builder
         .header(theme::ROW_ADVANCED, |mut h| {
-            for (label, key) in headers {
+            for id in &shown {
+                let label = tr!(id.label_key());
+                let key = id.sort_key();
                 h.col(|ui| {
                     let Some(key) = key else {
                         ui.strong(label);
@@ -282,79 +274,83 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                 row.set_selected(app.selected == Some(p.pid));
                 let sev = anomalous.get(&p.pid).copied();
                 let level = sev.map(Level::from);
-                row.col(|ui| {
-                    ui.monospace(p.pid.to_string());
-                });
-                row.col(|ui| {
-                    ui.label(p.user.as_deref().unwrap_or("?"));
-                });
-                row.col(|ui| {
-                    // The sampler does not read the priority: read it for the displayed rows only,
-                    // at most every few seconds.
-                    let nice = p.nice.or_else(|| app.priority_cache.get(p.pid, now));
-                    ui.monospace(nice.map(|n| n.to_string()).unwrap_or_default());
-                });
-                row.col(|ui| {
-                    let c = match p.state {
-                        ProcState::Running => t.ok,
-                        ProcState::Zombie | ProcState::DiskSleep => t.crit,
-                        ProcState::Stopped => t.warn,
-                        _ => t.text_muted,
-                    };
-                    ui.label(RichText::new(p.state.letter()).monospace().color(c))
-                        .on_hover_text(tr!(p.state.label_key()));
-                });
-                row.col(|ui| {
-                    let frac = p.cpu / 100.0;
-                    let rt =
-                        RichText::new(format!("{:>5}", fmt_num(f64::from(p.cpu), 1))).monospace();
-                    ui.label(if frac > 0.5 {
-                        rt.color(usage_level(frac.min(1.0)).color(&t))
-                    } else {
-                        rt
-                    })
-                    .on_hover_text(tr!(
-                        "process.cpu_hover",
-                        pct = fmt_num(f64::from(p.cpu / ncores), 1)
-                    ));
-                });
-                row.col(|ui| {
-                    ui.monospace(fmt_bytes(p.mem));
-                });
-                row.col(|ui| {
-                    ui.monospace(p.threads.map(|t| t.to_string()).unwrap_or_default());
-                });
-                row.col(|ui| {
-                    ui.monospace(fmt_rate(p.read_bps));
-                });
-                row.col(|ui| {
-                    ui.monospace(fmt_rate(p.write_bps));
-                });
-                row.col(|ui| {
-                    ui.monospace(fmt_duration(p.run_time));
-                });
-                row.col(|ui| {
-                    let prefix = if depth > 0 {
-                        format!(
-                            "{}{} ",
-                            "  ".repeat(depth - 1),
-                            icons::ARROW_ELBOW_DOWN_RIGHT
-                        )
-                    } else {
-                        String::new()
-                    };
-                    // A process with an anomaly also gets the icon of its level in front of its
-                    // name: the colour is never the only signal.
-                    let flag = level.map(|l| format!("{} ", l.icon())).unwrap_or_default();
-                    let mut rt = RichText::new(format!("{prefix}{flag}{}", p.name));
-                    if let Some(l) = level {
-                        rt = rt.color(l.color(&t)).strong();
-                    }
-                    ui.label(rt);
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(p.command_line()).weak());
-                });
+                for id in &shown {
+                    row.col(|ui| match id {
+                        ColumnId::Pid => {
+                            ui.monospace(p.pid.to_string());
+                        }
+                        ColumnId::User => {
+                            ui.label(p.user.as_deref().unwrap_or("?"));
+                        }
+                        ColumnId::Nice => {
+                            // The sampler does not read the priority: read it for the displayed rows only,
+                            // at most every few seconds.
+                            let nice = p.nice.or_else(|| app.priority_cache.get(p.pid, now));
+                            ui.monospace(nice.map(|n| n.to_string()).unwrap_or_default());
+                        }
+                        ColumnId::State => {
+                            let c = match p.state {
+                                ProcState::Running => t.ok,
+                                ProcState::Zombie | ProcState::DiskSleep => t.crit,
+                                ProcState::Stopped => t.warn,
+                                _ => t.text_muted,
+                            };
+                            ui.label(RichText::new(p.state.letter()).monospace().color(c))
+                                .on_hover_text(tr!(p.state.label_key()));
+                        }
+                        ColumnId::Cpu => {
+                            let frac = p.cpu / 100.0;
+                            let rt = RichText::new(format!("{:>5}", fmt_num(f64::from(p.cpu), 1)))
+                                .monospace();
+                            ui.label(if frac > 0.5 {
+                                rt.color(usage_level(frac.min(1.0)).color(&t))
+                            } else {
+                                rt
+                            })
+                            .on_hover_text(tr!(
+                                "process.cpu_hover",
+                                pct = fmt_num(f64::from(p.cpu / ncores), 1)
+                            ));
+                        }
+                        ColumnId::Mem => {
+                            ui.monospace(fmt_bytes(p.mem));
+                        }
+                        ColumnId::Threads => {
+                            ui.monospace(p.threads.map(|t| t.to_string()).unwrap_or_default());
+                        }
+                        ColumnId::Read => {
+                            ui.monospace(fmt_rate(p.read_bps));
+                        }
+                        ColumnId::Write => {
+                            ui.monospace(fmt_rate(p.write_bps));
+                        }
+                        ColumnId::Time => {
+                            ui.monospace(fmt_duration(p.run_time));
+                        }
+                        ColumnId::Name => {
+                            let prefix = if depth > 0 {
+                                format!(
+                                    "{}{} ",
+                                    "  ".repeat(depth - 1),
+                                    icons::ARROW_ELBOW_DOWN_RIGHT
+                                )
+                            } else {
+                                String::new()
+                            };
+                            // A process with an anomaly also gets the icon of its level in front of its
+                            // name: the colour is never the only signal.
+                            let flag = level.map(|l| format!("{} ", l.icon())).unwrap_or_default();
+                            let mut rt = RichText::new(format!("{prefix}{flag}{}", p.name));
+                            if let Some(l) = level {
+                                rt = rt.color(l.color(&t)).strong();
+                            }
+                            ui.label(rt);
+                        }
+                        ColumnId::Command => {
+                            ui.label(RichText::new(p.command_line()).weak());
+                        }
+                    });
+                }
                 let resp = row.response();
                 if app.selected == Some(p.pid) {
                     selected_row = Some(resp.rect);
