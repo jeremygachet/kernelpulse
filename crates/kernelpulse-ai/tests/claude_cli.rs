@@ -163,7 +163,9 @@ fn successful_run_keeps_output_when_a_descendant_holds_the_pipes() {
     let (d, bin) = fake("linger");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
     let start = Instant::now();
-    let r = p.analyze("sys", "ctx").expect("the answer must not be lost");
+    let r = p
+        .analyze("sys", "ctx")
+        .expect("the answer must not be lost");
     assert_eq!(r.text, "hello report");
     assert!(
         start.elapsed() < Duration::from_millis(1500),
