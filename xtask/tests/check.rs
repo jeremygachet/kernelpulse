@@ -393,3 +393,54 @@ fn uncommitted_lock_change_is_reported() {
     assert!(!output.status.success(), "{text}");
     assert!(text.contains("Cargo.lock"), "{text}");
 }
+
+// ---------------------------------------------------------------- T23-09 / F02: yanked crates fail the gate
+
+/// A fake `cargo` that appends its arguments, one invocation per line, to `<dir>/calls.log` and
+/// succeeds; lets a test observe exactly which cargo commands the gate launches.
+#[cfg(unix)]
+fn recording_cargo(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("fake-cargo");
+    let log = dir.join("calls.log");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 0\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_step_denies_yanked_crates() {
+    let tools = TempDir::new().unwrap();
+    let cargo = recording_cargo(tools.path());
+    let root = temp_crate(CLEAN_SOURCE);
+    let output = xtask()
+        .args(["check", "--fast", "--root"])
+        .arg(root.path())
+        .env("CARGO", &cargo)
+        .env("XTASK_MINGW_GCC", "no-such-mingw-gcc")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let calls = fs::read_to_string(tools.path().join("calls.log")).unwrap();
+    let audit: Vec<&str> = calls
+        .lines()
+        .filter(|line| line.starts_with("audit"))
+        .collect();
+    assert_eq!(audit.len(), 1, "expected one `cargo audit` call: {calls}");
+    assert!(
+        audit[0].contains("--deny yanked"),
+        "cargo audit must fail on yanked crates: {}",
+        audit[0]
+    );
+    // The ignore list of deny.toml is still handed over.
+    assert!(
+        audit[0].contains("--ignore RUSTSEC-2026-0192"),
+        "{}",
+        audit[0]
+    );
+}

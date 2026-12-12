@@ -206,3 +206,23 @@ fn security_policy_exists_in_both_languages() {
     assert!(!levels(&english).is_empty());
     assert_eq!(levels(&english), levels(&french));
 }
+
+// ---------------------------------------------------------------- yanked crates (T23-09 / F02)
+
+#[test]
+fn deny_toml_denies_yanked_crates() {
+    let deny = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../deny.toml"))
+        .expect("deny.toml is missing");
+    let advisories = deny
+        .split("\n[")
+        .find(|section| section.starts_with("advisories]"))
+        .expect("deny.toml has no [advisories] section");
+    let denied = advisories.lines().any(|line| {
+        let compact: String = line.split_whitespace().collect();
+        compact == "yanked=\"deny\""
+    });
+    assert!(
+        denied,
+        "[advisories] must set yanked = \"deny\" so that yanked crates fail `cargo deny`"
+    );
+}
