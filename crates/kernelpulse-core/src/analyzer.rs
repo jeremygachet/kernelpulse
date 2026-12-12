@@ -735,6 +735,36 @@ mod tests {
         assert_eq!(a.active.len(), 1);
     }
 
+    #[test]
+    fn crash_loop_message_is_english() {
+        // CR59: analyzer messages are English like the rest of the code.
+        let cfg = Settings::default();
+        let mut a = Analyzer::new();
+        let mut h = History::new(600.0);
+        h.system.push_back(crate::history::SystemSample {
+            ts: 100.0,
+            cpu: 0.0,
+            mem_used: 0,
+        });
+        let events: Vec<_> = (0..5)
+            .map(|i| ProcEvent {
+                ts: 90.0 + i as f64,
+                pid: 1000 + i,
+                name: "crashy".into(),
+                kind: ProcEventKind::Exited,
+                lifetime: 2.0,
+                cmd: String::new(),
+            })
+            .collect();
+        let fresh = a.run(&h, &events, 1, &cfg);
+        assert!(fresh[0].message.is_ascii(), "{}", fresh[0].message);
+        assert!(
+            fresh[0].message.contains("quick exits"),
+            "{}",
+            fresh[0].message
+        );
+    }
+
     // ---- Ignore rules (T19) ----
 
     use crate::config::{IgnoreBinding, IgnoreRule, Os};
