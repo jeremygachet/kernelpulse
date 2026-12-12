@@ -396,6 +396,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             if reset {
                 app.settings_draft = reset_edited_fields(&app.settings_draft);
+                // The reset may change the provider: the typed key belonged to the previous one.
+                app.ai.clear_key_input();
             }
             if save {
                 let mut s = app.settings_draft.clone();
