@@ -11,14 +11,14 @@ Dernière mise à jour : 2026-12-12
 | Statut | Nombre |
 |---|---|
 | Backlog | 3 |
-| Prêt | 2 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 33 |
+| Fusionné | 34 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 33 / 38**
+**Fusionné : 34 / 38**
 
 ## Statuts
 
@@ -123,7 +123,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T23 | Revue de sécurité | Sonnet high | M | toutes les tâches T01–T32 | Prêt | — | — | 2026-12-12 05:58 | Parallèle à T24 |
+| T23 | Revue de sécurité | Sonnet high | M | toutes les tâches T01–T32 | Fusionné | lot1-T23-security-review | 43f84f4..aafd859 | 2026-12-12 07:34 | Parallèle à T24 |
 | T24 | Revue globale de la branche | Sonnet high | M | toutes les tâches T01–T32 | Prêt | — | — | 2026-12-12 05:58 | Parallèle à T23 |
 
 ## Vague 4c
@@ -285,3 +285,4 @@ Le plus récent en dernier.
 - 2026-12-12 05:58 — T12 : En revue (agent neuf) → Fusionné (fusion e7f63e3)
 - 2026-12-12 05:58 — T23 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 05:58 — T24 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 07:34 — T23 : Prêt → Fusionné (fusion 1752eec)
