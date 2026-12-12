@@ -929,3 +929,47 @@ fn linux_catalog_accepts_snap_and_userspace_locations() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR12: a signature that could not be checked must not be cached as "no publisher".
+// ---------------------------------------------------------------------------------------------
+
+struct Switch {
+    working: std::sync::atomic::AtomicBool,
+}
+
+impl SignatureVerifier for Switch {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        if self.working.load(Ordering::SeqCst) {
+            DirectResult::Signed {
+                signer: "Acme Corp".into(),
+            }
+        } else {
+            DirectResult::Unavailable
+        }
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}
+
+#[test]
+fn cached_lookup_retries_a_publisher_whose_signature_was_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("app.exe");
+    std::fs::write(&exe, b"abc").unwrap();
+    let switch = Arc::new(Switch {
+        working: std::sync::atomic::AtomicBool::new(false),
+    });
+    let verifier: Arc<dyn SignatureVerifier> = switch.clone();
+    let mut env = Env::new(Os::Windows, verifier);
+    env.unknown_retry = Duration::ZERO;
+    let lookup = CachedLookup::with_identifier(Arc::new(Identifier::new(env)));
+
+    // The verification fails (locked file, transient WinVerifyTrust error): no publisher yet.
+    assert_eq!(lookup.publisher(&exe), None);
+    // It works later, with the file unchanged: the publisher must now be found.
+    switch.working.store(true, Ordering::SeqCst);
+    assert_eq!(lookup.publisher(&exe).as_deref(), Some("Acme Corp"));
+}
