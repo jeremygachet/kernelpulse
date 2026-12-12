@@ -103,6 +103,18 @@ fn lock_errors_tell_contention_from_io_failures() {
     );
 }
 
+/// CR21: the autostart actions are real command-line flags: the usage text must list them.
+#[test]
+fn usage_lists_the_autostart_actions() {
+    for flag in [
+        "--install-autostart",
+        "--uninstall-autostart",
+        "--autostart-status",
+    ] {
+        assert!(kernelpulse_collector::USAGE.contains(flag), "{flag}");
+    }
+}
+
 /// CR16: SIGTERM (logout, reboot, `kill`) must end the loop cleanly so that the process rows
 /// still aggregated in memory are written.
 #[cfg(unix)]
