@@ -29,6 +29,8 @@ const STATUS_EVERY: Duration = Duration::from_secs(5);
 const RETRY_ABSENT: Duration = Duration::from_secs(10);
 /// A refused collector is looked at again less often: checking it may hash its executable.
 const RETRY_REJECTED: Duration = Duration::from_secs(60);
+/// Pause of the loop of an own sampling while the window is hidden.
+const HIDDEN_NAP: Duration = Duration::from_secs(1);
 /// Shortest refresh interval of the in-process source (ms).
 const MIN_REFRESH_MS: u64 = 200;
 
@@ -88,6 +90,9 @@ pub enum LiveSource {
         refresh_ms: u64,
         status: Option<CollectorStatus>,
         next_status: Instant,
+        /// Whether the collector pushes its state to this client (off while the window is
+        /// minimized or hidden).
+        subscribed: bool,
     },
     /// The interface samples the system itself, for the display only: nothing is persisted.
     InProcess {
@@ -141,6 +146,7 @@ impl LiveSource {
             refresh_ms,
             status,
             next_status: Instant::now() + STATUS_EVERY,
+            subscribed: true,
         })
     }
 
@@ -184,15 +190,45 @@ impl LiveSource {
     pub fn set_refresh_ms(&mut self, new_ms: u64) {
         match self {
             Self::Collector {
-                client, refresh_ms, ..
+                client,
+                refresh_ms,
+                subscribed,
+                ..
             } if *refresh_ms != new_ms => {
                 *refresh_ms = new_ms;
-                let interval_ms = u32::try_from(new_ms).unwrap_or(u32::MAX);
-                // A failure shows at the next read.
-                let _ = client.send(&Request::Subscribe { interval_ms });
+                if *subscribed {
+                    let interval_ms = u32::try_from(new_ms).unwrap_or(u32::MAX);
+                    // A failure shows at the next read.
+                    let _ = client.send(&Request::Subscribe { interval_ms });
+                }
             }
             Self::InProcess { refresh_ms, .. } => *refresh_ms = new_ms,
             _ => {}
+        }
+    }
+
+    /// Starts or stops the flow of live states from the collector: nobody looks at them while
+    /// the window is minimized or hidden. Only a change sends something. Resuming asks for the
+    /// current state, which the collector answers at once.
+    pub fn set_subscribed(&mut self, on: bool) {
+        if let Self::Collector {
+            client,
+            refresh_ms,
+            subscribed,
+            ..
+        } = self
+            && *subscribed != on
+        {
+            *subscribed = on;
+            let request = if on {
+                Request::Subscribe {
+                    interval_ms: u32::try_from(*refresh_ms).unwrap_or(u32::MAX),
+                }
+            } else {
+                Request::Unsubscribe
+            };
+            // A failure shows at the next read.
+            let _ = client.send(&request);
         }
     }
 
@@ -208,6 +244,7 @@ impl LiveSource {
                 refresh_ms,
                 status,
                 next_status,
+                ..
             } => {
                 let (view, lost) = poll_collector(client, status, next_status);
                 if lost {
@@ -383,9 +420,52 @@ impl Shared {
     }
 }
 
+/// Whether somebody can see the window. Shared between the screens, which set it from the state
+/// of the window, and the thread that reads the source: when it is off, nothing is sampled or
+/// pushed and no repaint is requested, so a minimized interface costs next to nothing.
+#[derive(Debug, Clone)]
+pub struct Visibility(Arc<AtomicBool>);
+
+impl Visibility {
+    /// Visible, as a window is when it opens.
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub fn set(&self, visible: bool) {
+        self.0.store(visible, Ordering::Relaxed);
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// `ctx.request_repaint()`, unless the window is minimized or hidden.
+    pub fn request_repaint(&self, ctx: &eframe::egui::Context) {
+        if self.is_visible() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// `ctx.request_repaint_after(after)`, unless the window is minimized or hidden.
+    pub fn request_repaint_after(&self, ctx: &eframe::egui::Context, after: Duration) {
+        if self.is_visible() {
+            ctx.request_repaint_after(after);
+        }
+    }
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct Collector {
     pub shared: Arc<Mutex<Shared>>,
     pub paused: Arc<AtomicBool>,
+    /// Set from the state of the window; read by the thread of the source.
+    pub visible: Visibility,
 }
 
 impl Collector {
@@ -397,10 +477,14 @@ impl Collector {
     ) -> Self {
         let collector =
             Self::without_thread(source_window(&settings), &source, Snapshot::default());
-        let (shared, paused) = (collector.shared.clone(), collector.paused.clone());
+        let (shared, paused, visible) = (
+            collector.shared.clone(),
+            collector.paused.clone(),
+            collector.visible.clone(),
+        );
         std::thread::Builder::new()
             .name("live-source".into())
-            .spawn(move || run(source, &shared, &paused, &settings, &ctx))
+            .spawn(move || run(source, &shared, &paused, &visible, &settings, &ctx))
             .expect("failed to start the live source thread");
         collector
     }
@@ -428,6 +512,7 @@ impl Collector {
         Self {
             shared: Arc::new(Mutex::new(shared)),
             paused: Arc::new(AtomicBool::new(false)),
+            visible: Visibility::new(),
         }
     }
 }
@@ -443,6 +528,7 @@ fn run(
     mut source: LiveSource,
     shared: &Mutex<Shared>,
     paused: &AtomicBool,
+    visible: &Visibility,
     settings: &RwLock<Settings>,
     ctx: &eframe::egui::Context,
 ) {
@@ -450,7 +536,20 @@ fn run(
     loop {
         let cfg = settings.read().map(|s| s.clone()).unwrap_or_default();
         source.set_refresh_ms(cfg.refresh_ms);
-        let view = if paused.load(Ordering::Relaxed) {
+        let watched = visible.is_visible();
+        // A minimized or hidden window has no use for the live states: the collector stops
+        // pushing them, and resumes with the current one when the window comes back.
+        source.set_subscribed(watched);
+        let view = if !watched {
+            // Keep reading from the collector (its answers, a lost connection) but show
+            // nothing; an own sampling stops, and no repaint is requested.
+            if matches!(source, LiveSource::Collector { .. }) {
+                let _ = source.latest();
+            } else {
+                std::thread::sleep(HIDDEN_NAP);
+            }
+            None
+        } else if paused.load(Ordering::Relaxed) {
             // Frozen display: keep reading from the collector so that it does not see a stuck
             // client, but show nothing new; an own sampling simply stops.
             if matches!(source, LiveSource::Collector { .. }) {
@@ -473,7 +572,7 @@ fn run(
                 state.apply(view, &cfg);
             }
             drop(state);
-            ctx.request_repaint();
+            visible.request_repaint(ctx);
         }
     }
 }

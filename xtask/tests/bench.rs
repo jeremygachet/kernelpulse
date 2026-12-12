@@ -115,3 +115,23 @@ fn display_server_processes_are_recognised() {
     assert!(!is_display_server("kernelpulse"));
     assert!(!is_display_server("sleep"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_are_not_counted_as_extra_processes() {
+    // One process holding about 100 MB with 8 extra threads: sysinfo lists every thread as an
+    // entry whose memory equals the process total, so summing them would report about 900 MB.
+    let script = "import threading, time\n\
+                  data = bytearray(100 * 1024 * 1024)\n\
+                  for i in range(0, len(data), 4096): data[i] = 1\n\
+                  [threading.Thread(target=time.sleep, args=(8,)).start() for _ in range(8)]\n\
+                  time.sleep(8)";
+    let args = vec!["-c".to_string(), script.to_string()];
+    let samples = sample_command(std::path::Path::new("python3"), &args, 4, 1000).unwrap();
+    let r = summarize(&samples, elapsed_secs(&samples));
+    assert!(
+        r.max_rss_mb > 90.0 && r.max_rss_mb < 300.0,
+        "RSS of one process with threads must be counted once, got {} MB",
+        r.max_rss_mb
+    );
+}

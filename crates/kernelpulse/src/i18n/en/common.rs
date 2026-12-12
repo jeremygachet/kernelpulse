@@ -24,6 +24,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("common.pause", "Pause"),
     ("common.pause_tooltip", "Freeze the display (htop: Z)"),
     ("common.percent", "{n} %"),
+    (
+        "common.priority_tooltip",
+        "Priority (nice), read only for the rows on screen. Rows not read yet sort last.",
+    ),
     ("common.resume", "Resume"),
     ("common.seconds", "{n} s"),
     ("common.tab.ai", "AI analysis"),

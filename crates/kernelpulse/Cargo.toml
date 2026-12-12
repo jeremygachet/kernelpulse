@@ -18,9 +18,13 @@ name = "kernelpulse"
 path = "src/main.rs"
 
 [features]
-# Rendering engine. The default is the one of the prototype (eframe's own default); T17 settles
-# glow vs wgpu from a measurement and changes the default here.
-default = ["renderer-wgpu"]
+# Rendering engine, settled by T17 from a measurement on Linux (Intel UHD 620, release builds,
+# interface connected to the collector, 60 s after a 15 s warm-up): glow and wgpu use the same CPU
+# (0.12 %), glow keeps 103 MB resident against 115 MB for wgpu, and its binary is 5 MB smaller.
+# glow is therefore the default; wgpu stays available (`--no-default-features --features
+# renderer-wgpu`). The Windows measurement is made by T26. `main.rs` picks glow when both
+# features are on (the tests enable wgpu through egui_kittest).
+default = ["renderer-glow"]
 renderer-glow = ["eframe/glow"]
 renderer-wgpu = ["eframe/wgpu"]
 
