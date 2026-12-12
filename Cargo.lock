@@ -2471,7 +2471,6 @@ dependencies = [
  "anyhow",
  "directories",
  "interprocess",
- "kernelpulse-ai",
  "libc",
  "log",
  "postcard",
