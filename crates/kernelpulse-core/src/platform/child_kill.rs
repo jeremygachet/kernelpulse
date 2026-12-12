@@ -6,8 +6,15 @@
 //! direct child leaves them running and holding the output pipes open. Call [`configure`] on the
 //! command before spawning, then [`attach`] right after, and [`TreeGuard::kill`] to stop the
 //! whole tree. [`kill_tree`] is the one-shot variant.
+//!
+//! A process group id is only safe to signal while it cannot have been recycled: that holds as
+//! long as the leader has not been reaped (a zombie keeps its PID) or the group still has
+//! members. Once the caller has reaped the leader and nothing is left, the number may name an
+//! unrelated group. Hence [`TreeGuard::try_wait_and_kill`] (kills the leftovers before the
+//! reap), [`TreeGuard::mark_reaped`] and the "already reaped" check of [`kill_tree`].
 
-use std::process::{Child, Command};
+use std::io;
+use std::process::{Child, Command, ExitStatus};
 
 /// Prepares `cmd` so that its whole process tree can be killed later.
 ///
@@ -19,7 +26,8 @@ pub fn configure(cmd: &mut Command) {
 /// Handle on the process tree of a spawned child.
 ///
 /// On Windows it owns a Job Object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so dropping
-/// the guard also kills the tree. On Unix dropping it does nothing.
+/// the guard also kills the tree. On Unix dropping it kills the process group too, unless the
+/// caller declared the leader reaped with [`TreeGuard::mark_reaped`].
 pub struct TreeGuard(imp::Inner);
 
 /// Registers a freshly spawned `child` (already configured with [`configure`]). Call it right
@@ -30,8 +38,32 @@ pub fn attach(child: &Child) -> TreeGuard {
 
 impl TreeGuard {
     /// Kills the child and all its descendants. The caller still has to `wait()` on the child.
+    ///
+    /// Unix: call it before the child is reaped (see [`TreeGuard::mark_reaped`]).
     pub fn kill(&self) {
         imp::kill(&self.0);
+    }
+
+    /// Declares that the caller reaped the child (`wait`): on Unix the group id may be recycled
+    /// from now on, so neither [`TreeGuard::kill`] nor dropping the guard signals it any more.
+    /// No effect on Windows, where the Job Object is the handle on the tree.
+    pub fn mark_reaped(&self) {
+        imp::mark_reaped(&self.0);
+    }
+
+    /// Like `child.try_wait()`, but once the child has exited, what is left of its tree is
+    /// killed *before* the child is reaped (so the group id is still safe to signal), and the
+    /// guard is marked reaped. Returns `Ok(None)` while the child runs.
+    pub fn try_wait_and_kill(&self, child: &mut Child) -> io::Result<Option<ExitStatus>> {
+        if !imp::has_exited(child) {
+            return child.try_wait();
+        }
+        self.kill();
+        let status = child.try_wait()?;
+        if status.is_some() {
+            self.mark_reaped();
+        }
+        Ok(status)
     }
 }
 
@@ -42,7 +74,13 @@ impl TreeGuard {
 /// terminated with `taskkill /T`; a Job Object created now could not capture them, so callers
 /// that need the guarantee (including descendants spawned later) use [`attach`] right after
 /// spawning.
+///
+/// A child that was already reaped is left alone: its PID, hence its group, may have been given to
+/// an unrelated program since.
 pub fn kill_tree(child: &mut Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
     imp::kill_tree(child);
     let _ = child.kill();
     let _ = child.wait();
@@ -52,9 +90,12 @@ pub fn kill_tree(child: &mut Child) {
 mod imp {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     pub struct Inner {
         pgid: i32,
+        /// The caller reaped the leader: the group id may be recycled.
+        reaped: AtomicBool,
     }
 
     pub fn configure(cmd: &mut Command) {
@@ -65,20 +106,51 @@ mod imp {
         // The child leads its own group (`process_group(0)`), so the group id is its pid.
         Inner {
             pgid: i32::try_from(child.id()).unwrap_or(0),
+            reaped: AtomicBool::new(false),
         }
     }
 
+    pub fn mark_reaped(inner: &Inner) {
+        inner.reaped.store(true, Ordering::SeqCst);
+    }
+
+    /// Kills the group of a child that the caller has not reaped (checked by `kill_tree`).
     pub fn kill_tree(child: &Child) {
         kill(&attach(child));
     }
 
     pub fn kill(inner: &Inner) {
-        if inner.pgid > 1 {
+        if inner.pgid > 1 && !inner.reaped.load(Ordering::SeqCst) {
             // SAFETY: `killpg` only sends a signal; the group id is the pid of a child we
-            // spawned and have not reaped yet, and is greater than 1 (never our own group).
+            // spawned and, as `reaped` is not set, have not reaped yet (a zombie leader keeps
+            // its pid reserved), and it is greater than 1 (never our own group).
             unsafe {
                 libc::killpg(inner.pgid, libc::SIGKILL);
             }
+        }
+    }
+
+    /// Whether the child has exited, without reaping it (`waitid` with `WNOWAIT`).
+    pub fn has_exited(child: &Child) -> bool {
+        // SAFETY: `siginfo_t` is plain data for which all-zero is valid; `waitid` writes into
+        // it and reports nothing else. With `WNOHANG` it leaves the structure zeroed while the
+        // child still runs, so a non-zero `si_signo` means it has exited. `WNOWAIT` leaves the
+        // child waitable, so `Child::try_wait` still reaps it afterwards.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let rc = libc::waitid(
+                libc::P_PID,
+                child.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            );
+            rc == 0 && info.si_signo != 0
+        }
+    }
+
+    impl Drop for Inner {
+        fn drop(&mut self) {
+            kill(self);
         }
     }
 }
@@ -140,6 +212,18 @@ mod imp {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+
+    /// Nothing to record: the Job Object, not a PID, names the tree.
+    pub fn mark_reaped(_inner: &Inner) {}
+
+    /// Whether the child has exited, without reaping it. Windows has no reaping: the exit
+    /// status stays readable, so `try_wait` itself is enough.
+    pub fn has_exited(child: &Child) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: the process handle is owned by `child` and valid for the call.
+        unsafe { WaitForSingleObject(child.as_raw_handle() as HANDLE, 0) == WAIT_OBJECT_0 }
     }
 
     pub fn kill(inner: &Inner) {
