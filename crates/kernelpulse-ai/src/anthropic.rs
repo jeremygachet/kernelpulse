@@ -30,7 +30,8 @@ impl AnthropicProvider {
     pub fn from_env(model: &str, effort: &str) -> Result<Self> {
         let api_key = std::env::var("ANTHROPIC_API_KEY")
             .ok()
-            .filter(|k| !k.trim().is_empty())
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
             .ok_or_else(|| anyhow!("the ANTHROPIC_API_KEY environment variable is not set"))?;
         Ok(Self::new(
             api_key,

@@ -117,7 +117,7 @@ pub fn get_key_or_env(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<String>> {
     match store.get(kind) {
-        Ok(Some(key)) if !key.trim().is_empty() => return Ok(Some(key)),
+        Ok(Some(key)) if !key.trim().is_empty() => return Ok(Some(key.trim().to_string())),
         Ok(_) => {}
         // Headless Linux without Secret Service, locked keyring...: the environment still
         // works. The error is logged without any key material.
@@ -125,7 +125,8 @@ pub fn get_key_or_env(
     }
     Ok(env_var_name(kind)
         .and_then(env)
-        .filter(|k| !k.trim().is_empty()))
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty()))
 }
 
 #[cfg(test)]
