@@ -61,8 +61,8 @@ fn windows_is_elevated() -> bool {
 }
 
 /// Stable identifier of the current user, safe to embed in a socket or pipe name: only ASCII
-/// letters, digits, `-` and `_`. The UID on Unix; the user name and the SID of the process
-/// token on Windows. Never empty.
+/// letters, digits, `-` and `_`. The UID on Unix; the SID of the process token on
+/// Windows (the user name only if the SID cannot be read). Never empty.
 pub fn current_user_key() -> String {
     let raw = user_key_raw();
     let key: String = raw
@@ -89,12 +89,16 @@ fn user_key_raw() -> String {
 
 #[cfg(windows)]
 fn user_key_raw() -> String {
-    let name = std::env::var("USERNAME").unwrap_or_default();
-    match windows_sid_string() {
-        Some(sid) if name.is_empty() => sid,
-        Some(sid) => format!("{name}-{sid}"),
-        None => name,
-    }
+    compose_user_key(windows_sid_string(), std::env::var("USERNAME").ok())
+}
+
+/// The key of a Windows user: the SID alone, which identifies the user whatever the environment
+/// of the process. `USERNAME` is inherited and can be unset, empty, differently cased or
+/// forged, so it is only a last resort when the SID cannot be read; the collector and the
+/// interface must derive the same pipe name.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn compose_user_key(sid: Option<String>, name: Option<String>) -> String {
+    sid.filter(|s| !s.is_empty()).or(name).unwrap_or_default()
 }
 
 /// SID of the user of the current process token, as a string (`S-1-5-21-...`).
@@ -147,5 +151,35 @@ pub(crate) fn windows_sid_string() -> Option<String> {
         let sid = String::from_utf16_lossy(std::slice::from_raw_parts(wide, len));
         LocalFree(wide.cast::<c_void>());
         Some(sid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SID: &str = "S-1-5-21-1-2-3-1001";
+
+    /// The SID alone names the user: the `USERNAME` variable is inherited, so it can be unset,
+    /// empty, differently cased or forged, and the GUI and the collector must still agree.
+    #[test]
+    fn the_sid_alone_names_the_windows_user() {
+        let sid = || Some(SID.to_string());
+        let expected = compose_user_key(sid(), Some("Alice".to_string()));
+        assert_eq!(expected, SID);
+        for name in [
+            None,
+            Some(String::new()),
+            Some("alice".to_string()),
+            Some("mallory".to_string()),
+        ] {
+            assert_eq!(compose_user_key(sid(), name), expected);
+        }
+    }
+
+    #[test]
+    fn the_name_is_only_a_fallback_when_the_sid_is_unavailable() {
+        assert_eq!(compose_user_key(None, Some("Alice".to_string())), "Alice");
+        assert_eq!(compose_user_key(None, None), "");
     }
 }

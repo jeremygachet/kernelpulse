@@ -282,17 +282,36 @@ mod imp {
         }
         let file = OwnedHandle(handle);
         // Windows catalogs hold SHA-256 hashes (recent files) or SHA-1 hashes (older ones).
+        let mut unavailable = false;
         for algorithm in ["SHA256", "SHA1"] {
             match try_catalog(&path, &file, algorithm) {
-                Some(result) => return result,
-                None => continue,
+                Lookup::Found(result) => return result,
+                Lookup::NotFound => {}
+                Lookup::Unavailable => unavailable = true,
             }
         }
-        CatalogResult::NotInCatalog
+        // A failed lookup (Cryptographic Services unreachable, hash not computable) is not an
+        // answer: only a lookup that ran can say the file is in no catalog.
+        if unavailable {
+            CatalogResult::Unavailable
+        } else {
+            CatalogResult::NotInCatalog
+        }
     }
 
-    /// Looks the file up with one hash algorithm. `None` means "not found with this algorithm".
-    fn try_catalog(path: &[u16], file: &OwnedHandle, algorithm: &str) -> Option<CatalogResult> {
+    /// Outcome of looking the file up with one hash algorithm.
+    enum Lookup {
+        /// A catalog lists the file: its verdict (the first valid catalog wins).
+        Found(CatalogResult),
+        /// The lookup ran and no catalog lists the hash.
+        NotFound,
+        /// The lookup itself failed.
+        Unavailable,
+    }
+
+    /// Looks the file up with one hash algorithm, trying every catalog that lists its hash
+    /// until one of them validates.
+    fn try_catalog(path: &[u16], file: &OwnedHandle, algorithm: &str) -> Lookup {
         let algorithm = wide_str(algorithm);
         let mut admin = CatAdmin {
             admin: 0,
@@ -302,7 +321,7 @@ mod imp {
         let mut hash_len = hash.len() as u32;
         // SAFETY: every pointer refers to a live local buffer of the size announced next to
         // it; the handles obtained here are released by `CatAdmin::drop` and `OwnedHandle`.
-        let (catalog_info, ok) = unsafe {
+        unsafe {
             if CryptCATAdminAcquireContext2(
                 &mut admin.admin,
                 std::ptr::null(),
@@ -311,7 +330,7 @@ mod imp {
                 0,
             ) == 0
             {
-                return None;
+                return Lookup::Unavailable;
             }
             if CryptCATAdminCalcHashFromFileHandle2(
                 admin.admin,
@@ -321,27 +340,8 @@ mod imp {
                 0,
             ) == 0
             {
-                return None;
+                return Lookup::Unavailable;
             }
-            admin.catalog = CryptCATAdminEnumCatalogFromHash(
-                admin.admin,
-                hash.as_ptr(),
-                hash_len,
-                0,
-                std::ptr::null_mut(),
-            );
-            if admin.catalog == 0 {
-                return None;
-            }
-            let mut info = CATALOG_INFO {
-                cbStruct: std::mem::size_of::<CATALOG_INFO>() as u32,
-                wszCatalogFile: [0; 260],
-            };
-            let ok = CryptCATCatalogInfoFromContext(admin.catalog, &mut info, 0);
-            (info, ok)
-        };
-        if ok == 0 {
-            return Some(CatalogResult::Invalid);
         }
         // The member tag of a catalog entry is the hash in upper-case hexadecimal.
         let tag: String = hash[..hash_len as usize]
@@ -349,6 +349,62 @@ mod imp {
             .map(|b| format!("{b:02X}"))
             .collect();
         let tag = wide_str(&tag);
+
+        let mut verdict = Lookup::NotFound;
+        loop {
+            // SAFETY: `hash` holds `hash_len` bytes. Passing the previous catalog context makes
+            // the call release it and return the next one (0 when there is none, the previous
+            // one being released either way), so `admin.catalog` is reset to 0 first and only
+            // set again to a context that is still live.
+            let next = unsafe {
+                let mut previous = admin.catalog;
+                let previous_ptr = if previous == 0 {
+                    std::ptr::null_mut()
+                } else {
+                    std::ptr::from_mut(&mut previous)
+                };
+                admin.catalog = 0;
+                CryptCATAdminEnumCatalogFromHash(
+                    admin.admin,
+                    hash.as_ptr(),
+                    hash_len,
+                    0,
+                    previous_ptr,
+                )
+            };
+            if next == 0 {
+                break;
+            }
+            admin.catalog = next;
+            let result = verify_member(path, file, &admin, &mut hash, hash_len, &tag);
+            let signed = matches!(result, CatalogResult::Signed { .. });
+            verdict = Lookup::Found(result);
+            if signed {
+                break;
+            }
+        }
+        verdict
+    }
+
+    /// Validates the signature of the catalog `admin.catalog` for the file whose hash is `hash`.
+    fn verify_member(
+        path: &[u16],
+        file: &OwnedHandle,
+        admin: &CatAdmin,
+        hash: &mut [u8; 64],
+        hash_len: u32,
+        tag: &[u16],
+    ) -> CatalogResult {
+        let mut catalog_info = CATALOG_INFO {
+            cbStruct: std::mem::size_of::<CATALOG_INFO>() as u32,
+            wszCatalogFile: [0; 260],
+        };
+        // SAFETY: `admin.catalog` is a live catalog context and `catalog_info` a local buffer
+        // of the announced size.
+        let ok = unsafe { CryptCATCatalogInfoFromContext(admin.catalog, &mut catalog_info, 0) };
+        if ok == 0 {
+            return CatalogResult::Invalid;
+        }
 
         let mut member = WINTRUST_CATALOG_INFO {
             cbStruct: std::mem::size_of::<WINTRUST_CATALOG_INFO>() as u32,
@@ -370,10 +426,10 @@ mod imp {
         // SAFETY: `data` points to `member`, whose own pointers (catalog path, tag, file path,
         // hash, handles) all outlive the call.
         let trust = unsafe { run_wintrust(&mut data) };
-        Some(match (trust.status, trust.signer) {
+        match (trust.status, trust.signer) {
             (0, Some(signer)) => CatalogResult::Signed { signer },
             _ => CatalogResult::Invalid,
-        })
+        }
     }
 }
 
