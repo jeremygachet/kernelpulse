@@ -747,6 +747,7 @@ impl eframe::App for App {
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
         self.sync_maintenance();
+        retention_view::poll(self);
         let mode = self.ui_mode();
         self.top_bar(ui, mode);
         self.source_banner(ui);

@@ -8,6 +8,7 @@
 //! directly.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, RwLock};
 
 use eframe::egui::{self, Key, RichText};
@@ -37,9 +38,16 @@ pub struct RetentionUi {
     confirm_purge: bool,
     /// Size of the database file, read when the section is first shown and after a purge.
     size_bytes: Option<Option<u64>>,
+    /// The manual purge running on a worker thread.
+    purge: Option<Receiver<anyhow::Result<MaintenanceReport>>>,
 }
 
 impl RetentionUi {
+    /// A manual purge is running.
+    pub fn purging(&self) -> bool {
+        self.purge.is_some()
+    }
+
     /// Preset currently selected (`Custom` once any value was edited).
     pub fn preset(&self) -> Preset {
         self.preset.unwrap_or(Preset::Custom)
@@ -114,6 +122,38 @@ fn tiers_row(ui: &mut egui::Ui, name: &str, t: &mut Tiers) -> bool {
     changed |= duration(ui, &mut t.hour_days, tr!("retention.unit.days"), &label);
     ui.end_row();
     changed
+}
+
+/// Reports the manual purge when it is done. Called at every frame, whatever the tab: the purge
+/// itself runs on a worker thread (it deletes rows, may compact the file, or waits for the
+/// collector to answer), never in a frame.
+pub fn poll(app: &mut App) {
+    let Some(rx) = &app.retention_ui.purge else {
+        return;
+    };
+    let done = match rx.try_recv() {
+        Ok(done) => done,
+        Err(TryRecvError::Empty) => return,
+        Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("the purge thread stopped")),
+    };
+    app.retention_ui.purge = None;
+    match done {
+        Ok(report) => {
+            app.notify(
+                tr!(
+                    "retention.purged",
+                    rows = report.purged_rows,
+                    size = widgets::fmt_bytes(report.size_bytes)
+                ),
+                false,
+            );
+            app.retention_ui.size_bytes = Some(Some(report.size_bytes));
+        }
+        Err(e) => app.notify(
+            tr!("retention.purge_failed", error = format!("{e:#}")),
+            true,
+        ),
+    }
 }
 
 /// Section of the settings tab.
@@ -227,10 +267,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     ui.horizontal(|ui| {
         let purge = format!("{} {}", super::icons::TRASH, tr!("retention.purge"));
-        if ui.button(purge).clicked() {
+        let idle = !app.retention_ui.purging();
+        if ui.add_enabled(idle, egui::Button::new(purge)).clicked() {
             ask_purge = true;
         }
-        ui.label(RichText::new(tr!("retention.purge_hint")).weak());
+        if idle {
+            ui.label(RichText::new(tr!("retention.purge_hint")).weak());
+        } else {
+            ui.spinner();
+            ui.label(tr!("retention.purging"));
+        }
     });
 
     app.retention_ui.preset = Some(selected);
@@ -267,24 +313,15 @@ fn confirm_window(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-    if run {
-        match app.maintenance.run_now() {
-            Ok(report) => {
-                app.notify(
-                    tr!(
-                        "retention.purged",
-                        rows = report.purged_rows,
-                        size = widgets::fmt_bytes(report.size_bytes)
-                    ),
-                    false,
-                );
-                app.retention_ui.size_bytes = Some(Some(report.size_bytes));
-            }
-            Err(e) => app.notify(
-                tr!("retention.purge_failed", error = format!("{e:#}")),
-                true,
-            ),
-        }
+    if run && !app.retention_ui.purging() {
+        let maintenance = app.maintenance.clone();
+        let ctx = ctx.clone();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(maintenance.run_now());
+            ctx.request_repaint();
+        });
+        app.retention_ui.purge = Some(rx);
         close = true;
     }
     if close {
