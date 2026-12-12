@@ -143,6 +143,15 @@ pub fn startup_text(key: &str, lang: Lang) -> (String, String) {
             "Programme de démarrage modifié".into(),
             "Le programme lancé à l'ouverture de session n'est plus celui enregistré.".into(),
         ),
+        ("autostart_record_missing", Lang::En) => (
+            "Autostart program not verified".into(),
+            "The program started at login cannot be checked: its record is missing.".into(),
+        ),
+        ("autostart_record_missing", Lang::Fr) => (
+            "Programme de démarrage non vérifié".into(),
+            "Le programme lancé à l'ouverture de session ne peut pas être vérifié : son enregistrement est absent."
+                .into(),
+        ),
         (_, Lang::En) => (
             "KernelPulse warning".into(),
             "The collector reported a warning at startup: open KernelPulse to see it.".into(),

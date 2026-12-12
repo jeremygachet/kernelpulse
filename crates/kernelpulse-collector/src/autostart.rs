@@ -21,6 +21,9 @@ const ENTRY_NAME: &str = "kernelpulse-collector";
 pub const WARN_HASH_CHANGED: &str = "autostart_hash_changed";
 /// Warning key reported when the registered binary no longer exists.
 pub const WARN_EXE_MISSING: &str = "autostart_exe_missing";
+/// Warning key reported when the platform entry exists but its hash record is missing or
+/// unreadable: nothing can be verified, which is how a swapped binary would go unnoticed.
+pub const WARN_RECORD_MISSING: &str = "autostart_record_missing";
 
 #[derive(Debug)]
 pub enum AutostartError {
@@ -141,8 +144,13 @@ fn starts_with_case(path: &Path, base: &Path, ignore_case: bool) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verification {
     NotInstalled,
+    /// The platform entry exists but the record of the expected hash is missing or invalid.
+    RecordMissing,
     Ok,
-    HashChanged { expected: String, actual: String },
+    HashChanged {
+        expected: String,
+        actual: String,
+    },
     ExeMissing,
 }
 
@@ -151,6 +159,7 @@ pub fn startup_warnings(v: &Verification) -> Vec<String> {
     match v {
         Verification::HashChanged { .. } => vec![WARN_HASH_CHANGED.to_string()],
         Verification::ExeMissing => vec![WARN_EXE_MISSING.to_string()],
+        Verification::RecordMissing => vec![WARN_RECORD_MISSING.to_string()],
         Verification::NotInstalled | Verification::Ok => Vec::new(),
     }
 }
@@ -277,11 +286,15 @@ impl Autostart {
             sha256: sha256_hex(&exe)?,
             exe: exe.clone(),
         };
-        self.write_entry(&exe)?;
+        // The record comes first: an entry must never exist without the hash that verifies it.
         fs::create_dir_all(&self.config_dir)?;
         let json = serde_json::to_string_pretty(&record)
             .map_err(|e| AutostartError::Backend(e.to_string()))?;
-        fs::write(self.record_path(), json)?;
+        let record_path = self.record_path();
+        let tmp = record_path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, &record_path)?;
+        self.write_entry(&exe)?;
         Ok(())
     }
 
@@ -301,11 +314,17 @@ impl Autostart {
 
     /// Recomputes the SHA-256 of the registered binary. Call once at collector start.
     pub fn verify(&self) -> Verification {
-        let Ok(text) = fs::read_to_string(self.record_path()) else {
-            return Verification::NotInstalled;
-        };
-        let Ok(record) = serde_json::from_str::<AutostartRecord>(&text) else {
-            return Verification::NotInstalled;
+        let record = fs::read_to_string(self.record_path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<AutostartRecord>(&text).ok());
+        let Some(record) = record else {
+            // No usable record: harmless without an entry, but with one the binary that starts
+            // at login can no longer be checked.
+            return if self.entry_exists() {
+                Verification::RecordMissing
+            } else {
+                Verification::NotInstalled
+            };
         };
         match sha256_hex(&record.exe) {
             Ok(actual) if actual == record.sha256 => Verification::Ok,
@@ -367,23 +386,27 @@ impl Autostart {
 
     #[cfg(windows)]
     fn remove_entry(&self) -> Result<(), AutostartError> {
-        let launcher = self.launcher(&self.exe)?;
-        if launcher.is_enabled().unwrap_or(false) {
-            launcher
-                .disable()
-                .map_err(|e| AutostartError::Backend(e.to_string()))?;
-        }
-        Ok(())
+        // Unconditional: `is_enabled` is also false when the entry is switched off in the Task
+        // Manager (or when the registry cannot be read) while its `Run` value is still there.
+        // `disable` tolerates a value that does not exist.
+        self.launcher(&self.exe)?
+            .disable()
+            .map_err(|e| AutostartError::Backend(e.to_string()))
     }
 
+    /// `auto-launch` cannot tell "registered" from "enabled" (it reports an entry switched off in
+    /// the Task Manager as absent), so the record written at installation, which only
+    /// `uninstall` removes, counts as well.
     #[cfg(windows)]
     fn entry_exists(&self) -> bool {
-        self.launcher(&self.exe)
+        let enabled = self
+            .launcher(&self.exe)
             .and_then(|l| {
                 l.is_enabled()
                     .map_err(|e| AutostartError::Backend(e.to_string()))
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        enabled || self.record_path().exists()
     }
 }
 

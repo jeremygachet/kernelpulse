@@ -445,7 +445,7 @@ impl Collector {
 
         let system_due = self
             .last_system_write
-            .is_none_or(|last| ts - last >= tuning.persist_every_secs);
+            .is_none_or(|last| cadence_reached(ts - last, tuning.persist_every_secs, interval));
         if system_due {
             self.last_system_write = Some(ts);
             note(
@@ -464,7 +464,11 @@ impl Collector {
             flush_processes(store, &mut self.agg, tuning.top_n, &mut out);
         }
         self.agg.add(snap);
-        if self.agg.covered_secs(interval) >= tuning.persist_process_secs {
+        if cadence_reached(
+            self.agg.covered_secs(interval),
+            tuning.persist_process_secs,
+            interval,
+        ) {
             flush_processes(store, &mut self.agg, tuning.top_n, &mut out);
         }
         // A cycle that wrote nothing says nothing about the database: keep the last verdict.
@@ -554,6 +558,13 @@ impl Collector {
             log::warn!("final write failed: {e}");
         }
     }
+}
+
+/// True when `elapsed` has reached `every`, give or take half a cycle. Sample timestamps are
+/// taken after a variable sampling delay, so two cycles `interval` apart are a few milliseconds
+/// short of an exact multiple; comparing exactly would push the write to the next cycle.
+fn cadence_reached(elapsed: f64, every: f64, interval: f64) -> bool {
+    elapsed >= every - interval / 2.0
 }
 
 /// Writes the current window of the aggregator, if it holds anything.
