@@ -991,6 +991,35 @@ mod tests {
         assert!(calls.load(Ordering::SeqCst) > 0);
     }
 
+    #[test]
+    fn default_analyzer_never_hashes_in_the_calling_thread() {
+        // CR13: the default identity lookup answers "not ready" at once and computes in the
+        // background, so a big executable cannot freeze the thread that holds the shared lock.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("encoder");
+        std::fs::write(&exe, b"abc").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let cfg = settings_with(vec![rule(&exe, IgnoreBinding::Sha256(abc.into()), None)]);
+        let h = busy_history(&exe, 10);
+        let mut a = Analyzer::new();
+        assert_eq!(
+            a.run(&h, &[], 1 << 40, &cfg).len(),
+            1,
+            "the hash is not ready on the first analysis: the rule is treated as unmatched"
+        );
+        // Once the background hash is ready, the rule applies.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            a.run(&h, &[], 1 << 40, &cfg);
+            if a.active.is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "rule never applied");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     fn identity(signature: Signature) -> AppIdentity {
         AppIdentity {
             display_name: "Encoder".into(),

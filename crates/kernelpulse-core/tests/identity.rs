@@ -10,8 +10,8 @@ use kernelpulse_core::identity::catalog::{CatalogMatch, catalog_check, entries};
 use kernelpulse_core::identity::linux::path_aliases;
 use kernelpulse_core::identity::windows::signature_of;
 use kernelpulse_core::identity::{
-    CachedLookup, CatalogResult, DirectResult, Env, Identifier, IdentityLookup, Impersonation,
-    Signature, SignatureVerifier, identify, sha256,
+    BackgroundLookup, CachedLookup, CatalogResult, DirectResult, Env, Identifier, IdentityLookup,
+    Impersonation, Signature, SignatureVerifier, identify, sha256,
 };
 use kernelpulse_core::lang::Lang;
 
@@ -972,4 +972,84 @@ fn cached_lookup_retries_a_publisher_whose_signature_was_unavailable() {
     // It works later, with the file unchanged: the publisher must now be found.
     switch.working.store(true, Ordering::SeqCst);
     assert_eq!(lookup.publisher(&exe).as_deref(), Some("Acme Corp"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR13: identity questions of the ignore rules must never block the caller.
+// ---------------------------------------------------------------------------------------------
+
+/// A verifier that does not answer until it is released.
+struct Gate {
+    open: std::sync::Mutex<bool>,
+    cond: std::sync::Condvar,
+}
+
+impl Gate {
+    fn release(&self) {
+        *self.open.lock().unwrap() = true;
+        self.cond.notify_all();
+    }
+}
+
+impl SignatureVerifier for Gate {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.cond.wait(open).unwrap();
+        }
+        DirectResult::Signed {
+            signer: "Acme Corp".into(),
+        }
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}
+
+fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background answer never came"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn background_lookup_answers_none_at_once_then_the_real_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("app.exe");
+    std::fs::write(&exe, b"abc").unwrap();
+
+    let gate = Arc::new(Gate {
+        open: std::sync::Mutex::new(false),
+        cond: std::sync::Condvar::new(),
+    });
+    let verifier: Arc<dyn SignatureVerifier> = gate.clone();
+    let lookup = BackgroundLookup::with_identifier(Arc::new(Identifier::new(Env::new(
+        Os::Windows,
+        verifier,
+    ))));
+
+    // The verifier is stuck: the call must still return, without a publisher.
+    let started = std::time::Instant::now();
+    assert_eq!(lookup.publisher(&exe), None);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "publisher() blocked"
+    );
+    gate.release();
+    let publisher = wait_for(|| lookup.publisher(&exe));
+    assert_eq!(publisher, "Acme Corp");
+
+    // The hash is computed off the caller's thread too: the first answer is "not ready".
+    assert_eq!(lookup.sha256(&exe), None);
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(wait_for(|| lookup.sha256(&exe)), abc);
 }
