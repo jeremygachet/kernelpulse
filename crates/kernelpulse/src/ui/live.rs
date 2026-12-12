@@ -108,7 +108,7 @@ pub enum LiveSource {
         next_retry: Instant,
     },
     /// Frozen state (tests).
-    Fixed(LiveState),
+    Fixed(Box<LiveState>),
 }
 
 impl LiveSource {

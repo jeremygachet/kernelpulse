@@ -34,16 +34,45 @@ pub const COLLECTOR_EXE: &str = if cfg!(windows) {
     "kernelpulse-collector"
 };
 
+/// One program the interface accepts behind the collector's socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedPeer {
+    /// Accepted executable path (compared once canonicalized).
+    pub exe: PathBuf,
+    /// SHA-256 of that very file (lowercase hex), when it is known.
+    pub sha256: Option<String>,
+}
+
+impl ExpectedPeer {
+    /// A program accepted by its path alone.
+    pub fn path_only(exe: impl Into<PathBuf>) -> Self {
+        Self {
+            exe: exe.into(),
+            sha256: None,
+        }
+    }
+}
+
 /// Which programs the interface accepts behind the collector's socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerPolicy {
-    /// Accepted executable paths (compared once canonicalized).
-    pub expected_exes: Vec<PathBuf>,
-    /// SHA-256 of the executable (lowercase hex), when it is known.
-    pub expected_sha256: Option<String>,
+    /// Accepted programs. The hash of an entry, when present, is checked only for the process
+    /// whose executable matched that entry's path.
+    pub expected: Vec<ExpectedPeer>,
 }
 
 impl PeerPolicy {
+    /// A policy that accepts the given executables by path alone.
+    pub fn path_only<I, P>(exes: I) -> Self
+    where
+        I: IntoIterator<Item = P>,
+        P: Into<PathBuf>,
+    {
+        Self {
+            expected: exes.into_iter().map(ExpectedPeer::path_only).collect(),
+        }
+    }
+
     /// The policy of the interface running now: the collector next to its own executable, and
     /// the one registered for autostart. `KERNELPULSE_CONFIG_DIR` (tests) moves the folder
     /// where `autostart.json` is looked for.
@@ -60,33 +89,39 @@ impl PeerPolicy {
             Ok(gui) => Self::for_gui_at(&gui, record),
             // Without the path of the interface only the registered collector can be expected.
             Err(_) => Self {
-                expected_exes: record.iter().map(|r| r.exe.clone()).collect(),
-                expected_sha256: record.map(|r| r.sha256),
+                expected: record.map(Self::registered).into_iter().collect(),
             },
         }
     }
 
-    /// The policy for an interface installed at `gui_exe`. The hash of the registered collector
-    /// is expected only when it is the one next to the interface: it describes that file, and
-    /// would wrongly reject the other.
+    /// The registered collector: its path, with the hash recorded at installation.
+    fn registered(record: AutostartRecord) -> ExpectedPeer {
+        ExpectedPeer {
+            exe: record.exe,
+            sha256: Some(record.sha256.to_ascii_lowercase()),
+        }
+    }
+
+    /// The policy for an interface installed at `gui_exe`: the collector next to it, and the
+    /// registered one. The recorded hash describes the registered file, so it applies to that
+    /// path only, whether or not it is also the neighbour: the neighbour alone has no hash.
     pub fn for_gui_at(gui_exe: &Path, record: Option<AutostartRecord>) -> Self {
         let neighbour = gui_exe.parent().map_or_else(
             || PathBuf::from(COLLECTOR_EXE),
             |dir| dir.join(COLLECTOR_EXE),
         );
-        let mut expected_exes = vec![neighbour.clone()];
-        let mut expected_sha256 = None;
-        if let Some(record) = record {
-            if same_path(&record.exe, &neighbour) {
-                expected_sha256 = Some(record.sha256.to_ascii_lowercase());
-            } else {
-                expected_exes.push(record.exe);
+        let mut expected = Vec::new();
+        match record {
+            Some(record) if same_path(&record.exe, &neighbour) => {
+                expected.push(Self::registered(record));
             }
+            Some(record) => {
+                expected.push(ExpectedPeer::path_only(neighbour));
+                expected.push(Self::registered(record));
+            }
+            None => expected.push(ExpectedPeer::path_only(neighbour)),
         }
-        Self {
-            expected_exes,
-            expected_sha256,
-        }
+        Self { expected }
     }
 }
 
@@ -171,14 +206,17 @@ fn verify_peer(
     let exe = inspector
         .exe_path(pid)
         .ok_or_else(|| untrusted(format!("the program of process {pid} cannot be determined")))?;
-    let matches = policy.expected_exes.iter().any(|e| same_path(e, &exe));
-    if !matches {
-        return Err(untrusted(format!(
-            "process {pid} runs {}, which is not an expected collector",
-            exe.display()
-        )));
-    }
-    if let Some(expected) = &policy.expected_sha256 {
+    let entry = policy
+        .expected
+        .iter()
+        .find(|e| same_path(&e.exe, &exe))
+        .ok_or_else(|| {
+            untrusted(format!(
+                "process {pid} runs {}, which is not an expected collector",
+                exe.display()
+            ))
+        })?;
+    if let Some(expected) = &entry.sha256 {
         let actual = inspector
             .sha256_of(&exe)
             .map_err(|e| untrusted(format!("cannot read {}: {e}", exe.display())))?;

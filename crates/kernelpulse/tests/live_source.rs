@@ -73,20 +73,14 @@ fn collector() -> Collector {
 fn genuine_link(endpoint: &Endpoint) -> LiveLink {
     LiveLink {
         endpoint: endpoint.clone(),
-        policy: PeerPolicy {
-            expected_exes: vec![std::env::current_exe().unwrap()],
-            expected_sha256: None,
-        },
+        policy: PeerPolicy::path_only([std::env::current_exe().unwrap()]),
     }
 }
 
 fn foreign_link(endpoint: &Endpoint) -> LiveLink {
     LiveLink {
         endpoint: endpoint.clone(),
-        policy: PeerPolicy {
-            expected_exes: vec![PathBuf::from("/definitely/not/the/collector")],
-            expected_sha256: None,
-        },
+        policy: PeerPolicy::path_only([PathBuf::from("/definitely/not/the/collector")]),
     }
 }
 
