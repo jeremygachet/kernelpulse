@@ -103,6 +103,64 @@ fn lock_errors_tell_contention_from_io_failures() {
     );
 }
 
+/// CR16: SIGTERM (logout, reboot, `kill`) must end the loop cleanly so that the process rows
+/// still aggregated in memory are written.
+#[cfg(unix)]
+#[test]
+fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_RUNTIME_DIR", dir.path().join("runtime"))
+        .spawn()
+        .expect("the collector binary starts");
+
+    // Wait for the first cycle: one system row is written at once, the process rows stay in
+    // memory for 30 s.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let rows = Store::open_read_only(&db)
+            .and_then(|s| s.sample_counts())
+            .map_or(0, |c| c.system_rows);
+        if rows > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the collector never sampled");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("the collector ignored SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        status.success(),
+        "a clean stop exits with code 0, not by signal: {status}"
+    );
+    let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert!(
+        counts.process_writes >= 1,
+        "the pending process rows are flushed on the way out"
+    );
+}
+
 /// CR17: a collector that cannot even create its lock must not exit as if all were well.
 #[test]
 fn unusable_runtime_dir_makes_the_collector_fail() {
