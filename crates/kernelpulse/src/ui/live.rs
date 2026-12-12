@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
 use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
 use kernelpulse_core::ipc::transport::{Endpoint, IpcError};
@@ -31,8 +31,6 @@ const RETRY_ABSENT: Duration = Duration::from_secs(10);
 const RETRY_REJECTED: Duration = Duration::from_secs(60);
 /// Pause of the loop of an own sampling while the window is hidden.
 const HIDDEN_NAP: Duration = Duration::from_secs(1);
-/// Shortest refresh interval of the in-process source (ms).
-const MIN_REFRESH_MS: u64 = 200;
 
 /// Why the interface runs on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +297,7 @@ impl LiveSource {
 
 /// The interval between two samples of an own sampling.
 pub fn refresh_interval(refresh_ms: u64) -> Duration {
-    Duration::from_millis(refresh_ms.max(MIN_REFRESH_MS))
+    Duration::from_millis(refresh_ms.clamp(MIN_REFRESH_MS, MAX_REFRESH_MS))
 }
 
 fn retry_delay(reason: FallbackReason) -> Duration {
