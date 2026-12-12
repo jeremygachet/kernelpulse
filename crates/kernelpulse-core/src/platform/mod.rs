@@ -4,6 +4,7 @@
 //! here and denies it everywhere else). Every `unsafe` block carries a `// SAFETY:` comment.
 
 pub mod child_kill;
+pub mod console;
 pub mod fs_perms;
 pub mod idle;
 pub mod peer_cred;
@@ -11,5 +12,6 @@ pub mod pipe_acl;
 pub mod priority;
 pub mod proc_ctl;
 pub mod shell;
+pub mod shutdown;
 pub mod user;
 pub mod wintrust;

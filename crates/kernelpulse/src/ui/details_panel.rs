@@ -9,7 +9,7 @@ use super::widgets::{
 };
 use super::{App, PendingAction, Tab, icons};
 use crate::tr;
-use kernelpulse_core::actions::{self, Action, Scope};
+use kernelpulse_core::actions::{self, Action, ProcTarget, Scope};
 use kernelpulse_core::model::Pid;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
@@ -194,7 +194,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         ui.add(egui::Slider::new(&mut app.nice_value, -20..=19))
             .labelled_by(label.id);
         if ui.button(tr!("process.details.nice_apply")).clicked() {
-            match actions::set_priority(pid, app.nice_value) {
+            match actions::set_priority(&ProcTarget::from_proc(p), app.nice_value) {
                 Ok(()) => app.notify(
                     tr!(
                         "process.details.nice_set",
@@ -203,7 +203,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                     ),
                     false,
                 ),
-                Err(e) => app.notify(format!("{e:#}"), true),
+                Err(e) => app.notify(super::confirm::error_text(&e), true),
             }
         }
     });

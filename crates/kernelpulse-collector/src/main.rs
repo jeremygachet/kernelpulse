@@ -8,17 +8,23 @@
 use std::process::ExitCode;
 
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
-use kernelpulse_collector::lock::InstanceLock;
+use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::{
     CappedLog, Cli, LOG_CAP_BYTES, RunContext, USAGE, data_dir_with_env, parse_args, run, run_once,
 };
 use kernelpulse_core::config::Settings;
+use kernelpulse_core::platform::console::attach_parent_console;
 use kernelpulse_core::platform::priority::lower_own_priority;
+use kernelpulse_core::platform::shutdown::{install_handler, mark_complete};
 
 const DEFAULT_LOG_FILTER: &str = "warn,kernelpulse_collector=info,kernelpulse_core=info";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        // Windows: no console in this build; output is for the terminal that ran the command.
+        attach_parent_console();
+    }
     if let [flag] = args.as_slice()
         && let Some(code) = autostart_command(flag)
     {
@@ -43,10 +49,16 @@ fn main() -> ExitCode {
     }
     let _lock = match InstanceLock::acquire_default() {
         Ok(lock) => lock,
-        Err(e) => {
-            // Starting twice (autostart + manual launch) is not a failure.
-            log::info!("not starting: {e:#}");
+        // Starting twice (autostart + manual launch) is not a failure.
+        Err(LockError::AlreadyRunning) => {
+            log::info!("not starting: another collector instance is already running");
             return ExitCode::SUCCESS;
+        }
+        // Anything else means that no collector would ever run: say so, and fail.
+        Err(e) => {
+            log::error!("not starting: {e}");
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
         }
     };
     log::info!("collector started (pid {})", std::process::id());
@@ -57,7 +69,14 @@ fn main() -> ExitCode {
     for w in &warnings {
         log::warn!("startup warning: {w}");
     }
-    finish(run(RunContext::new(Settings::load(), warnings)))
+    let ctx = RunContext::new(Settings::load(), warnings);
+    // Logout, reboot, `kill`, Ctrl+C: end the loop so that the pending rows are written.
+    if let Err(e) = install_handler(ctx.shutdown.clone()) {
+        log::warn!("cannot watch for stop requests, the history window in memory may be lost: {e}");
+    }
+    let result = run(ctx);
+    mark_complete();
+    finish(result)
 }
 
 fn autostart_for_current_exe() -> Option<Autostart> {

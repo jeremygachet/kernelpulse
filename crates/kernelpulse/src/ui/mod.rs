@@ -191,6 +191,8 @@ pub struct App {
     pub settings_draft: Settings,
     /// State of the retention section of the settings tab.
     pub retention_ui: retention_view::RetentionUi,
+    /// Signature checks of the programs listed in the problems tab.
+    problems: problems_view::SignatureChecks,
     /// Theme preference and text scale (as bits) last applied to the egui context.
     applied_theme: Option<(ThemePref, u32)>,
     /// Language of the system, used while the settings do not choose one.
@@ -202,7 +204,7 @@ pub struct App {
     /// State of the simple mode.
     pub simple: simple::SimpleUi,
     /// Where the identity (publisher, signature, icon) of a program comes from.
-    identity_provider: Box<dyn simple::IdentityProvider>,
+    identity_provider: Arc<dyn simple::IdentityProvider>,
     /// The first-launch "not an antivirus" notice is open.
     notice_open: bool,
     /// The About window is open.
@@ -333,13 +335,14 @@ impl App {
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
             retention_ui: retention_view::RetentionUi::default(),
+            problems: problems_view::SignatureChecks::default(),
             applied_theme: None,
             system_lang,
             persist_language: false,
             persist_settings: false,
             simple: simple::SimpleUi::new(),
             // Tests never read the files of the machine; `App::new` installs the system one.
-            identity_provider: Box::new(simple::PlainIdentity),
+            identity_provider: Arc::new(simple::PlainIdentity),
             notice_open: !notice_seen,
             about_open: false,
         }
@@ -383,7 +386,7 @@ impl App {
 
     /// Replaces where the identity of the programs comes from (tests script it).
     pub fn set_identity_provider(&mut self, provider: Box<dyn simple::IdentityProvider>) {
-        self.identity_provider = provider;
+        self.identity_provider = Arc::from(provider);
         self.simple.clear_identities();
     }
 
@@ -744,6 +747,7 @@ impl eframe::App for App {
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
         self.sync_maintenance();
+        retention_view::poll(self);
         let mode = self.ui_mode();
         self.top_bar(ui, mode);
         self.source_banner(ui);

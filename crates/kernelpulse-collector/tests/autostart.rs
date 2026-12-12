@@ -257,3 +257,45 @@ fn missing_exe_is_reported() {
         vec!["autostart_exe_missing".to_string()]
     );
 }
+
+/// CR23: an entry without a valid record means that tamper detection is off: say so.
+#[cfg(target_os = "linux")]
+#[test]
+fn entry_without_record_is_reported() {
+    let f = Fixture::new();
+    let a = f.autostart();
+    a.install().expect("install");
+
+    fs::remove_file(AutostartRecord::path(&f.config)).unwrap();
+    let v = a.verify();
+    assert_eq!(v, Verification::RecordMissing, "record deleted");
+    assert_eq!(
+        startup_warnings(&v),
+        vec!["autostart_record_missing".to_string()]
+    );
+
+    fs::write(AutostartRecord::path(&f.config), b"{ not json").unwrap();
+    assert_eq!(a.verify(), Verification::RecordMissing, "record corrupted");
+
+    a.install().expect("reinstall repairs the record");
+    assert_eq!(a.verify(), Verification::Ok);
+}
+
+/// CR23: the record is written before the entry, so a failure never leaves an entry that
+/// nothing verifies.
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_record_write_leaves_no_entry() {
+    let f = Fixture::new();
+    // The configuration directory cannot be created under an ordinary file.
+    let blocker = f.config.join("plain-file");
+    fs::write(&blocker, b"x").unwrap();
+    let a = Autostart::new(blocker.join("config"), f.exe.clone(), f.policy())
+        .with_desktop_dir(f.desktop.clone());
+    assert!(a.install().is_err(), "the record cannot be written");
+    assert!(
+        !f.desktop_file().exists(),
+        "no entry may exist without its record"
+    );
+    assert!(!a.is_installed());
+}

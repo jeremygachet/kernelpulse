@@ -1,6 +1,6 @@
 # Lot 1 resource baseline
 
-Tool: `cargo xtask bench` (samples the target process tree through sysinfo every second; CPU is in percent of one core; disk writes are the bytes written by the process, WAL included).
+Tool: `cargo xtask bench` (samples the target process tree through sysinfo every second; CPU is in percent of one core; disk writes are the bytes written by the process, WAL included; the MB/day figure extrapolates only the writes after the first sample, so it is only meaningful over a long window of several minutes).
 
 Budgets checked by the tool: collector < 0.5 % average CPU, < 25 MB RSS, < 50 MB/day written (Standard preset); interface visible < 2 % CPU and < 80 MB.
 

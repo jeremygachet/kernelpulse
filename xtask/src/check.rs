@@ -3,7 +3,11 @@
 //! Steps run in order and stop at the first failure:
 //! 1. bilingual documentation, 2. `cargo fmt --check`, 3. clippy, 4. Windows cross-check,
 //! 5. tests, 6. `cargo deny`, 7. `cargo audit`, 8. coverage (skipped by `--fast`),
-//! 9. dependency journal and tracked `Cargo.lock`.
+//! 9. dependency journal.
+//!
+//! `Cargo.lock` (tracked, unmodified, consistent with the manifests) is verified right after step 1,
+//! before any cargo step: later steps would silently rewrite a stale lock file.
+//! `--docs-only` runs step 1 alone, whether or not the root holds a `Cargo.toml`.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -99,12 +103,14 @@ pub fn run(args: &[String]) -> Result<()> {
             bail!("no Cargo.toml in {}", root.display());
         }
         step(9, "dependency journal and Cargo.lock");
-        check_supply_chain(&root, &options)?;
+        check_dependency_journal(&root)?;
+        check_lockfile(&root, &options)?;
         done();
         return Ok(());
     }
 
-    if has_workspace {
+    let cargo_steps = has_workspace && !options.docs_only;
+    if cargo_steps {
         preflight(&options)?;
     }
 
@@ -114,14 +120,17 @@ pub fn run(args: &[String]) -> Result<()> {
     check_bilingual_docs(&root)?;
     done();
 
-    if !has_workspace {
+    if !cargo_steps {
         for number in 2..=TOTAL_STEPS {
-            let reason = "no Cargo.toml in the root (--docs-only)";
+            let reason = "cargo steps not run (--docs-only)";
             println!("[{number}/{TOTAL_STEPS}] SKIPPED: {reason}");
             skipped.push(format!("step {number}: {reason}"));
         }
         return summary(&skipped);
     }
+
+    // Before any other cargo call: clippy, check, test, llvm-cov and deny rewrite a stale lock file.
+    check_lockfile(&root, &options)?;
 
     step(2, "cargo fmt --check");
     cargo(&root, &["fmt", "--all", "--check"], "cargo fmt --check")?;
@@ -218,8 +227,8 @@ pub fn run(args: &[String]) -> Result<()> {
         done();
     }
 
-    step(9, "dependency journal and Cargo.lock");
-    check_supply_chain(&root, &options)?;
+    step(9, "dependency journal");
+    check_dependency_journal(&root)?;
     done();
 
     summary(&skipped)
@@ -369,9 +378,8 @@ fn reviewed_dependencies(journal: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Step 9: every workspace dependency is in the review journal; `Cargo.lock` is tracked by git and
-/// consistent with the manifests (`cargo metadata --locked`).
-fn check_supply_chain(root: &Path, options: &Options) -> Result<()> {
+/// Step 9: every workspace dependency is in the review journal.
+fn check_dependency_journal(root: &Path) -> Result<()> {
     let manifest = std::fs::read_to_string(root.join("Cargo.toml"))
         .with_context(|| format!("cannot read {}/Cargo.toml", root.display()))?;
     let declared = declared_dependencies(&manifest);
@@ -395,7 +403,12 @@ fn check_supply_chain(root: &Path, options: &Options) -> Result<()> {
             );
         }
     }
+    Ok(())
+}
 
+/// `Cargo.lock` is tracked by git, not modified in the working tree and consistent with the
+/// manifests (`cargo metadata --locked`). Must run before any step that lets cargo rewrite it.
+fn check_lockfile(root: &Path, options: &Options) -> Result<()> {
     let in_git = Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
         .current_dir(root)
@@ -417,6 +430,18 @@ fn check_supply_chain(root: &Path, options: &Options) -> Result<()> {
             "Cargo.lock is not tracked by git (`git add Cargo.lock`): builds must be reproducible"
         );
     }
+    let modified = Command::new("git")
+        .args(["diff", "--quiet", "--", "Cargo.lock"])
+        .current_dir(root)
+        .status()
+        .map(|status| !status.success())
+        .unwrap_or(false);
+    if modified {
+        bail!(
+            "Cargo.lock has uncommitted changes in the working tree (`git add Cargo.lock` and commit it \
+             with the manifest change): builds must be reproducible"
+        );
+    }
     let mut args = vec!["metadata", "--locked", "--format-version", "1"];
     if options.offline {
         args.push("--offline");
@@ -433,6 +458,7 @@ fn check_supply_chain(root: &Path, options: &Options) -> Result<()> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    println!("      Cargo.lock is tracked, unmodified and consistent with the manifests");
     Ok(())
 }
 

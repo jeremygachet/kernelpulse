@@ -112,16 +112,26 @@ impl ClaudeCliProvider {
         let err_pipe = read_in_thread(child.stderr.take());
 
         let deadline = Instant::now() + self.timeout;
+        // `try_wait_and_kill` also stops the helpers the CLI left behind once it has exited, as
+        // dropping the Job Object does on Windows.
         let status = loop {
-            match child.try_wait().context("waiting for the CLI")? {
-                Some(status) => break status,
-                None if Instant::now() >= deadline => {
+            match guard.try_wait_and_kill(&mut child) {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() >= deadline => {
                     guard.kill();
                     let _ = child.kill();
                     let _ = child.wait();
+                    guard.mark_reaped();
                     return Err(AiError::Timeout.into());
                 }
-                None => std::thread::sleep(Duration::from_millis(20)),
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => {
+                    guard.kill();
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    guard.mark_reaped();
+                    return Err(anyhow::Error::from(e).context("waiting for the CLI"));
+                }
             }
         };
         // The CLI is done: stop whatever it left running (on Unix dropping the guard would not),

@@ -7,12 +7,41 @@
 //! however it ends, so a crashed collector never leaves a stale lock behind.
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
 use kernelpulse_core::config::{data_dir, project_dirs};
 
 const LOCK_FILE_NAME: &str = "collector.lock";
+
+/// Why the lock could not be taken.
+#[derive(Debug)]
+pub enum LockError {
+    /// Another collector of the same user holds the lock: a benign, expected outcome (autostart
+    /// plus a manual launch).
+    AlreadyRunning,
+    /// The lock directory or file could not be created, opened or locked: a real failure, the
+    /// collector would silently never run.
+    Io { what: String, source: io::Error },
+}
+
+impl std::fmt::Display for LockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyRunning => f.write_str("another collector instance is already running"),
+            Self::Io { what, source } => write!(f, "{what}: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for LockError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::AlreadyRunning => None,
+            Self::Io { source, .. } => Some(source),
+        }
+    }
+}
 
 /// Held for as long as this collector runs; dropping it releases the lock.
 #[derive(Debug)]
@@ -23,30 +52,35 @@ pub struct InstanceLock {
 
 impl InstanceLock {
     /// Takes the lock stored in `dir`, creating the directory if needed.
-    /// Fails when another collector of the same user holds it.
-    pub fn acquire(dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(dir)
-            .with_context(|| format!("cannot create the lock directory {}", dir.display()))?;
+    /// Fails with [`LockError::AlreadyRunning`] when another collector of the same user holds
+    /// it, and with [`LockError::Io`] for any other reason.
+    pub fn acquire(dir: &Path) -> Result<Self, LockError> {
+        std::fs::create_dir_all(dir).map_err(|source| LockError::Io {
+            what: format!("cannot create the lock directory {}", dir.display()),
+            source,
+        })?;
         let path = dir.join(LOCK_FILE_NAME);
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(&path)
-            .with_context(|| format!("cannot open the lock file {}", path.display()))?;
+            .map_err(|source| LockError::Io {
+                what: format!("cannot open the lock file {}", path.display()),
+                source,
+            })?;
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file, path }),
-            Err(TryLockError::WouldBlock) => {
-                bail!("another collector instance is already running")
-            }
-            Err(TryLockError::Error(e)) => {
-                Err(e).with_context(|| format!("cannot lock {}", path.display()))
-            }
+            Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning),
+            Err(TryLockError::Error(source)) => Err(LockError::Io {
+                what: format!("cannot lock {}", path.display()),
+                source,
+            }),
         }
     }
 
     /// Takes the lock in the default location (see [`default_lock_dir`]).
-    pub fn acquire_default() -> Result<Self> {
+    pub fn acquire_default() -> Result<Self, LockError> {
         Self::acquire(&default_lock_dir())
     }
 

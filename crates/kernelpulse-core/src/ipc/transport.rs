@@ -429,15 +429,33 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(r: &mut R) -> Result<T, IpcError
 
 /// Reads frames from a stream that may time out or return partial data: what has been read is
 /// kept between calls, so a frame split over several reads (or several timeouts) is not lost.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FrameReader {
     buf: Vec<u8>,
     /// When the oldest unfinished frame started to arrive.
     partial_since: Option<Instant>,
     total_read: u64,
+    /// How long a partial frame may stay incomplete.
+    stall_limit: Duration,
+}
+
+impl Default for FrameReader {
+    fn default() -> Self {
+        Self::with_stall_limit(STALL_LIMIT)
+    }
 }
 
 impl FrameReader {
+    /// A reader that gives up on a frame that stays incomplete for longer than `stall_limit`.
+    pub fn with_stall_limit(stall_limit: Duration) -> Self {
+        Self {
+            buf: Vec::new(),
+            partial_since: None,
+            total_read: 0,
+            stall_limit,
+        }
+    }
+
     /// Number of bytes read from the stream so far.
     pub fn bytes_read(&self) -> u64 {
         self.total_read
@@ -449,6 +467,11 @@ impl FrameReader {
         loop {
             if let Some(msg) = self.take_message()? {
                 return Ok(Some(msg));
+            }
+            // A peer that keeps a frame alive with a trickle of bytes never makes a read time
+            // out: the limit is checked before every read, not only when one times out.
+            if self.stalled() {
+                return Err(IpcError::Timeout);
             }
             let mut chunk = [0u8; 16 * 1024];
             match r.read(&mut chunk) {
@@ -467,10 +490,7 @@ impl FrameReader {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
-                    if self
-                        .partial_since
-                        .is_some_and(|since| since.elapsed() > STALL_LIMIT)
-                    {
+                    if self.stalled() {
                         return Err(IpcError::Timeout);
                     }
                     return Ok(None);
@@ -478,6 +498,12 @@ impl FrameReader {
                 Err(e) => return Err(from_io(e)),
             }
         }
+    }
+
+    /// Whether the oldest unfinished frame has been arriving for longer than the stall limit.
+    fn stalled(&self) -> bool {
+        self.partial_since
+            .is_some_and(|since| since.elapsed() > self.stall_limit)
     }
 
     /// Decodes the first frame of the buffer if it is complete.
@@ -520,9 +546,12 @@ impl Endpoint {
             let (dir, private_dir) = match runtime {
                 Some(dir) => (dir, false),
                 None => {
+                    // A relative folder would be resolved against the working directory of
+                    // each process: the collector and the interface would not meet.
                     let tmp = env("TMPDIR")
-                        .filter(|t| !t.is_empty())
-                        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+                        .map(PathBuf::from)
+                        .filter(|t| t.is_absolute())
+                        .unwrap_or_else(|| PathBuf::from("/tmp"));
                     let uid = crate::platform::user::current_uid().unwrap_or_default();
                     (tmp.join(format!("kernelpulse-{uid}")), true)
                 }

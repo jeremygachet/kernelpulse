@@ -31,8 +31,9 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # `Win32_Security_Cryptography_Sip` unlocks WTHelperProvDataFromStateData (signer name of a
-# verified signature), used by `platform::wintrust`.
-windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip"] }
+# verified signature), used by `platform::wintrust`. `Win32_System_Console` unlocks the control
+# handler of `platform::shutdown` and the console attachment of `platform::console`.
+windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip", "Win32_System_Console"] }
 
 [dev-dependencies]
 # Used only by `tests/contracts.rs` to check that `kernelpulse_ai::redact` re-exports the core module.
