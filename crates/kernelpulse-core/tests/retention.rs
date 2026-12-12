@@ -292,6 +292,25 @@ fn open_read_only_migrates_a_v1_database() {
     assert!(ro.purge(NOW, &policy).is_err());
 }
 
+#[test]
+fn open_read_only_leaves_the_vacuum_to_the_collector() {
+    // CR06: the interface must not run the one-off blocking VACUUM on its own thread.
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    make_v1_db(&path, 1);
+    assert_ne!(auto_vacuum(&raw(&path)), 2);
+    drop(Store::open_read_only(&path).unwrap());
+    assert_eq!(user_version(&raw(&path)), 2, "the migration itself is done");
+    assert_ne!(
+        auto_vacuum(&raw(&path)),
+        2,
+        "the VACUUM conversion is left to the next write opening"
+    );
+    // The collector's opening still converts the database.
+    drop(Store::open(&path).unwrap());
+    assert_eq!(auto_vacuum(&raw(&path)), 2);
+}
+
 // -------------------------------------------------------------------- rollup
 
 #[test]
