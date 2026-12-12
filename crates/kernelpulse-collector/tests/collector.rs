@@ -468,3 +468,35 @@ fn log_file_is_capped() {
     drop(CappedLog::open(&path, 1024).unwrap());
     assert!(std::fs::metadata(&path).unwrap().len() <= 1024);
 }
+
+/// CR18: two processes can hold the same log (a second launch, `--once` next to a running
+/// collector). Each keeps its own state: neither may overwrite the other or leave a hole.
+#[test]
+fn log_shared_by_two_writers_keeps_every_line_and_has_no_hole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("collector.log");
+    let mut first = CappedLog::open(&path, 1024).unwrap();
+    writeln!(first, "first: running").unwrap();
+    let mut second = CappedLog::open(&path, 1024).unwrap();
+    writeln!(second, "second: not starting").unwrap();
+    writeln!(first, "first: still running").unwrap();
+    first.flush().unwrap();
+    second.flush().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    for line in [
+        "first: running",
+        "second: not starting",
+        "first: still running",
+    ] {
+        assert!(text.contains(line), "`{line}` was overwritten: {text:?}");
+    }
+
+    // Past the cap, whoever crosses it empties the file; the other keeps writing at the new end.
+    for i in 0..100 {
+        writeln!(first, "first {i:03} {}", "x".repeat(30)).unwrap();
+        writeln!(second, "second {i:03} {}", "y".repeat(30)).unwrap();
+    }
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.len() <= 1024, "size {}", bytes.len());
+    assert!(!bytes.contains(&0), "the log has a NUL-filled hole");
+}
