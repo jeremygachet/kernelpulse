@@ -87,12 +87,24 @@ impl SignatureChecks {
     }
 }
 
+/// Start times are whole seconds, the first sighting of an anomaly is not: a process counts as
+/// started before the anomaly when it started at most this long after it.
+const START_TOLERANCE_SECS: f64 = 2.0;
+
+/// Whether the live process `name` / `start_time` is the one `anomaly` was raised for. A pid can
+/// be reused once its process exited: a process with another name, or one that started after the
+/// anomaly was first seen, is not the flagged one and must not be offered as a target.
+fn is_flagged_process(anomaly: &Anomaly, name: &str, start_time: u64) -> bool {
+    name == anomaly.name && start_time as f64 <= anomaly.since + START_TOLERANCE_SECS
+}
+
 /// One anomaly of the table, with what the row needs from the live data. Copied out of the
 /// shared state so that the lock is not held while the table is drawn.
 struct Row {
     anomaly: Anomaly,
     exe: Option<PathBuf>,
-    /// Name and start time of the process that has the pid of the anomaly now.
+    /// Name and start time of the process that has the pid of the anomaly now, when it is the
+    /// one that was flagged (see [`is_flagged_process`]).
     current: Option<(String, u64)>,
 }
 
@@ -235,7 +247,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                     .snapshot
                     .processes
                     .iter()
-                    .find(|p| p.pid == a.pid)
+                    .find(|p| p.pid == a.pid && is_flagged_process(a, &p.name, p.start_time))
                     .map(|p| (p.name.clone(), p.start_time)),
             })
             .collect();
