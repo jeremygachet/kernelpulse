@@ -8,7 +8,7 @@
 use std::process::ExitCode;
 
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
-use kernelpulse_collector::lock::InstanceLock;
+use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::{
     CappedLog, Cli, LOG_CAP_BYTES, RunContext, USAGE, data_dir_with_env, parse_args, run, run_once,
 };
@@ -43,10 +43,16 @@ fn main() -> ExitCode {
     }
     let _lock = match InstanceLock::acquire_default() {
         Ok(lock) => lock,
-        Err(e) => {
-            // Starting twice (autostart + manual launch) is not a failure.
-            log::info!("not starting: {e:#}");
+        // Starting twice (autostart + manual launch) is not a failure.
+        Err(LockError::AlreadyRunning) => {
+            log::info!("not starting: another collector instance is already running");
             return ExitCode::SUCCESS;
+        }
+        // Anything else means that no collector would ever run: say so, and fail.
+        Err(e) => {
+            log::error!("not starting: {e}");
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
         }
     };
     log::info!("collector started (pid {})", std::process::id());
