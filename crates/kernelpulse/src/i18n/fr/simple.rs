@@ -34,6 +34,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.card.dismiss", "Fermer les détails"),
     ("simple.card.explain", "Expliquer avec l'IA"),
     ("simple.card.memory", "Mémoire : {size}"),
+    (
+        "simple.card.mixed_files",
+        "Ces processus s'exécutent depuis des fichiers différents : aucun éditeur n'est affiché.",
+    ),
     ("simple.card.path", "Emplacement : {path}"),
     ("simple.card.publisher", "Éditeur : {publisher}"),
     ("simple.impact.high", "Élevé"),

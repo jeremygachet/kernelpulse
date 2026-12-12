@@ -75,8 +75,12 @@ pub struct AppRow {
     /// The instance the actions and the identity are taken from: the oldest PID.
     pub rep_pid: Pid,
     pub rep_start_time: u64,
-    /// Executable of the program, when one of its processes tells it.
+    /// Executable of the program, when one of its processes tells it and they all run the same
+    /// file. `None` when the instances run different files: no single identity can speak for
+    /// them (a look-alike must not borrow the signature of the genuine program).
     pub exe: Option<String>,
+    /// The instances run from different files (see [`AppRow::exe`]).
+    pub mixed_exe: bool,
     /// CPU used, in % of the whole machine.
     pub cpu_pct: f32,
     pub mem_bytes: u64,
@@ -103,17 +107,22 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats) -> Vec<AppRow> {
             } else {
                 0.0
             };
+            let mut exes: Vec<&str> = members.iter().filter_map(|p| p.exe.as_deref()).collect();
+            exes.sort_unstable();
+            exes.dedup();
+            let mixed_exe = exes.len() > 1;
             AppRow {
                 name: name.to_string(),
                 instances: members.len(),
                 pids: members.iter().map(|p| p.pid).collect(),
                 rep_pid: rep.pid,
                 rep_start_time: rep.start_time,
-                exe: members
-                    .iter()
-                    .filter(|p| p.exe.is_some())
-                    .min_by_key(|p| p.pid)
-                    .and_then(|p| p.exe.clone()),
+                exe: if mixed_exe {
+                    None
+                } else {
+                    exes.first().map(|e| (*e).to_string())
+                },
+                mixed_exe,
                 cpu_pct,
                 mem_bytes,
                 mem_pct,

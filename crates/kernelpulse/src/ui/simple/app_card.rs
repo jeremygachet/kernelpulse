@@ -72,6 +72,8 @@ pub fn show(
     }
     if let Some(exe) = &row.exe {
         ui.label(RichText::new(tr!("simple.card.path", path = exe)).weak());
+    } else if row.mixed_exe {
+        ui.label(RichText::new(tr!("simple.card.mixed_files")).weak());
     }
     ui.label(tr!("simple.card.cpu", pct = percent_text(row.cpu_pct)));
     ui.label(tr!("simple.card.memory", size = fmt_bytes(row.mem_bytes)));
