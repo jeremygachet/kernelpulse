@@ -33,6 +33,9 @@ const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
 
+/// Reports the free disk space (bytes) where a path lives, `None` when unknown.
+type FreeSpaceProbe<'a> = dyn Fn(&Path) -> Option<u64> + 'a;
+
 pub struct Store {
     pub(super) conn: Connection,
     /// File of the database; `None` for an in-memory one.
@@ -209,6 +212,12 @@ impl Store {
         path: &Path,
         free_space: &dyn Fn(&Path) -> Option<u64>,
     ) -> Result<Self> {
+        Self::open_impl(path, Some(free_space))
+    }
+
+    /// `free_space` is `None` for an opening that must not run the blocking `VACUUM`
+    /// (the conversion is then left to the next regular opening).
+    fn open_impl(path: &Path, free_space: Option<&FreeSpaceProbe<'_>>) -> Result<Self> {
         prepare_location(path)?;
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -226,7 +235,9 @@ impl Store {
                 restrict_logged(&side);
             }
         }
-        convert_to_incremental_vacuum(&conn, path, free_space);
+        if let Some(free_space) = free_space {
+            convert_to_incremental_vacuum(&conn, path, free_space);
+        }
         Ok(Self {
             conn,
             path: Some(path.to_path_buf()),
@@ -235,7 +246,10 @@ impl Store {
 
     /// Opens an existing database without write access. Fails if the file does not exist.
     ///
-    /// A database older than schema v2 is migrated first, through a short write opening.
+    /// A database older than schema v2 is migrated first, through a short write opening. That
+    /// opening never runs the one-off `VACUUM` of the incremental auto-vacuum conversion (a
+    /// blocking pass over the whole file, unacceptable on the interface thread): the collector's
+    /// own opening does it.
     pub fn open_read_only(path: &Path) -> Result<Self> {
         let open = || Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY);
         let probe = open()?;
@@ -243,7 +257,7 @@ impl Store {
         let outdated = schema::user_version(&probe)? < schema::SCHEMA_VERSION;
         drop(probe);
         if outdated {
-            drop(Self::open(path)?);
+            drop(Self::open_impl(path, None)?);
         }
         let conn = open()?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
