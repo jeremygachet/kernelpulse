@@ -1,5 +1,3 @@
-//! Owned by T13.
-//!
 //! Owner-only access control of the named pipe (Windows).
 //!
 //! The pipe of the collector must be reachable by the current user and nobody else: the default

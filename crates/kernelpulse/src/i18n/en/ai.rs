@@ -1,5 +1,3 @@
-//! Owned by T02b; extended by T16.
-//!
 //! English catalog, domain `ai`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

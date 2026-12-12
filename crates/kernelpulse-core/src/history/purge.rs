@@ -1,5 +1,3 @@
-//! Owned by T05.
-//!
 //! Batched purge by tier and size ceiling.
 //!
 //! Every deletion goes by batches of [`PURGE_BATCH`] rows, each in its own transaction, with a

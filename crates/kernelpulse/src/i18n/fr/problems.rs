@@ -1,5 +1,3 @@
-//! Owned by T02b; extended by T19 and T29.
-//!
 //! French catalog, domain `problems`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

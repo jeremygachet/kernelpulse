@@ -1,5 +1,3 @@
-//! Owned by T01 (contracts); the submodules are filled by T07 and T18.
-//!
 //! Diagnostic data: the machine inventory (read once) and which metrics are available.
 
 pub mod activity;

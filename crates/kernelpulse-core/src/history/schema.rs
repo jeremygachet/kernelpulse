@@ -1,5 +1,3 @@
-//! Owned by T05.
-//!
 //! SQLite schema and migrations of the history database.
 //!
 //! * **v1**: the four raw tables written by the prototype. It never set `PRAGMA user_version`,

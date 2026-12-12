@@ -1,5 +1,3 @@
-//! Owned by T09.
-//!
 //! Killing a child process together with its descendants (process group / Job Object).
 //!
 //! The real `claude` CLI runs under Node and spawns children of its own, so killing only the

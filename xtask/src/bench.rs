@@ -8,7 +8,6 @@
 //! inflate it; it is only meaningful over a long window (use `--secs 300` or more).
 //!
 //! CPU percentages are expressed in percent of one core, as reported by sysinfo.
-//! Owned by T03.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

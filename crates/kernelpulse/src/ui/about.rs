@@ -1,5 +1,3 @@
-//! Owned by T31.
-//!
 //! About window (version, license, the not-an-antivirus notice) and the first-launch notice.
 //!
 //! The notice is shown once, at the first launch, in a dialog of its own; the About window

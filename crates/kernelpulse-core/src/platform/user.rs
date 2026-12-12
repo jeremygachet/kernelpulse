@@ -1,6 +1,4 @@
 //! Identity of the current user: used to name the IPC socket / pipe and to set its permissions.
-//!
-//! Owned by T01; T18 only adds `is_elevated`.
 
 /// Numeric user id on Unix; `None` on Windows.
 pub fn current_uid() -> Option<u32> {

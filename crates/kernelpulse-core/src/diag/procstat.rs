@@ -1,5 +1,3 @@
-//! Owned by T07.
-//!
 //! Parsers for the Linux `/proc/stat`, `/proc/vmstat` and `/proc/meminfo` files, and the CPU time
 //! breakdown computed from two `/proc/stat` readings. The parsers take text so they run (and are
 //! tested) on every platform; only the `read_*` helpers are Linux-specific.

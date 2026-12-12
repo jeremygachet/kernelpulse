@@ -1,5 +1,3 @@
-//! Owned by T04 (review fix CR21).
-//!
 //! Giving a windowless Windows program the console of the terminal that started it.
 //!
 //! The collector is built for the GUI subsystem so that autostart never flashes a console

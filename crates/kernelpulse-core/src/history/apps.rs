@@ -1,5 +1,3 @@
-//! Owned by T30.
-//!
 //! Per-application activity history (timeline): which applications ran around an instant, which
 //! one weighed most over a period, and the disk activity curve of the timeline.
 //!

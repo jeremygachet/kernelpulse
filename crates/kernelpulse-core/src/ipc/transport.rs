@@ -1,5 +1,3 @@
-//! Owned by T13.
-//!
 //! Local socket / named pipe transport and message framing.
 //!
 //! Every message is one frame: a `u32` little-endian length, then the postcard encoding of the

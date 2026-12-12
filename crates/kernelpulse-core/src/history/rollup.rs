@@ -1,5 +1,3 @@
-//! Owned by T05.
-//!
 //! Minute and hour roll-ups of the raw samples.
 //!
 //! Raw samples older than `raw_hours` become one row per minute (`avg_*` and `max_*` columns),

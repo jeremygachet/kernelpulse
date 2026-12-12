@@ -1,5 +1,3 @@
-//! Owned by T29.
-//!
 //! Table of executables already seen on this machine (new-application detection, M4) and the
 //! watcher that turns the first sight of an executable into an anomaly.
 //!

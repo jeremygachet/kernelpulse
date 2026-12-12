@@ -1,5 +1,3 @@
-//! Owned by T15.
-//!
 //! French catalog, domain `diagnostic`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

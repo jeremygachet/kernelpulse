@@ -1,5 +1,3 @@
-//! Owned by T30.
-//!
 //! French catalog, domain `timeline`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

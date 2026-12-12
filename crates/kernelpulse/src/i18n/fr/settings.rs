@@ -1,5 +1,3 @@
-//! Owned by T02b; extended by T16.
-//!
 //! French catalog, domain `settings`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

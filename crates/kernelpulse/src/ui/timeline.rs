@@ -1,5 +1,3 @@
-//! Owned by T30.
-//!
 //! Interactive timeline (M3): four small-multiple curves (CPU, memory, disk, network) over the
 //! same period, with hatched idle periods (Windows only), a tooltip naming the application
 //! behind what is under the pointer, a click that selects an instant and a drag that selects a

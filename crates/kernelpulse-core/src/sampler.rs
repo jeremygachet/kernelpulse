@@ -1,7 +1,7 @@
 //! Sampling of the system: reads processes and system metrics into a [`Snapshot`].
 //!
 //! Extracted from the former collector thread: no GUI, no thread, no persistence. Time is read
-//! through a [`Clock`] so that tests can inject it. Owned by T01; T07 enriches it.
+//! through a [`Clock`] so that tests can inject it.
 
 use std::time::Instant;
 

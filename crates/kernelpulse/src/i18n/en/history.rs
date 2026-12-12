@@ -1,5 +1,3 @@
-//! Owned by T02b.
-//!
 //! English catalog, domain `history`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[
