@@ -189,7 +189,9 @@ pub struct AiUi {
     question: String,
     context: Option<String>,
     show_context: bool,
-    running: Option<(Receiver<anyhow::Result<AiReport>>, Instant)>,
+    /// The analysis in flight: its answer, when it started, and the label of the process it was
+    /// asked for (the target may change while it runs).
+    running: Option<(Receiver<anyhow::Result<AiReport>>, Instant, String)>,
     result: Option<(String, anyhow::Result<AiReport>)>,
     backend: Backend,
     /// The API key being typed. Emptied as soon as it is handed to the keyring.
@@ -376,16 +378,18 @@ impl AiUi {
         };
     }
 
-    fn poll(&mut self, target_label: &str) {
-        let Some((rx, _)) = &self.running else { return };
+    fn poll(&mut self) {
+        let Some((rx, _, who)) = &self.running else {
+            return;
+        };
         match rx.try_recv() {
             Ok(r) => {
-                self.result = Some((target_label.to_string(), r));
+                self.result = Some((who.clone(), r));
                 self.running = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.result = Some((target_label.to_string(), Err(ThreadStopped.into())));
+                self.result = Some((who.clone(), Err(ThreadStopped.into())));
                 self.running = None;
             }
         }
@@ -492,7 +496,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .find(|p| p.pid == pid)
             .map(|p| format!("{} (PID {pid})", p.name))
     });
-    app.ai.poll(target_label.as_deref().unwrap_or("?"));
+    app.ai.poll();
     app.ai.poll_job();
     app.ai.ensure_status(ui.ctx());
     let kind = settings.ai_provider;
@@ -587,10 +591,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let _ = tx.send(r);
                     ctx.request_repaint();
                 });
-                app.ai.running = Some((rx, Instant::now()));
+                app.ai.running = Some((rx, Instant::now(), label.clone()));
                 app.ai.result = None;
             }
-            if let Some((_, started)) = &app.ai.running {
+            if let Some((_, started, _)) = &app.ai.running {
                 ui.spinner();
                 ui.label(tr!("ai.running", n = started.elapsed().as_secs()));
             }
