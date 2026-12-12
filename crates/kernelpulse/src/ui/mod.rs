@@ -38,6 +38,13 @@ use kernelpulse_core::model::{Pid, Snapshot};
 use crate::i18n;
 use crate::tr;
 use live::{Collector, FallbackReason, LiveLink, LiveSource, SourceMode};
+use process_table::{NoPriority, PriorityCache, PriorityProvider, SystemPriority};
+
+/// Whether the live states are worth receiving: false when the window is minimized or hidden
+/// (nobody sees them, so nothing is sampled, pushed or repainted).
+pub fn should_subscribe(info: &egui::ViewportInfo) -> bool {
+    info.minimized != Some(true) && info.occluded != Some(true)
+}
 
 /// Installs the fonts and applies the theme and the text scale. Called once when the window is
 /// created (and by the test harness); afterwards [`App`] re-applies them when the settings change.
@@ -129,6 +136,8 @@ pub struct App {
     pub selected: Option<Pid>,
     pub pending: Option<PendingAction>,
     pub nice_value: i32,
+    /// Priorities of the rows shown, read on demand and kept a few seconds.
+    pub priority_cache: PriorityCache,
     pub status: Option<(String, bool, Instant)>,
     // Autres onglets
     pub history: history_view::HistoryUi,
@@ -165,6 +174,7 @@ impl App {
         );
         app.persist_language = true;
         app.persist_settings = true;
+        app.set_priority_provider(Box::new(SystemPriority));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -249,6 +259,8 @@ impl App {
             selected: None,
             pending: None,
             nice_value: 0,
+            // Tests never look at the real processes; `App::new` installs the system provider.
+            priority_cache: PriorityCache::new(Box::new(NoPriority)),
             status: None,
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
@@ -259,6 +271,11 @@ impl App {
             persist_language: false,
             persist_settings: false,
         }
+    }
+
+    /// Replaces where the priority of the displayed processes is read (tests count the calls).
+    pub fn set_priority_provider(&mut self, provider: Box<dyn PriorityProvider>) {
+        self.priority_cache = PriorityCache::new(provider);
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.
@@ -511,6 +528,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Tell the live source whether anybody can see the window.
+        self.collector
+            .visible
+            .set(ctx.input(|i| should_subscribe(i.viewport())));
         i18n::set_lang(self.current_lang());
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
@@ -530,7 +551,9 @@ impl eframe::App for App {
         theme::paint_focus_ring(&ctx);
         // The AI analysis thread does not know the egui context: keep refreshing while it runs.
         if self.ai.is_running() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            self.collector
+                .visible
+                .request_repaint_after(&ctx, std::time::Duration::from_millis(250));
         }
     }
 }

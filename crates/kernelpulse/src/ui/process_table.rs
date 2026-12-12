@@ -1,6 +1,8 @@
 //! Process table: sorting, filtering, tree layout, and the rows with their context menu.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
@@ -14,11 +16,106 @@ use kernelpulse_core::actions::{self, Action};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::model::{Pid, ProcInfo, ProcState};
 
-fn compare(a: &ProcInfo, b: &ProcInfo, key: SortKey) -> std::cmp::Ordering {
+/// How long a priority read stays valid.
+pub const PRIORITY_TTL: Duration = Duration::from_secs(5);
+/// A priority not looked at for this long is forgotten (it can no longer help to sort).
+const PRIORITY_KEEP: Duration = Duration::from_secs(60);
+
+/// Where the priority (`nice`) of a process comes from. The sampler does not read it for every
+/// process (a system call each): the table asks for the rows it shows, through this trait so that
+/// tests can count the calls.
+pub trait PriorityProvider {
+    fn priority(&self, pid: Pid) -> Option<i32>;
+}
+
+/// Reads the priority from the operating system.
+pub struct SystemPriority;
+
+impl PriorityProvider for SystemPriority {
+    fn priority(&self, pid: Pid) -> Option<i32> {
+        actions::get_priority(pid)
+    }
+}
+
+/// Knows no priority and reads nothing: for tests, which never look at the real processes.
+pub struct NoPriority;
+
+impl PriorityProvider for NoPriority {
+    fn priority(&self, _pid: Pid) -> Option<i32> {
+        None
+    }
+}
+
+/// Priorities read for the visible rows, valid for [`PRIORITY_TTL`]. The clock is a parameter.
+pub struct PriorityCache {
+    provider: Box<dyn PriorityProvider>,
+    /// pid -> (priority, time of the read). An unreadable priority is cached too.
+    entries: HashMap<Pid, (Option<i32>, Instant)>,
+    last_prune: Option<Instant>,
+}
+
+impl PriorityCache {
+    pub fn new(provider: Box<dyn PriorityProvider>) -> Self {
+        Self {
+            provider,
+            entries: HashMap::new(),
+            last_prune: None,
+        }
+    }
+
+    /// Priority of `pid`: from the cache while it is fresh at `now`, read again otherwise.
+    pub fn get(&mut self, pid: Pid, now: Instant) -> Option<i32> {
+        match self.entries.get(&pid) {
+            Some((value, at)) if now.saturating_duration_since(*at) < PRIORITY_TTL => *value,
+            _ => self.refresh(pid, now),
+        }
+    }
+
+    /// Reads the priority now, whatever the cache holds.
+    pub fn refresh(&mut self, pid: Pid, now: Instant) -> Option<i32> {
+        let value = self.provider.priority(pid);
+        self.entries.insert(pid, (value, now));
+        value
+    }
+
+    /// What is known about `pid`, fresh or not; never reads. Used to sort.
+    pub fn peek(&self, pid: Pid) -> Option<i32> {
+        self.entries.get(&pid).and_then(|(value, _)| *value)
+    }
+
+    /// Forgets old entries (processes that are gone or no longer shown). Cheap to call on every
+    /// frame: it only works once per [`PRIORITY_TTL`].
+    pub fn prune(&mut self, now: Instant) {
+        if self
+            .last_prune
+            .is_some_and(|at| now.saturating_duration_since(at) < PRIORITY_TTL)
+        {
+            return;
+        }
+        self.last_prune = Some(now);
+        self.entries
+            .retain(|_, (_, at)| now.saturating_duration_since(*at) < PRIORITY_KEEP);
+    }
+}
+
+/// Order of two priorities for the sort: rows whose priority is known come first, in the chosen
+/// direction; unknown ones go last in both directions.
+pub fn compare_priority(a: Option<i32>, b: Option<i32>, desc: bool) -> Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) if desc => y.cmp(&x),
+        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+fn compare(a: &ProcInfo, b: &ProcInfo, key: SortKey) -> Ordering {
     match key {
         SortKey::Pid => a.pid.cmp(&b.pid),
         SortKey::User => a.user.cmp(&b.user),
-        SortKey::Priority => a.nice.cmp(&b.nice),
+        // Needs the priority cache and the direction: see `build_rows`.
+        SortKey::Priority => Ordering::Equal,
         SortKey::State => a.state.letter().cmp(b.state.letter()),
         SortKey::Cpu => a.cpu.total_cmp(&b.cpu),
         SortKey::Mem => a.mem.cmp(&b.mem),
@@ -43,7 +140,17 @@ fn build_rows<'a>(app: &App, procs: &'a [ProcInfo]) -> Vec<(usize, &'a ProcInfo)
                 .as_deref()
                 .is_some_and(|u| u.to_lowercase().contains(&f))
     };
+    let known_nice = |p: &ProcInfo| p.nice.or_else(|| app.priority_cache.peek(p.pid));
     let cmp = |a: &&ProcInfo, b: &&ProcInfo| {
+        if app.sort == SortKey::Priority {
+            // Only the rows whose priority was read (the ones shown lately) can be ordered.
+            let o = compare_priority(known_nice(a), known_nice(b), app.sort_desc);
+            return o.then(if app.sort_desc {
+                b.pid.cmp(&a.pid)
+            } else {
+                a.pid.cmp(&b.pid)
+            });
+        }
         let o = compare(a, b, app.sort);
         if app.sort_desc { o.reverse() } else { o }
     };
@@ -95,12 +202,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     let row_h = theme::row_height(app.settings.read().ok().and_then(|s| s.ui_mode));
     let t = theme::current(ui.ctx());
     let mut selected_row: Option<egui::Rect> = None;
+    let now = Instant::now();
+    app.priority_cache.prune(now);
 
     let headers: [(&str, Option<SortKey>); 12] = [
         (tr!("process.col.pid"), Some(SortKey::Pid)),
         (tr!("process.col.user"), Some(SortKey::User)),
-        // Sorting by priority is disabled until T17: the sampler no longer reads it for every process.
-        (tr!("process.col.nice"), None),
+        (tr!("process.col.nice"), Some(SortKey::Priority)),
         (tr!("process.col.state"), Some(SortKey::State)),
         (tr!("process.col.cpu"), Some(SortKey::Cpu)),
         (tr!("process.col.mem"), Some(SortKey::Mem)),
@@ -149,13 +257,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     } else {
                         String::new()
                     };
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(format!("{label}{arrow}")).strong())
-                                .frame(false),
-                        )
-                        .clicked()
-                    {
+                    let mut button = ui.add(
+                        egui::Button::new(RichText::new(format!("{label}{arrow}")).strong())
+                            .frame(false),
+                    );
+                    if key == SortKey::Priority {
+                        button = button.on_hover_text(tr!("common.priority_tooltip"));
+                    }
+                    if button.clicked() {
                         if app.sort == key {
                             app.sort_desc = !app.sort_desc;
                         } else {
@@ -180,8 +289,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     ui.label(p.user.as_deref().unwrap_or("?"));
                 });
                 row.col(|ui| {
-                    // The sampler does not read the priority: read it for the displayed rows only.
-                    let nice = p.nice.or_else(|| actions::get_priority(p.pid));
+                    // The sampler does not read the priority: read it for the displayed rows only,
+                    // at most every few seconds.
+                    let nice = p.nice.or_else(|| app.priority_cache.get(p.pid, now));
                     ui.monospace(nice.map(|n| n.to_string()).unwrap_or_default());
                 });
                 row.col(|ui| {
@@ -293,7 +403,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         } else {
             Some(pid)
         };
-        app.nice_value = actions::get_priority(pid).unwrap_or(0);
+        app.nice_value = app.priority_cache.refresh(pid, now).unwrap_or(0);
     }
     if ctx_action.is_some() {
         app.pending = ctx_action;
