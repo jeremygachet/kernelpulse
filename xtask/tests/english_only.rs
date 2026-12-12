@@ -268,6 +268,56 @@ fn scanned_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+// ---------------------------------------------------------------- guard self-tests
+
+#[test]
+fn every_french_accent_is_detected() {
+    // CR66: the guard used to know only a dozen accented letters.
+    for text in [
+        "// pâte à tartiner",
+        "// sûr de l'âge",
+        "// naïve",
+        "// Noël, ëtre",
+        "// über",
+        "// cœur",
+        "// ÂÛËÏÜŒ",
+        "// ÿ",
+    ] {
+        assert!(french_problem(text).is_some(), "not detected: {text}");
+    }
+    assert!(french_problem("// plain English comment, 5 % of a core …").is_none());
+}
+
+#[test]
+fn escaped_quote_char_literal_does_not_desynchronise_the_scanner() {
+    // CR67: after the char literal '\'' the scanner used to read the closing quote as the start
+    // of a new literal and swallowed the following comment into a string.
+    let src = r#"const Q: [char; 2] = ['\'','"'];
+// pour le test
+const S: &str = "x";
+"#;
+    let items = scan("crates/x/src/lib.rs", src);
+    assert!(
+        items
+            .iter()
+            .any(|(kind, text, _)| *kind == Kind::Comment && text.contains("pour le test")),
+        "the comment after the char literals was swallowed: {items:?}"
+    );
+}
+
+#[test]
+fn char_literals_of_every_shape_are_skipped() {
+    let src = r#"let a = 'x'; let b = '\n'; let c = '\u{e9}'; let d = '\''; let e: &'static str = "s"; // done
+"#;
+    let items = scan("crates/x/src/lib.rs", src);
+    assert!(
+        items
+            .iter()
+            .any(|(kind, text, _)| *kind == Kind::Comment && text.contains("done")),
+        "{items:?}"
+    );
+}
+
 /// Guard: a moved or renamed directory would leave the scan empty and the test green.
 #[test]
 fn scan_finds_files() {
