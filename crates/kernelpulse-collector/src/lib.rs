@@ -62,9 +62,12 @@ pub const LOG_CAP_BYTES: u64 = 1024 * 1024;
 /// A log file that never grows beyond a cap: once a write would pass it, the file is emptied
 /// and restarted. Crude on purpose (no rotation, no second file): the log of a windowless
 /// process only has to help with the last problem.
+///
+/// Several processes can hold the same file (a second launch, `--once` next to a running
+/// collector), so no position or size is cached: each write looks at the real length and goes to
+/// the real end. (`O_APPEND` is not used: on Windows it would forbid emptying the file.)
 pub struct CappedLog {
     file: File,
-    written: u64,
     cap: u64,
 }
 
@@ -74,32 +77,26 @@ impl CappedLog {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(path)?;
-        let mut written = file.metadata()?.len();
-        if written > cap {
+        if file.metadata()?.len() > cap {
             file.set_len(0)?;
-            written = 0;
         }
-        file.seek(SeekFrom::Start(written))?;
-        Ok(Self { file, written, cap })
+        Ok(Self { file, cap })
     }
 }
 
 impl Write for CappedLog {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.written + buf.len() as u64 > self.cap {
+        if self.file.metadata()?.len() + buf.len() as u64 > self.cap {
             self.file.set_len(0)?;
-            self.file.seek(SeekFrom::Start(0))?;
-            self.written = 0;
         }
-        let n = self.file.write(buf)?;
-        self.written += n as u64;
-        Ok(n)
+        self.file.seek(SeekFrom::End(0))?;
+        self.file.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
