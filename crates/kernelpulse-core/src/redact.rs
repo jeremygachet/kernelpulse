@@ -48,35 +48,171 @@ fn redact_url_credentials(s: &str) -> String {
     s.to_string()
 }
 
+/// Flags whose value is an HTTP header (`curl -H "Authorization: Bearer ..."`).
+const HEADER_FLAGS: &[&str] = &["-H", "--header", "--proxy-header"];
+
+/// Flags whose value is `user[:password]` (`curl -u alice:secret`).
+const USER_FLAGS: &[&str] = &["-u", "--user", "--proxy-user", "-U"];
+
+/// Well-known single-dash options that start with `-p` and are not a glued password.
+const P_FLAG_WORDS: &[&str] = &["print", "print0", "profile", "preset", "port", "path"];
+
+/// What the next argument is, given the flag just seen.
+#[derive(Clone, Copy, PartialEq)]
+enum Pending {
+    Nothing,
+    /// A secret value: masked whole.
+    Secret,
+    /// An HTTP header: its value is masked when the header looks sensitive.
+    Header,
+    /// `user[:password]`: the password is masked.
+    User,
+}
+
+/// Masks the value of a sensitive header (`Authorization: Bearer x` becomes
+/// `Authorization: <masked>`).
+fn redact_header(header: &str) -> String {
+    if !is_sensitive_name(header) {
+        return header.to_string();
+    }
+    match header.split_once(':') {
+        Some((name, _)) => format!("{name}: {MASK}"),
+        None => MASK.to_string(),
+    }
+}
+
+/// Masks the password of `user:password`.
+fn redact_user(user: &str) -> String {
+    match user.split_once(':') {
+        Some((name, _)) => format!("{name}:{MASK}"),
+        None => user.to_string(),
+    }
+}
+
+/// `-p<value>` glued to the flag (`mysql -pSecret`), as opposed to a port (`-p8080`) or a
+/// well-known option (`-profile`). A sensitive lowercase word (`-pass`) is a flag whose value
+/// follows as the next argument, not a glued value.
+fn is_glued_p_value(arg: &str) -> bool {
+    let Some(rest) = arg.strip_prefix("-p") else {
+        return false;
+    };
+    let flag_like = rest
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || matches!(c, '_' | '-'));
+    !rest.is_empty()
+        && !rest
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ':' | '-' | ',' | '.'))
+        && !P_FLAG_WORDS.contains(&&arg[1..])
+        && !(flag_like && is_sensitive_name(arg))
+}
+
+/// An argument that holds whitespace and a sensitive word, and that no rule could take apart.
+fn has_sensitive_word(arg: &str) -> bool {
+    !arg.contains(MASK)
+        && arg
+            .split(|c: char| c.is_whitespace() || matches!(c, '=' | ':'))
+            .any(|w| !w.is_empty() && is_sensitive_name(w))
+}
+
 /// Returns a copy of the arguments where sensitive values are masked.
+///
+/// Masking is best effort: it understands `--password x`, `KEY=x`, URL credentials, long
+/// tokens, `-H "Authorization: ..."`, `-u user:password`, a glued `-p<value>` and shell
+/// snippets (`sh -c "mysql --password x"`, re-split and masked recursively). An argument that
+/// holds whitespace and a sensitive word that no rule understands is masked whole (fail
+/// closed). The first argument (the program) only gets the name-based rules.
 pub fn redact_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
-    let mut mask_next = false;
-    for arg in args {
-        if mask_next {
-            out.push(MASK.to_string());
-            mask_next = false;
+    let mut pending = Pending::Nothing;
+    for (i, arg) in args.iter().enumerate() {
+        match std::mem::replace(&mut pending, Pending::Nothing) {
+            Pending::Nothing => {}
+            Pending::Secret => {
+                out.push(MASK.to_string());
+                continue;
+            }
+            Pending::Header => {
+                out.push(redact_header(arg));
+                continue;
+            }
+            Pending::User => {
+                out.push(redact_user(arg));
+                continue;
+            }
+        }
+        // --password=xxx, TOKEN=xxx, -Dapi.key=xxx, --header=Authorization: x, --user=a:b
+        if let Some((k, val)) = arg.split_once('=') {
+            if is_sensitive_name(k.rsplit('.').next().unwrap_or(k)) {
+                out.push(format!("{k}={MASK}"));
+                continue;
+            }
+            if HEADER_FLAGS.contains(&k) {
+                out.push(format!("{k}={}", redact_header(val)));
+                continue;
+            }
+            if USER_FLAGS.contains(&k) {
+                out.push(format!("{k}={}", redact_user(val)));
+                continue;
+            }
+        }
+        if i > 0 && is_glued_p_value(arg) {
+            out.push(format!("-p{MASK}"));
             continue;
         }
-        // --password=xxx, TOKEN=xxx, -Dapi.key=xxx
-        if let Some((k, _)) = arg.split_once('=')
-            && is_sensitive_name(k.rsplit('.').next().unwrap_or(k))
-        {
-            out.push(format!("{k}={MASK}"));
-            continue;
+        // Glued -H"Authorization: x" and -ualice:secret
+        if !arg.starts_with("--") {
+            if let Some(h) = arg.strip_prefix("-H").filter(|h| h.contains(':')) {
+                out.push(format!("-H{}", redact_header(h)));
+                continue;
+            }
+            if let Some(u) = arg.strip_prefix("-u").filter(|u| u.contains(':')) {
+                out.push(format!("-u{}", redact_user(u)));
+                continue;
+            }
         }
         // --password xxx
         if arg.starts_with('-') && !arg.contains('=') && is_sensitive_name(arg) {
             out.push(arg.clone());
-            mask_next = true;
+            pending = Pending::Secret;
+            continue;
+        }
+        if HEADER_FLAGS.contains(&arg.as_str()) {
+            out.push(arg.clone());
+            pending = Pending::Header;
+            continue;
+        }
+        if USER_FLAGS.contains(&arg.as_str()) {
+            out.push(arg.clone());
+            pending = Pending::User;
             continue;
         }
         let a = redact_url_credentials(arg);
         if looks_like_token(&a) {
             out.push(MASK.to_string());
-        } else {
-            out.push(a);
+            continue;
         }
+        if i > 0 && a.contains(char::is_whitespace) {
+            // A shell snippet or a multi-word value: take it apart and mask recursively; keep
+            // the original text when nothing was masked.
+            let words = split_command_line(&a);
+            let masked = redact_args(&words);
+            if masked != words {
+                out.push(
+                    masked
+                        .iter()
+                        .map(|w| quote_if_needed(w))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            } else if has_sensitive_word(&a) {
+                out.push(MASK.to_string());
+            } else {
+                out.push(a);
+            }
+            continue;
+        }
+        out.push(a);
     }
     out
 }
@@ -133,7 +269,24 @@ const TRUNCATION_MARK: &str = "…[truncated]";
 /// spaces and are removed; a backslash only escapes a double quote inside double quotes (it is a
 /// path separator on Windows). An unterminated quote runs to the end of the line, so that a
 /// secret is masked whole rather than leaking its tail.
+///
+/// `\"` is ambiguous: an escaped quote on Unix, but the end of `"C:\dir\"` on Windows. The line
+/// is first read with the escape; if that leaves a quote open, it is read again with the
+/// backslash as a plain character.
 fn split_command_line(cmd: &str) -> Vec<String> {
+    split_command_line_checked(cmd).0
+}
+
+/// [`split_command_line`], also telling whether a quote was left open.
+fn split_command_line_checked(cmd: &str) -> (Vec<String>, bool) {
+    let (args, open) = parse_command_line(cmd, true);
+    if open {
+        return parse_command_line(cmd, false);
+    }
+    (args, false)
+}
+
+fn parse_command_line(cmd: &str, backslash_escapes_quote: bool) -> (Vec<String>, bool) {
     let mut args = Vec::new();
     let mut cur = String::new();
     let mut in_arg = false;
@@ -144,7 +297,11 @@ fn split_command_line(cmd: &str) -> Vec<String> {
             Some(q) => {
                 if c == q {
                     quote = None;
-                } else if c == '\\' && q == '"' && chars.peek() == Some(&'"') {
+                } else if backslash_escapes_quote
+                    && c == '\\'
+                    && q == '"'
+                    && chars.peek() == Some(&'"')
+                {
                     cur.push('"');
                     chars.next();
                 } else {
@@ -170,7 +327,7 @@ fn split_command_line(cmd: &str) -> Vec<String> {
     if in_arg {
         args.push(cur);
     }
-    args
+    (args, quote.is_some())
 }
 
 /// Puts an argument back on a command line, quoting it if it contains a space or a quote.
@@ -186,7 +343,13 @@ fn quote_if_needed(arg: &str) -> String {
 /// so `--password "a b"` is one value), secrets masked, arguments reassembled, then cut to
 /// [`MAX_PERSISTED_CMDLINE`] bytes on a character boundary with a truncation mark.
 pub fn redact_for_storage(cmd: &str) -> String {
-    let masked = redact_args(&split_command_line(cmd))
+    let (args, open_quote) = split_command_line_checked(cmd);
+    let mut args = redact_args(&args);
+    if open_quote && let Some(last) = args.last_mut() {
+        // Fail closed: nobody knows where the unterminated quote was meant to end.
+        *last = MASK.to_string();
+    }
+    let masked = args
         .iter()
         .map(|a| quote_if_needed(a))
         .collect::<Vec<_>>()
@@ -353,5 +516,121 @@ mod tests {
             "C:\\Users\\<user>\\a.exe"
         );
         assert_eq!(redact_home("/home/élodie"), "/home/<user>");
+    }
+
+    // ---- F06: multi-word arguments, headers, credentials, glued -p, Windows paths
+
+    fn assert_no_leak(input: &str, needles: &[&str]) {
+        let out = redact_for_storage(input);
+        for n in needles {
+            assert!(!out.contains(n), "{n:?} leaked: {input} -> {out}");
+        }
+        // The redaction must be stable when applied to its own output (migration re-runs it).
+        assert_eq!(redact_for_storage(&out), out, "not idempotent: {input}");
+    }
+
+    #[test]
+    fn masks_secret_inside_a_shell_c_argument() {
+        assert_no_leak(r#"sh -c "mysql --password hunter2""#, &["hunter2"]);
+        assert_no_leak(r#"bash -c 'curl --token=abc123 http://x'"#, &["abc123"]);
+        let args = v(&["sh", "-c", "mysql --password hunter2 -e 'select 1'"]);
+        let out = redact_args(&args).join(" ");
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(out.contains("mysql"), "{out}");
+    }
+
+    #[test]
+    fn keeps_a_multiword_argument_without_secret() {
+        let args = v(&["app", "--title", "hello big world", "C:\\Program Files\\x"]);
+        assert_eq!(redact_args(&args), args);
+    }
+
+    #[test]
+    fn masks_authorization_and_cookie_headers() {
+        assert_no_leak(
+            r#"curl -H "Authorization: Bearer abc123" https://x/y"#,
+            &["abc123"],
+        );
+        assert_no_leak(
+            r#"curl --header "Cookie: sid=abc123" https://x"#,
+            &["abc123"],
+        );
+        assert_no_leak(
+            r#"curl --header="X-Api-Token: abc123" https://x"#,
+            &["abc123"],
+        );
+        assert_no_leak(
+            r#"curl -H"Authorization: Bearer abc123" https://x"#,
+            &["abc123"],
+        );
+        let out = redact_args(&v(&["curl", "-H", "Accept: application/json"]));
+        assert_eq!(out, v(&["curl", "-H", "Accept: application/json"]));
+        let out = redact_args(&v(&["curl", "-H", "Authorization: Bearer abc123"]));
+        assert_eq!(out[2], format!("Authorization: {MASK}"));
+    }
+
+    #[test]
+    fn masks_the_password_of_user_colon_password() {
+        assert_no_leak("curl -u alice:s3cretpw https://x", &["s3cretpw"]);
+        assert_no_leak("curl --user alice:s3cretpw https://x", &["s3cretpw"]);
+        assert_no_leak("curl --user=alice:s3cretpw https://x", &["s3cretpw"]);
+        assert_no_leak("curl -ualice:s3cretpw https://x", &["s3cretpw"]);
+        let out = redact_args(&v(&["curl", "-u", "alice:s3cretpw"]));
+        assert_eq!(out[2], format!("alice:{MASK}"));
+        // No password part: nothing to hide.
+        assert_eq!(
+            redact_args(&v(&["ps", "-u", "root"])),
+            v(&["ps", "-u", "root"])
+        );
+    }
+
+    #[test]
+    fn masks_a_glued_dash_p_value() {
+        assert_no_leak("mysql -pS3cretPw -e 'select 1'", &["S3cretPw"]);
+        assert_no_leak("mysql -pPassword1 db", &["Password1"]);
+        assert_eq!(
+            redact_args(&v(&["mysql", "-pS3cretPw"])),
+            v(&["mysql", &format!("-p{MASK}")])
+        );
+        // Ports and well-known flags are not passwords.
+        let keep = v(&["nc", "-p8080", "-profile", "-print0", "-p"]);
+        assert_eq!(redact_args(&keep), keep);
+    }
+
+    #[test]
+    fn windows_path_ending_in_a_backslash_does_not_swallow_the_rest() {
+        let out = redact_for_storage(r#"app --dir "C:\foo\" --password hunter2"#);
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(out.contains("--dir"), "{out}");
+        let args = split_command_line(r#"app --dir "C:\foo\" --password hunter2"#);
+        assert_eq!(
+            args,
+            v(&["app", "--dir", "C:\\foo\\", "--password", "hunter2"])
+        );
+        // A genuinely escaped quote still works.
+        assert_eq!(
+            split_command_line(r#"say "he said \"hi\" ok" x"#),
+            v(&["say", "he said \"hi\" ok", "x"])
+        );
+    }
+
+    #[test]
+    fn open_quote_fails_closed() {
+        assert_no_leak(r#"app "notes: my secret value"#, &["my secret value"]);
+        assert_no_leak(r#"app --user O'Brien --password hunter2"#, &["hunter2"]);
+        assert_no_leak(r#"mysql -p"S3cretPw"#, &["S3cretPw"]);
+        // The tail of an unterminated quote is masked as a whole.
+        let out = redact_for_storage(r#"app --name "unterminated tail"#);
+        assert!(!out.contains("unterminated"), "{out}");
+        assert!(out.starts_with("app --name"), "{out}");
+    }
+
+    #[test]
+    fn whitespace_plus_sensitive_word_masks_the_whole_argument() {
+        let out = redact_args(&v(&["echo", "the password is hunter2"]));
+        assert_eq!(out, v(&["echo", MASK]));
+        // The program path (argument 0) may contain such words.
+        let exe = v(&["C:\\Program Files\\Key Manager\\km.exe", "--help"]);
+        assert_eq!(redact_args(&exe), exe);
     }
 }

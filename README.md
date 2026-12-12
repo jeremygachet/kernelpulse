@@ -59,8 +59,9 @@ export ANTHROPIC_API_KEY=sk-ant-...   # PowerShell: $env:ANTHROPIC_API_KEY="sk-a
 Nothing is sent automatically: you prepare the file, review it, then click “Send”.
 The AI can be wrong: never disable a protection (antivirus, firewall, updates) based only on its analysis.
 Sensitive values in the command line (`--password`, `TOKEN=`, credentials in URLs,
-long tokens) and user names in paths are masked; environment variables
-are never transmitted. The server-side automatic fallback (`fallbacks`) is enabled if the main model
+long tokens, `-H "Authorization: ..."`, `-u user:password`, `-p<password>`) and user names in
+paths are masked on a best-effort basis (a secret in an unusual form can slip through, so read the
+file before sending); environment variables are never transmitted. The server-side automatic fallback (`fallbacks`) is enabled if the main model
 declines a request.
 
 ## Local data

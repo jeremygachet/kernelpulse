@@ -962,6 +962,36 @@ fn persisted_cmdline_is_redacted() {
 }
 
 #[test]
+fn persisted_cmdline_masks_multiword_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    let mut store = Store::open(&path).unwrap();
+    let cmds = [
+        (r#"sh -c "mysql --password hunter2""#, "hunter2"),
+        (
+            r#"curl -H "Authorization: Bearer abc123" https://x"#,
+            "abc123",
+        ),
+        ("curl -u alice:s3cretpw https://x", "s3cretpw"),
+        ("mysql -pS3cretPw -e 'select 1'", "S3cretPw"),
+        (r#"app --dir "C:\foo\" --password pw0rdtail"#, "pw0rdtail"),
+        (r#"app --name "open quote sekr1tvalue"#, "sekr1tvalue"),
+    ];
+    for (i, (cmd, _)) in cmds.iter().enumerate() {
+        store.record_events(&[event(1.0 + i as f64, cmd)]).unwrap();
+    }
+    for (_, secret) in cmds {
+        for line in all_text_in_db(&path) {
+            assert!(!line.contains(secret), "{secret}: {line}");
+        }
+        for suffix in ["", "-wal"] {
+            let f = PathBuf::from(format!("{}{suffix}", path.display()));
+            assert!(!file_contains(&f, secret), "{secret}: {f:?}");
+        }
+    }
+}
+
+#[test]
 fn long_cmdline_is_truncated() {
     let dir = tempfile::tempdir().unwrap();
     let path = db_path(&dir);
