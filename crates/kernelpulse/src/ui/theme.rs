@@ -62,8 +62,8 @@ pub const FOCUS_RING_WIDTH: f32 = 2.0;
 /// Gap between a widget and its focus ring.
 pub const FOCUS_RING_OFFSET: f32 = 2.0;
 /// Text scale limits (settings: 90 % to 150 %).
-pub const SCALE_MIN: f32 = 0.9;
-pub const SCALE_MAX: f32 = 1.5;
+pub const SCALE_MIN: f32 = kernelpulse_core::config::MIN_TEXT_SCALE;
+pub const SCALE_MAX: f32 = kernelpulse_core::config::MAX_TEXT_SCALE;
 /// No text is ever drawn below this size, whatever the scale.
 pub const MIN_TEXT_SIZE: f32 = 12.0;
 /// Minimum size of a click target in advanced mode.

@@ -167,6 +167,20 @@ pub const MIN_REFRESH_MS: u64 = 200;
 /// must not overflow a clock addition.
 pub const MAX_REFRESH_MS: u64 = 60_000;
 
+/// Bounds of the numeric settings accepted from a settings file. They are the ranges the
+/// settings screen offers: a damaged or hand-edited value must not write the history at every
+/// cycle (write budget), keep an unbounded window in memory (memory budget) or break the layout.
+pub const MIN_MEMORY_WINDOW_SECS: f64 = 60.0;
+pub const MAX_MEMORY_WINDOW_SECS: f64 = 3600.0;
+pub const MIN_PERSIST_EVERY_SECS: f64 = 1.0;
+pub const MAX_PERSIST_EVERY_SECS: f64 = 300.0;
+pub const MIN_PERSIST_PROCESS_SECS: u64 = 1;
+pub const MAX_PERSIST_PROCESS_SECS: u64 = 3600;
+pub const MIN_PERSIST_TOP_N: usize = 5;
+pub const MAX_PERSIST_TOP_N: usize = 200;
+pub const MIN_TEXT_SCALE: f32 = 0.9;
+pub const MAX_TEXT_SCALE: f32 = 1.5;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
     /// Refresh interval of the interface while it is visible (ms).
@@ -228,6 +242,48 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// The settings with every numeric value brought back into its range (see the `MIN_*` and
+    /// `MAX_*` constants), the same way as [`RetentionPolicy::clamped`]. A value that is not a
+    /// finite number takes its default.
+    pub fn clamped(self) -> Self {
+        let d = Settings::default();
+        let finite_or = |v: f64, default: f64, min: f64, max: f64| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                default
+            }
+        };
+        Self {
+            memory_window_secs: finite_or(
+                self.memory_window_secs,
+                d.memory_window_secs,
+                MIN_MEMORY_WINDOW_SECS,
+                MAX_MEMORY_WINDOW_SECS,
+            ),
+            persist_every_secs: finite_or(
+                self.persist_every_secs,
+                d.persist_every_secs,
+                MIN_PERSIST_EVERY_SECS,
+                MAX_PERSIST_EVERY_SECS,
+            ),
+            persist_process_secs: self
+                .persist_process_secs
+                .clamp(MIN_PERSIST_PROCESS_SECS, MAX_PERSIST_PROCESS_SECS),
+            persist_top_n: self
+                .persist_top_n
+                .clamp(MIN_PERSIST_TOP_N, MAX_PERSIST_TOP_N),
+            text_scale: if self.text_scale.is_finite() {
+                self.text_scale.clamp(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+            } else {
+                d.text_scale
+            },
+            ..self
+        }
+    }
+}
+
 /// What is read from `settings.json`: the current fields, each optional (a missing field takes
 /// its default), plus the version 1 field `ai_model`. The version 1 field `retention_days`
 /// is not listed: it is replaced by `retention`, so it is skipped when read (unknown fields are
@@ -265,6 +321,12 @@ impl<'de> Deserialize<'de> for Settings {
 
 impl From<SettingsWire> for Settings {
     fn from(w: SettingsWire) -> Self {
+        Self::from_wire(w).clamped()
+    }
+}
+
+impl Settings {
+    fn from_wire(w: SettingsWire) -> Self {
         let d = Settings::default();
         let mut ai_models = w.ai_models.unwrap_or_default();
         let claude = ai_models.entry(ProviderKind::ClaudeApi);
