@@ -131,7 +131,8 @@ fn three_workers() -> Vec<ProcInfo> {
 
 #[test]
 fn grouping_sums_cpu_and_mem() {
-    let groups = group_programs(&three_workers(), "");
+    let procs = three_workers();
+    let groups = group_programs(&procs, "");
     assert_eq!(groups.len(), 1);
     let group = &groups[0];
     assert_eq!(group.name, "worker");
@@ -202,10 +203,7 @@ fn filter_applies_to_groups() {
     let snapshot = common::fixture_snapshot();
     let groups = group_programs(&snapshot.processes, "web");
     assert_eq!(groups.len(), 1);
-    assert_eq!(
-        (groups[0].name.as_str(), groups[0].count),
-        ("Web Content", 2)
-    );
+    assert_eq!((groups[0].name, groups[0].count), ("Web Content", 2));
     assert!(group_programs(&snapshot.processes, "no-such-program").is_empty());
 
     let harness = grouped_harness("rsyslogd");
