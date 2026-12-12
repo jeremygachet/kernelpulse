@@ -70,6 +70,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "process.filter_hint",
         "Filter: name, PID, command, user (F3)",
     ),
+    ("process.group.label", "{name} ({n})"),
+    ("process.group_by_program", "Group by program"),
     ("process.meter.cpu", "CPU"),
     ("process.meter.mem", "Mem"),
     ("process.meter.swap", "Swp"),

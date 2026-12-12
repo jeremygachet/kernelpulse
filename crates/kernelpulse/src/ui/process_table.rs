@@ -1,7 +1,7 @@
 //! Process table: sorting, filtering, tree layout, and the rows with their context menu.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
@@ -130,18 +130,131 @@ fn compare(a: &ProcInfo, b: &ProcInfo, key: SortKey) -> Ordering {
     .then(a.pid.cmp(&b.pid))
 }
 
+/// Whether `p` passes the filter; `f` is the filter in lower case.
+fn matches_filter(p: &ProcInfo, f: &str) -> bool {
+    f.is_empty()
+        || p.name.to_lowercase().contains(f)
+        || p.pid.to_string() == f
+        || p.command_line().to_lowercase().contains(f)
+        || p.user
+            .as_deref()
+            .is_some_and(|u| u.to_lowercase().contains(f))
+}
+
+/// Every instance of one program (processes sharing a name), with the totals of the group.
+#[derive(Debug, Clone)]
+pub struct ProgramGroup<'a> {
+    pub name: &'a str,
+    /// Number of instances.
+    pub count: usize,
+    /// Sum of the CPU use of the instances (in % of one core, like a single process).
+    pub cpu: f32,
+    /// Sum of the resident memory, in bytes.
+    pub mem: u64,
+    pub threads: usize,
+    pub read_bps: f64,
+    pub write_bps: f64,
+    /// Longest run time among the instances.
+    pub run_time: u64,
+    /// Lowest PID of the group.
+    pub first_pid: Pid,
+    /// The instances, by PID.
+    pub members: Vec<&'a ProcInfo>,
+}
+
+/// Groups the processes by program name. A group is kept when at least one of its instances
+/// passes `filter`; its totals and its instances are then those of the whole program, which is
+/// what "terminate all instances" reaches. Sorted by name.
+pub fn group_programs<'a>(procs: &'a [ProcInfo], filter: &str) -> Vec<ProgramGroup<'a>> {
+    let f = filter.to_lowercase();
+    let mut by_name: BTreeMap<&str, Vec<&ProcInfo>> = BTreeMap::new();
+    for p in procs {
+        by_name.entry(p.name.as_str()).or_default().push(p);
+    }
+    by_name
+        .into_iter()
+        .filter(|(_, members)| members.iter().any(|p| matches_filter(p, &f)))
+        .map(|(name, mut members)| {
+            members.sort_by_key(|p| p.pid);
+            ProgramGroup {
+                name,
+                count: members.len(),
+                cpu: members.iter().map(|p| p.cpu).sum(),
+                mem: members.iter().map(|p| p.mem).sum(),
+                threads: members.iter().filter_map(|p| p.threads).sum(),
+                read_bps: members.iter().map(|p| p.read_bps).sum(),
+                write_bps: members.iter().map(|p| p.write_bps).sum(),
+                run_time: members.iter().map(|p| p.run_time).max().unwrap_or(0),
+                first_pid: members[0].pid,
+                members,
+            }
+        })
+        .collect()
+}
+
+/// Order of two groups for the sort. Columns that have no meaning for a program as a whole
+/// (user, state, priority) fall back to the name.
+fn compare_groups(a: &ProgramGroup, b: &ProgramGroup, key: SortKey) -> Ordering {
+    let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
+    match key {
+        SortKey::Pid => a.first_pid.cmp(&b.first_pid),
+        SortKey::Cpu => a.cpu.total_cmp(&b.cpu),
+        SortKey::Mem => a.mem.cmp(&b.mem),
+        SortKey::Threads => a.threads.cmp(&b.threads),
+        SortKey::Read => a.read_bps.total_cmp(&b.read_bps),
+        SortKey::Write => a.write_bps.total_cmp(&b.write_bps),
+        SortKey::Time => a.run_time.cmp(&b.run_time),
+        SortKey::User | SortKey::Priority | SortKey::State | SortKey::Name => by_name(),
+    }
+    .then_with(by_name)
+}
+
+/// A row of the table.
+enum Row<'a> {
+    /// A process, at a depth of the tree (an instance of an expanded group has depth 1).
+    Proc(usize, &'a ProcInfo),
+    /// A program with all its instances (grouping mode).
+    Group(ProgramGroup<'a>, bool),
+}
+
+/// Groups expanded by the user (kept in the memory of the interface, not saved).
+#[derive(Clone, Default)]
+struct ExpandedGroups(HashSet<String>);
+
+/// Memory key: the data is told apart by its type, so a null id is enough.
+fn expanded_id() -> egui::Id {
+    egui::Id::NULL
+}
+
+/// Rows of the grouping mode: one row per program, followed by its instances when expanded.
+fn build_group_rows<'a>(
+    app: &App,
+    procs: &'a [ProcInfo],
+    expanded: &ExpandedGroups,
+) -> Vec<Row<'a>> {
+    let mut groups = group_programs(procs, &app.filter);
+    groups.sort_by(|a, b| {
+        let o = compare_groups(a, b, app.sort);
+        if app.sort_desc { o.reverse() } else { o }
+    });
+    let mut out = Vec::new();
+    for group in groups {
+        let open = expanded.0.contains(group.name);
+        let members = if open {
+            group.members.clone()
+        } else {
+            Vec::new()
+        };
+        out.push(Row::Group(group, open));
+        out.extend(members.into_iter().map(|p| Row::Proc(1, p)));
+    }
+    out
+}
+
 /// Rows to display: (depth in the tree, process).
 fn build_rows<'a>(app: &App, procs: &'a [ProcInfo]) -> Vec<(usize, &'a ProcInfo)> {
     let f = app.filter.to_lowercase();
-    let matches = |p: &ProcInfo| {
-        f.is_empty()
-            || p.name.to_lowercase().contains(&f)
-            || p.pid.to_string() == f
-            || p.command_line().to_lowercase().contains(&f)
-            || p.user
-                .as_deref()
-                .is_some_and(|u| u.to_lowercase().contains(&f))
-    };
+    let matches = |p: &ProcInfo| matches_filter(p, &f);
     let known_nice = |p: &ProcInfo| p.nice.or_else(|| app.priority_cache.peek(p.pid));
     let cmp = |a: &&ProcInfo, b: &&ProcInfo| {
         if app.sort == SortKey::Priority {
@@ -212,12 +325,26 @@ fn action_bar(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         if let Some(p) = selected {
             ui.label(RichText::new(format!("{} ({})", p.name, p.pid)).weak());
         }
+        ui.separator();
+        ui.checkbox(&mut app.group_by_program, tr!("process.group_by_program"));
     });
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     action_bar(app, ui, g);
-    let rows = build_rows(app, &g.snapshot.processes);
+    let expanded: ExpandedGroups = ui
+        .ctx()
+        .data_mut(|d| d.get_temp(expanded_id()))
+        .unwrap_or_default();
+    let rows: Vec<Row> = if app.group_by_program {
+        build_group_rows(app, &g.snapshot.processes, &expanded)
+    } else {
+        build_rows(app, &g.snapshot.processes)
+            .into_iter()
+            .map(|(depth, p)| Row::Proc(depth, p))
+            .collect()
+    };
+    let mut toggled: Option<String> = None;
     let anomalous: HashMap<Pid, Severity> =
         g.analyzer.active.iter().fold(HashMap::new(), |mut m, a| {
             let e = m.entry(a.pid).or_insert(a.severity);
@@ -295,7 +422,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         })
         .body(|body| {
             body.rows(row_h, rows.len(), |mut row| {
-                let (depth, p) = rows[row.index()];
+                let (depth, p) = match &rows[row.index()] {
+                    Row::Proc(depth, p) => (*depth, *p),
+                    Row::Group(group, open) => {
+                        group_row(
+                            &mut row,
+                            group,
+                            *open,
+                            &shown,
+                            &mut toggled,
+                            &mut ctx_action,
+                        );
+                        return;
+                    }
+                };
                 row.set_selected(app.selected == Some(p.pid));
                 let sev = anomalous.get(&p.pid).copied();
                 let level = sev.map(Level::from);
@@ -442,6 +582,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
             .rect_filled(bar, 0.0, t.accent);
     }
 
+    if let Some(name) = toggled {
+        let mut set = expanded;
+        if !set.0.remove(&name) {
+            set.0.insert(name);
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(expanded_id(), set));
+    }
     if let Some(pid) = clicked {
         app.selected = if app.selected == Some(pid) {
             None
@@ -458,4 +605,79 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         app.ai.reset_for_target();
         app.tab = Tab::Ai;
     }
+}
+
+/// The row of a program: totals of its instances, a click to expand or collapse it, and a menu to
+/// stop every instance.
+fn group_row(
+    row: &mut egui_extras::TableRow<'_, '_>,
+    group: &ProgramGroup,
+    open: bool,
+    shown: &[ColumnId],
+    toggled: &mut Option<String>,
+    ctx_action: &mut Option<PendingAction>,
+) {
+    let label = tr!("process.group.label", name = group.name, n = group.count);
+    for id in shown {
+        row.col(|ui| match id {
+            ColumnId::Name => {
+                let caret = if open {
+                    icons::CARET_DOWN
+                } else {
+                    icons::LIST_BULLETS
+                };
+                ui.label(RichText::new(format!("{caret} {label}")).strong());
+            }
+            ColumnId::Cpu => {
+                ui.monospace(format!("{:>5}", fmt_num(f64::from(group.cpu), 1)));
+            }
+            ColumnId::Mem => {
+                ui.monospace(fmt_bytes(group.mem));
+            }
+            ColumnId::Threads => {
+                ui.monospace(group.threads.to_string());
+            }
+            ColumnId::Read => {
+                ui.monospace(fmt_rate(group.read_bps));
+            }
+            ColumnId::Write => {
+                ui.monospace(fmt_rate(group.write_bps));
+            }
+            ColumnId::Time => {
+                ui.monospace(fmt_duration(group.run_time));
+            }
+            // Nothing to say about a program as a whole.
+            ColumnId::Pid
+            | ColumnId::User
+            | ColumnId::Nice
+            | ColumnId::State
+            | ColumnId::Command => {}
+        });
+    }
+    let resp = row.response();
+    if resp.clicked() {
+        *toggled = Some(group.name.to_string());
+    }
+    resp.context_menu(|ui| {
+        ui.label(RichText::new(&label).strong());
+        ui.separator();
+        let Some(first) = group.members.first() else {
+            return;
+        };
+        for (text, action) in [
+            (
+                tr!("common.menu.terminate_group", name = group.name),
+                Action::Terminate,
+            ),
+            (
+                tr!("common.menu.kill_group", name = group.name),
+                Action::Kill,
+            ),
+        ] {
+            if ui.button(text).clicked() {
+                *ctx_action = Some(PendingAction::from_proc(first, action, Scope::Group));
+                ui.close();
+            }
+        }
+    });
 }
