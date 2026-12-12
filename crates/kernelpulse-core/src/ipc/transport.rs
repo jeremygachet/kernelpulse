@@ -429,15 +429,33 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(r: &mut R) -> Result<T, IpcError
 
 /// Reads frames from a stream that may time out or return partial data: what has been read is
 /// kept between calls, so a frame split over several reads (or several timeouts) is not lost.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FrameReader {
     buf: Vec<u8>,
     /// When the oldest unfinished frame started to arrive.
     partial_since: Option<Instant>,
     total_read: u64,
+    /// How long a partial frame may stay incomplete.
+    stall_limit: Duration,
+}
+
+impl Default for FrameReader {
+    fn default() -> Self {
+        Self::with_stall_limit(STALL_LIMIT)
+    }
 }
 
 impl FrameReader {
+    /// A reader that gives up on a frame that stays incomplete for longer than `stall_limit`.
+    pub fn with_stall_limit(stall_limit: Duration) -> Self {
+        Self {
+            buf: Vec::new(),
+            partial_since: None,
+            total_read: 0,
+            stall_limit,
+        }
+    }
+
     /// Number of bytes read from the stream so far.
     pub fn bytes_read(&self) -> u64 {
         self.total_read
@@ -469,7 +487,7 @@ impl FrameReader {
                 {
                     if self
                         .partial_since
-                        .is_some_and(|since| since.elapsed() > STALL_LIMIT)
+                        .is_some_and(|since| since.elapsed() > self.stall_limit)
                     {
                         return Err(IpcError::Timeout);
                     }
