@@ -146,6 +146,31 @@ fn delete_key_opens_confirmation() {
 }
 
 #[test]
+fn cr48_delete_and_f9_are_ignored_while_a_text_field_has_focus() {
+    for key in [Key::Delete, Key::F9] {
+        let (runner, _) = MockRunner::new(ProtectedList::empty());
+        let mut app = app_with(runner, Lang::En);
+        app.selected = Some(801);
+        let mut harness = common::harness(app);
+        harness.run();
+        // F3 moves the focus to the filter box.
+        harness.key_press(Key::F3);
+        harness.run();
+        harness.run();
+        assert!(
+            harness.ctx.egui_wants_keyboard_input(),
+            "the filter box must have the focus"
+        );
+        harness.key_press(key);
+        harness.run();
+        assert!(
+            harness.state().pending.is_none(),
+            "{key:?} typed in a text field must not open a confirmation"
+        );
+    }
+}
+
+#[test]
 fn f9_opens_the_kill_confirmation() {
     let (runner, _) = MockRunner::new(ProtectedList::empty());
     let mut app = app_with(runner, Lang::En);
@@ -247,6 +272,39 @@ fn cancel_sends_nothing() {
     assert!(harness.state().pending.is_none());
     assert!(harness.query_by_label("Terminate firefox?").is_none());
     assert!(calls.all().is_empty());
+}
+
+#[test]
+fn cr28_enter_on_the_focused_cancel_button_sends_nothing() {
+    let (mut harness, calls) = harness_with_pending(
+        ProtectedList::empty(),
+        pending(801, "firefox", Action::Kill, Scope::Single),
+    );
+    confirm_button(&harness, "Cancel").focus();
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.run();
+    assert!(
+        calls.all().is_empty(),
+        "Cancel must never confirm: {:?}",
+        calls.all()
+    );
+    assert!(
+        harness.state().pending.is_none(),
+        "Cancel closes the window"
+    );
+}
+
+#[test]
+fn cr28_enter_without_focus_still_confirms() {
+    let (mut harness, calls) = harness_with_pending(
+        ProtectedList::empty(),
+        pending(801, "firefox", Action::Terminate, Scope::Single),
+    );
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(calls.all().len(), 1);
 }
 
 #[test]
