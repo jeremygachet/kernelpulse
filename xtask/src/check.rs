@@ -2,14 +2,17 @@
 //!
 //! Steps run in order and stop at the first failure:
 //! 1. bilingual documentation, 2. `cargo fmt --check`, 3. clippy, 4. Windows cross-check,
-//! 5. tests, 6. `cargo deny`, 7. `cargo audit`, 8. coverage (skipped by `--fast`),
-//! 9. dependency journal.
+//! 5. tests, 6. `cargo deny`, 7. `cargo audit` (yanked crates fail), 8. coverage (skipped by `--fast`),
+//! 9. dependency journal (names and versions, checked against `Cargo.lock`).
+//!
+//! A check that cannot run (offline advisories, no Windows target, no git) never passes silently:
+//! it is listed in the final summary.
 //!
 //! `Cargo.lock` (tracked, unmodified, consistent with the manifests) is verified right after step 1,
 //! before any cargo step: later steps would silently rewrite a stale lock file.
 //! `--docs-only` runs step 1 alone, whether or not the root holds a `Cargo.toml`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -104,9 +107,12 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         step(9, "dependency journal and Cargo.lock");
         check_dependency_journal(&root)?;
-        check_lockfile(&root, &options)?;
+        let skipped: Vec<String> = check_lockfile(&root, &options)?
+            .map(|reason| format!("Cargo.lock: {reason}"))
+            .into_iter()
+            .collect();
         done();
-        return Ok(());
+        return summary(&skipped);
     }
 
     let cargo_steps = has_workspace && !options.docs_only;
@@ -130,7 +136,9 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 
     // Before any other cargo call: clippy, check, test, llvm-cov and deny rewrite a stale lock file.
-    check_lockfile(&root, &options)?;
+    if let Some(reason) = check_lockfile(&root, &options)? {
+        skipped.push(format!("Cargo.lock: {reason}"));
+    }
 
     step(2, "cargo fmt --check");
     cargo(&root, &["fmt", "--all", "--check"], "cargo fmt --check")?;
@@ -352,91 +360,183 @@ fn ignored_advisories(root: &Path) -> Result<Vec<String>> {
 
 // ---------------------------------------------------------------- supply chain
 
-/// Names declared in the `[workspace.dependencies]` table of a manifest.
+/// Names declared in `[workspace.dependencies]`: `name = ...` entries, dotted keys
+/// (`name.version = ...`) and `[workspace.dependencies.name]` sub-tables.
 fn declared_dependencies(manifest: &str) -> Vec<String> {
+    fn unquote(name: &str) -> String {
+        name.trim().trim_matches('"').to_string()
+    }
+    fn push(names: &mut Vec<String>, name: String) {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
     let mut in_table = false;
     let mut names = Vec::new();
     for line in manifest.lines() {
         if line.starts_with('[') {
-            in_table = line.trim() == "[workspace.dependencies]";
-        } else if in_table {
-            let key = line.split('=').next().unwrap_or_default();
-            if line.contains('=') && !line.starts_with([' ', '\t', '#']) && !key.trim().is_empty() {
-                names.push(key.trim().trim_matches('"').to_string());
+            let header = line.split('#').next().unwrap_or_default().trim();
+            in_table = header == "[workspace.dependencies]";
+            if let Some(rest) = header.strip_prefix("[workspace.dependencies.") {
+                let name = rest.trim_end_matches(']');
+                push(
+                    &mut names,
+                    unquote(name.split('.').next().unwrap_or_default()),
+                );
             }
+        } else if in_table && line.contains('=') && !line.starts_with([' ', '\t', '#']) {
+            let key = line.split('=').next().unwrap_or_default();
+            push(
+                &mut names,
+                unquote(key.split('.').next().unwrap_or_default()),
+            );
         }
     }
     names
 }
 
-/// Crate names in the first column of the markdown table of the journal.
-fn reviewed_dependencies(journal: &str) -> BTreeSet<String> {
-    journal
-        .lines()
-        .filter(|line| line.starts_with('|'))
-        .filter_map(|line| line.split('|').nth(1))
-        .map(|cell| cell.trim().trim_matches('`').to_string())
-        .collect()
+/// Versions recorded in the journal table (the one whose header starts with `Crate`), by crate name.
+/// Rows of any other table of the document are ignored.
+fn reviewed_dependencies(journal: &str) -> BTreeMap<String, Vec<String>> {
+    let mut reviewed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut in_journal_table = false;
+    for line in journal.lines() {
+        if !line.starts_with('|') {
+            in_journal_table = false;
+            continue;
+        }
+        let cells: Vec<&str> = line
+            .split('|')
+            .skip(1)
+            .map(|c| c.trim().trim_matches('`'))
+            .collect();
+        let first = cells.first().copied().unwrap_or_default();
+        if first == "Crate" {
+            in_journal_table = true;
+        } else if in_journal_table && !first.is_empty() && !first.starts_with("---") {
+            let version = cells.get(1).copied().unwrap_or_default().to_string();
+            reviewed.entry(first.to_string()).or_default().push(version);
+        }
+    }
+    reviewed
 }
 
-/// Step 9: every workspace dependency is in the review journal.
+/// Versions of the registry packages recorded in `Cargo.lock`, by crate name (workspace and path
+/// packages have no `source` and are left out).
+fn locked_registry_versions(lock: &str) -> BTreeMap<String, Vec<String>> {
+    let mut locked: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for block in lock.split("[[package]]").skip(1) {
+        let value = |key: &str| {
+            block
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .map(|rest| rest.trim_matches(|c| c == '"' || c == ' ').to_string())
+        };
+        if let (Some(name), Some(version), Some(_)) =
+            (value("name = "), value("version = "), value("source = "))
+        {
+            locked.entry(name).or_default().push(version);
+        }
+    }
+    locked
+}
+
+/// Step 9: every workspace dependency is in the review journal, and the journal records the
+/// version that `Cargo.lock` pins.
 fn check_dependency_journal(root: &Path) -> Result<()> {
     let manifest = std::fs::read_to_string(root.join("Cargo.toml"))
         .with_context(|| format!("cannot read {}/Cargo.toml", root.display()))?;
     let declared = declared_dependencies(&manifest);
-    if !declared.is_empty() {
-        let journal_path = JOURNAL_PATH
-            .iter()
-            .fold(root.to_path_buf(), |p, c| p.join(c));
-        let journal = std::fs::read_to_string(&journal_path).with_context(|| {
-            format!(
-                "cannot read the dependency journal {}",
-                journal_path.display()
-            )
-        })?;
-        let reviewed = reviewed_dependencies(&journal);
-        let missing: Vec<&String> = declared.iter().filter(|n| !reviewed.contains(*n)).collect();
-        if !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(|n| format!("`{n}`")).collect();
-            bail!(
-                "dependencies missing from docs/security/DEPENDENCIES.md: {}",
-                list.join(", ")
-            );
-        }
+    if declared.is_empty() {
+        return Ok(());
+    }
+    let journal_path = JOURNAL_PATH
+        .iter()
+        .fold(root.to_path_buf(), |p, c| p.join(c));
+    let journal = std::fs::read_to_string(&journal_path).with_context(|| {
+        format!(
+            "cannot read the dependency journal {}",
+            journal_path.display()
+        )
+    })?;
+    let reviewed = reviewed_dependencies(&journal);
+    let missing: Vec<String> = declared
+        .iter()
+        .filter(|name| !reviewed.contains_key(*name))
+        .map(|name| format!("`{name}`"))
+        .collect();
+    if !missing.is_empty() {
+        bail!(
+            "dependencies missing from docs/security/DEPENDENCIES.md: {}",
+            missing.join(", ")
+        );
+    }
+    // Without a lock file there is nothing to compare with (step 9 may run before it exists).
+    let Ok(lock) = std::fs::read_to_string(root.join("Cargo.lock")) else {
+        return Ok(());
+    };
+    let locked = locked_registry_versions(&lock);
+    let stale: Vec<String> = declared
+        .iter()
+        .filter_map(|name| {
+            let pinned = locked.get(name)?;
+            let recorded = &reviewed[name];
+            let matches = recorded.iter().any(|version| pinned.contains(version));
+            (!matches).then(|| {
+                format!(
+                    "`{name}` (journal {}, Cargo.lock {})",
+                    recorded.join(" / "),
+                    pinned.join(" / ")
+                )
+            })
+        })
+        .collect();
+    if !stale.is_empty() {
+        bail!(
+            "docs/security/DEPENDENCIES.md records versions that differ from Cargo.lock: {}",
+            stale.join(", ")
+        );
     }
     Ok(())
 }
 
+/// Runs `git <args>` in `root`; `Err` means that git itself cannot be launched.
+fn run_git(root: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    Command::new("git").args(args).current_dir(root).output()
+}
+
 /// `Cargo.lock` is tracked by git, not modified in the working tree and consistent with the
 /// manifests (`cargo metadata --locked`). Must run before any step that lets cargo rewrite it.
-fn check_lockfile(root: &Path, options: &Options) -> Result<()> {
-    let in_git = Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(root)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !in_git {
-        println!("      SKIPPED: not inside a git repository, Cargo.lock tracking not checked");
-        return Ok(());
+///
+/// Returns `Some(reason)` when the tracking check could not run (git missing, or no repository):
+/// the caller lists it in the final summary.
+fn check_lockfile(root: &Path, options: &Options) -> Result<Option<String>> {
+    match run_git(root, &["rev-parse", "--is-inside-work-tree"]) {
+        Err(_) => {
+            let reason = "git is not installed or not on PATH, Cargo.lock tracking not checked";
+            println!("      SKIPPED: {reason}");
+            return Ok(Some(reason.into()));
+        }
+        Ok(output) if !output.status.success() => {
+            let reason = "not inside a git repository, Cargo.lock tracking not checked";
+            println!("      SKIPPED: {reason}");
+            return Ok(Some(reason.into()));
+        }
+        Ok(_) => {}
     }
-    let tracked = Command::new("git")
-        .args(["ls-files", "--error-unmatch", "Cargo.lock"])
-        .current_dir(root)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let tracked = run_git(root, &["ls-files", "--error-unmatch", "Cargo.lock"])
+        .context("cannot run `git ls-files`")?
+        .status
+        .success();
     if !tracked {
         bail!(
             "Cargo.lock is not tracked by git (`git add Cargo.lock`): builds must be reproducible"
         );
     }
-    let modified = Command::new("git")
-        .args(["diff", "--quiet", "--", "Cargo.lock"])
-        .current_dir(root)
-        .status()
-        .map(|status| !status.success())
-        .unwrap_or(false);
+    let modified = !run_git(root, &["diff", "--quiet", "--", "Cargo.lock"])
+        .context("cannot run `git diff`")?
+        .status
+        .success();
     if modified {
         bail!(
             "Cargo.lock has uncommitted changes in the working tree (`git add Cargo.lock` and commit it \
@@ -460,7 +560,7 @@ fn check_lockfile(root: &Path, options: &Options) -> Result<()> {
         );
     }
     println!("      Cargo.lock is tracked, unmodified and consistent with the manifests");
-    Ok(())
+    Ok(None)
 }
 
 // ---------------------------------------------------------------- documentation
@@ -484,27 +584,63 @@ fn is_excluded(relative: &Path) -> bool {
         .any(|prefix| parts.len() >= prefix.len() && parts.iter().zip(*prefix).all(|(a, b)| a == b))
 }
 
-/// Every `name.md` needs a `name.fr.md` in the same folder, and the other way round.
-fn check_bilingual_docs(root: &Path) -> Result<()> {
-    let mut english = BTreeSet::new();
-    let mut french = BTreeSet::new();
+/// Documentation candidates, relative to `root`: the files tracked by git when `root` is the top
+/// of a repository (an untracked stray `.md`, such as the output of an audit tool, is not part of
+/// the project), otherwise every file found on disk.
+fn documentation_candidates(root: &Path) -> Result<Vec<PathBuf>> {
+    if let Some(tracked) = tracked_files(root) {
+        return Ok(tracked
+            .into_iter()
+            .filter(|relative| !is_excluded(relative) && root.join(relative).is_file())
+            .collect());
+    }
+    let mut found = Vec::new();
     let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
         let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
         !is_excluded(relative)
     });
     for entry in walker {
         let entry = entry?;
-        if !entry.file_type().is_file() {
-            continue;
+        if entry.file_type().is_file() {
+            let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
+            found.push(relative.to_path_buf());
         }
-        let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
+    }
+    Ok(found)
+}
+
+/// Paths tracked by git, when `root` is the top-level folder of a repository and git can be run.
+fn tracked_files(root: &Path) -> Option<Vec<PathBuf>> {
+    let prefix = run_git(root, &["rev-parse", "--show-prefix"]).ok()?;
+    if !prefix.status.success() || !prefix.stdout.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let listing = run_git(root, &["ls-files", "-z"]).ok()?;
+    if !listing.status.success() {
+        return None;
+    }
+    Some(
+        listing
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+            .collect(),
+    )
+}
+
+/// Every `name.md` needs a `name.fr.md` in the same folder, and the other way round.
+fn check_bilingual_docs(root: &Path) -> Result<()> {
+    let mut english = BTreeSet::new();
+    let mut french = BTreeSet::new();
+    for relative in documentation_candidates(root)? {
         let Some(name) = relative.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
         if let Some(base) = name.strip_suffix(".fr.md") {
             french.insert(relative.with_file_name(format!("{base}.md")));
         } else if name.ends_with(".md") {
-            english.insert(relative.to_path_buf());
+            english.insert(relative.clone());
         }
     }
     let mut problems = Vec::new();
