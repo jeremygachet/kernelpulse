@@ -343,3 +343,129 @@ fn deny_toml_denies_yanked_crates() {
         "[advisories] must set yanked = \"deny\" so that yanked crates fail `cargo deny`"
     );
 }
+
+// ---------------------------------------------------------------- journal parsing and versions (F14)
+
+/// A standalone workspace with the given root manifest and journal; the lock is generated offline.
+fn repo_with(manifest: &str, journal: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    write(dir.path(), "Cargo.toml", manifest);
+    write(dir.path(), "src/lib.rs", "");
+    write(dir.path(), "docs/security/DEPENDENCIES.md", journal);
+    let lock = Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{}", text(&lock));
+    dir
+}
+
+const MANIFEST_HEAD: &str =
+    "[package]\nname = \"tmpcrate\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n\n";
+
+#[test]
+fn fails_when_subtable_dependency_not_reviewed() {
+    let manifest = format!(
+        "{MANIFEST_HEAD}[workspace.dependencies]\nalpha = \"1\"\n\n[workspace.dependencies.hiddencrate]\nversion = \"1\"\nfeatures = [\"x\"]\n"
+    );
+    let journal = format!("{JOURNAL_HEADER}{}", journal_row("alpha"));
+    let dir = repo_with(&manifest, &journal);
+    let output = supply_chain(dir.path());
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("hiddencrate"), "{}", text(&output));
+}
+
+#[test]
+fn fails_when_dotted_key_dependency_not_reviewed() {
+    let manifest = format!(
+        "{MANIFEST_HEAD}[workspace.dependencies]\nalpha = \"1\"\ndottedcrate.version = \"1\"\ndottedcrate.default-features = false\n"
+    );
+    let journal = format!("{JOURNAL_HEADER}{}", journal_row("alpha"));
+    let dir = repo_with(&manifest, &journal);
+    let output = supply_chain(dir.path());
+    assert!(!output.status.success(), "{}", text(&output));
+    let text = text(&output);
+    assert!(text.contains("`dottedcrate`"), "{text}");
+    assert!(!text.contains("dottedcrate.version"), "{text}");
+}
+
+#[test]
+fn reviewed_subtable_and_dotted_dependencies_pass() {
+    let manifest = format!(
+        "{MANIFEST_HEAD}[workspace.dependencies]\ndottedcrate.version = \"1\"\n\n[workspace.dependencies.hiddencrate]\nversion = \"1\"\n"
+    );
+    let journal = format!(
+        "{JOURNAL_HEADER}{}{}",
+        journal_row("dottedcrate"),
+        journal_row("hiddencrate")
+    );
+    let dir = repo_with(&manifest, &journal);
+    let output = supply_chain(dir.path());
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn rows_of_other_tables_do_not_count_as_reviewed() {
+    // `mysterycrate` only appears in an unrelated table of the journal.
+    let manifest = format!("{MANIFEST_HEAD}[workspace.dependencies]\nmysterycrate = \"1\"\n");
+    let journal = format!(
+        "{JOURNAL_HEADER}{}\n## Open questions\n\n| Topic | Owner |\n|---|---|\n| mysterycrate | nobody |\n",
+        journal_row("alpha")
+    );
+    let dir = repo_with(&manifest, &journal);
+    let output = supply_chain(dir.path());
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("mysterycrate"), "{}", text(&output));
+}
+
+/// A workspace whose only locked registry crate is `anyhow`; returns it with the locked version.
+/// `journal_version` maps the locked version to the version written in the journal.
+fn repo_with_anyhow(journal_version: impl Fn(&str) -> String) -> (TempDir, String) {
+    let manifest = "[package]\nname = \"tmpcrate\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nanyhow.workspace = true\n\n[workspace]\n\n[workspace.dependencies]\nanyhow = \"1\"\n";
+    // The lock is generated first with an empty journal, then the locked version is read back.
+    let dir = repo_with(manifest, JOURNAL_HEADER);
+    let lock = fs::read_to_string(dir.path().join("Cargo.lock")).unwrap();
+    let locked = lock
+        .split("[[package]]")
+        .find(|block| block.contains("name = \"anyhow\""))
+        .and_then(|block| block.lines().find_map(|l| l.strip_prefix("version = \"")))
+        .map(|v| v.trim_end_matches('"').to_string())
+        .expect("anyhow is in the generated lock");
+    let journal = format!(
+        "{JOURNAL_HEADER}| anyhow | {} | test | MIT | 2026-01-01 | none | keep |\n",
+        journal_version(&locked)
+    );
+    write(dir.path(), "docs/security/DEPENDENCIES.md", &journal);
+    (dir, locked)
+}
+
+#[test]
+fn fails_when_journal_version_differs_from_cargo_lock() {
+    let (dir, locked) = repo_with_anyhow(|_| "0.0.1".to_string());
+    let output = supply_chain(dir.path());
+    assert!(!output.status.success(), "{}", text(&output));
+    let text = text(&output);
+    assert!(text.contains("anyhow"), "{text}");
+    assert!(text.contains("0.0.1") && text.contains(&locked), "{text}");
+}
+
+#[test]
+fn passes_when_journal_version_matches_cargo_lock() {
+    let (dir, _) = repo_with_anyhow(ToString::to_string);
+    let output = supply_chain(dir.path());
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+// ---------------------------------------------------------------- toolchain components (F14)
+
+#[test]
+fn toolchain_installs_the_llvm_tools_needed_by_the_coverage_step() {
+    let toolchain =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-toolchain.toml"))
+            .unwrap();
+    assert!(
+        toolchain.contains("\"llvm-tools-preview\""),
+        "step 8 (cargo llvm-cov) needs llvm-tools-preview: {toolchain}"
+    );
+}

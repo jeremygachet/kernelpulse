@@ -514,3 +514,91 @@ fn pre_push_warns_but_continues_when_gitleaks_is_not_installed() {
     assert!(text(&output).contains("gitleaks"), "{}", text(&output));
     assert!(tools.path().join("cargo.log").exists());
 }
+
+// ---------------------------------------------------------------- F14: skipped checks are reported
+
+#[test]
+fn lock_tracking_skip_outside_git_is_listed_in_the_summary() {
+    let root = temp_crate(CLEAN_SOURCE);
+    run_in(root.path(), "cargo", &["generate-lockfile", "--offline"]);
+    let output = xtask()
+        .args(["check", "--supply-chain-only", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("with skipped steps"), "{text}");
+    assert!(text.contains("not inside a git repository"), "{text}");
+}
+
+#[test]
+fn missing_git_is_reported_apart_from_not_a_repository() {
+    let root = temp_crate(CLEAN_SOURCE);
+    run_in(root.path(), "cargo", &["generate-lockfile", "--offline"]);
+    // An empty PATH: the `git` program cannot be launched at all.
+    let output = xtask()
+        .args(["check", "--supply-chain-only", "--root"])
+        .arg(root.path())
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("git is not installed"), "{text}");
+    assert!(!text.contains("not inside a git repository"), "{text}");
+    assert!(text.contains("with skipped steps"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn full_run_summary_lists_the_lock_tracking_skip() {
+    let tools = TempDir::new().unwrap();
+    let cargo = recording_cargo(tools.path());
+    let root = temp_crate(CLEAN_SOURCE);
+    let output = xtask()
+        .args(["check", "--fast", "--root"])
+        .arg(root.path())
+        .env("CARGO", &cargo)
+        .env("XTASK_MINGW_GCC", "no-such-mingw-gcc")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(output.status.success(), "{text}");
+    let summary = text.split("Quality gate:").nth(1).unwrap_or_default();
+    assert!(summary.contains("Cargo.lock"), "{text}");
+}
+
+// ---------------------------------------------------------------- F14: documentation walk follows git
+
+#[test]
+fn untracked_stray_markdown_does_not_fail_the_docs_step() {
+    // E.g. the output of an audit tool dropped at the root and not committed.
+    let root = TempDir::new().unwrap();
+    run_in(root.path(), "git", &["init", "-q"]);
+    write(root.path(), "docs/x.md", "# X\n");
+    write(root.path(), "docs/x.fr.md", "# X\n");
+    run_in(root.path(), "git", &["add", "docs"]);
+    write(root.path(), "audit-output.md", "# findings\n");
+    let output = xtask()
+        .args(["check", "--docs-only", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn tracked_markdown_without_twin_still_fails_in_a_git_repository() {
+    let root = TempDir::new().unwrap();
+    run_in(root.path(), "git", &["init", "-q"]);
+    write(root.path(), "docs/x.md", "# X\n");
+    run_in(root.path(), "git", &["add", "docs"]);
+    let output = xtask()
+        .args(["check", "--docs-only", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("x.fr.md"), "{}", text(&output));
+}
