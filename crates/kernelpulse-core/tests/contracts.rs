@@ -69,6 +69,7 @@ fn sample_snapshot() -> Snapshot {
             running_count: 1,
             host_name: "host".into(),
             os_name: "Linux".into(),
+            ..Default::default()
         },
         processes: vec![sample_process()],
     }
@@ -566,7 +567,7 @@ fn all_anomaly_kinds_listed() {
     );
     assert_eq!(AnomalyKind::ALL.len(), 10);
     for (i, kind) in AnomalyKind::ALL.iter().enumerate() {
-        assert!(!kind.label().is_empty());
+        assert!(!kind.label_key().is_empty());
         assert!(
             !AnomalyKind::ALL[i + 1..].contains(kind),
             "{kind:?} listed twice"
@@ -592,4 +593,32 @@ fn os_and_autostart_record_contracts() {
     let json = serde_json::to_string(&record).expect("serialize record");
     let back: AutostartRecord = serde_json::from_str(&json).expect("parse record");
     assert_eq!(back, record);
+}
+
+#[test]
+fn label_keys_are_unique_and_namespaced() {
+    use kernelpulse_core::actions::Action;
+    use kernelpulse_core::model::ProcState;
+
+    let states = [
+        ProcState::Running,
+        ProcState::Sleeping,
+        ProcState::DiskSleep,
+        ProcState::Stopped,
+        ProcState::Zombie,
+        ProcState::Idle,
+        ProcState::Other,
+    ];
+    let mut keys: Vec<&str> = states.iter().map(|s| s.label_key()).collect();
+    assert!(keys.iter().all(|k| k.starts_with("process.state.")));
+    let actions: Vec<&str> = Action::all().iter().map(|a| a.label_key()).collect();
+    assert_eq!(actions.len(), 6);
+    assert!(actions.iter().all(|k| k.starts_with("process.action.")));
+    keys.extend(actions);
+    keys.extend(AnomalyKind::ALL.iter().map(|k| k.label_key()));
+    keys.extend([Severity::Info, Severity::Warning, Severity::Critical].map(Severity::label_key));
+    let mut sorted = keys.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), keys.len(), "a label key is used twice");
 }

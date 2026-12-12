@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lang::Lang;
+
 pub type Pid = u32;
 
 /// Simplified process state (platform independent).
@@ -32,15 +34,16 @@ impl ProcState {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    /// Catalog key (domain `process`) of the localized state name.
+    pub fn label_key(self) -> &'static str {
         match self {
-            ProcState::Running => "En cours",
-            ProcState::Sleeping => "En attente",
-            ProcState::DiskSleep => "Bloqué (I/O)",
-            ProcState::Stopped => "Arrêté",
-            ProcState::Zombie => "Zombie",
-            ProcState::Idle => "Inactif",
-            ProcState::Other => "Autre",
+            ProcState::Running => "process.state.running",
+            ProcState::Sleeping => "process.state.sleeping",
+            ProcState::DiskSleep => "process.state.disk_sleep",
+            ProcState::Stopped => "process.state.stopped",
+            ProcState::Zombie => "process.state.zombie",
+            ProcState::Idle => "process.state.idle",
+            ProcState::Other => "process.state.other",
         }
     }
 }
@@ -102,6 +105,63 @@ pub struct SystemStats {
     pub running_count: usize,
     pub host_name: String,
     pub os_name: String,
+    /// Memory the system can hand out without swapping (bytes).
+    pub mem_available: u64,
+    /// Buffers, page cache and reclaimable slab (bytes). `None` without a source (Windows).
+    pub mem_cache: Option<u64>,
+    /// Swap-in throughput (bytes/s). `None` without a source (Windows).
+    pub swap_in_ps: Option<f64>,
+    /// Swap-out throughput (bytes/s). `None` without a source (Windows).
+    pub swap_out_ps: Option<f64>,
+    /// Where the CPU time went since the previous sample. `None` without a source (Windows).
+    pub cpu_breakdown: Option<CpuBreakdown>,
+    /// Throughput per network interface (loopback excluded).
+    pub net: Vec<NetRate>,
+    /// Disk throughput summed over the physical devices.
+    pub disk_io: DiskRate,
+    /// Space used on each mounted disk.
+    pub disks: Vec<DiskUsage>,
+    /// Context switches per second. `None` without a source (Windows).
+    pub ctx_switches_ps: Option<f64>,
+}
+
+/// Share of the CPU time spent in each state over one sampling interval, in percent. The six
+/// values add up to 100.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct CpuBreakdown {
+    pub user: f32,
+    pub system: f32,
+    pub iowait: f32,
+    /// Hardware and software interrupts.
+    pub irq: f32,
+    /// Time stolen by the hypervisor.
+    pub steal: f32,
+    pub idle: f32,
+}
+
+/// Throughput of one network interface (bytes/s).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NetRate {
+    pub name: String,
+    pub rx_bps: f64,
+    pub tx_bps: f64,
+}
+
+/// Disk throughput (bytes/s).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskRate {
+    pub read_bps: f64,
+    pub write_bps: f64,
+}
+
+/// Space on one mounted disk (bytes).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiskUsage {
+    pub name: String,
+    pub mount_point: String,
+    pub file_system: String,
+    pub total_bytes: u64,
+    pub available_bytes: u64,
 }
 
 /// A complete collection: system + processes.
@@ -145,38 +205,79 @@ pub fn now_ts() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Human-readable size in bytes (KiB, MiB, GiB...).
-pub fn fmt_bytes(b: u64) -> String {
-    const UNITS: [&str; 6] = ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
+/// Formats a number with `decimals` fraction digits and the separators of `lang`: `1,234.5` in
+/// English, `1 234,5` in French (plain space as group separator).
+pub fn fmt_number(v: f64, decimals: usize, lang: Lang) -> String {
+    let raw = format!("{v:.decimals$}");
+    let (sign, unsigned) = match raw.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", raw.as_str()),
+    };
+    let (int_part, frac_part) = match unsigned.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (unsigned, None),
+    };
+    let (group, point) = match lang {
+        Lang::En => (',', '.'),
+        Lang::Fr => (' ', ','),
+    };
+    let mut out = String::with_capacity(raw.len() + int_part.len() / 3 + 1);
+    out.push_str(sign);
+    for (i, c) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            out.push(group);
+        }
+        out.push(c);
+    }
+    if let Some(f) = frac_part {
+        out.push(point);
+        out.push_str(f);
+    }
+    out
+}
+
+/// Human-readable size in bytes: binary units, named `KiB` / `MiB` in English and `Kio` / `Mio`
+/// in French.
+pub fn fmt_bytes(b: u64, lang: Lang) -> String {
+    const UNITS_EN: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    const UNITS_FR: [&str; 6] = ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
+    let units = match lang {
+        Lang::En => UNITS_EN,
+        Lang::Fr => UNITS_FR,
+    };
     let mut v = b as f64;
     let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
+    while v >= 1024.0 && u < units.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
     if u == 0 {
-        format!("{b} o")
+        format!("{} {}", fmt_number(b as f64, 0, lang), units[0])
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{} {}", fmt_number(v, 1, lang), units[u])
     }
 }
 
-pub fn fmt_rate(bps: f64) -> String {
+pub fn fmt_rate(bps: f64, lang: Lang) -> String {
     if bps < 1.0 {
         "0".into()
     } else {
-        format!("{}/s", fmt_bytes(bps as u64))
+        format!("{}/s", fmt_bytes(bps as u64, lang))
     }
 }
 
-/// Duration in htop format: `1d 02:03:04` or `02:03:04`.
-pub fn fmt_duration(secs: u64) -> String {
+/// Duration in htop format: `1d 02:03:04` (`1j 02:03:04` in French) or `02:03:04`.
+pub fn fmt_duration(secs: u64, lang: Lang) -> String {
     let d = secs / 86_400;
     let h = (secs % 86_400) / 3600;
     let m = (secs % 3600) / 60;
     let s = secs % 60;
     if d > 0 {
-        format!("{d}j {h:02}:{m:02}:{s:02}")
+        let day = match lang {
+            Lang::En => 'd',
+            Lang::Fr => 'j',
+        };
+        format!("{d}{day} {h:02}:{m:02}:{s:02}")
     } else {
         format!("{h:02}:{m:02}:{s:02}")
     }
@@ -188,15 +289,28 @@ mod tests {
 
     #[test]
     fn bytes_formatting() {
-        assert_eq!(fmt_bytes(512), "512 o");
-        assert_eq!(fmt_bytes(1536), "1.5 Kio");
-        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024), "3.0 Gio");
+        assert_eq!(fmt_bytes(512, Lang::En), "512 B");
+        assert_eq!(fmt_bytes(512, Lang::Fr), "512 o");
+        assert_eq!(fmt_bytes(1536, Lang::En), "1.5 KiB");
+        assert_eq!(fmt_bytes(1536, Lang::Fr), "1,5 Kio");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024, Lang::En), "3.0 GiB");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024, Lang::Fr), "3,0 Gio");
     }
 
     #[test]
     fn duration_formatting() {
-        assert_eq!(fmt_duration(59), "00:00:59");
-        assert_eq!(fmt_duration(3_723), "01:02:03");
-        assert_eq!(fmt_duration(90_000), "1j 01:00:00");
+        assert_eq!(fmt_duration(59, Lang::En), "00:00:59");
+        assert_eq!(fmt_duration(3_723, Lang::Fr), "01:02:03");
+        assert_eq!(fmt_duration(90_000, Lang::En), "1d 01:00:00");
+        assert_eq!(fmt_duration(90_000, Lang::Fr), "1j 01:00:00");
+    }
+
+    #[test]
+    fn number_formatting() {
+        assert_eq!(fmt_number(1234.5, 1, Lang::En), "1,234.5");
+        assert_eq!(fmt_number(1234.5, 1, Lang::Fr), "1 234,5");
+        assert_eq!(fmt_number(-1_234_567.0, 0, Lang::En), "-1,234,567");
+        assert_eq!(fmt_number(12.0, 0, Lang::Fr), "12");
+        assert_eq!(fmt_number(0.25, 2, Lang::Fr), "0,25");
     }
 }

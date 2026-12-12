@@ -1,13 +1,178 @@
 //! Builds the context dossier sent to the model.
+//!
+//! The dossier is written in English whatever the interface language (the language of the
+//! report is set by the system prompt). **Everything that comes from the computer is untrusted**:
+//! process names, paths, user names, command lines, file names and free anomaly texts can carry
+//! instructions or fake delimiters. Each such value is flattened, truncated, stripped of any
+//! delimiter lookalike and fenced in a block
+//! (`<<<UNTRUSTED_DATA kind=...>>> ... <<<END_UNTRUSTED_DATA>>>`); the text around the blocks is
+//! the program's own template. The free question of the user is the one trusted input: it sits
+//! outside the blocks, in the `USER_QUESTION` section.
 
 use std::fmt::Write as _;
 
 use kernelpulse_core::analyzer::Anomaly;
+use kernelpulse_core::analyzer::{AnomalyKind, Severity};
 use kernelpulse_core::history::ProcSeries;
 use kernelpulse_core::history::store::StoredAnomaly;
-use kernelpulse_core::model::{ProcInfo, SystemStats, fmt_bytes, fmt_duration, fmt_rate};
+use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::{
+    ProcInfo, ProcState, SystemStats, fmt_bytes, fmt_duration, fmt_rate,
+};
 
 use crate::redact::{redact_args, redact_home};
+
+/// Opening marker of an untrusted block (followed by ` kind=...>>>`).
+pub const BLOCK_OPEN: &str = "<<<UNTRUSTED_DATA";
+/// Closing marker of an untrusted block.
+pub const BLOCK_CLOSE: &str = "<<<END_UNTRUSTED_DATA>>>";
+/// Longest value of a field, in characters.
+pub const MAX_FIELD_CHARS: usize = 512;
+/// Longest command line, in characters.
+pub const MAX_COMMAND_LINE_CHARS: usize = 2048;
+
+/// Replaces every ASCII-case-insensitive occurrence of `pattern` (ASCII) by `replacement`.
+fn replace_ignore_case(s: &str, pattern: &str, replacement: &str) -> String {
+    let (bytes, pat) = (s.as_bytes(), pattern.as_bytes());
+    let mut out = String::with_capacity(s.len());
+    let (mut i, mut copied) = (0, 0);
+    while i + pat.len() <= bytes.len() {
+        if bytes[i..i + pat.len()].eq_ignore_ascii_case(pat) {
+            out.push_str(&s[copied..i]);
+            out.push_str(replacement);
+            i += pat.len();
+            copied = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&s[copied..]);
+    out
+}
+
+/// Breaks every delimiter lookalike: `<<<` and `>>>` runs and the word `UNTRUSTED_DATA` (in any
+/// case). The replacements contain a space, so they cannot recombine into a marker.
+fn neutralize_delimiters(s: &str) -> String {
+    let mut out = replace_ignore_case(s, "UNTRUSTED_DATA", "UNTRUSTED DATA");
+    while out.contains("<<<") || out.contains(">>>") {
+        out = out.replace("<<<", "< < <").replace(">>>", "> > >");
+    }
+    out
+}
+
+/// Control characters, line and paragraph separators, and invisible formatting characters
+/// (zero-width, bidirectional overrides) that must not survive in a field.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}'
+                | '\u{2029}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+/// Makes a value coming from the computer safe to place in a data block: control characters
+/// and line breaks become spaces, delimiter lookalikes are broken (`<<<` becomes `< < <`), and
+/// the result is cut to `max_chars` characters.
+pub fn sanitize(value: &str, max_chars: usize) -> String {
+    let flat: String = value
+        .chars()
+        .map(|c| if is_hidden(c) { ' ' } else { c })
+        .collect();
+    neutralize_delimiters(&flat)
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
+/// Fences `value` (a field copied from the computer) in an untrusted data block of the given
+/// kind. The value is sanitized to [`MAX_FIELD_CHARS`] characters.
+pub fn untrusted_block(kind: &str, value: &str) -> String {
+    untrusted_block_max(kind, value, MAX_FIELD_CHARS)
+}
+
+/// [`untrusted_block`] with another length limit (the command line is longer).
+fn untrusted_block_max(kind: &str, value: &str, max_chars: usize) -> String {
+    format!(
+        "{BLOCK_OPEN} kind={}>>> {} {BLOCK_CLOSE}",
+        sanitize(kind, 40),
+        sanitize(value, max_chars)
+    )
+}
+
+fn fmt_bytes_en(b: u64) -> String {
+    fmt_bytes(b, Lang::En)
+}
+
+fn fmt_rate_en(bps: f64) -> String {
+    fmt_rate(bps, Lang::En)
+}
+
+fn fmt_duration_en(secs: u64) -> String {
+    fmt_duration(secs, Lang::En)
+}
+
+fn state_label_en(state: ProcState) -> &'static str {
+    match state {
+        ProcState::Running => "Running",
+        ProcState::Sleeping => "Sleeping",
+        ProcState::DiskSleep => "Blocked (I/O)",
+        ProcState::Stopped => "Stopped",
+        ProcState::Zombie => "Zombie",
+        ProcState::Idle => "Idle",
+        ProcState::Other => "Other",
+    }
+}
+
+fn severity_label_en(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Info => "Info",
+        Severity::Warning => "Warning",
+        Severity::Critical => "Critical",
+    }
+}
+
+fn kind_label_en(kind: AnomalyKind) -> &'static str {
+    match kind {
+        AnomalyKind::SustainedCpu => "Sustained CPU",
+        AnomalyKind::MemoryHog => "Excessive memory",
+        AnomalyKind::MemoryLeak => "Probable memory leak",
+        AnomalyKind::Zombie => "Zombie",
+        AnomalyKind::StuckIo => "Stuck in I/O",
+        AnomalyKind::IoStorm => "Disk I/O storm",
+        AnomalyKind::CrashLoop => "Crash / restart loop",
+        AnomalyKind::ForkBomb => "Explosion of child processes",
+        AnomalyKind::Impersonation => "Probable impersonation",
+        AnomalyKind::NewApplication => "New application",
+    }
+}
+
+/// Stored anomalies hold label keys; legacy rows may hold plain text, which comes from the
+/// database and is therefore fenced as data.
+fn stored_severity_en(stored: &str) -> String {
+    [Severity::Info, Severity::Warning, Severity::Critical]
+        .into_iter()
+        .find(|s| s.label_key() == stored)
+        .map_or_else(
+            || untrusted_block("anomaly_severity", stored),
+            |s| severity_label_en(s).to_string(),
+        )
+}
+
+fn stored_kind_en(stored: &str) -> String {
+    AnomalyKind::ALL
+        .iter()
+        .find(|k| k.label_key() == stored)
+        .map_or_else(
+            || untrusted_block("anomaly_kind", stored),
+            |k| kind_label_en(*k).to_string(),
+        )
+}
 
 pub struct ContextInput<'a> {
     pub proc_: &'a ProcInfo,
@@ -26,23 +191,33 @@ fn safe_path(p: &str) -> String {
     redact_home(p)
 }
 
-fn line_for(p: &ProcInfo) -> String {
-    let cmd = redact_args(&p.cmd)
+/// The command line with secrets and home directories masked, as one string.
+fn command_line(p: &ProcInfo) -> String {
+    redact_args(&p.cmd)
         .into_iter()
         .map(|a| safe_path(&a))
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+}
+
+/// The command line as a data block, or a fixed word when there is none.
+fn command_line_block(p: &ProcInfo) -> String {
+    let cmd = command_line(p);
+    if cmd.is_empty() {
+        "unknown".into()
+    } else {
+        untrusted_block_max("command_line", &cmd, MAX_COMMAND_LINE_CHARS)
+    }
+}
+
+fn line_for(p: &ProcInfo) -> String {
     format!(
-        "PID {} « {} » — CPU {:.1} %, mémoire {} — {}",
+        "PID {}, name {}, CPU {:.1} %, memory {}, command line {}",
         p.pid,
-        p.name,
+        untrusted_block("process_name", &p.name),
         p.cpu,
-        fmt_bytes(p.mem),
-        if cmd.is_empty() {
-            "(commande inconnue)".into()
-        } else {
-            cmd
-        }
+        fmt_bytes_en(p.mem),
+        command_line_block(p)
     )
 }
 
@@ -51,97 +226,95 @@ pub fn build(i: &ContextInput) -> String {
     let s = i.system;
     let mut o = String::new();
 
-    let _ = writeln!(o, "# Dossier du processus {} (PID {})\n", p.name, p.pid);
-    if !i.user_question.trim().is_empty() {
-        let _ = writeln!(
-            o,
-            "## Question de l'utilisateur\n{}\n",
-            i.user_question.trim()
-        );
+    let _ = writeln!(o, "# Process dossier (PID {})\n", p.pid);
+    // The one trusted input. The markers inside it are still broken so that it cannot forge a
+    // data block.
+    let question = neutralize_delimiters(i.user_question.trim());
+    if !question.is_empty() {
+        let _ = writeln!(o, "## USER_QUESTION\n{question}\n");
     }
 
-    let _ = writeln!(o, "## Système");
+    let _ = writeln!(o, "## System");
+    let os = if s.os_name.is_empty() {
+        std::env::consts::OS
+    } else {
+        &s.os_name
+    };
+    let _ = writeln!(o, "- OS: {}", untrusted_block("os_name", os));
+    let _ = writeln!(o, "- Logical cores: {}", s.per_core.len());
+    let _ = writeln!(o, "- Global CPU: {:.1} %", s.cpu_total);
     let _ = writeln!(
         o,
-        "- OS : {}",
-        if s.os_name.is_empty() {
-            std::env::consts::OS
-        } else {
-            &s.os_name
-        }
-    );
-    let _ = writeln!(o, "- Cœurs logiques : {}", s.per_core.len());
-    let _ = writeln!(o, "- CPU global : {:.1} %", s.cpu_total);
-    let _ = writeln!(
-        o,
-        "- Mémoire : {} / {}",
-        fmt_bytes(s.mem_used),
-        fmt_bytes(s.mem_total)
+        "- Memory: {} / {}",
+        fmt_bytes_en(s.mem_used),
+        fmt_bytes_en(s.mem_total)
     );
     let _ = writeln!(
         o,
-        "- Swap : {} / {}",
-        fmt_bytes(s.swap_used),
-        fmt_bytes(s.swap_total)
+        "- Swap: {} / {}",
+        fmt_bytes_en(s.swap_used),
+        fmt_bytes_en(s.swap_total)
     );
     let _ = writeln!(
         o,
-        "- Charge : {:.2} {:.2} {:.2}",
+        "- Load: {:.2} {:.2} {:.2}",
         s.load[0], s.load[1], s.load[2]
     );
-    let _ = writeln!(o, "- Uptime : {}\n", fmt_duration(s.uptime));
+    let _ = writeln!(o, "- Uptime: {}\n", fmt_duration_en(s.uptime));
 
-    let _ = writeln!(o, "## Identité");
-    let _ = writeln!(o, "- Nom : {}", p.name);
+    let _ = writeln!(o, "## Identity");
+    let _ = writeln!(o, "- Name: {}", untrusted_block("process_name", &p.name));
     let _ = writeln!(
         o,
-        "- Exécutable : {}",
-        p.exe
-            .as_deref()
-            .map(safe_path)
-            .unwrap_or_else(|| "inconnu".into())
+        "- Executable: {}",
+        p.exe.as_deref().map_or_else(
+            || "unknown".to_string(),
+            |e| untrusted_block("executable_path", &safe_path(e))
+        )
     );
-    let cmd = redact_args(&p.cmd)
-        .into_iter()
-        .map(|a| safe_path(&a))
-        .collect::<Vec<_>>()
-        .join(" ");
     let _ = writeln!(
         o,
-        "- Ligne de commande (secrets masqués) : {}",
-        if cmd.is_empty() { "inconnue" } else { &cmd }
+        "- Command line (secrets masked): {}",
+        command_line_block(p)
     );
+    // Only the system accounts are named; any other user name stays private.
     let user = match p.user.as_deref() {
-        Some("root") | Some("SYSTEM") => p.user.clone().unwrap_or_default(),
-        Some(_) => "utilisateur standard".into(),
-        None => "inconnu".into(),
+        Some("root") => untrusted_block("account", "root"),
+        Some("SYSTEM") => untrusted_block("account", "SYSTEM"),
+        Some(_) => untrusted_block("account", "standard user"),
+        None => "unknown".into(),
     };
-    let _ = writeln!(o, "- Compte : {user}");
-    let _ = writeln!(o, "- État : {} ({})", p.state.label(), p.state.letter());
-    let _ = writeln!(o, "- Durée d'exécution : {}", fmt_duration(p.run_time));
+    let _ = writeln!(o, "- Account: {user}");
+    let _ = writeln!(
+        o,
+        "- State: {} ({})",
+        state_label_en(p.state),
+        p.state.letter()
+    );
+    let _ = writeln!(o, "- Run time: {}", fmt_duration_en(p.run_time));
     if let Some(t) = p.threads {
-        let _ = writeln!(o, "- Threads : {t}");
+        let _ = writeln!(o, "- Threads: {t}");
     }
     let _ = writeln!(o);
 
-    let _ = writeln!(o, "## Ressources actuelles");
-    let _ = writeln!(o, "- CPU : {:.1} % d'un cœur", p.cpu);
+    let _ = writeln!(o, "## Current resources");
+    let _ = writeln!(o, "- CPU: {:.1} % of a core", p.cpu);
     let _ = writeln!(
         o,
-        "- Mémoire résidente : {} ({:.1} % de la RAM), virtuelle : {}",
-        fmt_bytes(p.mem),
+        "- Resident memory: {} ({:.1} % of the RAM), virtual: {}",
+        fmt_bytes_en(p.mem),
         if s.mem_total > 0 {
             p.mem as f64 * 100.0 / s.mem_total as f64
         } else {
             0.0
         },
-        fmt_bytes(p.vmem)
+        fmt_bytes_en(p.vmem)
     );
     let _ = writeln!(
         o,
-        "- Disque : lecture {}, écriture {}\n",
-        fmt_rate(p.read_bps),
-        fmt_rate(p.write_bps)
+        "- Disk: read {}, write {}\n",
+        fmt_rate_en(p.read_bps),
+        fmt_rate_en(p.write_bps)
     );
 
     if let Some(series) = i.series
@@ -150,22 +323,22 @@ pub fn build(i: &ContextInput) -> String {
         let span = last.ts - first.ts;
         let _ = writeln!(
             o,
-            "## Historique récent ({:.0} min, {} échantillons)",
+            "## Recent history ({:.0} min, {} samples)",
             span / 60.0,
             series.samples.len()
         );
         let _ = writeln!(
             o,
-            "- CPU moyen {:.1} %, max {:.1} %",
+            "- CPU average {:.1} %, max {:.1} %",
             series.avg_cpu(),
             series.max_cpu()
         );
         let _ = writeln!(
             o,
-            "- Mémoire : début {}, fin {}, max {}",
-            fmt_bytes(first.mem),
-            fmt_bytes(last.mem),
-            fmt_bytes(series.max_mem())
+            "- Memory: start {}, end {}, max {}",
+            fmt_bytes_en(first.mem),
+            fmt_bytes_en(last.mem),
+            fmt_bytes_en(series.max_mem())
         );
         // Curve summarized in ~12 points to give the trend without drowning the model.
         let step = (series.samples.len() / 12).max(1);
@@ -178,42 +351,42 @@ pub fn build(i: &ContextInput) -> String {
                     "t+{:.0}s: {:.0}% / {}",
                     x.ts - first.ts,
                     x.cpu,
-                    fmt_bytes(x.mem)
+                    fmt_bytes_en(x.mem)
                 )
             })
             .collect();
-        let _ = writeln!(o, "- Tendance (CPU / mémoire) : {}\n", pts.join(" ; "));
+        let _ = writeln!(o, "- Trend (CPU / memory): {}\n", pts.join("; "));
     }
     if let Some(n) = i.starts_24h {
-        let _ = writeln!(o, "- Démarrages de ce programme sur 24 h : {n}\n");
+        let _ = writeln!(o, "- Starts of this program over 24 h: {n}\n");
     }
 
-    let _ = writeln!(o, "## Arborescence");
+    let _ = writeln!(o, "## Process tree");
     match i.parent {
         Some(pp) => {
-            let _ = writeln!(o, "- Parent : {}", line_for(pp));
+            let _ = writeln!(o, "- Parent: {}", line_for(pp));
         }
         None => {
-            let _ = writeln!(o, "- Parent : aucun ou inaccessible (PPID {:?})", p.ppid);
+            let _ = writeln!(o, "- Parent: none or not accessible (PPID {:?})", p.ppid);
         }
     }
-    let _ = writeln!(o, "- Enfants directs : {}", i.children.len());
+    let _ = writeln!(o, "- Direct children: {}", i.children.len());
     for c in i.children.iter().take(15) {
         let _ = writeln!(o, "  - {}", line_for(c));
     }
     let _ = writeln!(o);
 
-    let _ = writeln!(o, "## Anomalies détectées (heuristiques)");
+    let _ = writeln!(o, "## Detected anomalies (heuristics)");
     if i.active_anomalies.is_empty() && i.past_anomalies.is_empty() {
-        let _ = writeln!(o, "- Aucune");
+        let _ = writeln!(o, "- None");
     }
     for a in &i.active_anomalies {
         let _ = writeln!(
             o,
-            "- [actif] {} — {} : {}",
-            a.severity.label(),
-            a.kind.label(),
-            a.message
+            "- [active] {} - {}: {}",
+            severity_label_en(a.severity),
+            kind_label_en(a.kind),
+            untrusted_block("anomaly_message", &a.message)
         );
     }
     for a in i.past_anomalies.iter().take(10) {
@@ -222,8 +395,10 @@ pub fn build(i: &ContextInput) -> String {
             .unwrap_or_default();
         let _ = writeln!(
             o,
-            "- [passé {when}] {} — {} : {}",
-            a.severity, a.kind, a.message
+            "- [past {when}] {} - {}: {}",
+            stored_severity_en(&a.severity),
+            stored_kind_en(&a.kind),
+            untrusted_block("anomaly_message", &a.message)
         );
     }
     o
@@ -234,9 +409,8 @@ mod tests {
     use super::*;
     use kernelpulse_core::model::ProcState;
 
-    #[test]
-    fn context_contains_no_secret() {
-        let p = ProcInfo {
+    fn worker() -> ProcInfo {
+        ProcInfo {
             pid: 7,
             ppid: Some(1),
             name: "worker".into(),
@@ -257,21 +431,79 @@ mod tests {
             start_time: 0,
             run_time: 100,
             nice: None,
-        };
-        let sys = SystemStats::default();
-        let ctx = build(&ContextInput {
-            proc_: &p,
+        }
+    }
+
+    fn input<'a>(
+        p: &'a ProcInfo,
+        sys: &'a SystemStats,
+        past: Vec<StoredAnomaly>,
+    ) -> ContextInput<'a> {
+        ContextInput {
+            proc_: p,
             parent: None,
             children: vec![],
-            system: &sys,
+            system: sys,
             series: None,
             active_anomalies: vec![],
-            past_anomalies: vec![],
+            past_anomalies: past,
             starts_24h: None,
             user_question: String::new(),
-        });
+        }
+    }
+
+    #[test]
+    fn context_contains_no_secret() {
+        let p = worker();
+        let sys = SystemStats::default();
+        let ctx = build(&input(&p, &sys, vec![]));
         assert!(!ctx.contains("s3cr3t"));
         assert!(!ctx.contains("alice"));
         assert!(ctx.contains("worker"));
+    }
+
+    #[test]
+    fn past_anomalies_print_readable_labels_not_keys() {
+        let p = ProcInfo {
+            cmd: vec![],
+            exe: None,
+            user: None,
+            ..worker()
+        };
+        let sys = SystemStats::default();
+        let past = |kind: &str, severity: &str| StoredAnomaly {
+            ts: 0.0,
+            pid: 7,
+            name: "worker".into(),
+            kind: kind.into(),
+            severity: severity.into(),
+            message: "m".into(),
+        };
+        let ctx = build(&input(
+            &p,
+            &sys,
+            vec![
+                past(
+                    AnomalyKind::MemoryHog.label_key(),
+                    Severity::Warning.label_key(),
+                ),
+                past("Legacy kind", "Legacy severity"),
+            ],
+        ));
+        assert!(!ctx.contains("problems."), "{ctx}");
+        let message = untrusted_block("anomaly_message", "m");
+        let expected = format!(
+            "{} - {}: {message}",
+            severity_label_en(Severity::Warning),
+            kind_label_en(AnomalyKind::MemoryHog)
+        );
+        assert!(ctx.contains(&expected), "{ctx}");
+        // Legacy plain text comes from the database: it is fenced like any other data.
+        let legacy = format!(
+            "{} - {}: {message}",
+            untrusted_block("anomaly_severity", "Legacy severity"),
+            untrusted_block("anomaly_kind", "Legacy kind")
+        );
+        assert!(ctx.contains(&legacy), "{ctx}");
     }
 }

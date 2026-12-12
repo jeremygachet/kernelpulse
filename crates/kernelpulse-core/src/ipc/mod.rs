@@ -10,6 +10,8 @@ pub mod client;
 pub mod server;
 pub mod transport;
 
+pub use transport::IpcError;
+
 use serde::{Deserialize, Serialize};
 
 use crate::analyzer::Anomaly;
@@ -36,6 +38,9 @@ pub enum Request {
     MaintenanceNow,
 }
 
+// `Live` carries a whole snapshot, far larger than the other variants. Boxing it would change how
+// every producer builds the message, for no gain: a response lives for one send.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Response {
     Hello {
@@ -86,6 +91,16 @@ pub struct LiveState {
     pub anomalies: Vec<Anomaly>,
     pub events: Vec<ProcEvent>,
     pub status: CollectorStatus,
+}
+
+impl LiveState {
+    /// A state that holds `snapshot` and nothing else (no anomaly, no event, default status).
+    pub fn from_snapshot(snapshot: Snapshot) -> Self {
+        Self {
+            snapshot,
+            ..Self::default()
+        }
+    }
 }
 
 /// Runs the maintenance of the database on behalf of the interface, which never writes to the

@@ -29,6 +29,9 @@ pub struct ProcSample {
 pub struct ProcSeries {
     pub pid: Pid,
     pub name: String,
+    /// Path of the executable, when the system reports it (it can be unreadable for a process
+    /// of another user). Refreshed on every collection.
+    pub exe: Option<String>,
     pub start_time: u64,
     pub first_seen: f64,
     pub last_seen: f64,
@@ -70,6 +73,16 @@ pub struct SystemSample {
     pub mem_used: u64,
 }
 
+/// Smallest time step (s) between two samples that is always treated as a continuous series.
+pub const MIN_GAP_SECS: f64 = 30.0;
+
+/// Longest step (s) between two consecutive samples that still belongs to the same series, for
+/// a given expected sampling interval: `max(3 x interval, 30 s)`. A longer step means the
+/// machine slept or the collector was stopped.
+pub fn gap_threshold(expected_interval_secs: f64) -> f64 {
+    (3.0 * expected_interval_secs.max(0.0)).max(MIN_GAP_SECS)
+}
+
 /// In-memory history over a sliding window.
 pub struct History {
     pub window_secs: f64,
@@ -78,6 +91,8 @@ pub struct History {
     /// Recent events (starts / stops), kept over the window.
     pub events: VecDeque<ProcEvent>,
     initialized: bool,
+    /// Expected time between two samples (s); 0 until [`History::set_expected_interval`].
+    expected_interval_secs: f64,
 }
 
 impl History {
@@ -88,6 +103,31 @@ impl History {
             procs: HashMap::new(),
             events: VecDeque::new(),
             initialized: false,
+            expected_interval_secs: 0.0,
+        }
+    }
+
+    /// Tells the history how often samples are expected, which sets the gap detection
+    /// threshold (see [`gap_threshold`]).
+    pub fn set_expected_interval(&mut self, secs: f64) {
+        self.expected_interval_secs = secs;
+    }
+
+    /// Drops every series and the system buffer when `ts` does not continue the previous
+    /// sample: after a suspend, a stop of the collector or a clock step backwards, joining the
+    /// samples before and after would invent a long sustained condition and absurd rates.
+    /// Processes stay known (their identity and first-seen time are kept), only their samples go.
+    fn break_on_gap(&mut self, ts: f64) {
+        let Some(prev) = self.system.back().map(|s| s.ts) else {
+            return;
+        };
+        let step = ts - prev;
+        if step >= 0.0 && step <= gap_threshold(self.expected_interval_secs) {
+            return;
+        }
+        self.system.clear();
+        for s in self.procs.values_mut() {
+            s.samples.clear();
         }
     }
 
@@ -96,6 +136,7 @@ impl History {
         let ts = snap.system.ts;
         let mut new_events = Vec::new();
 
+        self.break_on_gap(ts);
         self.system.push_back(SystemSample {
             ts,
             cpu: snap.system.cpu_total,
@@ -148,6 +189,7 @@ impl History {
                 ProcSeries {
                     pid: p.pid,
                     name: p.name.clone(),
+                    exe: None,
                     start_time: p.start_time,
                     first_seen: ts,
                     last_seen: ts,
@@ -156,6 +198,9 @@ impl History {
                 }
             });
             series.alive = true;
+            if p.exe.is_some() {
+                series.exe.clone_from(&p.exe);
+            }
             series.last_seen = ts;
             series.samples.push_back(sample);
         }

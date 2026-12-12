@@ -1,5 +1,161 @@
 //! Owned by T15.
 //!
-//! English catalog, domain `diagnostic`: (key, text) pairs.
+//! English catalog, domain `diagnostic`: (key, text) pairs sorted by key.
 
-pub const ENTRIES: &[(&str, &str)] = &[];
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("diagnostic.activity.title", "Activity"),
+    ("diagnostic.ai.check", "Check"),
+    ("diagnostic.ai.checking", "Checking..."),
+    ("diagnostic.ai.configured", "Configured, not checked yet"),
+    ("diagnostic.ai.not_configured", "Not configured"),
+    ("diagnostic.ai.provider", "Provider: {name}"),
+    ("diagnostic.ai.reachable", "Reachable ({detail})"),
+    ("diagnostic.ai.reading", "Reading the configuration..."),
+    ("diagnostic.ai.title", "AI provider"),
+    ("diagnostic.ai.unreachable", "Unreachable: {error}"),
+    (
+        "diagnostic.ai.worker_stopped",
+        "the check stopped unexpectedly",
+    ),
+    ("diagnostic.cap.available", "Available"),
+    ("diagnostic.cap.partial", "Limited"),
+    ("diagnostic.cap.unavailable", "Unavailable"),
+    ("diagnostic.capabilities.title", "Capabilities"),
+    (
+        "diagnostic.collector.absent",
+        "Collector stopped \u{2014} live data only",
+    ),
+    (
+        "diagnostic.collector.consumption",
+        "Collector usage: CPU {cpu} %, memory {mem}",
+    ),
+    ("diagnostic.collector.delay", "Delay: {secs} s"),
+    (
+        "diagnostic.collector.fixed",
+        "Fixed data (no collector involved)",
+    ),
+    (
+        "diagnostic.collector.last_sample",
+        "Last sample: {age} s ago",
+    ),
+    (
+        "diagnostic.collector.refused",
+        "Collector refused \u{2014} unexpected program, the interface samples by itself",
+    ),
+    (
+        "diagnostic.collector.running",
+        "Collector running (PID {pid})",
+    ),
+    (
+        "diagnostic.collector.store_error",
+        "History not written: {error}",
+    ),
+    ("diagnostic.collector.title", "Collector"),
+    ("diagnostic.copied", "Report copied"),
+    ("diagnostic.copy_report", "Copy the diagnostic report"),
+    (
+        "diagnostic.cpu.breakdown",
+        "CPU time: user {user} %, system {system} %, I/O wait {iowait} %, interrupts {irq} %, stolen {steal} %, idle {idle} %",
+    ),
+    (
+        "diagnostic.cpu.breakdown_none",
+        "CPU time breakdown: not available on this system",
+    ),
+    ("diagnostic.cpu.core", "CPU {n}"),
+    ("diagnostic.db.last_purge", "Last purge: {when}"),
+    ("diagnostic.db.never", "never"),
+    ("diagnostic.db.no_file", "no history file yet"),
+    ("diagnostic.db.size", "Size: {size}"),
+    ("diagnostic.db.title", "History database"),
+    (
+        "diagnostic.disks.io",
+        "Disk throughput: read {read}, write {write}",
+    ),
+    ("diagnostic.disks.usage", "{mount}: {free} free of {total}"),
+    (
+        "diagnostic.inv.cores",
+        "{physical} physical cores, {logical} logical CPUs",
+    ),
+    ("diagnostic.inv.cpu", "Processor: {name}"),
+    (
+        "diagnostic.inv.disk",
+        "Disk: {name} ({mount}, {fs}, {size})",
+    ),
+    ("diagnostic.inv.freq", "Maximum frequency: {mhz} MHz"),
+    ("diagnostic.inv.gpu", "Graphics: {name}"),
+    (
+        "diagnostic.inv.gpu_none",
+        "Graphics: no information available",
+    ),
+    (
+        "diagnostic.inv.gpu_vram",
+        "Graphics: {name} ({vram} video memory)",
+    ),
+    ("diagnostic.inv.host", "Computer: {name}"),
+    ("diagnostic.inv.kernel", "Kernel: {name}"),
+    ("diagnostic.inv.memory", "Memory: {mem}, swap {swap}"),
+    ("diagnostic.inv.net", "Network interface: {name}"),
+    (
+        "diagnostic.inv.net_mac",
+        "Network interface: {name} ({mac})",
+    ),
+    ("diagnostic.inv.os", "System: {name}"),
+    ("diagnostic.inventory.title", "Hardware"),
+    (
+        "diagnostic.mem.available",
+        "Available without swapping: {size}",
+    ),
+    ("diagnostic.mem.cache", "Cache and buffers: {size}"),
+    ("diagnostic.mem.swap", "Swap: {used} of {total}"),
+    (
+        "diagnostic.mem.swap_io",
+        "Swap traffic: in {sin}, out {sout}",
+    ),
+    ("diagnostic.mem.used", "Memory used: {used} of {total}"),
+    ("diagnostic.metric.collector.history", "History recording"),
+    ("diagnostic.metric.cpu.breakdown", "CPU time breakdown"),
+    ("diagnostic.metric.gpu.usage", "GPU usage"),
+    (
+        "diagnostic.metric.io.other_users",
+        "Disk activity of other users' programs",
+    ),
+    (
+        "diagnostic.metric.sensors.temperature",
+        "Temperature sensors",
+    ),
+    ("diagnostic.metric.unknown", "Metric {key}"),
+    ("diagnostic.net.rate", "{name}: received {rx}, sent {tx}"),
+    (
+        "diagnostic.reason.access_denied",
+        "Access denied by the system",
+    ),
+    (
+        "diagnostic.reason.collector_not_running",
+        "The collector is not running",
+    ),
+    (
+        "diagnostic.reason.needs_admin",
+        "Needs administrator rights",
+    ),
+    ("diagnostic.reason.no_gpu_detected", "No GPU detected"),
+    (
+        "diagnostic.reason.no_sensors_detected",
+        "No sensor detected",
+    ),
+    (
+        "diagnostic.reason.not_supported_on_os",
+        "Not supported on this operating system",
+    ),
+    ("diagnostic.reason.unknown", "Reason {key}"),
+    ("diagnostic.report.title", "KernelPulse diagnostic report"),
+    ("diagnostic.title", "Diagnostic"),
+    (
+        "diagnostic.warning.autostart_exe_missing",
+        "The automatic start program is missing",
+    ),
+    (
+        "diagnostic.warning.autostart_hash_changed",
+        "The automatic start program changed since it was installed",
+    ),
+    ("diagnostic.warning.unknown", "Unknown warning ({key})"),
+];

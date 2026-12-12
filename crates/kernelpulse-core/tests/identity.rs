@@ -1,0 +1,826 @@
+//! Friendly identification of programs (T28): signatures, catalog, desktop entries, anti-impersonation.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
+
+use kernelpulse_core::config::Os;
+use kernelpulse_core::identity::catalog::{CatalogMatch, catalog_check, entries};
+use kernelpulse_core::identity::linux::path_aliases;
+use kernelpulse_core::identity::windows::signature_of;
+use kernelpulse_core::identity::{
+    CachedLookup, CatalogResult, DirectResult, Env, Identifier, IdentityLookup, Impersonation,
+    Signature, SignatureVerifier, identify, sha256,
+};
+use kernelpulse_core::lang::Lang;
+
+// ---------------------------------------------------------------------------------------------
+// Fake signature verifier: scripted answers and call counters.
+// ---------------------------------------------------------------------------------------------
+
+struct Fake {
+    direct: DirectResult,
+    catalog: CatalogResult,
+    direct_calls: AtomicUsize,
+    catalog_calls: AtomicUsize,
+}
+
+impl Fake {
+    fn new(direct: DirectResult, catalog: CatalogResult) -> Arc<Self> {
+        Arc::new(Self {
+            direct,
+            catalog,
+            direct_calls: AtomicUsize::new(0),
+            catalog_calls: AtomicUsize::new(0),
+        })
+    }
+
+    /// Signed through the catalog only, by "Microsoft Windows" (system files like `svchost.exe`).
+    fn microsoft_catalog() -> Arc<Self> {
+        Self::new(
+            DirectResult::NoSignature,
+            CatalogResult::Signed {
+                signer: "Microsoft Windows".into(),
+            },
+        )
+    }
+
+    fn calls(&self) -> usize {
+        self.direct_calls.load(Ordering::SeqCst) + self.catalog_calls.load(Ordering::SeqCst)
+    }
+}
+
+impl SignatureVerifier for Fake {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        self.direct_calls.fetch_add(1, Ordering::SeqCst);
+        self.direct.clone()
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        self.catalog_calls.fetch_add(1, Ordering::SeqCst);
+        self.catalog.clone()
+    }
+}
+
+fn windows_identifier(fake: &Arc<Fake>) -> Identifier {
+    let verifier: Arc<dyn SignatureVerifier> = fake.clone();
+    Identifier::new(Env::new(Os::Windows, verifier))
+}
+
+fn linux_identifier() -> Identifier {
+    let verifier: Arc<dyn SignatureVerifier> =
+        Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    Identifier::new(Env::new(Os::Linux, verifier))
+}
+
+const SVCHOST: &str = r"C:\Windows\System32\svchost.exe";
+
+// ---------------------------------------------------------------------------------------------
+// Linux sources
+// ---------------------------------------------------------------------------------------------
+
+fn fixture_desktop_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("desktop")
+}
+
+fn write_png_like(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // The core never decodes the icon: it only locates the file.
+    std::fs::write(path, b"\x89PNG\r\n\x1a\n").unwrap();
+}
+
+fn linux_with_desktop_files(icon_root: &Path) -> Identifier {
+    let verifier: Arc<dyn SignatureVerifier> =
+        Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let mut env = Env::new(Os::Linux, verifier);
+    env.desktop_dirs = vec![fixture_desktop_dir()];
+    env.icon_roots = vec![icon_root.to_path_buf()];
+    Identifier::new(env)
+}
+
+#[test]
+fn desktop_entry_gives_name_and_icon() {
+    let icons = tempfile::tempdir().unwrap();
+    let png = icons.path().join("hicolor/48x48/apps/fixture-app.png");
+    write_png_like(&png);
+    // A smaller size exists too: the 48 px one is preferred.
+    write_png_like(&icons.path().join("hicolor/16x16/apps/fixture-app.png"));
+    let id = linux_with_desktop_files(icons.path());
+
+    let en = id.identify(Path::new("/opt/fixture-app/bin/fixture-app"), Lang::En);
+    assert_eq!(en.display_name, "Fixture App");
+    assert_eq!(en.icon_key.as_deref(), png.to_str());
+
+    let fr = id.identify(Path::new("/opt/fixture-app/bin/fixture-app"), Lang::Fr);
+    assert_eq!(fr.display_name, "Application Fixture");
+}
+
+#[test]
+fn desktop_entry_matches_exec_with_wrapper_and_quotes() {
+    let icons = tempfile::tempdir().unwrap();
+    let id = linux_with_desktop_files(icons.path());
+    let identity = id.identify(Path::new("/opt/vector-only/vector-only"), Lang::En);
+    assert_eq!(identity.display_name, "Vector Only");
+}
+
+#[test]
+fn desktop_entry_matches_startup_wm_class_and_absolute_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("icon.png");
+    write_png_like(&png);
+    // The Exec of this entry is a wrapper; the executable is found through StartupWMClass.
+    std::fs::write(
+        dir.path().join("wmclass.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Window Class App\n\
+             Exec=launcher-wrapper --run\nIcon={}\nStartupWMClass=wmclassapp\n",
+            png.display()
+        ),
+    )
+    .unwrap();
+    let verifier: Arc<dyn SignatureVerifier> =
+        Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let mut env = Env::new(Os::Linux, verifier);
+    env.desktop_dirs = vec![dir.path().to_path_buf()];
+    let identity = Identifier::new(env).identify(Path::new("/usr/lib/wmclassapp"), Lang::En);
+    assert_eq!(identity.display_name, "Window Class App");
+    assert_eq!(identity.icon_key.as_deref(), png.to_str());
+}
+
+#[test]
+fn desktop_entry_with_svg_only_icon_has_no_icon_key() {
+    let icons = tempfile::tempdir().unwrap();
+    let svg = icons.path().join("hicolor/scalable/apps/vector-only.svg");
+    std::fs::create_dir_all(svg.parent().unwrap()).unwrap();
+    std::fs::write(&svg, "<svg/>").unwrap();
+    let id = linux_with_desktop_files(icons.path());
+    let identity = id.identify(Path::new("/opt/vector-only/vector-only"), Lang::En);
+    assert_eq!(identity.display_name, "Vector Only");
+    assert_eq!(identity.icon_key, None, "SVG icons are not decoded");
+}
+
+#[test]
+fn pixmaps_png_is_used_when_the_theme_has_none() {
+    let icons = tempfile::tempdir().unwrap();
+    let png = icons.path().join("fixture-app.png");
+    write_png_like(&png);
+    let id = linux_with_desktop_files(icons.path());
+    let identity = id.identify(Path::new("/opt/fixture-app/bin/fixture-app"), Lang::En);
+    assert_eq!(identity.icon_key.as_deref(), png.to_str());
+}
+
+/// An `Identifier` reading the `.desktop` files of `dir`.
+fn linux_with_desktop_dir(dir: &Path) -> Identifier {
+    let verifier: Arc<dyn SignatureVerifier> =
+        Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let mut env = Env::new(Os::Linux, verifier);
+    env.desktop_dirs = vec![dir.to_path_buf()];
+    Identifier::new(env)
+}
+
+#[test]
+fn desktop_entry_is_not_given_to_a_same_named_binary_outside_system_folders() {
+    let desktops = tempfile::tempdir().unwrap();
+    std::fs::write(
+        desktops.path().join("firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox Web Browser\nExec=firefox %u\n\
+         StartupWMClass=firefox\n",
+    )
+    .unwrap();
+    let id = linux_with_desktop_dir(desktops.path());
+
+    let work = tempfile::tempdir().unwrap();
+    let fake = work.path().join("firefox");
+    std::fs::write(&fake, b"#!/bin/sh\n").unwrap();
+    let identity = id.identify(&fake, Lang::En);
+    assert_eq!(
+        identity.display_name, "firefox",
+        "basename alone proves nothing"
+    );
+    assert_eq!(identity.icon_key, None);
+
+    // The same names in a root-owned system folder are the real program.
+    let real = id.identify(Path::new("/usr/lib/firefox/firefox"), Lang::En);
+    assert_eq!(real.display_name, "Firefox Web Browser");
+}
+
+#[test]
+fn desktop_entry_matches_an_absolute_exec_path_anywhere() {
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("portable-app");
+    std::fs::write(&app, b"x").unwrap();
+    let desktops = tempfile::tempdir().unwrap();
+    std::fs::write(
+        desktops.path().join("portable.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Portable App\nExec={} %U\n",
+            std::fs::canonicalize(&app).unwrap().display()
+        ),
+    )
+    .unwrap();
+    let identity = linux_with_desktop_dir(desktops.path()).identify(&app, Lang::En);
+    assert_eq!(identity.display_name, "Portable App");
+}
+
+#[test]
+fn desktop_entries_of_launchers_do_not_label_unrelated_programs() {
+    let desktops = tempfile::tempdir().unwrap();
+    std::fs::write(
+        desktops.path().join("game.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Some Game\nExec=java -jar x.jar\n",
+    )
+    .unwrap();
+    std::fs::write(
+        desktops.path().join("flatpak-firefox.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Firefox\n\
+         Exec=/usr/bin/flatpak run org.mozilla.firefox\n",
+    )
+    .unwrap();
+    std::fs::write(
+        desktops.path().join("script.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Some Script\n\
+         Exec=/usr/bin/python3 /opt/x/x.py\n",
+    )
+    .unwrap();
+    let id = linux_with_desktop_dir(desktops.path());
+    for path in [
+        "/usr/bin/java",
+        "/usr/bin/flatpak",
+        "/usr/bin/python3",
+        "/usr/bin/python3.12",
+    ] {
+        // The name is the file name after symlinks (`python3` may be `python3.14`).
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+        let expected = resolved.file_name().unwrap().to_string_lossy().into_owned();
+        let identity = id.identify(Path::new(path), Lang::En);
+        assert_eq!(identity.display_name, expected, "{path}");
+        assert_eq!(identity.icon_key, None, "{path}");
+    }
+}
+
+#[test]
+fn path_aliases_cover_merged_usr() {
+    let aliases = path_aliases(Path::new("/usr/bin/ls"));
+    assert!(aliases.contains(&PathBuf::from("/usr/bin/ls")));
+    assert!(aliases.contains(&PathBuf::from("/bin/ls")));
+    let aliases = path_aliases(Path::new("/sbin/init"));
+    assert!(aliases.contains(&PathBuf::from("/sbin/init")));
+    assert!(aliases.contains(&PathBuf::from("/usr/sbin/init")));
+    let aliases = path_aliases(Path::new("/opt/app/bin/app"));
+    assert_eq!(aliases, vec![PathBuf::from("/opt/app/bin/app")]);
+}
+
+fn dpkg_available() -> bool {
+    std::process::Command::new("dpkg")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[test]
+fn dpkg_owned_binary_is_packaged() {
+    if !dpkg_available() {
+        eprintln!("skipped: dpkg is not installed on this machine");
+        return;
+    }
+    let ls = Path::new("/usr/bin/ls");
+    if !ls.exists() {
+        eprintln!("skipped: /usr/bin/ls does not exist");
+        return;
+    }
+    let identity = identify(ls, Lang::En);
+    assert_eq!(
+        identity.signature,
+        Signature::Packaged {
+            manager: "dpkg".into()
+        }
+    );
+    assert!(identity.package.is_some());
+}
+
+#[test]
+fn unknown_binary_in_tmp_is_unsigned() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("mystery-tool");
+    std::fs::write(&exe, b"not a real program").unwrap();
+    let identity = identify(&exe, Lang::En);
+    assert_eq!(identity.signature, Signature::Unsigned);
+    assert_eq!(identity.display_name, "mystery-tool");
+    assert_eq!(identity.description, None);
+    assert_eq!(identity.impersonation, None);
+}
+
+#[test]
+fn missing_file_is_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = linux_identifier().identify(&dir.path().join("gone"), Lang::En);
+    assert_eq!(identity.signature, Signature::Unknown);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn catalog_has_fr_and_en_for_every_entry() {
+    assert!(entries().len() >= 100, "expected about 150 entries");
+    for e in entries() {
+        assert!(
+            !e.description.en.trim().is_empty(),
+            "{}: no EN text",
+            e.name
+        );
+        assert!(
+            !e.description.fr.trim().is_empty(),
+            "{}: no FR text",
+            e.name
+        );
+        if let Some(title) = &e.title {
+            assert!(!title.en.trim().is_empty(), "{}: empty EN title", e.name);
+            assert!(!title.fr.trim().is_empty(), "{}: empty FR title", e.name);
+        }
+    }
+}
+
+#[test]
+fn catalog_entries_declare_expected_paths() {
+    for e in entries() {
+        assert!(!e.expected_paths.is_empty(), "{}: no expected path", e.name);
+        if e.os == Os::Windows {
+            assert!(
+                e.expected_signer
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty()),
+                "{}: Windows entries need an expected signer",
+                e.name
+            );
+        }
+    }
+}
+
+#[test]
+fn catalog_names_are_unique_per_os() {
+    let mut seen = std::collections::HashSet::new();
+    for e in entries() {
+        assert!(
+            seen.insert((e.os, e.name.to_ascii_lowercase())),
+            "duplicate catalog entry {}",
+            e.name
+        );
+    }
+}
+
+#[test]
+fn catalog_explains_common_system_processes() {
+    for (name, os) in [
+        ("systemd", Os::Linux),
+        ("svchost.exe", Os::Windows),
+        ("explorer.exe", Os::Windows),
+        ("vmmem", Os::Windows),
+    ] {
+        assert!(
+            entries().iter().any(|e| e.name == name && e.os == os),
+            "{name} is missing from the catalog"
+        );
+    }
+}
+
+#[test]
+fn catalog_check_is_case_insensitive_on_windows_only() {
+    assert!(matches!(
+        catalog_check("svchost.exe", Path::new(SVCHOST), Os::Windows),
+        CatalogMatch::Genuine(e) if e.name == "svchost.exe"
+    ));
+    assert!(matches!(
+        catalog_check(
+            "SvcHost.EXE",
+            Path::new(r"c:\windows\system32\SVCHOST.EXE"),
+            Os::Windows
+        ),
+        CatalogMatch::Genuine(_)
+    ));
+    assert!(matches!(
+        catalog_check(
+            "totally-unknown.exe",
+            Path::new(r"C:\x\totally-unknown.exe"),
+            Os::Windows
+        ),
+        CatalogMatch::NotListed
+    ));
+    // A Linux name does not leak into the Windows catalog.
+    assert!(matches!(
+        catalog_check(
+            "systemd",
+            Path::new("/usr/lib/systemd/systemd"),
+            Os::Windows
+        ),
+        CatalogMatch::NotListed
+    ));
+    // Linux paths are case sensitive.
+    assert!(matches!(
+        catalog_check("systemd", Path::new("/USR/lib/systemd/systemd"), Os::Linux),
+        CatalogMatch::WrongPath { .. }
+    ));
+}
+
+#[test]
+fn catalog_check_accepts_both_linux_aliases() {
+    for path in ["/usr/lib/systemd/systemd", "/lib/systemd/systemd"] {
+        assert!(
+            matches!(
+                catalog_check("systemd", Path::new(path), Os::Linux),
+                CatalogMatch::Genuine(_)
+            ),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn catalog_check_matches_truncated_linux_names() {
+    // `comm` is limited to 15 characters: "systemd-journald" appears as "systemd-journal".
+    assert!(matches!(
+        catalog_check(
+            "systemd-journal",
+            Path::new("/usr/lib/systemd/systemd-journald"),
+            Os::Linux
+        ),
+        CatalogMatch::Genuine(_)
+    ));
+    assert!(matches!(
+        catalog_check("systemd-journal", Path::new("/tmp/x"), Os::Linux),
+        CatalogMatch::WrongPath { .. }
+    ));
+}
+
+#[test]
+fn processes_without_executable_are_handled_explicitly() {
+    // Kernel threads and `vmmem` have no executable file.
+    assert!(matches!(
+        catalog_check("kthreadd", Path::new(""), Os::Linux),
+        CatalogMatch::Genuine(_)
+    ));
+    assert!(matches!(
+        catalog_check("vmmem", Path::new(""), Os::Windows),
+        CatalogMatch::Genuine(_)
+    ));
+    // A regular program whose path is unknown (access denied...) is not "at the wrong place":
+    // nothing can be said, so no impersonation alert can come from it.
+    assert!(matches!(
+        catalog_check("svchost.exe", Path::new(""), Os::Windows),
+        CatalogMatch::NotListed
+    ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Signatures
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn falls_back_to_catalog_when_direct_has_no_signature() {
+    let fake = Fake::microsoft_catalog();
+    let signature = signature_of(fake.as_ref(), Path::new(r"C:\Windows\notepad.exe"));
+    assert_eq!(
+        signature,
+        Signature::Verified {
+            signer: "Microsoft Windows".into()
+        }
+    );
+    assert_eq!(fake.direct_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.catalog_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn direct_signature_wins_over_catalog() {
+    let fake = Fake::new(
+        DirectResult::Signed {
+            signer: "Acme Corp".into(),
+        },
+        CatalogResult::Signed {
+            signer: "Microsoft Windows".into(),
+        },
+    );
+    let signature = signature_of(fake.as_ref(), Path::new(r"C:\Tools\acme.exe"));
+    assert_eq!(
+        signature,
+        Signature::Verified {
+            signer: "Acme Corp".into()
+        }
+    );
+    assert_eq!(
+        fake.catalog_calls.load(Ordering::SeqCst),
+        0,
+        "no catalog lookup needed"
+    );
+}
+
+#[test]
+fn unsigned_and_invalid_and_unavailable_signatures_are_distinguished() {
+    let none = Fake::new(DirectResult::NoSignature, CatalogResult::NotInCatalog);
+    assert_eq!(
+        signature_of(none.as_ref(), Path::new("a.exe")),
+        Signature::Unsigned
+    );
+    let bad = Fake::new(DirectResult::Invalid, CatalogResult::NotInCatalog);
+    assert_eq!(
+        signature_of(bad.as_ref(), Path::new("a.exe")),
+        Signature::Unsigned
+    );
+    let off = Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    assert_eq!(
+        signature_of(off.as_ref(), Path::new("a.exe")),
+        Signature::Unknown
+    );
+}
+
+#[test]
+fn verified_signer_becomes_the_publisher() {
+    let fake = Fake::new(
+        DirectResult::Signed {
+            signer: "Acme Corp".into(),
+        },
+        CatalogResult::NotInCatalog,
+    );
+    let identity = windows_identifier(&fake).identify(Path::new(r"C:\Tools\acme.exe"), Lang::En);
+    assert_eq!(identity.publisher.as_deref(), Some("Acme Corp"));
+    assert_eq!(identity.display_name, "acme.exe");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cache, hashing, lookup
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn identity_is_cached() {
+    let fake = Fake::microsoft_catalog();
+    let id = windows_identifier(&fake);
+    let exe = Path::new(r"C:\Tools\cached.exe");
+    let first = id.identify(exe, Lang::En);
+    let calls_after_first = fake.calls();
+    assert!(calls_after_first > 0);
+    let second = id.identify(exe, Lang::En);
+    assert_eq!(first, second);
+    assert_eq!(
+        fake.calls(),
+        calls_after_first,
+        "the second call must not verify again"
+    );
+    assert_eq!(id.computations(), 1);
+}
+
+#[test]
+fn identity_cache_is_invalidated_when_the_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("tool");
+    std::fs::write(&exe, b"v1").unwrap();
+    let id = linux_identifier();
+    id.identify(&exe, Lang::En);
+    id.identify(&exe, Lang::En);
+    assert_eq!(id.computations(), 1);
+
+    let file = std::fs::OpenOptions::new().write(true).open(&exe).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(60))
+        .unwrap();
+    drop(file);
+    id.identify(&exe, Lang::En);
+    assert_eq!(id.computations(), 2);
+}
+
+#[test]
+fn sha256_matches_known_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let abc = dir.path().join("abc");
+    std::fs::write(&abc, b"abc").unwrap();
+    assert_eq!(
+        sha256(&abc).unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let empty = dir.path().join("empty");
+    std::fs::write(&empty, b"").unwrap();
+    assert_eq!(
+        sha256(&empty).unwrap(),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert!(sha256(&dir.path().join("missing")).is_err());
+}
+
+#[test]
+fn cached_lookup_gives_signed_publisher_only_and_caches_hashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("signed.exe");
+    std::fs::write(&exe, b"abc").unwrap();
+
+    let signed = Fake::new(
+        DirectResult::Signed {
+            signer: "Acme Corp".into(),
+        },
+        CatalogResult::NotInCatalog,
+    );
+    let lookup = CachedLookup::with_identifier(Arc::new(windows_identifier(&signed)));
+    assert_eq!(lookup.publisher(&exe).as_deref(), Some("Acme Corp"));
+    assert_eq!(lookup.publisher(&exe).as_deref(), Some("Acme Corp"));
+    assert_eq!(signed.direct_calls.load(Ordering::SeqCst), 1);
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(lookup.sha256(&exe).as_deref(), Some(abc));
+
+    // A changed file (new modification time) is hashed again.
+    std::fs::write(&exe, b"abd").unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&exe).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(120))
+        .unwrap();
+    drop(file);
+    let again = lookup.sha256(&exe).unwrap();
+    assert_ne!(again, abc);
+
+    // Unsigned program: no publisher (a publisher means a verified signature).
+    let unsigned = Fake::new(DirectResult::NoSignature, CatalogResult::NotInCatalog);
+    let lookup = CachedLookup::with_identifier(Arc::new(windows_identifier(&unsigned)));
+    assert_eq!(lookup.publisher(&exe), None);
+    assert_eq!(lookup.sha256(&dir.path().join("missing")), None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// R2: impersonation of system programs
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn svchost_in_temp_gets_no_trusted_description() {
+    let fake = Fake::microsoft_catalog();
+    let exe = std::env::temp_dir().join("svchost.exe");
+    let identity = windows_identifier(&fake).identify(&exe, Lang::En);
+    assert_eq!(identity.description, None);
+}
+
+#[test]
+fn system_name_from_wrong_path_raises_impersonation() {
+    let fake = Fake::microsoft_catalog();
+    let exe = std::env::temp_dir().join("svchost.exe");
+    let identity = windows_identifier(&fake).identify(&exe, Lang::En);
+    assert_eq!(
+        identity.impersonation,
+        Some(Impersonation {
+            claimed: "svchost.exe".into()
+        })
+    );
+    // The display name does not borrow the trusted catalog title either.
+    assert_eq!(identity.display_name, "svchost.exe");
+    assert!(matches!(
+        catalog_check("svchost.exe", &exe, Os::Windows),
+        CatalogMatch::WrongPath { claimed } if claimed == "svchost.exe"
+    ));
+}
+
+#[test]
+fn genuine_system_binary_keeps_description() {
+    let fake = Fake::microsoft_catalog();
+    let id = windows_identifier(&fake);
+    for path in [SVCHOST, r"c:\windows\system32\SVCHOST.EXE"] {
+        let identity = id.identify(Path::new(path), Lang::En);
+        let description = identity.description.expect("catalog description");
+        assert!(!description.en.is_empty());
+        assert!(!description.fr.is_empty());
+        assert_eq!(identity.impersonation, None);
+        assert_eq!(
+            identity.signature,
+            Signature::Verified {
+                signer: "Microsoft Windows".into()
+            }
+        );
+    }
+}
+
+#[test]
+fn wrong_signer_on_system_path_raises_impersonation() {
+    let other_signer = Fake::new(
+        DirectResult::Signed {
+            signer: "Evil Corp".into(),
+        },
+        CatalogResult::NotInCatalog,
+    );
+    let identity = windows_identifier(&other_signer).identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(identity.description, None);
+    assert_eq!(
+        identity.impersonation,
+        Some(Impersonation {
+            claimed: "svchost.exe".into()
+        })
+    );
+
+    let unsigned = Fake::new(DirectResult::NoSignature, CatalogResult::NotInCatalog);
+    let identity = windows_identifier(&unsigned).identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(identity.description, None);
+    assert!(identity.impersonation.is_some());
+}
+
+/// Verifier whose first `failures` direct checks are unavailable (sharing violation...), then
+/// the file is signed by "Microsoft Windows".
+struct Flaky {
+    failures: usize,
+    direct_calls: AtomicUsize,
+}
+
+impl SignatureVerifier for Flaky {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        let call = self.direct_calls.fetch_add(1, Ordering::SeqCst);
+        if call < self.failures {
+            DirectResult::Unavailable
+        } else {
+            DirectResult::Signed {
+                signer: "Microsoft Windows".into(),
+            }
+        }
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}
+
+#[test]
+fn unverifiable_signature_on_system_path_is_not_an_impersonation() {
+    // Access denied, sharing violation...: the check failed, nothing proves a spoof.
+    let off = Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let identity = windows_identifier(&off).identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(identity.impersonation, None);
+    assert_eq!(identity.signature, Signature::Unknown);
+    // Without proof of the signer, the trusted catalog text is not given either.
+    assert_eq!(identity.description, None);
+}
+
+#[test]
+fn transient_signature_failure_is_retried() {
+    let flaky = Arc::new(Flaky {
+        failures: 1,
+        direct_calls: AtomicUsize::new(0),
+    });
+    let verifier: Arc<dyn SignatureVerifier> = flaky.clone();
+    let identity =
+        Identifier::new(Env::new(Os::Windows, verifier)).identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(identity.impersonation, None);
+    assert!(identity.description.is_some(), "second attempt succeeded");
+}
+
+#[test]
+fn unknown_signature_is_not_kept_in_the_cache_forever() {
+    let off = Fake::new(DirectResult::Unavailable, CatalogResult::Unavailable);
+    let verifier: Arc<dyn SignatureVerifier> = off.clone();
+    let mut env = Env::new(Os::Windows, verifier);
+    env.unknown_retry = Duration::ZERO;
+    let id = Identifier::new(env);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(
+        id.computations(),
+        2,
+        "an unknown signature is checked again"
+    );
+
+    // A known signature stays cached whatever the delay.
+    let fake = Fake::microsoft_catalog();
+    let verifier: Arc<dyn SignatureVerifier> = fake.clone();
+    let mut env = Env::new(Os::Windows, verifier);
+    env.unknown_retry = Duration::ZERO;
+    let id = Identifier::new(env);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    id.identify(Path::new(SVCHOST), Lang::En);
+    assert_eq!(id.computations(), 1);
+}
+
+#[test]
+fn path_check_runs_before_signature_check() {
+    let fake = Fake::microsoft_catalog();
+    let exe = std::env::temp_dir().join("svchost.exe");
+    windows_identifier(&fake).identify(&exe, Lang::En);
+    assert_eq!(
+        fake.calls(),
+        0,
+        "a wrong path must not trigger a signature check"
+    );
+
+    // The right path does verify the signature.
+    windows_identifier(&fake).identify(Path::new(SVCHOST), Lang::En);
+    assert!(fake.calls() > 0);
+}
+
+#[test]
+fn genuine_linux_binary_keeps_description_and_wrong_path_is_flagged() {
+    let id = linux_identifier();
+    for path in ["/usr/lib/systemd/systemd", "/lib/systemd/systemd"] {
+        let identity = id.identify(Path::new(path), Lang::Fr);
+        assert!(identity.description.is_some(), "{path}");
+        assert_eq!(identity.impersonation, None, "{path}");
+    }
+    let fake = id.identify(Path::new("/tmp/evil/systemd"), Lang::En);
+    assert_eq!(fake.description, None);
+    assert_eq!(
+        fake.impersonation,
+        Some(Impersonation {
+            claimed: "systemd".into()
+        })
+    );
+}

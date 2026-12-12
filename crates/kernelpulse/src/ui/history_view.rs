@@ -3,13 +3,17 @@
 use std::path::Path;
 use std::time::Instant;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
-use super::App;
+use super::theme::{self, Level, Series};
+use super::widgets::{fmt_bytes, fmt_num};
 use super::widgets::{fmt_minutes_axis, time_plot};
+use super::{App, icons};
+use crate::i18n::tr_dynamic;
+use crate::tr;
 use kernelpulse_core::history::store::{Store, StoredAnomaly, StoredEvent, TopConsumer};
-use kernelpulse_core::model::{fmt_bytes, now_ts};
+use kernelpulse_core::model::now_ts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Period {
@@ -30,10 +34,10 @@ impl Period {
     }
     fn label(self) -> &'static str {
         match self {
-            Period::Hour => "1 h",
-            Period::SixHours => "6 h",
-            Period::Day => "24 h",
-            Period::Week => "7 j",
+            Period::Hour => tr!("history.period.hour"),
+            Period::SixHours => tr!("history.period.six_hours"),
+            Period::Day => tr!("history.period.day"),
+            Period::Week => tr!("history.period.week"),
         }
     }
 }
@@ -131,25 +135,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.heading("Historique");
+            ui.heading(tr!("history.title"));
             ui.separator();
             let before = h.period;
             for p in [Period::Hour, Period::SixHours, Period::Day, Period::Week] {
                 ui.selectable_value(&mut h.period, p, p.label());
             }
-            if ui.button("⟳ Actualiser").clicked() || before != h.period {
+            if ui
+                .button(format!(
+                    "{} {}",
+                    icons::ARROWS_CLOCKWISE,
+                    tr!("history.refresh")
+                ))
+                .clicked()
+                || before != h.period
+            {
                 h.reload(&db_path);
             }
             ui.label(
-                RichText::new(format!("Base : {}", db_path.display()))
+                RichText::new(tr!("history.database", path = db_path.display()))
                     .weak()
                     .small(),
             );
         });
         if let Some(Err(e)) = &h.store {
-            ui.colored_label(
-                Color32::from_rgb(230, 80, 70),
-                format!("Impossible d'ouvrir l'historique : {e}"),
+            ui.label(
+                RichText::new(format!(
+                    "{} {}",
+                    Level::Crit.icon(),
+                    tr!("history.open_error", error = e)
+                ))
+                .color(theme::current(ui.ctx()).crit),
             );
             return;
         }
@@ -176,14 +192,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ]
             })
             .collect();
-        ui.label(RichText::new("Système (axe horizontal en minutes)").strong());
+        ui.label(RichText::new(tr!("history.system_plot")).strong());
         time_plot(
             ui,
             "hist_sys",
             140.0,
             vec![
-                ("CPU %", cpu, Color32::from_rgb(90, 170, 240)),
-                ("Mémoire %", mem, Color32::from_rgb(200, 120, 220)),
+                (tr!("process.plot.cpu"), cpu, Series::Cpu),
+                (tr!("process.plot.memory"), mem, Series::Memory),
             ],
             Some(100.0),
             fmt_minutes_axis,
@@ -193,8 +209,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let mut close_program = false;
         if let Some((name, curve)) = &h.data.program {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Programme « {name} » (CPU % / mémoire)")).strong());
-                close_program = ui.small_button("✖").clicked();
+                ui.label(RichText::new(tr!("history.program_title", name = name)).strong());
+                close_program =
+                    theme::icon_button(ui, icons::X, tr!("history.close_program")).clicked();
             });
             let cpu: Vec<[f64; 2]> = curve
                 .iter()
@@ -209,7 +226,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &mut cols[0],
                     "hist_prog_cpu",
                     110.0,
-                    vec![("CPU %", cpu, Color32::from_rgb(90, 170, 240))],
+                    vec![(tr!("process.plot.cpu"), cpu, Series::Cpu)],
                     None,
                     fmt_minutes_axis,
                     |v| format!("{v:.0}%"),
@@ -218,7 +235,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     &mut cols[1],
                     "hist_prog_mem",
                     110.0,
-                    vec![("Mémoire", mem, Color32::from_rgb(200, 120, 220))],
+                    vec![(tr!("history.series.memory"), mem, Series::Memory)],
                     None,
                     fmt_minutes_axis,
                     |v| fmt_bytes(v.max(0.0) as u64),
@@ -232,16 +249,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
         ui.separator();
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut h.sub, SubTab::Consumers, "Plus gros consommateurs");
+            ui.selectable_value(&mut h.sub, SubTab::Consumers, tr!("history.sub.consumers"));
             ui.selectable_value(
                 &mut h.sub,
                 SubTab::Events,
-                format!("Démarrages / arrêts ({})", h.data.events.len()),
+                tr!("history.sub.events", n = h.data.events.len()),
             );
             ui.selectable_value(
                 &mut h.sub,
                 SubTab::Anomalies,
-                format!("Anomalies passées ({})", h.data.anomalies.len()),
+                tr!("history.sub.anomalies", n = h.data.anomalies.len()),
             );
         });
 
@@ -257,13 +274,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .column(Column::remainder())
                     .header(20.0, |mut hd| {
                         for t in [
-                            "Programme",
-                            "CPU moy.",
-                            "CPU max",
-                            "Mém. moy.",
-                            "Mém. max",
-                            "Instances",
-                            "Échantillons",
+                            tr!("history.col.program"),
+                            tr!("history.col.avg_cpu"),
+                            tr!("history.col.max_cpu"),
+                            tr!("history.col.avg_mem"),
+                            tr!("history.col.max_mem"),
+                            tr!("history.col.instances"),
+                            tr!("history.col.samples"),
                         ] {
                             hd.col(|ui| {
                                 ui.strong(t);
@@ -281,10 +298,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.label(&t.name);
                             });
                             row.col(|ui| {
-                                ui.monospace(format!("{:.1} %", t.avg_cpu));
+                                ui.monospace(tr!("common.percent", n = fmt_num(t.avg_cpu, 1)));
                             });
                             row.col(|ui| {
-                                ui.monospace(format!("{:.1} %", t.max_cpu));
+                                ui.monospace(tr!("common.percent", n = fmt_num(t.max_cpu, 1)));
                             });
                             row.col(|ui| {
                                 ui.monospace(fmt_bytes(t.avg_mem as u64));
@@ -314,7 +331,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .column(Column::initial(100.0))
                     .column(Column::remainder())
                     .header(20.0, |mut hd| {
-                        for t in ["Date", "Type", "PID", "Durée de vie", "Programme"] {
+                        for t in [
+                            tr!("history.col.date"),
+                            tr!("history.col.type"),
+                            tr!("history.col.pid"),
+                            tr!("history.col.lifetime"),
+                            tr!("history.col.program"),
+                        ] {
                             hd.col(|ui| {
                                 ui.strong(t);
                             });
@@ -328,19 +351,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.monospace(fmt_ts(e.ts));
                             });
                             row.col(|ui| {
+                                let tokens = theme::current(ui.ctx());
                                 let (t, c) = if e.kind == "start" {
-                                    ("▶ début", Color32::from_rgb(90, 190, 100))
+                                    (
+                                        format!("{} {}", icons::PLAY, tr!("history.event.start")),
+                                        tokens.ok,
+                                    )
                                 } else {
-                                    ("■ fin", Color32::from_rgb(200, 120, 100))
+                                    (
+                                        format!("{} {}", icons::STOP, tr!("history.event.end")),
+                                        tokens.text_muted,
+                                    )
                                 };
-                                ui.colored_label(c, t);
+                                ui.label(RichText::new(t).color(c));
                             });
                             row.col(|ui| {
                                 ui.monospace(e.pid.to_string());
                             });
                             row.col(|ui| {
                                 if e.kind == "exit" {
-                                    ui.monospace(format!("{:.0} s", e.lifetime));
+                                    ui.monospace(tr!("common.seconds", n = fmt_num(e.lifetime, 0)));
                                 }
                             });
                             row.col(|ui| {
@@ -360,7 +390,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .column(Column::initial(150.0))
                     .column(Column::remainder().clip(true))
                     .header(20.0, |mut hd| {
-                        for t in ["Date", "Gravité", "Anomalie", "PID", "Programme", "Détail"] {
+                        for t in [
+                            tr!("history.col.date"),
+                            tr!("history.col.severity"),
+                            tr!("history.col.anomaly"),
+                            tr!("history.col.pid"),
+                            tr!("history.col.program"),
+                            tr!("history.col.detail"),
+                        ] {
                             hd.col(|ui| {
                                 ui.strong(t);
                             });
@@ -374,10 +411,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.monospace(fmt_ts(a.ts));
                             });
                             row.col(|ui| {
-                                ui.label(&a.severity);
+                                ui.label(tr_dynamic(&a.severity).unwrap_or(&a.severity));
                             });
                             row.col(|ui| {
-                                ui.label(&a.kind);
+                                ui.label(tr_dynamic(&a.kind).unwrap_or(&a.kind));
                             });
                             row.col(|ui| {
                                 ui.monospace(a.pid.to_string());

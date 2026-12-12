@@ -2,118 +2,415 @@
 
 use eframe::egui::{self, RichText};
 
-use super::App;
-use kernelpulse_core::config::{ProviderKind, Settings};
+use super::ai_view::{AiUi, KeyState, Notice, error_text, provider_name};
+use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
+use super::{App, icons};
+use crate::tr;
+use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings, ThemePref};
+use kernelpulse_core::lang::Lang;
 
 const MIB: f64 = 1024.0 * 1024.0;
 
+/// One row of a settings grid: a label and its control, linked for screen readers.
+fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> egui::Response) {
+    let l = ui.label(label);
+    control(ui).labelled_by(l.id);
+    ui.end_row();
+}
+
+/// Drops blank model names (the provider default applies) and keeps the Claude API entry the
+/// settings promise to have.
+fn normalize_ai_models(s: &mut Settings) {
+    for model in s.ai_models.values_mut() {
+        *model = model.trim().to_string();
+    }
+    s.ai_models.retain(|_, m| !m.is_empty());
+    s.ai_models
+        .entry(ProviderKind::ClaudeApi)
+        .or_insert_with(|| DEFAULT_CLAUDE_MODEL.to_string());
+}
+
+/// Colored one-line message of the AI section.
+fn notice_line(ui: &mut egui::Ui, notice: &Notice) {
+    let t = theme::current(ui.ctx());
+    let (level, text) = match notice {
+        Notice::KeySaved => (Level::Ok, tr!("settings.ai_key_saved").to_string()),
+        Notice::KeyDeleted => (Level::Ok, tr!("settings.ai_key_deleted").to_string()),
+        Notice::KeySaveFailed(e) => (
+            Level::Crit,
+            tr!("settings.ai_key_save_failed", error = format!("{e:#}")),
+        ),
+        Notice::KeyDeleteFailed(e) => (
+            Level::Crit,
+            tr!("settings.ai_key_delete_failed", error = format!("{e:#}")),
+        ),
+        Notice::TestOk(detail) => (Level::Ok, tr!("settings.ai_test_ok", detail = detail)),
+        Notice::TestFailed(e) => (
+            Level::Crit,
+            tr!("settings.ai_test_failed", error = error_text(e)),
+        ),
+    };
+    ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
+}
+
+/// The AI section: provider, model, API key (kept in the OS keyring, never in the settings),
+/// and the connection test. Everything that can block (keyring, network, PATH) runs on a worker
+/// thread.
+fn ai_section(ui: &mut egui::Ui, d: &mut Settings, ai: &mut AiUi, lang: Lang) {
+    ai.poll_job();
+    ai.ensure_status(ui.ctx());
+    let t = theme::current(ui.ctx());
+    ui.heading(tr!("settings.ai"));
+    let kind = d.ai_provider;
+    egui::Grid::new("ai")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            ui.label(tr!("settings.ai_provider"));
+            ui.horizontal(|ui| {
+                for &choice in ProviderKind::ALL {
+                    ui.selectable_value(&mut d.ai_provider, choice, provider_name(choice));
+                }
+            });
+            ui.end_row();
+
+            if kind == ProviderKind::ClaudeCodeCli {
+                ui.label(tr!("settings.ai_cli"));
+                let line = match ai.status.as_ref() {
+                    None => RichText::new(tr!("settings.ai_checking")),
+                    Some(s) => match s.cli() {
+                        Some(path) => RichText::new(format!(
+                            "{} {}",
+                            Level::Ok.icon(),
+                            tr!("settings.ai_cli_found", path = path.display())
+                        ))
+                        .color(t.ok),
+                        None => RichText::new(format!(
+                            "{} {}",
+                            Level::Warn.icon(),
+                            tr!("settings.ai_cli_missing")
+                        ))
+                        .color(t.warn),
+                    },
+                };
+                ui.label(line);
+                ui.end_row();
+                return;
+            }
+
+            let mut model = d.ai_models.get(&kind).cloned().unwrap_or_default();
+            let default_model = match kind {
+                ProviderKind::ClaudeApi => DEFAULT_CLAUDE_MODEL,
+                _ => tr!("ai.model_default"),
+            };
+            row(ui, tr!("settings.ai_model"), |ui| {
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut model)
+                        .hint_text(default_model)
+                        .desired_width(260.0),
+                );
+                if r.changed() {
+                    d.ai_models.insert(kind, model.clone());
+                }
+                r
+            });
+            if kind == ProviderKind::ClaudeApi {
+                row(ui, tr!("settings.ai_effort"), |ui| {
+                    egui::ComboBox::from_id_salt("effort")
+                        .selected_text(d.ai_effort.clone())
+                        .show_ui(ui, |ui| {
+                            for e in ["low", "medium", "high", "xhigh", "max"] {
+                                ui.selectable_value(&mut d.ai_effort, e.to_string(), e);
+                            }
+                        })
+                        .response
+                });
+            }
+
+            let label = ui.label(tr!("settings.ai_key"));
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut ai.key_input)
+                        .password(true)
+                        .hint_text(tr!("settings.ai_key_hint"))
+                        .desired_width(260.0),
+                );
+                field.labelled_by(label.id);
+                let can_save = !ai.busy() && !ai.key_input.trim().is_empty();
+                let save = ui.add_enabled(
+                    can_save,
+                    egui::Button::new(format!(
+                        "{} {}",
+                        icons::FLOPPY_DISK,
+                        tr!("settings.ai_key_save")
+                    )),
+                );
+                if save.clicked() {
+                    ai.save_key(ui.ctx(), kind);
+                }
+                let delete = ui.add_enabled(
+                    !ai.busy(),
+                    egui::Button::new(format!(
+                        "{} {}",
+                        icons::TRASH,
+                        tr!("settings.ai_key_delete")
+                    )),
+                );
+                if delete.clicked() {
+                    ai.delete_key(ui.ctx(), kind);
+                }
+            });
+            ui.end_row();
+
+            ui.label("");
+            let state = match ai.status.as_ref() {
+                None => RichText::new(tr!("settings.ai_checking")),
+                Some(s) => match s.key(kind) {
+                    KeyState::Stored => RichText::new(format!(
+                        "{} {}",
+                        Level::Ok.icon(),
+                        tr!("settings.ai_key_stored")
+                    ))
+                    .color(t.ok),
+                    KeyState::FromEnv => RichText::new(format!(
+                        "{} {}",
+                        Level::Info.icon(),
+                        tr!("settings.ai_key_env")
+                    ))
+                    .color(t.info),
+                    KeyState::Missing => RichText::new(format!(
+                        "{} {}",
+                        Level::Warn.icon(),
+                        tr!("settings.ai_key_missing")
+                    ))
+                    .color(t.warn),
+                    KeyState::Unavailable => RichText::new(format!(
+                        "{} {}",
+                        Level::Warn.icon(),
+                        tr!("settings.ai_key_unavailable")
+                    ))
+                    .color(t.warn),
+                },
+            };
+            ui.label(state);
+            ui.end_row();
+        });
+    if kind != ProviderKind::ClaudeCodeCli {
+        ui.label(RichText::new(tr!("settings.ai_key_note")).weak());
+    }
+    ui.horizontal(|ui| {
+        let test = ui.add_enabled(
+            !ai.busy(),
+            egui::Button::new(format!(
+                "{} {}",
+                icons::ARROWS_CLOCKWISE,
+                tr!("settings.ai_test")
+            )),
+        );
+        if test.clicked() {
+            ai.test_connection(ui.ctx(), d.clone(), lang);
+        }
+        if ai.testing {
+            ui.label(tr!("settings.ai_testing"));
+        } else if let Some(notice) = &ai.notice {
+            notice_line(ui, notice);
+        }
+    });
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.current_lang();
+    let mut language_pick: Option<Option<Lang>> = None;
+    let current_language = app.settings.read().ok().and_then(|s| s.language);
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let d = &mut app.settings_draft;
-            ui.heading("Collecte et historique");
-            egui::Grid::new("collect").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                ui.label("Rafraîchissement (ms)");
-                ui.add(egui::Slider::new(&mut d.refresh_ms, 250..=10_000).logarithmic(true));
-                ui.end_row();
-                ui.label("Fenêtre en mémoire (graphes, s)");
-                ui.add(egui::Slider::new(&mut d.memory_window_secs, 60.0..=3600.0));
-                ui.end_row();
-                ui.label("Écriture de l'historique toutes les (s)");
-                ui.add(egui::Slider::new(&mut d.persist_every_secs, 1.0..=300.0).logarithmic(true));
-                ui.end_row();
-                ui.label("Processus enregistrés par échantillon (top CPU + top mémoire)");
-                ui.add(egui::Slider::new(&mut d.persist_top_n, 5..=200));
-                ui.end_row();
-                ui.label("Rétention (jours)");
-                ui.add(egui::Slider::new(&mut d.retention.events_days, 1..=90));
-                ui.end_row();
-            });
-
-            ui.add_space(8.0);
-            ui.heading("Seuils de détection");
-            let t = &mut d.thresholds;
-            egui::Grid::new("thresholds").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                ui.label("CPU soutenu (% d'un cœur)");
-                ui.add(egui::Slider::new(&mut t.cpu_sustained_pct, 10.0..=800.0));
-                ui.end_row();
-                ui.label("… pendant au moins (s)");
-                ui.add(egui::Slider::new(&mut t.cpu_sustained_secs, 5.0..=600.0));
-                ui.end_row();
-                ui.label("Mémoire : avertissement (part de la RAM)");
-                ui.add(egui::Slider::new(&mut t.mem_share_warn, 0.05..=0.9));
-                ui.end_row();
-                ui.label("Mémoire : critique (part de la RAM)");
-                ui.add(egui::Slider::new(&mut t.mem_share_crit, 0.1..=0.95));
-                ui.end_row();
-                ui.label("Fuite mémoire : fenêtre d'observation (s)");
-                ui.add(egui::Slider::new(&mut t.leak_window_secs, 60.0..=3600.0));
-                ui.end_row();
-                let mut leak = t.leak_min_bytes_per_min / MIB;
-                ui.label("Fuite mémoire : croissance minimale (Mio/min)");
-                if ui.add(egui::Slider::new(&mut leak, 0.1..=500.0).logarithmic(true)).changed() {
-                    t.leak_min_bytes_per_min = leak * MIB;
-                }
-                ui.end_row();
-                let mut io = t.io_bps / MIB;
-                ui.label("Tempête d'I/O : débit (Mio/s)");
-                if ui.add(egui::Slider::new(&mut io, 1.0..=2000.0).logarithmic(true)).changed() {
-                    t.io_bps = io * MIB;
-                }
-                ui.end_row();
-                ui.label("… pendant au moins (s)");
-                ui.add(egui::Slider::new(&mut t.io_sustained_secs, 5.0..=600.0));
-                ui.end_row();
-                ui.label("Zombie / bloqué I/O après (s)");
-                ui.add(egui::Slider::new(&mut t.stuck_secs, 1.0..=300.0));
-                ui.end_row();
-                ui.label("Boucle de crash : terminaisons rapides");
-                ui.add(egui::Slider::new(&mut t.crash_loop_count, 2..=50));
-                ui.end_row();
-                ui.label("… dans une fenêtre de (s)");
-                ui.add(egui::Slider::new(&mut t.crash_loop_window_secs, 10.0..=1800.0));
-                ui.end_row();
-                ui.label("Enfants directs maximum");
-                ui.add(egui::Slider::new(&mut t.max_children, 10..=5000).logarithmic(true));
-                ui.end_row();
-            });
-
-            ui.add_space(8.0);
-            ui.heading("Analyse IA");
-            egui::Grid::new("ai").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                ui.label("Modèle Claude");
-                ui.text_edit_singleline(d.ai_models.entry(ProviderKind::ClaudeApi).or_default());
-                ui.end_row();
-                ui.label("Effort de raisonnement");
-                egui::ComboBox::from_id_salt("effort").selected_text(d.ai_effort.clone()).show_ui(ui, |ui| {
-                    for e in ["low", "medium", "high", "xhigh", "max"] {
-                        ui.selectable_value(&mut d.ai_effort, e.to_string(), e);
-                    }
+            ui.heading(tr!("settings.appearance"));
+            egui::Grid::new("appearance")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(tr!("settings.theme"));
+                    ui.horizontal(|ui| {
+                        for (pref, label) in [
+                            (ThemePref::System, tr!("settings.theme.system")),
+                            (ThemePref::Light, tr!("settings.theme.light")),
+                            (ThemePref::Dark, tr!("settings.theme.dark")),
+                        ] {
+                            ui.selectable_value(&mut d.theme, pref, label);
+                        }
+                    });
+                    ui.end_row();
+                    row(ui, tr!("settings.text_size"), |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut d.text_scale, SCALE_MIN..=SCALE_MAX)
+                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                                .custom_parser(|text| {
+                                    text.trim()
+                                        .trim_end_matches('%')
+                                        .trim()
+                                        .parse::<f64>()
+                                        .ok()
+                                        .map(|v| v / 100.0)
+                                }),
+                        )
+                    });
+                    ui.label(tr!("settings.language"));
+                    ui.horizontal(|ui| {
+                        // Applied at once (no restart), like the selector of the top bar.
+                        for (choice, label) in [
+                            (None, tr!("settings.language.auto")),
+                            (Some(Lang::En), tr!("settings.language.en")),
+                            (Some(Lang::Fr), tr!("settings.language.fr")),
+                        ] {
+                            if ui
+                                .selectable_label(current_language == choice, label)
+                                .clicked()
+                            {
+                                language_pick = Some(choice);
+                            }
+                        }
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-            });
-            ui.label(RichText::new("La clé API est lue dans la variable d'environnement ANTHROPIC_API_KEY (jamais enregistrée sur disque).").weak());
+
+            ui.add_space(8.0);
+            ui.heading(tr!("settings.collect"));
+            egui::Grid::new("collect")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    row(ui, tr!("settings.refresh"), |ui| {
+                        ui.add(egui::Slider::new(&mut d.refresh_ms, 250..=10_000).logarithmic(true))
+                    });
+                    row(ui, tr!("settings.memory_window"), |ui| {
+                        ui.add(egui::Slider::new(&mut d.memory_window_secs, 60.0..=3600.0))
+                    });
+                    row(ui, tr!("settings.persist_every"), |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut d.persist_every_secs, 1.0..=300.0)
+                                .logarithmic(true),
+                        )
+                    });
+                    row(ui, tr!("settings.persist_top"), |ui| {
+                        ui.add(egui::Slider::new(&mut d.persist_top_n, 5..=200))
+                    });
+                });
+
+            ui.add_space(8.0);
+            super::retention_view::show(app, ui);
+            let d = &mut app.settings_draft;
+
+            ui.add_space(8.0);
+            ui.heading(tr!("settings.thresholds"));
+            let t = &mut d.thresholds;
+            egui::Grid::new("thresholds")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    row(ui, tr!("settings.cpu_pct"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.cpu_sustained_pct, 10.0..=800.0))
+                    });
+                    row(ui, tr!("settings.for_at_least"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.cpu_sustained_secs, 5.0..=600.0))
+                    });
+                    row(ui, tr!("settings.mem_warn"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.mem_share_warn, 0.05..=0.9))
+                    });
+                    row(ui, tr!("settings.mem_crit"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.mem_share_crit, 0.1..=0.95))
+                    });
+                    row(ui, tr!("settings.leak_window"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.leak_window_secs, 60.0..=3600.0))
+                    });
+                    let mut leak = t.leak_min_bytes_per_min / MIB;
+                    row(ui, tr!("settings.leak_growth"), |ui| {
+                        let r = ui.add(egui::Slider::new(&mut leak, 0.1..=500.0).logarithmic(true));
+                        if r.changed() {
+                            t.leak_min_bytes_per_min = leak * MIB;
+                        }
+                        r
+                    });
+                    let mut io = t.io_bps / MIB;
+                    row(ui, tr!("settings.io_rate"), |ui| {
+                        let r = ui.add(egui::Slider::new(&mut io, 1.0..=2000.0).logarithmic(true));
+                        if r.changed() {
+                            t.io_bps = io * MIB;
+                        }
+                        r
+                    });
+                    row(ui, tr!("settings.for_at_least"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.io_sustained_secs, 5.0..=600.0))
+                    });
+                    row(ui, tr!("settings.stuck"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.stuck_secs, 1.0..=300.0))
+                    });
+                    row(ui, tr!("settings.crash_count"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.crash_loop_count, 2..=50))
+                    });
+                    row(ui, tr!("settings.crash_window"), |ui| {
+                        ui.add(egui::Slider::new(
+                            &mut t.crash_loop_window_secs,
+                            10.0..=1800.0,
+                        ))
+                    });
+                    row(ui, tr!("settings.max_children"), |ui| {
+                        ui.add(egui::Slider::new(&mut t.max_children, 10..=5000).logarithmic(true))
+                    });
+                });
+
+            ui.add_space(8.0);
+            ai_section(ui, &mut app.settings_draft, &mut app.ai, lang);
 
             ui.add_space(12.0);
             let mut save = false;
             let mut reset = false;
             ui.horizontal(|ui| {
-                save = ui.button(RichText::new("💾 Appliquer et enregistrer").strong()).clicked();
-                reset = ui.button("Valeurs par défaut").clicked();
+                save = ui
+                    .button(
+                        RichText::new(format!("{} {}", icons::FLOPPY_DISK, tr!("settings.save")))
+                            .strong(),
+                    )
+                    .clicked();
+                reset = ui.button(tr!("settings.reset")).clicked();
             });
             if reset {
+                // The language is a live choice: resetting the other settings keeps it.
+                let language = app.settings_draft.language;
                 app.settings_draft = Settings::default();
+                app.settings_draft.language = language;
             }
             if save {
-                let s = app.settings_draft.clone();
+                let mut s = app.settings_draft.clone();
+                normalize_ai_models(&mut s);
+                app.settings_draft.ai_models = s.ai_models.clone();
                 if let Ok(mut w) = app.settings.write() {
                     *w = s.clone();
                 }
-                match s.save() {
-                    Ok(()) => app.notify("Paramètres enregistrés", false),
-                    Err(e) => app.notify(format!("Enregistrement impossible : {e:#}"), true),
+                let saved = if app.persist_settings {
+                    s.save()
+                } else {
+                    Ok(())
+                };
+                match saved {
+                    Ok(()) => {
+                        // Tell the process that writes the history that the settings changed.
+                        match app.maintenance.reload_settings() {
+                            Ok(()) => app.notify(tr!("settings.saved"), false),
+                            Err(e) => app.notify(
+                                tr!("retention.reload_failed", error = format!("{e:#}")),
+                                true,
+                            ),
+                        }
+                    }
+                    Err(e) => {
+                        app.notify(tr!("settings.save_failed", error = format!("{e:#}")), true)
+                    }
                 }
             }
         });
     });
+    if let Some(choice) = language_pick {
+        app.set_language(choice);
+    }
 }

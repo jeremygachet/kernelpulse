@@ -1,20 +1,13 @@
 //! "Processes" tab: header gauges, filter bar, and the layout of table and details panel.
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
+use super::columns::{ColumnConfig, ColumnId};
 use super::live::Shared;
-use super::widgets::{fmt_seconds_axis, meter, time_plot};
-use super::{App, details_panel, process_table};
-use kernelpulse_core::analyzer::Severity;
-use kernelpulse_core::model::{fmt_bytes, fmt_duration};
-
-pub fn severity_color(s: Severity) -> Color32 {
-    match s {
-        Severity::Info => Color32::from_rgb(110, 160, 220),
-        Severity::Warning => Color32::from_rgb(230, 170, 50),
-        Severity::Critical => Color32::from_rgb(230, 80, 70),
-    }
-}
+use super::theme::{self, Series};
+use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_seconds_axis, meter, time_plot};
+use super::{App, details_panel, icons, process_table};
+use crate::tr;
 
 fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     let s = &g.snapshot.system;
@@ -30,7 +23,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
     ui.horizontal_top(|ui| {
         // CPU cores (in 1 to 4 columns, like htop).
         let core_w = ((avail * 0.55) / cols as f32 - 60.0).max(80.0);
-        let cores_height = ui
+        let cores_rect = ui
             .vertical(|ui| {
                 egui::Grid::new("cores")
                     .num_columns(cols)
@@ -45,7 +38,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
                                         ui,
                                         &format!("{i}"),
                                         u / 100.0,
-                                        format!("{u:5.1}%"),
+                                        format!("{:>5}%", fmt_num(f64::from(*u), 1)),
                                         core_w,
                                     );
                                 }
@@ -55,8 +48,8 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
                     });
             })
             .response
-            .rect
-            .height();
+            .rect;
+        let cores_height = cores_rect.height();
         // A plain `ui.separator()` would stretch over the whole height left in the panel.
         let (sep, _) = ui.allocate_exact_size(egui::vec2(12.0, cores_height), egui::Sense::hover());
         ui.painter().vline(
@@ -65,12 +58,15 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
         ui.vertical(|ui| {
-            let w = (avail * 0.30).max(160.0);
+            // Room left of the cores group, minus the label (46 px) and the value written to the
+            // right of the bar (about 190 px for "used / total" with its icon).
+            let right = avail - cores_rect.width() - 12.0 - ui.spacing().item_spacing.x * 2.0;
+            let w = (right - 46.0 - 190.0).clamp(80.0, avail * 0.30);
             meter(
                 ui,
-                "CPU",
+                tr!("process.meter.cpu"),
                 s.cpu_total / 100.0,
-                format!("{:.1}%", s.cpu_total),
+                format!("{}%", fmt_num(f64::from(s.cpu_total), 1)),
                 w,
             );
             let mf = if s.mem_total > 0 {
@@ -80,7 +76,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             };
             meter(
                 ui,
-                "Mem",
+                tr!("process.meter.mem"),
                 mf,
                 format!("{} / {}", fmt_bytes(s.mem_used), fmt_bytes(s.mem_total)),
                 w,
@@ -92,22 +88,22 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             };
             meter(
                 ui,
-                "Swp",
+                tr!("process.meter.swap"),
                 sf,
                 format!("{} / {}", fmt_bytes(s.swap_used), fmt_bytes(s.swap_total)),
                 w,
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new(format!(
-                    "Tâches : {} ({} thr), {} en cours   Charge : {:.2} {:.2} {:.2}   Uptime : {}",
-                    s.proc_count,
-                    s.thread_count,
-                    s.running_count,
-                    s.load[0],
-                    s.load[1],
-                    s.load[2],
-                    fmt_duration(s.uptime)
+                RichText::new(tr!(
+                    "process.summary",
+                    procs = s.proc_count,
+                    threads = s.thread_count,
+                    running = s.running_count,
+                    l1 = fmt_num(s.load[0], 2),
+                    l2 = fmt_num(s.load[1], 2),
+                    l3 = fmt_num(s.load[2], 2),
+                    uptime = fmt_duration(s.uptime)
                 ))
                 .monospace(),
             );
@@ -141,8 +137,8 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
         "sys_plot",
         90.0,
         vec![
-            ("CPU %", cpu, Color32::from_rgb(90, 170, 240)),
-            ("Mémoire %", mem, Color32::from_rgb(200, 120, 220)),
+            (tr!("process.plot.cpu"), cpu, Series::Cpu),
+            (tr!("process.plot.memory"), mem, Series::Memory),
         ],
         Some(100.0),
         fmt_seconds_axis,
@@ -161,34 +157,82 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::store_meters_panel_height(ui.ctx(), meters.response.rect.height());
 
     if let Some(pid) = app.selected {
-        egui::Panel::right("details")
-            .default_size(420.0)
+        let panel = egui::Panel::right("details")
+            .default_size(app.panel_width)
             .resizable(true)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| details_panel::show(app, ui, &g, pid));
             });
+        app.panel_width = panel.response.rect.width();
     }
 
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label("🔎");
+            ui.label(icons::MAGNIFYING_GLASS);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut app.filter)
-                    .hint_text("Filtrer : nom, PID, commande, utilisateur (F3)")
+                    .hint_text(tr!("process.filter_hint"))
                     .desired_width(320.0),
             );
             if app.focus_filter {
                 r.request_focus();
                 app.focus_filter = false;
             }
-            if !app.filter.is_empty() && ui.button("✖").clicked() {
+            if !app.filter.is_empty()
+                && theme::icon_button(ui, icons::X, tr!("process.filter_clear")).clicked()
+            {
                 app.filter.clear();
             }
             ui.separator();
-            ui.checkbox(&mut app.tree, "Arborescence (F5)");
-            ui.label(RichText::new(format!("{} processus", g.snapshot.processes.len())).weak());
+            ui.checkbox(&mut app.tree, tr!("process.tree"));
+            columns_menu(app, ui);
+            ui.label(RichText::new(tr!("process.count", n = g.snapshot.processes.len())).weak());
         });
         ui.separator();
         process_table::show(app, ui, &g);
     });
+}
+
+/// Menu to show, hide and reorder the columns of the table.
+fn columns_menu(app: &mut App, ui: &mut egui::Ui) {
+    ui.menu_button(
+        format!("{} {}", icons::SLIDERS_HORIZONTAL, tr!("process.columns")),
+        |ui| {
+            let mut moved: Option<(ColumnId, usize)> = None;
+            let order = app.columns.order.clone();
+            for (i, id) in order.iter().copied().enumerate() {
+                ui.horizontal(|ui| {
+                    let mut shown = app.columns.is_visible(id);
+                    if ui.checkbox(&mut shown, tr!(id.label_key())).changed() {
+                        app.columns.set_visible(id, shown);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if i + 1 < order.len()
+                            && theme::icon_button(
+                                ui,
+                                icons::CARET_DOWN,
+                                tr!("process.columns.down"),
+                            )
+                            .clicked()
+                        {
+                            moved = Some((id, i + 1));
+                        }
+                        if i > 0
+                            && theme::icon_button(ui, icons::CARET_UP, tr!("process.columns.up"))
+                                .clicked()
+                        {
+                            moved = Some((id, i - 1));
+                        }
+                    });
+                });
+            }
+            if let Some((id, to)) = moved {
+                app.columns.move_column(id, to);
+            }
+            ui.separator();
+            if ui.button(tr!("process.columns.reset")).clicked() {
+                app.columns = ColumnConfig::default();
+            }
+        },
+    );
 }

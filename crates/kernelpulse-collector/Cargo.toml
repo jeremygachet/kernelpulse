@@ -26,8 +26,7 @@ serde_json.workspace = true
 # T11 hashes the executable registered for autostart.
 sha2.workspace = true
 sys-locale.workspace = true
-# Linux needs one notification back-end: `z` (zbus, pure Rust) until T20 settles `z` vs `d`
-# (libdbus) from a memory measurement and edits this line.
+# Linux notification back-end: `z` (zbus, pure Rust), chosen from the RSS measurement (see the T20 report).
 notify-rust = { workspace = true, features = ["z"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -36,3 +35,5 @@ auto-launch.workspace = true
 [dev-dependencies]
 kernelpulse-core = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
+# Tests break the schema of a live database to provoke write and maintenance failures.
+rusqlite.workspace = true

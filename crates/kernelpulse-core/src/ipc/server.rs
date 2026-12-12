@@ -1,3 +1,537 @@
 //! Owned by T13.
 //!
 //! Collector side of the IPC.
+//!
+//! One accept thread and one thread per client (at most [`MAX_CLIENTS`]). The sampling loop of
+//! the collector never talks to a client: it publishes its state in a shared [`LiveState`] and
+//! the client threads copy it out, so that a slow, stuck or hostile client can delay nobody but
+//! itself (reads and writes have a time limit; a client that cannot keep up is disconnected).
+//!
+//! The sampling cadence follows the subscriptions: while at least one interface is subscribed,
+//! the collector samples at the fastest requested interval; when the last one leaves, at the
+//! background interval of the settings.
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crate::config::Settings;
+use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
+use crate::ipc::{LiveState, MaintenanceReport, PROTO_VERSION, Request, Response};
+
+/// Number of interfaces served at the same time.
+pub const MAX_CLIENTS: usize = 8;
+/// Simultaneous threads that only tell a surplus client to go away.
+const MAX_REFUSERS: usize = 4;
+/// A connection that has not greeted within this time is dropped. Generous: before greeting, an
+/// interface looks at who it is talking to, which may mean hashing the collector's executable.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a subscribed client's thread looks for a new sample.
+const TICK_SUBSCRIBED: Duration = Duration::from_millis(150);
+/// How often an idle client's thread looks at the shutdown flag.
+const TICK_IDLE: Duration = Duration::from_secs(1);
+/// Bounds of the interval a client may ask for (ms).
+const MIN_INTERVAL_MS: u32 = 500;
+const MAX_INTERVAL_MS: u32 = 3_600_000;
+/// How long a maintenance request waits for the collector loop to run it.
+const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type MaintenanceOutcome = Result<MaintenanceReport, String>;
+
+#[derive(Default)]
+struct LogState {
+    seq: u64,
+    last: Option<MaintenanceOutcome>,
+}
+
+/// Outcomes of the maintenance runs the collector performs because a client asked for one: the
+/// collector loop records each run, the server waits for it before answering the client.
+#[derive(Default)]
+pub struct MaintenanceLog {
+    state: Mutex<LogState>,
+    changed: Condvar,
+}
+
+impl MaintenanceLog {
+    /// Records the outcome of a maintenance run (called by the collector loop).
+    pub fn record(&self, outcome: MaintenanceOutcome) {
+        let mut state = lock(&self.state);
+        state.seq += 1;
+        state.last = Some(outcome);
+        self.changed.notify_all();
+    }
+
+    fn seq(&self) -> u64 {
+        lock(&self.state).seq
+    }
+
+    /// Waits for a run recorded after `seq`. `None` on timeout or when `cancel` is set.
+    fn wait_after(
+        &self,
+        seq: u64,
+        timeout: Duration,
+        cancel: &AtomicBool,
+    ) -> Option<MaintenanceOutcome> {
+        let deadline = Instant::now() + timeout;
+        let mut state = lock(&self.state);
+        loop {
+            if state.seq > seq {
+                return state.last.clone();
+            }
+            let left = deadline.checked_duration_since(Instant::now())?;
+            if cancel.load(Ordering::Acquire) {
+                return None;
+            }
+            let slice = left.min(Duration::from_millis(200));
+            state = self
+                .changed
+                .wait_timeout(state, slice)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// Everything the server shares with the collector, plus its own knobs.
+pub struct ServerConfig {
+    pub live: Arc<RwLock<LiveState>>,
+    /// Current sampling interval of the collector (ms); written by the server.
+    pub cadence: Arc<AtomicU32>,
+    pub settings: Arc<RwLock<Settings>>,
+    /// Set to ask the collector loop for a maintenance run.
+    pub maintenance_now: Arc<AtomicBool>,
+    /// Filled by the collector loop when it ran a requested maintenance.
+    pub maintenance_log: Arc<MaintenanceLog>,
+    pub endpoint: Endpoint,
+    /// Reads the settings again on `Request::ReloadSettings` (the file `settings.json`).
+    pub reload_settings: Arc<dyn Fn() -> Settings + Send + Sync>,
+    /// Time a client has to accept what the server sends before it is disconnected.
+    pub write_timeout: Duration,
+}
+
+impl ServerConfig {
+    /// A configuration for the endpoint of the current user and the real `settings.json`.
+    pub fn new(
+        live: Arc<RwLock<LiveState>>,
+        cadence: Arc<AtomicU32>,
+        settings: Arc<RwLock<Settings>>,
+        maintenance_now: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            live,
+            cadence,
+            settings,
+            maintenance_now,
+            maintenance_log: Arc::new(MaintenanceLog::default()),
+            endpoint: Endpoint::for_user(&|k| std::env::var(k).ok()),
+            reload_settings: Arc::new(Settings::load),
+            write_timeout: Duration::from_secs(2),
+        }
+    }
+}
+
+/// Subscriptions of the connected clients: client id -> interval asked (ms), if subscribed.
+#[derive(Default)]
+struct Registry {
+    clients: HashMap<u64, Option<u32>>,
+    next_id: u64,
+}
+
+struct Shared {
+    config: ServerConfig,
+    registry: Mutex<Registry>,
+    shutdown: AtomicBool,
+    refusers: AtomicUsize,
+    bytes_received: AtomicU64,
+}
+
+impl Shared {
+    /// Registers a new client, unless [`MAX_CLIENTS`] are already there.
+    fn register(&self) -> Option<u64> {
+        let mut reg = lock(&self.registry);
+        if reg.clients.len() >= MAX_CLIENTS {
+            return None;
+        }
+        reg.next_id += 1;
+        let id = reg.next_id;
+        reg.clients.insert(id, None);
+        Some(id)
+    }
+
+    fn unregister(&self, id: u64) {
+        lock(&self.registry).clients.remove(&id);
+        self.refresh_cadence();
+    }
+
+    fn subscribe(&self, id: u64, interval: Option<u32>) {
+        if let Some(slot) = lock(&self.registry).clients.get_mut(&id) {
+            *slot = interval;
+        }
+        self.refresh_cadence();
+    }
+
+    /// Sets the cadence of the collector: the fastest interval asked for, never slower than the
+    /// background interval; the background interval when nobody is subscribed.
+    fn refresh_cadence(&self) {
+        let background = {
+            let s = self
+                .config
+                .settings
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            u32::try_from(s.background_interval_ms)
+                .unwrap_or(MAX_INTERVAL_MS)
+                .clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
+        };
+        let reg = lock(&self.registry);
+        let fastest = reg.clients.values().flatten().copied().min();
+        let cadence = fastest.map_or(background, |i| i.min(background));
+        self.config.cadence.store(cadence, Ordering::Relaxed);
+    }
+}
+
+/// The IPC server of the collector. Dropping it stops it and removes the socket.
+pub struct IpcServer {
+    shared: Arc<Shared>,
+    accept: Option<JoinHandle<()>>,
+}
+
+impl IpcServer {
+    /// Starts the server on the endpoint of the current user.
+    pub fn spawn(
+        live: Arc<RwLock<LiveState>>,
+        cadence: Arc<AtomicU32>,
+        settings: Arc<RwLock<Settings>>,
+        maintenance_now: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        Self::start(ServerConfig::new(live, cadence, settings, maintenance_now))
+    }
+
+    /// Starts the server with an explicit configuration. Fails when the socket cannot be created
+    /// or when another collector is already serving it.
+    pub fn start(config: ServerConfig) -> io::Result<Self> {
+        let listener = transport::bind(&config.endpoint)?;
+        let shared = Arc::new(Shared {
+            config,
+            registry: Mutex::new(Registry::default()),
+            shutdown: AtomicBool::new(false),
+            refusers: AtomicUsize::new(0),
+            bytes_received: AtomicU64::new(0),
+        });
+        let accept = {
+            let shared = shared.clone();
+            std::thread::Builder::new()
+                .name("ipc-accept".into())
+                .spawn(move || accept_loop(&shared, &listener))?
+        };
+        Ok(Self {
+            shared,
+            accept: Some(accept),
+        })
+    }
+
+    /// Number of clients connected right now.
+    pub fn client_count(&self) -> usize {
+        lock(&self.shared.registry).clients.len()
+    }
+
+    /// Bytes received from clients since the start (tests check that a refused peer got none).
+    pub fn bytes_received(&self) -> u64 {
+        self.shared.bytes_received.load(Ordering::Relaxed)
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.shared.config.endpoint
+    }
+}
+
+impl Drop for IpcServer {
+    fn drop(&mut self) {
+        self.shared.shutdown.store(true, Ordering::Release);
+        // The accept thread blocks in `accept`: a connection wakes it up. When the socket is
+        // already gone (its folder was removed) nothing can wake it: it is left to end with the
+        // process rather than waited for.
+        let woken = transport::connect_stream(&self.shared.config.endpoint).is_ok();
+        if let Some(handle) = self.accept.take()
+            && woken
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn accept_loop(shared: &Arc<Shared>, listener: &interprocess::local_socket::Listener) {
+    while !shared.shutdown.load(Ordering::Acquire) {
+        let stream = match transport::accept(listener) {
+            Ok(stream) => stream,
+            Err(e) => {
+                if shared.shutdown.load(Ordering::Acquire) {
+                    break;
+                }
+                log::warn!("IPC accept failed: {e}");
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+        };
+        if shared.shutdown.load(Ordering::Acquire) {
+            break;
+        }
+        match shared.register() {
+            Some(id) => {
+                let shared = shared.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("ipc-client".into())
+                    .spawn({
+                        let shared = shared.clone();
+                        move || serve_client(&shared, id, stream)
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("cannot start an IPC client thread: {e}");
+                    shared.unregister(id);
+                }
+            }
+            None => refuse(shared, stream),
+        }
+    }
+}
+
+/// Tells a surplus client why it is not served, on a short-lived thread (the accept thread must
+/// never wait for a client). When even those are exhausted the connection is just dropped.
+fn refuse(shared: &Arc<Shared>, stream: Stream) {
+    if shared.refusers.fetch_add(1, Ordering::AcqRel) >= MAX_REFUSERS {
+        shared.refusers.fetch_sub(1, Ordering::AcqRel);
+        return;
+    }
+    let shared = shared.clone();
+    let spawned = std::thread::Builder::new()
+        .name("ipc-refuse".into())
+        .spawn({
+            let shared = shared.clone();
+            move || {
+                let mut stream = stream;
+                let _ = stream.set_recv_timeout(Some(Duration::from_secs(1)));
+                let _ = stream.set_send_timeout(Some(Duration::from_secs(1)));
+                // Wait for the greeting so that the answer reads as the answer to it.
+                let mut reader = FrameReader::default();
+                let _ = reader.next::<Request, _>(&mut stream);
+                let _ = write_frame(
+                    &mut stream,
+                    &Response::Refused {
+                        reason: format!("too many clients (at most {MAX_CLIENTS})"),
+                    },
+                );
+                shared.refusers.fetch_sub(1, Ordering::AcqRel);
+            }
+        });
+    if spawned.is_err() {
+        shared.refusers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Removes the client from the registry however its thread ends.
+struct Registration<'a> {
+    shared: &'a Shared,
+    id: u64,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        self.shared.unregister(self.id);
+    }
+}
+
+fn serve_client(shared: &Shared, id: u64, mut stream: Stream) {
+    let _registration = Registration { shared, id };
+    match run_client(shared, id, &mut stream) {
+        Ok(()) | Err(IpcError::Closed) => {}
+        Err(e) => log::debug!("IPC client {id} dropped: {e}"),
+    }
+}
+
+/// Per-client state of the push loop.
+struct Push {
+    interval_ms: Option<u32>,
+    last_ts: f64,
+}
+
+fn run_client(shared: &Shared, id: u64, stream: &mut Stream) -> Result<(), IpcError> {
+    let config = &shared.config;
+    stream.set_send_timeout(Some(config.write_timeout))?;
+    let mut reader = FrameReader::default();
+    let mut counted = 0u64;
+    let mut count = |reader: &FrameReader| {
+        let read = reader.bytes_read();
+        shared
+            .bytes_received
+            .fetch_add(read - counted, Ordering::Relaxed);
+        counted = read;
+    };
+
+    // Greeting: the first message must be a `Hello` with the protocol version we speak.
+    stream.set_recv_timeout(Some(Duration::from_millis(200)))?;
+    let started = Instant::now();
+    let hello = loop {
+        let got = reader.next::<Request, _>(stream);
+        count(&reader);
+        match got? {
+            Some(request) => break request,
+            None if started.elapsed() > HANDSHAKE_TIMEOUT => return Err(IpcError::Timeout),
+            None if shared.shutdown.load(Ordering::Acquire) => return Ok(()),
+            None => {}
+        }
+    };
+    match hello {
+        Request::Hello { proto } if proto == PROTO_VERSION => write_frame(
+            stream,
+            &Response::Hello {
+                proto: PROTO_VERSION,
+                collector_version: env!("CARGO_PKG_VERSION").to_string(),
+            },
+        )?,
+        Request::Hello { proto } => {
+            return write_frame(
+                stream,
+                &Response::Refused {
+                    reason: format!(
+                        "unsupported protocol version {proto} (this collector speaks {PROTO_VERSION})"
+                    ),
+                },
+            );
+        }
+        _ => {
+            return write_frame(
+                stream,
+                &Response::Refused {
+                    reason: "the first message must be Hello".into(),
+                },
+            );
+        }
+    }
+
+    let mut push = Push {
+        interval_ms: None,
+        last_ts: f64::NEG_INFINITY,
+    };
+    let mut tick = None;
+    while !shared.shutdown.load(Ordering::Acquire) {
+        let wanted = if push.interval_ms.is_some() {
+            TICK_SUBSCRIBED
+        } else {
+            TICK_IDLE
+        };
+        if tick != Some(wanted) {
+            stream.set_recv_timeout(Some(wanted))?;
+            tick = Some(wanted);
+        }
+        let got = reader.next::<Request, _>(stream);
+        count(&reader);
+        if let Some(request) = got? {
+            handle(shared, id, stream, &mut push, request)?;
+        }
+        if let Some(interval_ms) = push.interval_ms {
+            push_live(shared, stream, &mut push, interval_ms)?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends the latest state if it is a new sample and at least about one interval after the last
+/// one sent (a client asking for a slow rate is not flooded because another one asked for more).
+fn push_live(
+    shared: &Shared,
+    stream: &mut Stream,
+    push: &mut Push,
+    interval_ms: u32,
+) -> Result<(), IpcError> {
+    let response = {
+        let live = shared
+            .config
+            .live
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let ts = live.snapshot.system.ts;
+        let due = ts < push.last_ts || ts - push.last_ts >= f64::from(interval_ms) / 1000.0 * 0.9;
+        if ts == push.last_ts || !due {
+            return Ok(());
+        }
+        push.last_ts = ts;
+        Response::Live {
+            snapshot: live.snapshot.clone(),
+            anomalies: live.anomalies.clone(),
+            events: live.events.clone(),
+        }
+    };
+    write_frame(stream, &response)
+}
+
+fn handle(
+    shared: &Shared,
+    id: u64,
+    stream: &mut Stream,
+    push: &mut Push,
+    request: Request,
+) -> Result<(), IpcError> {
+    let config = &shared.config;
+    let status = || {
+        config
+            .live
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status
+            .clone()
+    };
+    match request {
+        Request::Hello { .. } => write_frame(
+            stream,
+            &Response::Error("the greeting was already exchanged".into()),
+        ),
+        Request::Subscribe { interval_ms } => {
+            let interval_ms = interval_ms.clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS);
+            push.interval_ms = Some(interval_ms);
+            // The first state is sent at once, without waiting for the next sample.
+            push.last_ts = f64::NEG_INFINITY;
+            shared.subscribe(id, Some(interval_ms));
+            Ok(())
+        }
+        Request::Unsubscribe => {
+            push.interval_ms = None;
+            shared.subscribe(id, None);
+            Ok(())
+        }
+        Request::Status => write_frame(stream, &Response::Status(status())),
+        Request::ReloadSettings => {
+            let fresh = (config.reload_settings)();
+            *config
+                .settings
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = fresh;
+            shared.refresh_cadence();
+            write_frame(stream, &Response::Status(status()))
+        }
+        Request::MaintenanceNow => {
+            let seen = config.maintenance_log.seq();
+            config.maintenance_now.store(true, Ordering::SeqCst);
+            let outcome =
+                config
+                    .maintenance_log
+                    .wait_after(seen, MAINTENANCE_TIMEOUT, &shared.shutdown);
+            let response = match outcome {
+                Some(Ok(report)) => Response::MaintenanceDone(report),
+                Some(Err(message)) => Response::Error(message),
+                None => {
+                    // Nobody took the request: withdraw it so that it does not run later.
+                    config.maintenance_now.store(false, Ordering::SeqCst);
+                    Response::Error("the maintenance did not run in time".into())
+                }
+            };
+            write_frame(stream, &response)
+        }
+    }
+}

@@ -1,0 +1,6 @@
+nr_free_pages 123456
+pgpgin 1000
+pgpgout 2000
+pswpin 100
+pswpout 200
+pgfault 999

@@ -1,156 +1,578 @@
 //! Live data source of the interface.
 //!
-//! Temporary in-process source: a thread samples the system, feeds the in-memory history, runs
-//! the analyzer and writes the persistent history. T13 replaces it with the collector client
-//! (IPC) and an in-process source that no longer persists. The sampling itself lives in
-//! `kernelpulse_core::sampler`.
+//! The interface shows what the collector samples: it connects to it over local IPC, checks that
+//! the program behind the socket is the real collector, and subscribes to its live state. When
+//! there is no collector (or the one found is refused), it samples the system itself for the
+//! display only: that mode never writes the history, and a banner says so.
+//!
+//! A thread owns the [`LiveSource`] and feeds the shared state the screens read: the in-memory
+//! [`History`] (graphs), the active anomalies and the collector status.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use kernelpulse_core::analyzer::Analyzer;
+use kernelpulse_core::analyzer::{Analyzer, Anomaly};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::History;
-use kernelpulse_core::history::store::Store;
-use kernelpulse_core::model::Snapshot;
+use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
+use kernelpulse_core::ipc::transport::{Endpoint, IpcError};
+use kernelpulse_core::ipc::{CollectorStatus, LiveState, Request, Response};
+use kernelpulse_core::model::{ProcEvent, Snapshot};
 use kernelpulse_core::sampler::Sampler;
 
-/// State shared between the sampling thread and the UI.
+/// Longest a call of [`LiveSource::latest`] waits for new data.
+const SLICE: Duration = Duration::from_millis(250);
+/// The status of the collector is asked again this often.
+const STATUS_EVERY: Duration = Duration::from_secs(5);
+/// While no collector is connected, a connection is tried again this often.
+const RETRY_ABSENT: Duration = Duration::from_secs(10);
+/// A refused collector is looked at again less often: checking it may hash its executable.
+const RETRY_REJECTED: Duration = Duration::from_secs(60);
+/// Pause of the loop of an own sampling while the window is hidden.
+const HIDDEN_NAP: Duration = Duration::from_secs(1);
+/// Shortest refresh interval of the in-process source (ms).
+const MIN_REFRESH_MS: u64 = 200;
+
+/// Why the interface runs on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FallbackReason {
+    /// Nobody answers on the collector's socket.
+    NoCollector,
+    /// Something answers, but it is not the collector (R6): never treated as absent in silence.
+    PeerRejected,
+}
+
+/// Where the data shown comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceMode {
+    Collector,
+    InProcess(FallbackReason),
+    /// Frozen data (tests).
+    Fixed,
+}
+
+/// How to reach the collector, and whom to accept as the collector.
+#[derive(Debug, Clone)]
+pub struct LiveLink {
+    pub endpoint: Endpoint,
+    pub policy: PeerPolicy,
+}
+
+impl LiveLink {
+    /// The collector of the current user, and the programs accepted for it.
+    pub fn for_current_user() -> Self {
+        let env = |k: &str| std::env::var(k).ok();
+        Self {
+            endpoint: Endpoint::for_user(&env),
+            policy: PeerPolicy::default_for_gui(&env),
+        }
+    }
+}
+
+/// What a source delivers for one sample.
+#[derive(Debug, Clone)]
+pub struct LiveView {
+    pub snapshot: Snapshot,
+    /// The active anomalies, when the collector computed them; `None` asks the interface to run
+    /// the analyzer itself.
+    pub anomalies: Option<Vec<Anomaly>>,
+    pub events: Vec<ProcEvent>,
+    /// Health of the collector; `None` without one.
+    pub status: Option<CollectorStatus>,
+}
+
+pub enum LiveSource {
+    /// Connected to the collector.
+    Collector {
+        client: IpcClient,
+        link: LiveLink,
+        refresh_ms: u64,
+        status: Option<CollectorStatus>,
+        next_status: Instant,
+        /// Whether the collector pushes its state to this client (off while the window is
+        /// minimized or hidden).
+        subscribed: bool,
+    },
+    /// The interface samples the system itself, for the display only: nothing is persisted.
+    InProcess {
+        sampler: Option<Box<Sampler>>,
+        fallback: FallbackReason,
+        link: LiveLink,
+        refresh_ms: u64,
+        next_sample: Instant,
+        next_retry: Instant,
+    },
+    /// Frozen state (tests).
+    Fixed(LiveState),
+}
+
+impl LiveSource {
+    /// Connects to the collector of `link`; falls back to the in-process source when there is
+    /// none, or when the program behind the socket is not the expected collector.
+    pub fn connect(link: &LiveLink, refresh_ms: u64) -> Self {
+        match Self::try_collector(link, refresh_ms) {
+            Ok(source) => source,
+            Err(reason) => Self::in_process(link.clone(), refresh_ms, reason),
+        }
+    }
+
+    fn try_collector(link: &LiveLink, refresh_ms: u64) -> Result<Self, FallbackReason> {
+        let mut client = match IpcClient::connect(&link.endpoint, &link.policy) {
+            Ok(client) => client,
+            Err(IpcError::UntrustedPeer { reason }) => {
+                log::warn!("the program behind the collector socket is refused: {reason}");
+                return Err(FallbackReason::PeerRejected);
+            }
+            Err(e) => {
+                log::debug!("no collector: {e}");
+                return Err(FallbackReason::NoCollector);
+            }
+        };
+        let status = match client.request(&Request::Status) {
+            Ok(Response::Status(status)) => Some(status),
+            Ok(_) | Err(_) => None,
+        };
+        let interval_ms = u32::try_from(refresh_ms).unwrap_or(u32::MAX);
+        client
+            .send(&Request::Subscribe { interval_ms })
+            .map_err(|e| {
+                log::debug!("cannot subscribe to the collector: {e}");
+                FallbackReason::NoCollector
+            })?;
+        Ok(Self::Collector {
+            client,
+            link: link.clone(),
+            refresh_ms,
+            status,
+            next_status: Instant::now() + STATUS_EVERY,
+            subscribed: true,
+        })
+    }
+
+    fn in_process(link: LiveLink, refresh_ms: u64, fallback: FallbackReason) -> Self {
+        let sampler = match Sampler::new() {
+            Ok(sampler) => Some(Box::new(sampler)),
+            Err(e) => {
+                log::error!("system collection failed: {e:#}");
+                None
+            }
+        };
+        let now = Instant::now();
+        Self::InProcess {
+            sampler,
+            fallback,
+            link,
+            refresh_ms,
+            // The first sample waits one interval: CPU use is a difference between two reads.
+            next_sample: now + refresh_interval(refresh_ms),
+            next_retry: now + retry_delay(fallback),
+        }
+    }
+
+    pub fn mode(&self) -> SourceMode {
+        match self {
+            Self::Collector { .. } => SourceMode::Collector,
+            Self::InProcess { fallback, .. } => SourceMode::InProcess(*fallback),
+            Self::Fixed(_) => SourceMode::Fixed,
+        }
+    }
+
+    /// How the collector is reached, when the source is connected to it.
+    pub fn collector_link(&self) -> Option<&LiveLink> {
+        match self {
+            Self::Collector { link, .. } => Some(link),
+            _ => None,
+        }
+    }
+
+    /// The refresh interval of the interface changed.
+    pub fn set_refresh_ms(&mut self, new_ms: u64) {
+        match self {
+            Self::Collector {
+                client,
+                refresh_ms,
+                subscribed,
+                ..
+            } if *refresh_ms != new_ms => {
+                *refresh_ms = new_ms;
+                if *subscribed {
+                    let interval_ms = u32::try_from(new_ms).unwrap_or(u32::MAX);
+                    // A failure shows at the next read.
+                    let _ = client.send(&Request::Subscribe { interval_ms });
+                }
+            }
+            Self::InProcess { refresh_ms, .. } => *refresh_ms = new_ms,
+            _ => {}
+        }
+    }
+
+    /// Starts or stops the flow of live states from the collector: nobody looks at them while
+    /// the window is minimized or hidden. Only a change sends something. Resuming asks for the
+    /// current state, which the collector answers at once.
+    pub fn set_subscribed(&mut self, on: bool) {
+        if let Self::Collector {
+            client,
+            refresh_ms,
+            subscribed,
+            ..
+        } = self
+            && *subscribed != on
+        {
+            *subscribed = on;
+            let request = if on {
+                Request::Subscribe {
+                    interval_ms: u32::try_from(*refresh_ms).unwrap_or(u32::MAX),
+                }
+            } else {
+                Request::Unsubscribe
+            };
+            // A failure shows at the next read.
+            let _ = client.send(&request);
+        }
+    }
+
+    /// New data, if any arrived. Waits at most a quarter of a second, so that a thread calling
+    /// it in a loop stays responsive. Switches by itself: to the in-process source when the
+    /// collector goes away, back to the collector when one shows up.
+    pub fn latest(&mut self) -> Option<LiveView> {
+        let mut replacement = None;
+        let view = match self {
+            Self::Collector {
+                client,
+                link,
+                refresh_ms,
+                status,
+                next_status,
+                ..
+            } => {
+                let (view, lost) = poll_collector(client, status, next_status);
+                if lost {
+                    replacement = Some(Self::in_process(
+                        link.clone(),
+                        *refresh_ms,
+                        FallbackReason::NoCollector,
+                    ));
+                }
+                view
+            }
+            Self::InProcess {
+                sampler,
+                fallback,
+                link,
+                refresh_ms,
+                next_sample,
+                next_retry,
+            } => {
+                let now = Instant::now();
+                if now >= *next_retry {
+                    match Self::try_collector(link, *refresh_ms) {
+                        Ok(source) => replacement = Some(source),
+                        Err(reason) => {
+                            *fallback = reason;
+                            *next_retry = now + retry_delay(reason);
+                        }
+                    }
+                    None
+                } else if now < *next_sample {
+                    std::thread::sleep((*next_sample - now).min(SLICE));
+                    None
+                } else {
+                    *next_sample = now + refresh_interval(*refresh_ms);
+                    sampler.as_mut().map(|s| LiveView {
+                        snapshot: s.sample(),
+                        anomalies: None,
+                        events: Vec::new(),
+                        status: None,
+                    })
+                }
+            }
+            // The data never changes: it was applied once, when the source was set up.
+            Self::Fixed(_) => None,
+        };
+        if let Some(next) = replacement {
+            *self = next;
+        }
+        view
+    }
+}
+
+fn refresh_interval(refresh_ms: u64) -> Duration {
+    Duration::from_millis(refresh_ms.max(MIN_REFRESH_MS))
+}
+
+fn retry_delay(reason: FallbackReason) -> Duration {
+    match reason {
+        FallbackReason::NoCollector => RETRY_ABSENT,
+        FallbackReason::PeerRejected => RETRY_REJECTED,
+    }
+}
+
+/// Reads what the collector sent. The second value is true when the connection is lost.
+fn poll_collector(
+    client: &mut IpcClient,
+    status: &mut Option<CollectorStatus>,
+    next_status: &mut Instant,
+) -> (Option<LiveView>, bool) {
+    if Instant::now() >= *next_status {
+        *next_status = Instant::now() + STATUS_EVERY;
+        if client.send(&Request::Status).is_err() {
+            return (None, true);
+        }
+    }
+    let mut newest: Option<(Snapshot, Vec<Anomaly>)> = None;
+    let mut events = Vec::new();
+    let mut wait = SLICE;
+    loop {
+        match client.recv(wait) {
+            Ok(Some(Response::Live {
+                snapshot,
+                anomalies,
+                events: fresh,
+            })) => {
+                // Several samples may be waiting (the screen was busy): keep the last state, and
+                // every event.
+                newest = Some((snapshot, anomalies));
+                events.extend(fresh);
+                wait = Duration::from_millis(1);
+            }
+            Ok(Some(Response::Status(fresh))) => *status = Some(fresh),
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(e) => {
+                log::debug!("the collector connection is lost: {e}");
+                return (finish_view(newest, events, status), true);
+            }
+        }
+    }
+    (finish_view(newest, events, status), false)
+}
+
+fn finish_view(
+    newest: Option<(Snapshot, Vec<Anomaly>)>,
+    events: Vec<ProcEvent>,
+    status: &Option<CollectorStatus>,
+) -> Option<LiveView> {
+    newest.map(|(snapshot, anomalies)| LiveView {
+        snapshot,
+        anomalies: Some(anomalies),
+        events,
+        status: status.clone(),
+    })
+}
+
+/// State shared between the thread that reads the source and the screens.
 pub struct Shared {
     pub snapshot: Snapshot,
     pub history: History,
     pub analyzer: Analyzer,
+    /// The history could not be written (reported by the collector).
     pub store_error: Option<String>,
+    pub mode: SourceMode,
+    /// Health of the collector, when one is connected.
+    pub status: Option<CollectorStatus>,
+    /// How the collector is reached, when one is connected.
+    pub link: Option<LiveLink>,
+}
+
+impl Shared {
+    fn new(window_secs: f64) -> Self {
+        Self {
+            snapshot: Snapshot::default(),
+            history: History::new(window_secs),
+            analyzer: Analyzer::new(),
+            store_error: None,
+            mode: SourceMode::Fixed,
+            status: None,
+            link: None,
+        }
+    }
+
+    /// Takes one sample into the shared state: feeds the in-memory history, and the anomalies
+    /// either come from the collector or are computed here.
+    fn apply(&mut self, view: LiveView, cfg: &Settings) {
+        self.history.window_secs = cfg.memory_window_secs;
+        let interval_secs = match &view.status {
+            Some(status) => f64::from(status.interval_ms) / 1000.0,
+            None => cfg.refresh_ms.max(MIN_REFRESH_MS) as f64 / 1000.0,
+        };
+        self.history.set_expected_interval(interval_secs);
+        let events = self.history.push(&view.snapshot);
+        match view.anomalies {
+            Some(active) => self.analyzer.active = active,
+            None => {
+                self.analyzer
+                    .run(&self.history, &events, view.snapshot.system.mem_total, cfg);
+            }
+        }
+        self.store_error = view.status.as_ref().and_then(|s| s.store_error.clone());
+        self.snapshot = view.snapshot;
+        self.status = view.status;
+    }
+
+    fn set_source(&mut self, source: &LiveSource) {
+        self.mode = source.mode();
+        self.link = source.collector_link().cloned();
+        if !matches!(self.mode, SourceMode::Collector) {
+            self.status = None;
+            self.store_error = None;
+        }
+    }
+}
+
+/// Whether somebody can see the window. Shared between the screens, which set it from the state
+/// of the window, and the thread that reads the source: when it is off, nothing is sampled or
+/// pushed and no repaint is requested, so a minimized interface costs next to nothing.
+#[derive(Debug, Clone)]
+pub struct Visibility(Arc<AtomicBool>);
+
+impl Visibility {
+    /// Visible, as a window is when it opens.
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub fn set(&self, visible: bool) {
+        self.0.store(visible, Ordering::Relaxed);
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// `ctx.request_repaint()`, unless the window is minimized or hidden.
+    pub fn request_repaint(&self, ctx: &eframe::egui::Context) {
+        if self.is_visible() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// `ctx.request_repaint_after(after)`, unless the window is minimized or hidden.
+    pub fn request_repaint_after(&self, ctx: &eframe::egui::Context, after: Duration) {
+        if self.is_visible() {
+            ctx.request_repaint_after(after);
+        }
+    }
+}
+
+impl Default for Visibility {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 pub struct Collector {
     pub shared: Arc<Mutex<Shared>>,
     pub paused: Arc<AtomicBool>,
+    /// Set from the state of the window; read by the thread of the source.
+    pub visible: Visibility,
 }
 
 impl Collector {
-    /// Starts the sampling thread, which persists the history in the database at `db_path`.
+    /// Starts the thread that reads `source`.
     pub fn spawn(
         settings: Arc<RwLock<Settings>>,
         ctx: eframe::egui::Context,
-        db_path: PathBuf,
+        source: LiveSource,
     ) -> Self {
-        let window = settings
-            .read()
-            .map(|s| s.memory_window_secs)
-            .unwrap_or(600.0);
-        let shared = Arc::new(Mutex::new(Shared {
-            snapshot: Snapshot::default(),
-            history: History::new(window),
-            analyzer: Analyzer::new(),
-            store_error: None,
-        }));
-        let paused = Arc::new(AtomicBool::new(false));
-
-        let (sh, pa, st) = (shared.clone(), paused.clone(), settings);
+        let collector =
+            Self::without_thread(source_window(&settings), &source, Snapshot::default());
+        let (shared, paused, visible) = (
+            collector.shared.clone(),
+            collector.paused.clone(),
+            collector.visible.clone(),
+        );
         std::thread::Builder::new()
-            .name("collector".into())
-            .spawn(move || run(sh, pa, st, ctx, db_path))
-            .expect("failed to start the collector thread");
-
-        Self { shared, paused }
+            .name("live-source".into())
+            .spawn(move || run(source, &shared, &paused, &visible, &settings, &ctx))
+            .expect("failed to start the live source thread");
+        collector
     }
 
-    /// Collector without a thread, frozen on `snapshot`: the data never changes and nothing
-    /// touches the system or the disk. Used by the GUI tests.
-    pub fn fixed(snapshot: Snapshot) -> Self {
-        let mut history = History::new(600.0);
-        history.push(&snapshot);
-        let shared = Arc::new(Mutex::new(Shared {
-            snapshot,
-            history,
-            analyzer: Analyzer::new(),
-            store_error: None,
-        }));
+    /// The shared state for `source`, without a thread, for the GUI tests: a `Fixed` source is
+    /// applied once, with any other source `seed` is shown and nothing is sampled.
+    pub fn without_thread(window_secs: f64, source: &LiveSource, seed: Snapshot) -> Self {
+        let mut shared = Shared::new(window_secs);
+        shared.set_source(source);
+        let view = match source {
+            LiveSource::Fixed(state) => LiveView {
+                snapshot: state.snapshot.clone(),
+                anomalies: Some(state.anomalies.clone()),
+                events: state.events.clone(),
+                status: None,
+            },
+            _ => LiveView {
+                snapshot: seed,
+                anomalies: Some(Vec::new()),
+                events: Vec::new(),
+                status: None,
+            },
+        };
+        shared.apply(view, &Settings::default());
         Self {
-            shared,
+            shared: Arc::new(Mutex::new(shared)),
             paused: Arc::new(AtomicBool::new(false)),
+            visible: Visibility::new(),
         }
     }
 }
 
+fn source_window(settings: &RwLock<Settings>) -> f64 {
+    settings
+        .read()
+        .map(|s| s.memory_window_secs)
+        .unwrap_or(600.0)
+}
+
 fn run(
-    shared: Arc<Mutex<Shared>>,
-    paused: Arc<AtomicBool>,
-    settings: Arc<RwLock<Settings>>,
-    ctx: eframe::egui::Context,
-    db_path: PathBuf,
+    mut source: LiveSource,
+    shared: &Mutex<Shared>,
+    paused: &AtomicBool,
+    visible: &Visibility,
+    settings: &RwLock<Settings>,
+    ctx: &eframe::egui::Context,
 ) {
-    let mut store = match Store::open(&db_path) {
-        Ok(s) => Some(s),
-        Err(e) => {
-            log::error!("persistent history unavailable: {e:#}");
-            if let Ok(mut g) = shared.lock() {
-                g.store_error = Some(format!("{e:#}"));
-            }
-            None
-        }
-    };
-
-    let mut sampler = match Sampler::new() {
-        Ok(s) => s,
-        Err(e) => {
-            log::error!("system collection failed: {e:#}");
-            if let Ok(mut g) = shared.lock() {
-                g.store_error = Some(format!("system collection failed: {e:#}"));
-            }
-            return;
-        }
-    };
-    let mut last_persist = Instant::now() - Duration::from_secs(3600);
-    let mut last_maintenance = Instant::now() - Duration::from_secs(86_400);
-
+    let mut mode = source.mode();
     loop {
         let cfg = settings.read().map(|s| s.clone()).unwrap_or_default();
-        std::thread::sleep(Duration::from_millis(cfg.refresh_ms.max(200)));
-        if paused.load(Ordering::Relaxed) {
-            continue;
-        }
-
-        let snap = sampler.sample();
-
-        let (events, fresh) = {
-            let Ok(mut g) = shared.lock() else { return };
-            g.history.window_secs = cfg.memory_window_secs;
-            let events = g.history.push(&snap);
-            let mem_total = snap.system.mem_total;
-            let Shared {
-                history, analyzer, ..
-            } = &mut *g;
-            let fresh = analyzer.run(history, &events, mem_total, &cfg);
-            g.snapshot = snap.clone();
-            (events, fresh)
+        source.set_refresh_ms(cfg.refresh_ms);
+        let watched = visible.is_visible();
+        // A minimized or hidden window has no use for the live states: the collector stops
+        // pushing them, and resumes with the current one when the window comes back.
+        source.set_subscribed(watched);
+        let view = if !watched {
+            // Keep reading from the collector (its answers, a lost connection) but show
+            // nothing; an own sampling stops, and no repaint is requested.
+            if matches!(source, LiveSource::Collector { .. }) {
+                let _ = source.latest();
+            } else {
+                std::thread::sleep(HIDDEN_NAP);
+            }
+            None
+        } else if paused.load(Ordering::Relaxed) {
+            // Frozen display: keep reading from the collector so that it does not see a stuck
+            // client, but show nothing new; an own sampling simply stops.
+            if matches!(source, LiveSource::Collector { .. }) {
+                let _ = source.latest();
+            } else {
+                std::thread::sleep(SLICE);
+            }
+            None
+        } else {
+            source.latest()
         };
-
-        if let Some(store) = store.as_mut() {
-            let mut result = store
-                .record_events(&events)
-                .and_then(|_| store.record_anomalies(&fresh));
-            if result.is_ok() && last_persist.elapsed().as_secs_f64() >= cfg.persist_every_secs {
-                result = store.record_snapshot(&snap, cfg.persist_top_n);
-                last_persist = Instant::now();
+        let changed = source.mode() != mode;
+        if changed || view.is_some() {
+            let Ok(mut state) = shared.lock() else { return };
+            if changed {
+                mode = source.mode();
+                state.set_source(&source);
             }
-            if result.is_ok() && last_maintenance.elapsed() > Duration::from_secs(3600) {
-                result = store
-                    .maintenance(snap.system.ts, &cfg.retention)
-                    .map(|_| ());
-                last_maintenance = Instant::now();
+            if let Some(view) = view {
+                state.apply(view, &cfg);
             }
-            if let Err(e) = result {
-                log::warn!("history write failed: {e:#}");
-                if let Ok(mut g) = shared.lock() {
-                    g.store_error = Some(format!("{e:#}"));
-                }
-            }
+            drop(state);
+            visible.request_repaint(ctx);
         }
-
-        ctx.request_repaint();
     }
 }

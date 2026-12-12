@@ -1,5 +1,108 @@
 //! Owned by T02b; extended by T16.
 //!
-//! French catalog, domain `settings`: (key, text) pairs.
+//! French catalog, domain `settings`: (key, text) pairs sorted by key.
 
-pub const ENTRIES: &[(&str, &str)] = &[];
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("settings.ai", "Analyse IA"),
+    ("settings.ai_checking", "Vérification…"),
+    ("settings.ai_cli", "Commande Claude Code"),
+    ("settings.ai_cli_found", "Trouvée : {path}"),
+    (
+        "settings.ai_cli_missing",
+        "Claude Code CLI : non installé. Installez-le pour utiliser ce fournisseur.",
+    ),
+    ("settings.ai_effort", "Effort de raisonnement"),
+    ("settings.ai_key", "Clé API"),
+    ("settings.ai_key_delete", "Supprimer"),
+    (
+        "settings.ai_key_delete_failed",
+        "Impossible de supprimer la clé : {error}",
+    ),
+    ("settings.ai_key_deleted", "Clé supprimée du trousseau"),
+    (
+        "settings.ai_key_env",
+        "Aucune clé enregistrée : la clé d'une variable d'environnement est utilisée.",
+    ),
+    ("settings.ai_key_hint", "Collez la clé ici"),
+    ("settings.ai_key_missing", "Aucune clé enregistrée."),
+    (
+        "settings.ai_key_note",
+        "La clé API est conservée dans le trousseau de votre système et jamais écrite dans un fichier. Une variable d'environnement (ANTHROPIC_API_KEY, GEMINI_API_KEY) n'est utilisée que si aucune clé n'est enregistrée.",
+    ),
+    ("settings.ai_key_save", "Enregistrer dans le trousseau"),
+    (
+        "settings.ai_key_save_failed",
+        "Impossible d'enregistrer la clé : {error}",
+    ),
+    ("settings.ai_key_saved", "Clé enregistrée dans le trousseau"),
+    (
+        "settings.ai_key_stored",
+        "Une clé est enregistrée dans le trousseau.",
+    ),
+    (
+        "settings.ai_key_unavailable",
+        "Le trousseau n'est pas disponible et aucune variable d'environnement ne contient de clé.",
+    ),
+    ("settings.ai_model", "Modèle"),
+    ("settings.ai_provider", "Fournisseur"),
+    ("settings.ai_provider.claude_api", "Claude API"),
+    ("settings.ai_provider.claude_code_cli", "Claude Code CLI"),
+    ("settings.ai_provider.gemini_api", "Gemini API"),
+    ("settings.ai_test", "Tester la connexion"),
+    ("settings.ai_test_failed", "Échec de la connexion : {error}"),
+    ("settings.ai_test_ok", "Connexion réussie : {detail}"),
+    ("settings.ai_testing", "Test en cours…"),
+    ("settings.appearance", "Apparence"),
+    ("settings.collect", "Collecte et historique"),
+    ("settings.cpu_pct", "CPU soutenu (% d'un cœur)"),
+    (
+        "settings.crash_count",
+        "Boucle de crash : terminaisons rapides",
+    ),
+    ("settings.crash_window", "… dans une fenêtre de (s)"),
+    ("settings.for_at_least", "… pendant au moins (s)"),
+    ("settings.io_rate", "Tempête d'I/O : débit (Mio/s)"),
+    ("settings.language", "Langue"),
+    ("settings.language.auto", "Automatique (système)"),
+    ("settings.language.en", "English"),
+    ("settings.language.fr", "Français"),
+    (
+        "settings.leak_growth",
+        "Fuite mémoire : croissance minimale (Mio/min)",
+    ),
+    (
+        "settings.leak_window",
+        "Fuite mémoire : fenêtre d'observation (s)",
+    ),
+    ("settings.max_children", "Enfants directs maximum"),
+    ("settings.mem_crit", "Mémoire : critique (part de la RAM)"),
+    (
+        "settings.mem_warn",
+        "Mémoire : avertissement (part de la RAM)",
+    ),
+    ("settings.memory_window", "Fenêtre en mémoire (graphes, s)"),
+    (
+        "settings.persist_every",
+        "Écriture de l'historique toutes les (s)",
+    ),
+    (
+        "settings.persist_top",
+        "Processus enregistrés par échantillon (top CPU + top mémoire)",
+    ),
+    ("settings.refresh", "Rafraîchissement (ms)"),
+    ("settings.reset", "Valeurs par défaut"),
+    ("settings.retention", "Rétention (jours)"),
+    ("settings.save", "Appliquer et enregistrer"),
+    (
+        "settings.save_failed",
+        "Enregistrement impossible : {error}",
+    ),
+    ("settings.saved", "Paramètres enregistrés"),
+    ("settings.stuck", "Zombie / bloqué I/O après (s)"),
+    ("settings.text_size", "Taille du texte"),
+    ("settings.theme", "Thème"),
+    ("settings.theme.dark", "Sombre"),
+    ("settings.theme.light", "Clair"),
+    ("settings.theme.system", "Système"),
+    ("settings.thresholds", "Seuils de détection"),
+];

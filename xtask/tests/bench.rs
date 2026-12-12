@@ -1,0 +1,137 @@
+//! Tests of `cargo xtask bench`. `xtask` is a binary crate, so the module is included by path.
+
+#[allow(dead_code)]
+#[path = "../src/bench.rs"]
+mod bench;
+
+use bench::{
+    BenchReport, BenchSample, Target, budget_for, check_budget, elapsed_secs, exited_early,
+    is_display_server, sample_command, summarize,
+};
+
+const MB: u64 = 1024 * 1024;
+
+fn sample(ts: f64, cpu_pct: f32, rss_mb: u64, written_mb: u64) -> BenchSample {
+    BenchSample {
+        ts,
+        cpu_pct,
+        rss_bytes: rss_mb * MB,
+        written_bytes: written_mb * MB,
+    }
+}
+
+fn report(avg_cpu_pct: f32, max_rss_mb: f64, disk_write_mb_per_day: f64) -> BenchReport {
+    BenchReport {
+        avg_cpu_pct,
+        p95_cpu_pct: avg_cpu_pct,
+        max_rss_mb,
+        disk_write_mb_per_day,
+        samples: 10,
+    }
+}
+
+#[test]
+fn summarize_computes_avg_p95_max() {
+    // 10 idle samples and 10 samples at 3.0 %: avg 1.5, nearest-rank p95 is the 19th value.
+    let mut samples = Vec::new();
+    for i in 0..20 {
+        let cpu = if i < 10 { 0.0 } else { 3.0 };
+        let rss = if i == 7 { 20 } else { 10 };
+        samples.push(sample(f64::from(i), cpu, rss, 0));
+    }
+    let r = summarize(&samples, 20.0);
+    assert_eq!(r.avg_cpu_pct, 1.5);
+    assert_eq!(r.p95_cpu_pct, 3.0);
+    assert_eq!(r.max_rss_mb, 20.0);
+    assert_eq!(r.samples, 20);
+}
+
+#[test]
+fn write_rate_extrapolates_per_day() {
+    let samples = [sample(0.0, 0.0, 5, 0), sample(600.0, 0.0, 5, 10)];
+    let r = summarize(&samples, 600.0);
+    assert_eq!(r.disk_write_mb_per_day, 1440.0);
+}
+
+#[test]
+fn gate_fails_over_budget() {
+    let collector = budget_for(Target::Collector);
+    assert!(check_budget(&report(0.1, 10.0, 1.0), &collector).is_empty());
+    assert!(!check_budget(&report(0.6, 10.0, 1.0), &collector).is_empty());
+    assert!(!check_budget(&report(0.1, 26.0, 1.0), &collector).is_empty());
+    let gui = budget_for(Target::Gui);
+    assert!(check_budget(&report(1.9, 79.0, 9999.0), &gui).is_empty());
+    assert!(!check_budget(&report(2.1, 79.0, 0.0), &gui).is_empty());
+    assert!(!check_budget(&report(1.0, 81.0, 0.0), &gui).is_empty());
+}
+
+#[test]
+fn write_rate_under_budget() {
+    let collector = budget_for(Target::Collector);
+    assert!(check_budget(&report(0.1, 10.0, 49.0), &collector).is_empty());
+    assert!(!check_budget(&report(0.1, 10.0, 51.0), &collector).is_empty());
+}
+
+#[test]
+fn bench_runs_fake_binary_and_reports() {
+    // The fake binary outlives the 3 s window so the third tick never races its exit.
+    #[cfg(unix)]
+    let (program, args) = ("sleep", vec!["6".to_string()]);
+    #[cfg(windows)]
+    let (program, args) = (
+        "ping",
+        vec!["-n".to_string(), "7".to_string(), "127.0.0.1".to_string()],
+    );
+    let samples = sample_command(std::path::Path::new(program), &args, 3, 1000).unwrap();
+    assert_eq!(samples.len(), 3);
+    assert!(samples.windows(2).all(|w| w[1].ts > w[0].ts));
+    assert!(samples.iter().any(|s| s.rss_bytes > 0));
+}
+
+#[test]
+fn write_rate_uses_elapsed_time_not_requested() {
+    // 10 MB written over 10 s elapsed, even though 60 s were requested.
+    let samples = [sample(5.0, 0.0, 1, 5), sample(10.0, 0.0, 1, 10)];
+    let elapsed = elapsed_secs(&samples);
+    assert!((elapsed - 10.0).abs() < 1e-9);
+    let r = summarize(&samples, elapsed);
+    assert!((r.disk_write_mb_per_day - 86_400.0).abs() < 1.0);
+    assert_eq!(elapsed_secs(&[]), 0.0);
+}
+
+#[test]
+fn early_exit_is_detected() {
+    // 60 s at 1000 ms expects 60 samples; 5 samples means the target died.
+    assert!(exited_early(5, 60, 1000));
+    assert!(!exited_early(60, 60, 1000));
+    assert!(!exited_early(59, 60, 1000), "one missed tick is tolerated");
+}
+
+#[test]
+fn display_server_processes_are_recognised() {
+    assert!(is_display_server("Xvfb"));
+    assert!(is_display_server("Xvfb-run"));
+    assert!(is_display_server("Xorg"));
+    assert!(!is_display_server("kernelpulse"));
+    assert!(!is_display_server("sleep"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn threads_are_not_counted_as_extra_processes() {
+    // One process holding about 100 MB with 8 extra threads: sysinfo lists every thread as an
+    // entry whose memory equals the process total, so summing them would report about 900 MB.
+    let script = "import threading, time\n\
+                  data = bytearray(100 * 1024 * 1024)\n\
+                  for i in range(0, len(data), 4096): data[i] = 1\n\
+                  [threading.Thread(target=time.sleep, args=(8,)).start() for _ in range(8)]\n\
+                  time.sleep(8)";
+    let args = vec!["-c".to_string(), script.to_string()];
+    let samples = sample_command(std::path::Path::new("python3"), &args, 4, 1000).unwrap();
+    let r = summarize(&samples, elapsed_secs(&samples));
+    assert!(
+        r.max_rss_mb > 90.0 && r.max_rss_mb < 300.0,
+        "RSS of one process with threads must be counted once, got {} MB",
+        r.max_rss_mb
+    );
+}

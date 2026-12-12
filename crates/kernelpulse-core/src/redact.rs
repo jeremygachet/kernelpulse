@@ -87,8 +87,8 @@ pub fn redact_home(path: &str) -> String {
         if let Some(rest) = path.strip_prefix(prefix) {
             let sep = if prefix.contains('\\') { '\\' } else { '/' };
             return match rest.split_once(sep) {
-                Some((_, tail)) => format!("{prefix}<utilisateur>{sep}{tail}"),
-                None => format!("{prefix}<utilisateur>"),
+                Some((_, tail)) => format!("{prefix}<user>{sep}{tail}"),
+                None => format!("{prefix}<user>"),
             };
         }
     }
@@ -268,14 +268,21 @@ mod tests {
 
     #[test]
     fn home_paths() {
-        assert_eq!(
-            redact_home("/home/alice/bin/x"),
-            "/home/<utilisateur>/bin/x"
-        );
+        assert_eq!(redact_home("/home/alice/bin/x"), "/home/<user>/bin/x");
         assert_eq!(
             redact_home("C:\\Users\\Bob\\app.exe"),
-            "C:\\Users\\<utilisateur>\\app.exe"
+            "C:\\Users\\<user>\\app.exe"
         );
         assert_eq!(redact_home("/usr/bin/x"), "/usr/bin/x");
+    }
+
+    #[test]
+    fn redacts_non_ascii_home() {
+        assert_eq!(redact_home("/home/élodie/x"), "/home/<user>/x");
+        assert_eq!(
+            redact_home("C:\\Users\\Zoë\\a.exe"),
+            "C:\\Users\\<user>\\a.exe"
+        );
+        assert_eq!(redact_home("/home/élodie"), "/home/<user>");
     }
 }

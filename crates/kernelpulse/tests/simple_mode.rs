@@ -1,0 +1,647 @@
+//! Simple mode (T31): one row per application, impact levels, application card, alert feed with
+//! "ignore in future", the Simple / Advanced toggle, and the "not an antivirus" positioning
+//! (first-launch notice, permanent footer, tooltip of the Verified badge, scan hints).
+//!
+//! The simple mode builds its own settings (`ui_mode: Some(Simple)`, or `None` for the first
+//! launch): `common::test_app` stays in advanced mode.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions};
+use kernelpulse::i18n;
+use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
+use kernelpulse::ui::simple::IdentityProvider;
+use kernelpulse::ui::simple::app_list::{Impact, build_rows};
+use kernelpulse::ui::theme::Level;
+use kernelpulse::ui::{App, Tab};
+use kernelpulse_core::actions::{
+    Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
+};
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::config::{IgnoreBinding, Os, Settings, ThemePref, UiMode};
+use kernelpulse_core::identity::{AppIdentity, LocalizedText, Signature};
+use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::{ProcInfo, Snapshot};
+
+/// A PID that is none of the fixture's: the interface itself.
+const OWN_PID: u32 = 4_000_000_000;
+const PUBLISHER: &str = "Mozilla Corporation";
+const FIREFOX_EXE: &str = "/usr/bin/firefox";
+
+/// Identities are scripted: nothing reads the machine's files, signatures or package manager.
+struct Scripted {
+    signature: Signature,
+}
+
+impl IdentityProvider for Scripted {
+    fn identify(&self, exe: &Path, _lang: Lang) -> AppIdentity {
+        let is_firefox = exe == Path::new(FIREFOX_EXE);
+        let name = exe
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        AppIdentity {
+            display_name: if is_firefox { "Firefox".into() } else { name },
+            publisher: is_firefox.then(|| PUBLISHER.to_string()),
+            signature: if is_firefox {
+                self.signature.clone()
+            } else {
+                Signature::Unknown
+            },
+            description: is_firefox.then(|| LocalizedText {
+                en: "Web browser".into(),
+                fr: "Navigateur web".into(),
+            }),
+            icon_key: None,
+            package: None,
+            impersonation: None,
+        }
+    }
+}
+
+fn verified() -> Signature {
+    Signature::Verified {
+        signer: PUBLISHER.into(),
+    }
+}
+
+fn settings(mode: Option<UiMode>, lang: Lang, theme: ThemePref) -> Settings {
+    Settings {
+        ui_mode: mode,
+        language: Some(lang),
+        theme,
+        not_antivirus_notice_seen: true,
+        ..Settings::default()
+    }
+}
+
+/// Fixture snapshot with two more `firefox` processes (three instances in all).
+fn snapshot() -> Snapshot {
+    let mut snapshot = common::fixture_snapshot();
+    let firefox = snapshot
+        .processes
+        .iter()
+        .find(|p| p.pid == 801)
+        .expect("firefox")
+        .clone();
+    for pid in [802, 803] {
+        snapshot.processes.push(ProcInfo {
+            pid,
+            start_time: 1_699_990_000 + u64::from(pid),
+            cpu: 1.0,
+            mem: 100 * 1024 * 1024,
+            ..firefox.clone()
+        });
+    }
+    snapshot
+}
+
+fn simple_app(settings: Settings, signature: Signature) -> App {
+    let mut app = App::new_for_test(settings, snapshot(), common::temp_db_path());
+    app.set_identity_provider(Box::new(Scripted { signature }));
+    app
+}
+
+fn default_app(signature: Signature) -> App {
+    simple_app(
+        settings(Some(UiMode::Simple), Lang::En, ThemePref::Dark),
+        signature,
+    )
+}
+
+fn run(app: App) -> Harness<'static, App> {
+    let mut harness = common::harness(app);
+    harness.run();
+    harness
+}
+
+fn anomaly(pid: u32, name: &str, kind: AnomalyKind, severity: Severity) -> Anomaly {
+    Anomaly {
+        pid,
+        name: name.to_string(),
+        kind,
+        severity,
+        message: "injected anomaly".to_string(),
+        since: common::FIXTURE_TS - 60.0,
+    }
+}
+
+fn inject(app: &App, anomalies: Vec<Anomaly>) {
+    let mut shared = app.collector.shared.lock().expect("shared state");
+    shared.analyzer.active.extend(anomalies);
+}
+
+/// Text of a node: its value (labels) or its label (buttons).
+fn text_of(node: &egui_kittest::Node<'_>) -> String {
+    let n = node.accesskit_node();
+    n.value()
+        .or_else(|| n.label())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Application list
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn one_row_per_application() {
+    let snapshot = snapshot();
+    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let firefox: Vec<_> = rows.iter().filter(|r| r.name == "firefox").collect();
+    assert_eq!(firefox.len(), 1, "three processes, one row");
+    assert_eq!(firefox[0].instances, 3);
+    assert_eq!(firefox[0].pids.len(), 3);
+
+    // And on screen: one name, and the count of instances.
+    let harness = run(default_app(verified()));
+    assert_eq!(harness.query_all_by_label("Firefox").count(), 1);
+    harness.get_by_label("3 processes");
+}
+
+#[test]
+fn impact_levels_follow_thresholds() {
+    // (CPU % of the machine, memory % of the RAM) -> impact.
+    for (cpu, mem, expected) in [
+        (0.0, 0.0, Impact::Low),
+        (4.9, 2.9, Impact::Low),
+        (5.0, 0.0, Impact::Medium),
+        (0.0, 3.0, Impact::Medium),
+        (24.9, 9.9, Impact::Medium),
+        (25.0, 0.0, Impact::High),
+        (0.0, 10.0, Impact::High),
+        (80.0, 50.0, Impact::High),
+    ] {
+        assert_eq!(Impact::classify(cpu, mem), expected, "cpu {cpu}, mem {mem}");
+    }
+
+    // The fixture: rustc runs at 250 % of one core on 8 cores = 31 % of the machine.
+    let snapshot = snapshot();
+    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rustc = rows.iter().find(|r| r.name == "rustc").expect("rustc");
+    assert_eq!(rustc.impact, Impact::High);
+    let cron = rows.iter().find(|r| r.name == "cron").expect("cron");
+    assert_eq!(cron.impact, Impact::Low);
+    // The heaviest application comes first.
+    assert_eq!(rows[0].name, "rustc");
+}
+
+#[test]
+fn impact_is_never_colour_only() {
+    let harness = run(default_app(verified()));
+    for (word, level) in [("High", Level::Crit), ("Medium", Level::Warn)] {
+        let nodes: Vec<_> = harness.query_all_by_label_contains(word).collect();
+        assert!(!nodes.is_empty(), "no {word} impact on screen");
+        assert!(
+            nodes
+                .iter()
+                .any(|n| text_of(n).contains(level.icon()) && text_of(n).contains(word)),
+            "{word} is shown without its icon"
+        );
+    }
+}
+
+#[test]
+fn unsigned_badge_shown() {
+    let harness = run(default_app(Signature::Unsigned));
+    let node = harness.get_by_label_contains("Unsigned");
+    assert!(text_of(&node).contains(Level::Warn.icon()), "icon and word");
+    assert!(harness.query_by_label_contains("Verified").is_none());
+}
+
+#[test]
+fn verified_badge_shown_with_icon_and_word() {
+    let harness = run(default_app(verified()));
+    let node = harness.get_by_label_contains("Verified");
+    assert!(text_of(&node).contains(Level::Ok.icon()), "icon and word");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Closing an application
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct Calls(Arc<Mutex<Vec<ActionRequest>>>);
+
+impl Calls {
+    fn all(&self) -> Vec<ActionRequest> {
+        self.0.lock().expect("calls").clone()
+    }
+}
+
+/// Records every request instead of sending it.
+struct MockRunner {
+    list: ProtectedList,
+    calls: Calls,
+}
+
+impl ActionRunner for MockRunner {
+    fn os(&self) -> Os {
+        Os::Linux
+    }
+
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan {
+        plan(scope, target, procs, &self.list, OWN_PID)
+    }
+
+    fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError> {
+        self.calls.0.lock().expect("calls").push(request.clone());
+        let sent = procs
+            .iter()
+            .filter(|p| p.name == request.target.name)
+            .map(|p| p.pid)
+            .collect();
+        Ok(TreeReport {
+            sent,
+            failed: vec![],
+        })
+    }
+}
+
+fn close_harness(list: ProtectedList) -> (Harness<'static, App>, Calls) {
+    let calls = Calls::default();
+    let mut app = default_app(verified());
+    app.set_action_runner(Box::new(MockRunner {
+        list,
+        calls: calls.clone(),
+    }));
+    let mut harness = run(app);
+    // Open the card of the application.
+    harness
+        .get_by_role_and_label(Role::Button, "Firefox")
+        .click();
+    harness.run();
+    (harness, calls)
+}
+
+#[test]
+fn close_button_confirms_then_closes_all_instances() {
+    let (mut harness, calls) = close_harness(ProtectedList::empty());
+    harness.get_by_role_and_label(Role::Button, "Close").click();
+    harness.run();
+    assert!(calls.all().is_empty(), "nothing is sent before confirming");
+    assert!(harness.state().pending.is_some(), "the confirmation opens");
+
+    harness
+        .get_by_role_and_label(Role::Button, "Terminate")
+        .click();
+    harness.run();
+    let calls = calls.all();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].scope, Scope::Group, "every instance, not one");
+    assert_eq!(calls[0].action, Action::Terminate);
+    assert_eq!(calls[0].target.name, "firefox");
+    assert_eq!(calls[0].typed_name, None);
+}
+
+#[test]
+fn protected_app_close_requires_typed_name() {
+    let label = "Type the exact process name to confirm:";
+    // One instance of the application is protected: the whole group asks for the name.
+    let (mut harness, calls) = close_harness(ProtectedList::empty().with_pid(802));
+    harness.get_by_role_and_label(Role::Button, "Close").click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Terminate")
+            .accesskit_node()
+            .is_disabled(),
+        "disabled until the name is typed"
+    );
+
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .type_text("firefo");
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Terminate")
+            .accesskit_node()
+            .is_disabled(),
+        "a partial name does not unlock the button"
+    );
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .type_text("x");
+    harness.run();
+    let button = harness.get_by_role_and_label(Role::Button, "Terminate");
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    harness.run();
+    let calls = calls.all();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].typed_name.as_deref(), Some("firefox"));
+}
+
+#[test]
+fn explain_with_ai_opens_the_ai_tab_on_the_application() {
+    let (mut harness, _) = close_harness(ProtectedList::empty());
+    harness
+        .get_by_role_and_label(Role::Button, "Explain with AI")
+        .click();
+    harness.run();
+    let state = harness.state();
+    assert_eq!(state.tab, Tab::Ai);
+    let target = state.ai.target.expect("an AI target");
+    assert!([801, 802, 803].contains(&target));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Alert feed
+// ---------------------------------------------------------------------------------------------
+
+fn rules(app: &App) -> Vec<kernelpulse_core::config::IgnoreRule> {
+    app.settings.read().expect("settings").ignore.clone()
+}
+
+#[test]
+fn ignore_in_feed_adds_whitelist_rule() {
+    // Signed program: bound to its path and its verified publisher, never to its name alone.
+    let app = default_app(verified());
+    inject(
+        &app,
+        vec![anomaly(
+            801,
+            "firefox",
+            AnomalyKind::MemoryHog,
+            Severity::Warning,
+        )],
+    );
+    let mut harness = run(app);
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore in future")
+        .click();
+    harness.run();
+    let added = rules(harness.state());
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].exe_path, FIREFOX_EXE);
+    assert_eq!(added[0].binding, IgnoreBinding::Publisher(PUBLISHER.into()));
+    assert_eq!(added[0].kind, Some(AnomalyKind::MemoryHog));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore in future")
+            .is_none(),
+        "the alert is gone"
+    );
+
+    // Unsigned program: bound to its path and the hash of the file.
+    let exe: PathBuf =
+        std::env::temp_dir().join(format!("kernelpulse-simple-{}.bin", std::process::id()));
+    std::fs::write(&exe, b"not really an executable").expect("write the fake executable");
+    let mut snapshot = snapshot();
+    for p in &mut snapshot.processes {
+        if p.pid == 801 {
+            p.exe = Some(exe.display().to_string());
+        }
+    }
+    let mut app = App::new_for_test(
+        settings(Some(UiMode::Simple), Lang::En, ThemePref::Dark),
+        snapshot,
+        common::temp_db_path(),
+    );
+    app.set_identity_provider(Box::new(Scripted {
+        signature: Signature::Unsigned,
+    }));
+    inject(
+        &app,
+        vec![anomaly(
+            801,
+            "firefox",
+            AnomalyKind::MemoryHog,
+            Severity::Warning,
+        )],
+    );
+    let mut harness = run(app);
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore in future")
+        .click();
+    harness.run();
+    let added = rules(harness.state());
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].exe_path, exe.display().to_string());
+    let expected = kernelpulse_core::identity::sha256(&exe).expect("hash");
+    assert_eq!(added[0].binding, IgnoreBinding::Sha256(expected));
+    let _ = std::fs::remove_file(&exe);
+}
+
+#[test]
+fn feed_without_alert_says_so() {
+    let harness = run(default_app(verified()));
+    harness.get_by_label_contains("Nothing needs your attention");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Simple / Advanced toggle
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn toggle_persists_mode() {
+    let mut harness = run(default_app(verified()));
+    assert_eq!(harness.state().ui_mode(), UiMode::Simple);
+
+    harness.get_by_label("Advanced").click();
+    harness.run();
+    let state = harness.state();
+    assert_eq!(state.ui_mode(), UiMode::Advanced);
+    assert_eq!(
+        state.settings.read().expect("settings").ui_mode,
+        Some(UiMode::Advanced)
+    );
+    assert_eq!(state.settings_draft.ui_mode, Some(UiMode::Advanced));
+    // The advanced view: the table of processes, and no simple-mode footer.
+    harness.get_by_label("Problems");
+    assert!(
+        harness
+            .query_by_label_contains("not a replacement for an antivirus")
+            .is_none()
+    );
+
+    harness.get_by_label("Simple").click();
+    harness.run();
+    assert_eq!(
+        harness.state().settings.read().expect("settings").ui_mode,
+        Some(UiMode::Simple)
+    );
+    harness.get_by_label_contains("not a replacement for an antivirus");
+}
+
+#[test]
+fn simple_is_default_on_first_launch() {
+    let app = simple_app(settings(None, Lang::En, ThemePref::Dark), verified());
+    let harness = run(app);
+    assert_eq!(harness.state().ui_mode(), UiMode::Simple);
+    harness.get_by_label_contains("not a replacement for an antivirus");
+}
+
+// ---------------------------------------------------------------------------------------------
+// "Not an antivirus" positioning (H15, R8)
+// ---------------------------------------------------------------------------------------------
+
+const NOTICE_TITLE_EN: &str = "KernelPulse is not an antivirus";
+const NOTICE_BODY_EN: &str = "it does not detect, block or remove malware";
+
+#[test]
+fn first_launch_shows_not_antivirus_notice_once() {
+    let mut first = settings(None, Lang::En, ThemePref::Dark);
+    first.not_antivirus_notice_seen = false;
+    let mut harness = run(simple_app(first, verified()));
+    harness.get_by_label_contains(NOTICE_BODY_EN);
+    harness.get_by_label(NOTICE_TITLE_EN);
+
+    harness
+        .get_by_role_and_label(Role::Button, "Got it")
+        .click();
+    harness.run();
+    assert!(harness.query_by_label_contains(NOTICE_BODY_EN).is_none());
+    let remembered = harness.state().settings.read().expect("settings").clone();
+    assert!(remembered.not_antivirus_notice_seen);
+
+    // A new start with the same settings: no dialog.
+    let harness = run(simple_app(remembered, verified()));
+    assert!(harness.query_by_label_contains(NOTICE_BODY_EN).is_none());
+}
+
+#[test]
+fn notice_reopenable_from_about() {
+    for mode in [UiMode::Simple, UiMode::Advanced] {
+        let app = simple_app(settings(Some(mode), Lang::En, ThemePref::Dark), verified());
+        let mut harness = run(app);
+        assert!(harness.query_by_label_contains(NOTICE_BODY_EN).is_none());
+        harness.get_by_role_and_label(Role::Button, "About").click();
+        harness.run();
+        harness.get_by_label_contains(NOTICE_BODY_EN);
+    }
+}
+
+#[test]
+fn simple_footer_shows_disclaimer() {
+    for (lang, expected) in [
+        (Lang::En, "not a replacement for an antivirus"),
+        (Lang::Fr, "ne remplace pas un antivirus"),
+    ] {
+        let app = simple_app(
+            settings(Some(UiMode::Simple), lang, ThemePref::Dark),
+            verified(),
+        );
+        let harness = run(app);
+        harness.get_by_label_contains(expected);
+    }
+}
+
+#[test]
+fn verified_badge_tooltip_disclaims_safety() {
+    for (lang, expected) in [
+        (Lang::En, "does not guarantee the program is safe"),
+        (Lang::Fr, "ne garantit pas"),
+    ] {
+        let app = simple_app(
+            settings(Some(UiMode::Simple), lang, ThemePref::Dark),
+            verified(),
+        );
+        let mut harness = run(app);
+        let center = harness
+            .get_by_label_contains(i18n::lookup(lang, "simple.badge.verified").expect("badge"))
+            .rect()
+            .center();
+        harness.hover_at(center);
+        harness.run();
+        harness.run();
+        harness.get_by_label_contains(expected);
+    }
+}
+
+#[test]
+fn new_unsigned_app_alert_suggests_antivirus_scan() {
+    for (lang, hint) in [
+        (Lang::En, "Scan it with your antivirus"),
+        (Lang::Fr, "Analysez-le avec votre antivirus"),
+    ] {
+        let app = simple_app(
+            settings(Some(UiMode::Simple), lang, ThemePref::Dark),
+            Signature::Unsigned,
+        );
+        inject(
+            &app,
+            vec![anomaly(
+                801,
+                "firefox",
+                AnomalyKind::NewApplication,
+                Severity::Warning,
+            )],
+        );
+        let harness = run(app);
+        let node = harness.get_by_label_contains(hint);
+        let text = text_of(&node).to_lowercase();
+        for forbidden in ["safe", "malicious", "sûr", "malveillant"] {
+            assert!(!text.contains(forbidden), "{forbidden:?} in {text:?}");
+        }
+    }
+}
+
+#[test]
+fn impersonation_alert_suggests_antivirus_scan() {
+    let app = default_app(verified());
+    inject(
+        &app,
+        vec![anomaly(
+            801,
+            "svchost",
+            AnomalyKind::Impersonation,
+            Severity::Critical,
+        )],
+    );
+    let harness = run(app);
+    harness.get_by_label_contains("Scan it with your antivirus");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reference screenshots
+// ---------------------------------------------------------------------------------------------
+
+/// Rendering is serialised: see `ui_snapshots.rs`.
+static RENDER_LOCK: Mutex<()> = Mutex::new(());
+
+fn snapshot_check(name: &str, theme: ThemePref) {
+    let _render = RENDER_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = simple_app(settings(Some(UiMode::Simple), Lang::En, theme), verified());
+    app.ai.force_key_present(false);
+    inject(
+        &app,
+        vec![
+            anomaly(961, "rustc", AnomalyKind::SustainedCpu, Severity::Critical),
+            anomaly(
+                801,
+                "firefox",
+                AnomalyKind::NewApplication,
+                Severity::Warning,
+            ),
+        ],
+    );
+    let mut harness = common::harness(app);
+    harness.run();
+    let options = SnapshotOptions::new().output_path(common::snapshot_dir());
+    harness.snapshot_options(name, &options);
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "Windows reference snapshots are recorded by T26")]
+fn simple_light() {
+    snapshot_check("simple_light", ThemePref::Light);
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "Windows reference snapshots are recorded by T26")]
+fn simple_dark() {
+    snapshot_check("simple_dark", ThemePref::Dark);
+}

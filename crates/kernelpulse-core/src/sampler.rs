@@ -6,9 +6,14 @@
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
-use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind, Users};
+use sysinfo::{
+    DiskRefreshKind, Disks, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System,
+    UpdateKind, Users,
+};
 
-use crate::model::{ProcInfo, ProcState, Snapshot, SystemStats, now_ts};
+use crate::diag::activity::{ActivityTracker, Counters, NetCounter};
+use crate::diag::procstat::{ProcStat, breakdown};
+use crate::model::{DiskUsage, ProcInfo, ProcState, Snapshot, SystemStats, now_ts};
 
 /// Source of time of a [`Sampler`].
 pub trait Clock: Send {
@@ -50,12 +55,143 @@ impl Clock for SystemClock {
 /// The account list rarely changes: refreshed once a minute (monotonic seconds).
 const USERS_REFRESH_SECS: f64 = 60.0;
 
+/// Disk capacity changes slowly and listing the mounts is the costly part of a disk refresh:
+/// done every 30 s on Linux, where the I/O counters come from `/proc/diskstats` instead.
+#[cfg(target_os = "linux")]
+const DISKS_REFRESH_SECS: f64 = 30.0;
+
 pub struct Sampler {
     sys: System,
     users: Option<Users>,
+    hw: Hardware,
+    activity: ActivityTracker,
+    /// Previous `/proc/stat` reading (Linux), the base of the CPU time breakdown.
+    prev_stat: Option<ProcStat>,
     clock: Box<dyn Clock>,
     last_mono: f64,
     last_users_mono: f64,
+}
+
+/// Disks and network interfaces, with what is needed to read their counters cheaply.
+struct Hardware {
+    disks: Disks,
+    /// Capacity of every mounted disk, as of the last refresh of `disks`.
+    disk_usage: Vec<DiskUsage>,
+    #[cfg(target_os = "linux")]
+    last_disks_mono: f64,
+    /// Block devices backed by hardware: the ones whose `/proc/diskstats` counters are summed.
+    #[cfg(target_os = "linux")]
+    physical: std::collections::HashSet<String>,
+    #[cfg(not(target_os = "linux"))]
+    networks: sysinfo::Networks,
+}
+
+/// Raw readings of one cycle that are not plain sysinfo system fields.
+#[derive(Default)]
+struct Readings {
+    /// `/proc/stat` (Linux only).
+    stat: Option<ProcStat>,
+    /// Buffers and page cache (Linux only).
+    mem_cache: Option<u64>,
+    swap_in_bytes: Option<u64>,
+    swap_out_bytes: Option<u64>,
+    net: Vec<NetCounter>,
+    disk_read_total: u64,
+    disk_write_total: u64,
+}
+
+impl Hardware {
+    fn new(now_mono: f64) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            let mut disks = Disks::new().map_err(|e| anyhow!("disk collection failed: {e}"))?;
+            disks.refresh_specifics(true, DiskRefreshKind::nothing().with_storage());
+            let disk_usage = disk_usage(&disks);
+            Ok(Self {
+                disks,
+                disk_usage,
+                last_disks_mono: now_mono,
+                physical: crate::diag::procstat::physical_block_devices(),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = now_mono;
+            Ok(Self {
+                disks: Disks::new().map_err(|e| anyhow!("disk collection failed: {e}"))?,
+                disk_usage: Vec::new(),
+                networks: sysinfo::Networks::new()
+                    .map_err(|e| anyhow!("network collection failed: {e}"))?,
+            })
+        }
+    }
+
+    /// Reads the counters that feed the activity rates, and the kernel-only extras.
+    #[cfg(target_os = "linux")]
+    fn read(&mut self, now_mono: f64) -> Readings {
+        use crate::diag::procstat::{
+            page_size, physical_block_devices, read_disk_totals, read_mem_cache, read_net_dev,
+            read_proc_stat, read_vmstat,
+        };
+        if now_mono - self.last_disks_mono > DISKS_REFRESH_SECS {
+            self.disks
+                .refresh_specifics(true, DiskRefreshKind::nothing().with_storage());
+            self.disk_usage = disk_usage(&self.disks);
+            self.physical = physical_block_devices();
+            self.last_disks_mono = now_mono;
+        }
+        let vm = read_vmstat();
+        let page = page_size();
+        let (disk_read_total, disk_write_total) =
+            read_disk_totals(&self.physical).unwrap_or_default();
+        Readings {
+            stat: read_proc_stat(),
+            mem_cache: read_mem_cache(),
+            swap_in_bytes: vm.and_then(|v| v.pswpin).map(|p| p.saturating_mul(page)),
+            swap_out_bytes: vm.and_then(|v| v.pswpout).map(|p| p.saturating_mul(page)),
+            net: read_net_dev().unwrap_or_default(),
+            disk_read_total,
+            disk_write_total,
+        }
+    }
+
+    /// Without `/proc`: sysinfo gives the network and disk counters; the CPU breakdown, cache
+    /// size, swap throughput and context switches have no source.
+    #[cfg(not(target_os = "linux"))]
+    fn read(&mut self, _now_mono: f64) -> Readings {
+        self.networks.refresh(true);
+        self.disks.refresh_specifics(
+            true,
+            DiskRefreshKind::nothing().with_storage().with_io_usage(),
+        );
+        self.disk_usage = disk_usage(&self.disks);
+        let net = self
+            .networks
+            .iter()
+            .filter(|(_, data)| !crate::diag::inventory::is_loopback(data))
+            .map(|(name, data)| NetCounter {
+                name: name.to_string_lossy().into_owned(),
+                rx_total: data.total_received(),
+                tx_total: data.total_transmitted(),
+            })
+            .collect();
+        // Several mount points can sit on one device: count its I/O once.
+        let mut seen = std::collections::HashSet::new();
+        let (mut disk_read_total, mut disk_write_total) = (0u64, 0u64);
+        for disk in self.disks.iter() {
+            if seen.insert(disk.name().to_owned()) {
+                let usage = disk.usage();
+                disk_read_total = disk_read_total.saturating_add(usage.total_read_bytes);
+                disk_write_total = disk_write_total.saturating_add(usage.total_written_bytes);
+            }
+        }
+        Readings {
+            net,
+            disk_read_total,
+            disk_write_total,
+            ..Readings::default()
+        }
+    }
 }
 
 fn map_state(s: ProcessStatus) -> ProcState {
@@ -97,9 +233,17 @@ impl Sampler {
         sys.refresh_cpu_usage();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
         let now = clock.now_mono();
+        let mut hw = Hardware::new(now)?;
+        // Prime the activity counters: the first real sample gets rates, not zeros.
+        let first = hw.read(now);
+        let mut activity = ActivityTracker::new();
+        activity.update(counters(&first), now);
         Ok(Self {
             sys,
             users,
+            hw,
+            activity,
+            prev_stat: first.stat,
             clock,
             last_mono: now,
             last_users_mono: now,
@@ -124,13 +268,57 @@ impl Sampler {
         }
         let elapsed = (mono - self.last_mono).max(0.001);
         self.last_mono = mono;
-        snapshot(
+        let readings = self.hw.read(mono);
+        let activity = self.activity.update(counters(&readings), mono);
+        let cpu_breakdown = match (&self.prev_stat, &readings.stat) {
+            (Some(prev), Some(cur)) => Some(breakdown(prev, cur)),
+            _ => None,
+        };
+        let mut snap = snapshot(
             &self.sys,
             self.users.as_ref(),
             elapsed,
             self.clock.now_wall(),
-        )
+        );
+        self.prev_stat = readings.stat;
+        let system = &mut snap.system;
+        system.mem_cache = readings.mem_cache;
+        system.cpu_breakdown = cpu_breakdown;
+        system.swap_in_ps = activity.swap_in_ps;
+        system.swap_out_ps = activity.swap_out_ps;
+        system.ctx_switches_ps = activity.ctx_switches_ps;
+        system.net = activity.net;
+        system.disk_io = activity.disk_io;
+        system.disks = self.hw.disk_usage.clone();
+        snap
     }
+}
+
+/// The cumulative counters of one cycle, in the shape the rate tracker takes.
+fn counters(r: &Readings) -> Counters {
+    Counters {
+        net: r.net.clone(),
+        disk_read_total: r.disk_read_total,
+        disk_write_total: r.disk_write_total,
+        swap_in_total: r.swap_in_bytes,
+        swap_out_total: r.swap_out_bytes,
+        ctx_switches_total: r.stat.as_ref().and_then(|s| s.ctxt),
+    }
+}
+
+/// Space used on each mounted disk (a device mounted twice is listed once per mount point).
+fn disk_usage(disks: &Disks) -> Vec<DiskUsage> {
+    disks
+        .iter()
+        .filter(|d| d.total_space() > 0)
+        .map(|d| DiskUsage {
+            name: d.name().to_string_lossy().into_owned(),
+            mount_point: d.mount_point().display().to_string(),
+            file_system: d.file_system().to_string_lossy().into_owned(),
+            total_bytes: d.total_space(),
+            available_bytes: d.available_space(),
+        })
+        .collect()
 }
 
 /// Collects a snapshot from an already refreshed `System`.
@@ -193,6 +381,9 @@ fn snapshot(sys: &System, users: Option<&Users>, elapsed: f64, ts: f64) -> Snaps
         running_count: running,
         host_name: System::host_name().unwrap_or_default(),
         os_name: System::long_os_version().unwrap_or_default(),
+        mem_available: sys.available_memory(),
+        // The activity fields are filled by `Sampler::sample`, which owns their state.
+        ..SystemStats::default()
     };
     Snapshot { system, processes }
 }
