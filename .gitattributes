@@ -1,0 +1,11 @@
+# Text files are normalised to LF in the repository and checked out with LF on every platform:
+# a CRLF `#!/bin/sh` hook cannot run, and tests that read or scan sources must see the same bytes.
+* text=auto eol=lf
+
+# Never converted or diffed as text (reference screenshots and embedded fonts).
+*.png binary
+*.ttf binary
+*.woff2 binary
+
+# The pre-push hook is run by `sh`: LF only, whatever core.autocrlf says.
+scripts/pre-push text eol=lf

@@ -161,6 +161,7 @@ only proves that the code builds). Before any Windows release, check on a real W
 ### Build and measurements
 
 - [ ] `cargo xtask check` is green on Windows.
+- [ ] Checkout made with `core.autocrlf=true`: `.gitattributes` forces LF; `cargo xtask install-hooks` installs `scripts/pre-push` and `sh .git/hooks/pre-push` runs without a line-ending (`\r`) error; `cargo test --workspace` is green on that checkout.
 - [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` succeeds.
 - [ ] `cargo xtask bench --target collector --secs 600` meets the collector budgets: CPU < 0.5 %, RSS < 25 MB, writes < 50 MB per day (WAL included).
 - [ ] `cargo xtask bench --target gui --secs 600` meets the interface budgets: CPU < 2 %, RSS < 80 MB.

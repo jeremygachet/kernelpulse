@@ -35,7 +35,5 @@ libc.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip", "Win32_System_Console"] }
 
 [dev-dependencies]
-# Used only by `tests/contracts.rs` to check that `kernelpulse_ai::redact` re-exports the core module.
-kernelpulse-ai.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
