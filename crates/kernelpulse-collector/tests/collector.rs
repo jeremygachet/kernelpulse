@@ -58,7 +58,10 @@ fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, T
         maintenance_log: ctx.maintenance_log.clone(),
         startup_warnings: ctx.startup_warnings.clone(),
     };
-    (Collector::new(ctx, db, sampler), observer, clock)
+    let mut collector = Collector::new(ctx, db, sampler);
+    // Programs of the machine start while a test runs: keep the anomaly table quiet.
+    collector.disable_executable_watch();
+    (collector, observer, clock)
 }
 
 #[test]

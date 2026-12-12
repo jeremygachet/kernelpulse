@@ -130,14 +130,14 @@ fn fixture(os: Os) -> Fixture {
 
 impl Fixture {
     fn observe(&mut self, procs: &[ProcInfo], now: f64) -> Vec<Anomaly> {
-        self.watcher.observe(&mut self.store, procs, now).unwrap()
+        self.watcher.observe(&self.store, procs, now).unwrap()
     }
 
     /// Steps the hasher at `now` until the job it started has been collected.
     fn settle(&mut self, now: f64) -> Vec<Anomaly> {
         let mut out = Vec::new();
         for _ in 0..500 {
-            out.extend(self.watcher.hash_step(&mut self.store, now).unwrap());
+            out.extend(self.watcher.hash_step(&self.store, now).unwrap());
             if !self.watcher.hashing_in_flight() {
                 return out;
             }
