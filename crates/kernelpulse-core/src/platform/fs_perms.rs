@@ -120,3 +120,44 @@ mod imp {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SID: &str = "S-1-5-21-1-2-3-1001";
+
+    /// An object created by an elevated process is owned by the Administrators group: the
+    /// "owner rights" entry then names that group, not the user. The DACL names the user.
+    #[test]
+    fn the_windows_acl_names_the_user_not_the_owner_rights() {
+        let sddl = owner_only_sddl(Some(SID));
+        assert!(sddl.contains(SID), "{sddl}");
+        assert!(!sddl.contains(";OW)"), "{sddl}");
+        // Protected (no inheritance from the parent), full control, inherited by children.
+        assert_eq!(sddl, format!("D:P(A;OICI;FA;;;{SID})"));
+    }
+
+    #[test]
+    fn the_owner_rights_entry_is_only_a_fallback_when_the_sid_is_unknown() {
+        assert_eq!(owner_only_sddl(None), "D:P(A;OICI;FA;;;OW)");
+    }
+
+    #[test]
+    fn restricting_twice_leaves_a_file_owner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("history.db");
+        std::fs::write(&file, b"x").unwrap();
+        restrict_to_owner(&file).unwrap();
+        restrict_to_owner(&file).unwrap();
+        restrict_to_owner(dir.path()).unwrap();
+        restrict_to_owner(dir.path()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode(&file), 0o600);
+            assert_eq!(mode(dir.path()), 0o700);
+        }
+    }
+}
