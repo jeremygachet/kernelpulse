@@ -214,6 +214,79 @@ fn install_hooks_copies_pre_push_script() {
     );
 }
 
+// ---------------------------------------------------------------- CR69: install-hooks and existing hooks
+
+fn repo_with_hook_script() -> TempDir {
+    let root = TempDir::new().unwrap();
+    let status = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(root.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    write(
+        root.path(),
+        "scripts/pre-push",
+        "#!/bin/sh\n# KernelPulse pre-push hook\nexit 0\n",
+    );
+    root
+}
+
+fn install_hooks(root: &Path, extra: &[&str]) -> Output {
+    xtask()
+        .args(["install-hooks", "--root"])
+        .arg(root)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn install_hooks_refuses_to_overwrite_a_foreign_hook() {
+    let root = repo_with_hook_script();
+    write(root.path(), ".git/hooks/pre-push", "#!/bin/sh\necho mine\n");
+    let output = install_hooks(root.path(), &[]);
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("--force"), "{}", text(&output));
+    assert_eq!(
+        fs::read_to_string(root.path().join(".git/hooks/pre-push")).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
+}
+
+#[test]
+fn install_hooks_force_backs_up_the_foreign_hook() {
+    let root = repo_with_hook_script();
+    write(root.path(), ".git/hooks/pre-push", "#!/bin/sh\necho mine\n");
+    let output = install_hooks(root.path(), &["--force"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(
+        fs::read_to_string(root.path().join(".git/hooks/pre-push")).unwrap(),
+        "#!/bin/sh\n# KernelPulse pre-push hook\nexit 0\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(".git/hooks/pre-push.bak")).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
+}
+
+#[test]
+fn install_hooks_updates_its_own_previous_hook() {
+    let root = repo_with_hook_script();
+    write(
+        root.path(),
+        ".git/hooks/pre-push",
+        "#!/bin/sh\n# KernelPulse pre-push hook\nexit 1\n",
+    );
+    let output = install_hooks(root.path(), &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        fs::read_to_string(root.path().join(".git/hooks/pre-push"))
+            .unwrap()
+            .ends_with("exit 0\n")
+    );
+}
+
 // ---------------------------------------------------------------- CR43: --docs-only with a workspace
 
 #[test]
