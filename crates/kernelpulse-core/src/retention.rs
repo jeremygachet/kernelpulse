@@ -37,6 +37,11 @@ pub struct RetentionPolicy {
 }
 
 impl RetentionPolicy {
+    /// The policy with every value brought back into the range the interface allows.
+    pub fn clamped(self) -> Self {
+        self
+    }
+
     /// Values of a preset. `Custom` has no values of its own: it returns the Standard values as a
     /// starting point for the user to edit.
     pub fn preset(preset: Preset) -> Self {

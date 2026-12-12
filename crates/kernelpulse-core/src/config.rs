@@ -309,7 +309,14 @@ pub fn data_dir() -> PathBuf {
 impl Settings {
     pub fn load() -> Self {
         config_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|p| Self::load_from(&p))
+            .unwrap_or_default()
+    }
+
+    /// Reads the settings stored at `path`.
+    pub fn load_from(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
@@ -317,6 +324,11 @@ impl Settings {
     pub fn save(&self) -> anyhow::Result<()> {
         let path =
             config_path().ok_or_else(|| anyhow::anyhow!("configuration directory not found"))?;
+        self.save_to(&path)
+    }
+
+    /// Writes the settings to `path`, creating its directory.
+    pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
