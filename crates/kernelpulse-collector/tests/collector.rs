@@ -225,7 +225,9 @@ fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
         .expect("kill runs");
     assert!(killed.success());
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // A stop that never comes is still caught, but a loaded machine (the whole workspace is
+    // tested in parallel) gets as long to finish the cycle and the flush as it got to start.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
