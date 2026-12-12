@@ -181,6 +181,7 @@ only proves that the code builds). Before any Windows release, check on a real W
 - [ ] Pipe ACL: another Windows user cannot connect to the collector pipe.
 - [ ] **R6**: a fake server created on the pipe is refused by the interface (server process id from `GetNamedPipeServerProcessId` and executable path checked).
 - [ ] **R4**: `icacls "%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3"` lists the owner only.
+- [ ] **T23-03**: `icacls "%APPDATA%\kernelpulse\kernelpulse\data"` lists the owner only, also when the folder existed before (created by an older version) and was open to other users. A folder chosen with `KERNELPULSE_DATA_DIR` that other users can write to is not tightened and is not reported yet on Windows (the check reads Unix permissions only): check it by hand.
 
 ### Actions and interface
 

@@ -10,7 +10,8 @@ use std::process::ExitCode;
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::{
-    CappedLog, Cli, LOG_CAP_BYTES, RunContext, USAGE, data_dir_with_env, parse_args, run, run_once,
+    CappedLog, Cli, LOG_CAP_BYTES, RunContext, USAGE, data_dir_warnings, data_dir_with_env,
+    parse_args, run, run_once,
 };
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::platform::console::attach_parent_console;
@@ -63,9 +64,10 @@ fn main() -> ExitCode {
     };
     log::info!("collector started (pid {})", std::process::id());
     // The hash of the registered binary is checked once, here, never in the loop.
-    let warnings = autostart_for_current_exe()
+    let mut warnings = autostart_for_current_exe()
         .map(|a| startup_warnings(&a.verify()))
         .unwrap_or_default();
+    warnings.extend(data_dir_warnings(&|k| std::env::var(k).ok()));
     for w in &warnings {
         log::warn!("startup warning: {w}");
     }

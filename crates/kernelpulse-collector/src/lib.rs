@@ -61,6 +61,25 @@ pub fn data_dir_with_env(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     }
 }
 
+/// Startup warning key: the data folder chosen through [`DATA_DIR_ENV`] can be written to by
+/// other users, who could replace the history database. Translated by the interface.
+pub const WARN_DATA_DIR_EXPOSED: &str = "data_dir_exposed";
+
+/// Startup warnings about the data folder. The folder of the application itself is tightened
+/// when the database is opened; one moved by [`DATA_DIR_ENV`] belongs to the user, so it is
+/// only reported.
+pub fn data_dir_warnings(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    match env(DATA_DIR_ENV) {
+        Some(dir)
+            if !dir.is_empty()
+                && kernelpulse_core::platform::fs_perms::is_writable_by_others(Path::new(&dir)) =>
+        {
+            vec![WARN_DATA_DIR_EXPOSED.to_string()]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Size above which the log file is emptied: 1 MiB.
 pub const LOG_CAP_BYTES: u64 = 1024 * 1024;
 

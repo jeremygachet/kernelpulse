@@ -181,6 +181,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le programme de démarrage automatique ne peut pas être vérifié : son enregistrement est absent",
     ),
     (
+        "diagnostic.warning.data_dir_exposed",
+        "Le dossier de données est modifiable par d'autres utilisateurs",
+    ),
+    (
         "diagnostic.warning.unknown",
         "Avertissement inconnu ({key})",
     ),
