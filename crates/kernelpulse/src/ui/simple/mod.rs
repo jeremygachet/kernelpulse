@@ -41,7 +41,7 @@ const SIDE_WIDTH: f32 = 360.0;
 
 /// Where the identity of a program comes from: the system in the real application, a scripted
 /// one in the tests.
-pub trait IdentityProvider {
+pub trait IdentityProvider: Send + Sync {
     fn identify(&self, exe: &Path, lang: Lang) -> AppIdentity;
 }
 

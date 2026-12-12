@@ -56,7 +56,10 @@ struct Data {
 
 pub struct HistoryUi {
     period: Period,
-    store: Option<Result<Store, String>>,
+    /// Read-only connection, kept while it works.
+    store: Option<Store>,
+    /// Why the last opening failed. Never cached: every reload tries again.
+    open_error: Option<String>,
     data: Data,
     loaded_at: Option<Instant>,
     selected_program: Option<String>,
@@ -75,6 +78,7 @@ impl Default for HistoryUi {
         Self {
             period: Period::Hour,
             store: None,
+            open_error: None,
             data: Data::default(),
             loaded_at: None,
             selected_program: None,
@@ -85,10 +89,31 @@ impl Default for HistoryUi {
 
 impl HistoryUi {
     fn reload(&mut self, db_path: &Path) {
-        let store = self
-            .store
-            .get_or_insert_with(|| Store::open(db_path).map_err(|e| format!("{e:#}")));
-        let Ok(store) = store else { return };
+        // Retried at every reload, so the tab recovers as soon as the database can be read. The
+        // interface never writes: the collector creates and migrates the database.
+        if self.store.is_none() {
+            if !db_path.exists() {
+                // Nothing recorded yet: an empty history, not an error.
+                self.open_error = None;
+                self.data = Data::default();
+                self.loaded_at = Some(Instant::now());
+                return;
+            }
+            match Store::open_read_only(db_path) {
+                Ok(store) => {
+                    self.open_error = None;
+                    self.store = Some(store);
+                }
+                Err(e) => {
+                    self.open_error = Some(format!("{e:#}"));
+                    self.data = Data::default();
+                    // The next automatic attempt is in 15 s, not at the next frame.
+                    self.loaded_at = Some(Instant::now());
+                    return;
+                }
+            }
+        }
+        let Some(store) = &self.store else { return };
         let now = now_ts();
         let since = now - self.period.secs();
         let mut d = Data {
@@ -158,7 +183,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .small(),
             );
         });
-        if let Some(Err(e)) = &h.store {
+        if let Some(e) = &h.open_error {
             ui.label(
                 RichText::new(format!(
                     "{} {}",

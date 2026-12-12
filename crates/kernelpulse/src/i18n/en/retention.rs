@@ -43,6 +43,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "retention.purged",
         "Purge done: {rows} rows removed, history is now {size}",
     ),
+    ("retention.purging", "Purge in progress…"),
     (
         "retention.reload_failed",
         "Settings saved, but the history writer could not be told: {error}",
