@@ -104,7 +104,9 @@ cargo clippy --all-targets
 cargo fmt
 ```
 
-La CI GitHub Actions compile, teste et passe clippy sur Ubuntu et Windows.
+Il n'y a pas de CI : chaque compilation et chaque contrôle s'exécutent localement. Lancez
+`cargo xtask check` avant chaque commit ; voir [docs/BUILD.fr.md](docs/BUILD.fr.md) pour les
+prérequis (Ubuntu et Windows), la compilation de production, les benchs et les captures de référence.
 
 ## Licence
 

@@ -104,7 +104,9 @@ cargo clippy --all-targets
 cargo fmt
 ```
 
-The GitHub Actions CI builds, tests and runs clippy on Ubuntu and Windows.
+There is no CI: every build and check runs locally. Run `cargo xtask check` before
+each commit; see [docs/BUILD.md](docs/BUILD.md) for the prerequisites (Ubuntu and Windows),
+the release build, the benchmarks and the reference screenshots.
 
 ## License
 
