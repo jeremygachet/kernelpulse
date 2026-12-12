@@ -552,11 +552,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
         ui.horizontal(|ui| {
             ui.label(tr!("ai.question"));
-            ui.add(
+            let edit = ui.add(
                 egui::TextEdit::singleline(&mut app.ai.question)
                     .hint_text(tr!("ai.question_hint"))
                     .desired_width(520.0),
             );
+            if edit.changed() {
+                // The dossier embeds the question: what is shown is what is sent, so a new
+                // question needs a new preparation.
+                app.ai.context = None;
+            }
         });
         ui.horizontal(|ui| {
             if ui
