@@ -165,5 +165,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "diagnostic.warning.autostart_record_missing",
         "The automatic start program cannot be verified: its record is missing",
     ),
+    (
+        "diagnostic.warning.data_dir_exposed",
+        "The data folder can be written to by other users",
+    ),
     ("diagnostic.warning.unknown", "Unknown warning ({key})"),
 ];

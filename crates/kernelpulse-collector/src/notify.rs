@@ -155,6 +155,16 @@ pub fn startup_text(key: &str, lang: Lang) -> (String, String) {
             "Le programme lancé à l'ouverture de session ne peut pas être vérifié : son enregistrement est absent."
                 .into(),
         ),
+        ("data_dir_exposed", Lang::En) => (
+            "Data folder not private".into(),
+            "Other users can write to the folder that holds the history: they could replace it."
+                .into(),
+        ),
+        ("data_dir_exposed", Lang::Fr) => (
+            "Dossier de données non privé".into(),
+            "D'autres utilisateurs peuvent écrire dans le dossier de l'historique : ils pourraient le remplacer."
+                .into(),
+        ),
         (_, Lang::En) => (
             "KernelPulse warning".into(),
             "The collector reported a warning at startup: open KernelPulse to see it.".into(),

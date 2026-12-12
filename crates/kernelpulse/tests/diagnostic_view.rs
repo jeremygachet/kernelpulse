@@ -204,6 +204,7 @@ fn every_capability_key_has_translation() {
         "autostart_hash_changed",
         "autostart_exe_missing",
         "autostart_record_missing",
+        "data_dir_exposed",
     ];
     for lang in [Lang::En, Lang::Fr] {
         for key in METRIC_KEYS {

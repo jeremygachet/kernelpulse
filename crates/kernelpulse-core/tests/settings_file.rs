@@ -3,7 +3,11 @@
 
 use std::path::PathBuf;
 
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{
+    MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS, MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N,
+    MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS, MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS,
+    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings,
+};
 use kernelpulse_core::retention::{RetentionPolicy, estimate_db_bytes};
 
 fn settings_path(dir: &tempfile::TempDir) -> PathBuf {
@@ -166,4 +170,77 @@ fn clamped_leaves_the_presets_untouched() {
         let p = RetentionPolicy::preset(preset);
         assert_eq!(p.clone().clamped(), p);
     }
+}
+
+// F12: the numeric settings are bounded on load, like the retention policy and the refresh
+// interval, so that a hand-edited file cannot break the write budget or the memory budget.
+
+fn load_json(json: &str) -> Settings {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(&path, json).unwrap();
+    Settings::load_from(&path)
+}
+
+#[test]
+fn numeric_settings_below_their_range_are_raised() {
+    let s = load_json(
+        r#"{"memory_window_secs": 0, "persist_every_secs": -3.0, "persist_process_secs": 0,
+            "persist_top_n": 0, "text_scale": 0.0}"#,
+    );
+    assert_eq!(s.memory_window_secs, MIN_MEMORY_WINDOW_SECS);
+    // Zero or negative would write at every cycle and break the write budget.
+    assert_eq!(s.persist_every_secs, MIN_PERSIST_EVERY_SECS);
+    assert_eq!(s.persist_process_secs, MIN_PERSIST_PROCESS_SECS);
+    assert_eq!(s.persist_top_n, MIN_PERSIST_TOP_N);
+    assert_eq!(s.text_scale, MIN_TEXT_SCALE);
+}
+
+#[test]
+fn numeric_settings_above_their_range_are_lowered() {
+    let s = load_json(
+        r#"{"memory_window_secs": 1e9, "persist_every_secs": 1e12, "persist_process_secs": 999999999,
+            "persist_top_n": 100000000, "text_scale": 1e9}"#,
+    );
+    assert_eq!(s.memory_window_secs, MAX_MEMORY_WINDOW_SECS);
+    assert_eq!(s.persist_every_secs, MAX_PERSIST_EVERY_SECS);
+    assert_eq!(s.persist_process_secs, MAX_PERSIST_PROCESS_SECS);
+    assert_eq!(s.persist_top_n, MAX_PERSIST_TOP_N);
+    assert_eq!(s.text_scale, MAX_TEXT_SCALE);
+}
+
+#[test]
+fn non_finite_numeric_settings_fall_back_to_their_default() {
+    let d = Settings::default();
+    let s = Settings {
+        memory_window_secs: f64::NAN,
+        persist_every_secs: f64::INFINITY,
+        text_scale: f32::NAN,
+        ..Settings::default()
+    }
+    .clamped();
+    assert_eq!(s.memory_window_secs, d.memory_window_secs);
+    assert_eq!(s.persist_every_secs, d.persist_every_secs);
+    assert_eq!(s.text_scale, d.text_scale);
+    let s = Settings {
+        text_scale: f32::NEG_INFINITY,
+        ..Settings::default()
+    }
+    .clamped();
+    assert_eq!(s.text_scale, d.text_scale);
+}
+
+#[test]
+fn values_inside_their_range_and_the_defaults_are_kept() {
+    let d = Settings::default();
+    assert_eq!(d.clone().clamped(), d);
+    let s = load_json(
+        r#"{"memory_window_secs": 900.5, "persist_every_secs": 2.5, "persist_process_secs": 45,
+            "persist_top_n": 50, "text_scale": 1.25}"#,
+    );
+    assert_eq!(s.memory_window_secs, 900.5);
+    assert_eq!(s.persist_every_secs, 2.5);
+    assert_eq!(s.persist_process_secs, 45);
+    assert_eq!(s.persist_top_n, 50);
+    assert_eq!(s.text_scale, 1.25);
 }

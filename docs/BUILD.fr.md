@@ -184,6 +184,7 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 - [ ] ACL du tube : un autre utilisateur Windows ne peut pas se connecter au tube du collecteur.
 - [ ] **R6** : un faux serveur créé sur le tube est refusé par l'interface (identifiant du processus serveur via `GetNamedPipeServerProcessId` et chemin de l'exécutable vérifiés).
 - [ ] **R4** : `icacls "%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3"` n'indique que le propriétaire.
+- [ ] **T23-03** : `icacls "%APPDATA%\kernelpulse\kernelpulse\data"` n'indique que le propriétaire, y compris quand le dossier existait déjà (créé par une ancienne version) et était ouvert à d'autres utilisateurs. Un dossier choisi par `KERNELPULSE_DATA_DIR` et modifiable par d'autres utilisateurs n'est pas resserré et n'est pas encore signalé sous Windows (la vérification ne lit que les droits Unix) : à contrôler à la main.
 
 ### Actions et interface
 

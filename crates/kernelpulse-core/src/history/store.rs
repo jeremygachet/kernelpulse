@@ -19,7 +19,7 @@ use super::schema;
 use crate::analyzer::Anomaly;
 use crate::ipc::MaintenanceReport;
 use crate::model::{ProcEvent, Snapshot};
-use crate::platform::fs_perms::restrict_to_owner;
+use crate::platform::fs_perms::{is_writable_by_others, restrict_to_owner};
 use crate::redact::redact_for_storage;
 use crate::retention::RetentionPolicy;
 
@@ -96,10 +96,20 @@ fn default_free_space(path: &Path) -> Option<u64> {
         .map(|d| d.available_space())
 }
 
-/// Creates the data folder (`0700` / owner-only ACL, only the folders created here) and the
-/// database file (`0600` / owner-only ACL, created empty before SQLite touches it so that it is
-/// never visible with looser permissions), and tightens an existing file.
+/// Creates the data folder (`0700` / owner-only ACL) and the database file (`0600` / owner-only
+/// ACL, created empty before SQLite touches it so that it is never visible with looser
+/// permissions), and tightens what already exists: the file, and the data folder of the
+/// application itself (the prototype left it at `0775`).
+///
+/// A folder the user chose (`KERNELPULSE_DATA_DIR`, a test folder) is not ours to change: if
+/// other users can write to it, that is only logged (the collector also reports it to the
+/// Diagnostic tab).
 fn prepare_location(path: &Path) -> Result<()> {
+    prepare_location_in(path, &crate::config::data_dir())
+}
+
+/// [`prepare_location`] with the application's own data folder injected (tests).
+fn prepare_location_in(path: &Path, own_dir: &Path) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         let mut missing = Vec::new();
         let mut cur = Some(parent);
@@ -110,6 +120,15 @@ fn prepare_location(path: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
         for dir in missing {
             restrict_logged(dir);
+        }
+        if same_dir(parent, own_dir) {
+            restrict_logged(parent);
+        } else if is_writable_by_others(parent) {
+            log::warn!(
+                "the data folder {} can be written to by other users: they could replace the \
+                 history database",
+                parent.display()
+            );
         }
     }
     if !path.exists() {
@@ -126,6 +145,14 @@ fn prepare_location(path: &Path) -> Result<()> {
     }
     restrict_logged(path);
     Ok(())
+}
+
+/// Whether two paths name the same folder (symbolic links and `..` resolved when they exist).
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// Restricts a path to its owner. A file system that cannot hold permissions (FAT, some network
@@ -683,5 +710,45 @@ mod tests {
         assert_eq!(ro.recent_events(0.0, 10).unwrap().len(), 1);
         assert!(ro.purge(1e12, &RetentionPolicy::default()).is_err());
         assert!(Store::open_read_only(&dir.path().join("missing.sqlite3")).is_err());
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[cfg(unix)]
+    fn make_dir_with_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// T23-03: the prototype left its data folder at 0775; the folder of the application is
+    /// tightened even though it already exists.
+    #[cfg(unix)]
+    #[test]
+    fn existing_data_dir_is_tightened() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("data");
+        make_dir_with_mode(&own, 0o775);
+        prepare_location_in(&own.join("history.sqlite3"), &own).unwrap();
+        assert_eq!(mode_of(&own), 0o700);
+        assert_eq!(mode_of(&own.join("history.sqlite3")), 0o600);
+    }
+
+    /// T23-03: a folder the user chose (`KERNELPULSE_DATA_DIR`, a test folder) is not ours to
+    /// change: it is only reported.
+    #[cfg(unix)]
+    #[test]
+    fn existing_foreign_dir_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("own");
+        let foreign = root.path().join("foreign");
+        make_dir_with_mode(&foreign, 0o775);
+        prepare_location_in(&foreign.join("history.sqlite3"), &own).unwrap();
+        assert_eq!(mode_of(&foreign), 0o775);
+        assert_eq!(mode_of(&foreign.join("history.sqlite3")), 0o600);
     }
 }

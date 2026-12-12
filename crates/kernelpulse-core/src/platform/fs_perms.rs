@@ -15,6 +15,16 @@ pub fn restrict_to_owner(path: &Path) -> Result<()> {
     imp::restrict_to_owner(path)
 }
 
+/// Whether other users than the owner can write to the directory `path`, which would let them
+/// replace the files inside it (the history database, for one). A directory with the sticky bit
+/// (such as `/tmp`) does not count: others cannot replace files they do not own there.
+///
+/// `false` when the path cannot be read, and always `false` on Windows, where access is an ACL
+/// that this check does not read (the Windows case is part of the manual validation, T26).
+pub fn is_writable_by_others(path: &Path) -> bool {
+    imp::is_writable_by_others(path)
+}
+
 /// SDDL of the protected DACL with a single entry: full control for the user `sid`, inherited by
 /// files and sub-folders (`OICI`).
 ///
@@ -45,6 +55,15 @@ mod imp {
                 .with_context(|| format!("chmod {:o} {}", wanted, path.display()))?;
         }
         Ok(())
+    }
+
+    pub fn is_writable_by_others(path: &Path) -> bool {
+        const GROUP_OR_OTHERS_WRITE: u32 = 0o022;
+        const STICKY: u32 = 0o1000;
+        std::fs::metadata(path).is_ok_and(|m| {
+            let mode = m.permissions().mode();
+            mode & GROUP_OR_OTHERS_WRITE != 0 && mode & STICKY == 0
+        })
     }
 }
 
@@ -168,6 +187,10 @@ mod imp {
         }
         Ok(())
     }
+
+    pub fn is_writable_by_others(_path: &Path) -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -178,6 +201,10 @@ mod imp {
 
     pub fn restrict_to_owner(_path: &Path) -> Result<()> {
         Ok(())
+    }
+
+    pub fn is_writable_by_others(_path: &Path) -> bool {
+        false
     }
 }
 
@@ -219,5 +246,31 @@ mod tests {
             assert_eq!(mode(&file), 0o600);
             assert_eq!(mode(dir.path()), 0o700);
         }
+    }
+
+    /// T23-03: a folder other users can write to lets them replace the files inside.
+    #[cfg(unix)]
+    #[test]
+    fn writable_by_group_or_others_is_detected() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        set(0o700);
+        assert!(!is_writable_by_others(dir.path()));
+        set(0o755);
+        assert!(
+            !is_writable_by_others(dir.path()),
+            "readable is not writable"
+        );
+        set(0o770);
+        assert!(is_writable_by_others(dir.path()));
+        set(0o757);
+        assert!(is_writable_by_others(dir.path()));
+        // The sticky bit (`/tmp`) stops others from replacing files they do not own.
+        set(0o1777);
+        assert!(!is_writable_by_others(dir.path()));
+        assert!(!is_writable_by_others(&dir.path().join("missing")));
     }
 }
