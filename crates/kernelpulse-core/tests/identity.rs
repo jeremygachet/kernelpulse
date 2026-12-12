@@ -464,6 +464,86 @@ fn catalog_check_matches_truncated_linux_names() {
 }
 
 #[test]
+fn truncated_name_of_a_longer_genuine_program_is_not_impersonation() {
+    // `comm` cuts "xdg-desktop-portal-gnome" to "xdg-desktop-por", which is also the start of
+    // the catalog entry "xdg-desktop-portal": a different, genuine program must not be flagged.
+    for exe in [
+        "/usr/libexec/xdg-desktop-portal-gnome",
+        "/usr/libexec/xdg-desktop-portal-gtk",
+        "/usr/lib/x86_64-linux-gnu/xdg-desktop-portal-kde",
+    ] {
+        assert!(
+            !matches!(
+                catalog_check("xdg-desktop-por", Path::new(exe), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{exe} must not be an impersonation"
+        );
+    }
+    // The entry itself, truncated by the kernel, is still recognised where it should be.
+    assert!(matches!(
+        catalog_check(
+            "xdg-desktop-por",
+            Path::new("/usr/libexec/xdg-desktop-portal"),
+            Os::Linux
+        ),
+        CatalogMatch::Genuine(_)
+    ));
+}
+
+#[test]
+fn truncated_name_from_temp_dir_is_still_impersonation() {
+    for exe in [
+        "/tmp/xdg-desktop-portal",
+        "/tmp/xdg-desktop-portal-gnome",
+        "/home/u/.cache/xdg-desktop-portal-gtk",
+        // The file name is the truncated name itself.
+        "/tmp/xdg-desktop-por",
+    ] {
+        assert!(
+            matches!(
+                catalog_check("xdg-desktop-por", Path::new(exe), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{exe} must stay an impersonation"
+        );
+    }
+}
+
+#[test]
+fn truncated_name_with_a_different_suffix_from_temp_dir_is_still_impersonation() {
+    // The kernel shows these files with the same `comm` as the real daemon, so a lookalike whose
+    // file name only shares the first 15 characters must be judged on where it lives.
+    for (comm, exe) in [
+        ("systemd-journal", "/tmp/systemd-journal-evil"),
+        ("systemd-journal", "/tmp/systemd-journalx"),
+        ("systemd-journal", "/home/u/.cache/systemd-journalctl"),
+        ("xdg-desktop-por", "/tmp/xdg-desktop-por-evil"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(comm, Path::new(exe), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{exe} (comm {comm}) must stay an impersonation"
+        );
+    }
+    // The same file names in a system directory are not flagged and not vouched for.
+    for (comm, exe) in [
+        ("systemd-journal", "/usr/lib/systemd/systemd-journal-remote"),
+        ("xdg-desktop-por", "/usr/libexec/xdg-desktop-por-other"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(comm, Path::new(exe), Os::Linux),
+                CatalogMatch::NotListed
+            ),
+            "{exe} (comm {comm}) must be NotListed"
+        );
+    }
+}
+
+#[test]
 fn processes_without_executable_are_handled_explicitly() {
     // Kernel threads and `vmmem` have no executable file.
     assert!(matches!(
@@ -592,6 +672,54 @@ fn identity_cache_is_invalidated_when_the_file_changes() {
     file.set_modified(SystemTime::now() + Duration::from_secs(60))
         .unwrap();
     drop(file);
+    id.identify(&exe, Lang::En);
+    assert_eq!(id.computations(), 2);
+}
+
+/// Rewrites `exe` with `content` (same length) and puts its modification time back.
+fn rewrite_keeping_mtime(exe: &Path, content: &[u8]) {
+    let before = std::fs::metadata(exe).unwrap();
+    assert_eq!(before.len(), content.len() as u64, "same size by design");
+    let mtime = before.modified().unwrap();
+    // Let the file system clock move on: the change time must differ from the first write.
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(exe, content).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(exe).unwrap();
+    file.set_modified(mtime).unwrap();
+    drop(file);
+    let after = std::fs::metadata(exe).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified().unwrap(), mtime, "mtime restored");
+}
+
+#[test]
+fn same_size_same_mtime_modification_is_not_ignored() {
+    // A hash-bound ignore rule must not keep covering a binary that was replaced by one of the
+    // same size whose modification time was put back.
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("tool");
+    std::fs::write(&exe, b"abc").unwrap();
+    let lookup = CachedLookup::with_identifier(Arc::new(linux_identifier()));
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(lookup.sha256(&exe).as_deref(), Some(abc));
+
+    rewrite_keeping_mtime(&exe, b"abd");
+    let again = lookup.sha256(&exe).unwrap();
+    assert_ne!(again, abc, "the cached hash of the old content was served");
+    assert_eq!(again, sha256(&exe).unwrap());
+}
+
+#[test]
+fn same_size_same_mtime_modification_recomputes_the_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("tool");
+    std::fs::write(&exe, b"v1").unwrap();
+    let id = linux_identifier();
+    id.identify(&exe, Lang::En);
+    id.identify(&exe, Lang::En);
+    assert_eq!(id.computations(), 1);
+
+    rewrite_keeping_mtime(&exe, b"v2");
     id.identify(&exe, Lang::En);
     assert_eq!(id.computations(), 2);
 }

@@ -49,8 +49,11 @@ fn problems_harness(app: App) -> egui_kittest::Harness<'static, App> {
 }
 
 /// An app whose process 801 runs from a real file, so that its hash can be computed.
-fn app_with_real_exe(anomalies: Vec<Anomaly>) -> (App, PathBuf) {
-    let exe = std::env::temp_dir().join(format!("kernelpulse-ignore-{}.bin", std::process::id()));
+fn app_with_real_exe(tag: &str, anomalies: Vec<Anomaly>) -> (App, PathBuf) {
+    let exe = std::env::temp_dir().join(format!(
+        "kernelpulse-ignore-{tag}-{}.bin",
+        std::process::id()
+    ));
     std::fs::write(&exe, b"not really an executable").expect("write the fake executable");
     let mut snapshot = common::fixture_snapshot();
     for p in &mut snapshot.processes {
@@ -136,7 +139,10 @@ fn unsigned_new_application_suggests_antivirus_scan() {
 #[test]
 fn ignore_button_adds_rule() {
     // Unsigned program: bound to the hash of the file, through the button.
-    let (app, exe) = app_with_real_exe(vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)]);
+    let (app, exe) = app_with_real_exe(
+        "button",
+        vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)],
+    );
     let mut harness = problems_harness(app);
     harness.get_by_label("Ignore…").click();
     harness.run();
@@ -168,6 +174,33 @@ fn ignore_button_adds_rule() {
     );
     assert_eq!(added[0].kind, Some(AnomalyKind::MemoryHog));
     assert_eq!(added[0].display_name, "Firefox");
+}
+
+#[test]
+fn all_kinds_rule_does_not_cover_impersonation() {
+    // "Ignore every anomaly" removes the other alerts of the program from the list at once,
+    // but never the critical impersonation alert.
+    let (mut app, exe) = app_with_real_exe(
+        "all-kinds",
+        vec![
+            anomaly(801, "firefox", AnomalyKind::MemoryHog),
+            anomaly(801, "firefox", AnomalyKind::Impersonation),
+        ],
+    );
+    app.ignore_program(&exe, &identity(Signature::Unsigned), None)
+        .expect("ignore every kind");
+    let left: Vec<AnomalyKind> = app
+        .collector
+        .shared
+        .lock()
+        .expect("shared state")
+        .analyzer
+        .active
+        .iter()
+        .map(|a| a.kind)
+        .collect();
+    let _ = std::fs::remove_file(&exe);
+    assert_eq!(left, vec![AnomalyKind::Impersonation]);
 }
 
 #[test]

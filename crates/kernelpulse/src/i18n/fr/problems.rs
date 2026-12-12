@@ -25,7 +25,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("problems.ignore", "Ignorer…"),
     (
         "problems.ignore.all_kinds",
-        "Ignorer toutes les anomalies de ce programme",
+        "Ignorer toutes les anomalies de ce programme, sauf les alertes d'usurpation de nom",
     ),
     (
         "problems.ignore.failed",
@@ -39,7 +39,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "problems.ignore.this_kind",
         "Ignorer ce type d'anomalie pour ce programme",
     ),
-    ("problems.ignored.all_kinds", "toute anomalie"),
+    (
+        "problems.ignored.all_kinds",
+        "toute anomalie sauf l'usurpation",
+    ),
     ("problems.ignored.bound_publisher", "signé par {publisher}"),
     (
         "problems.ignored.bound_sha256",

@@ -343,7 +343,8 @@ pub struct IgnoreContext<'a> {
 
 impl IgnoreRule {
     /// A rule for `exe`: bound to the verified publisher when the program is signed, otherwise
-    /// to its SHA-256 (computed on demand through `hash`). Covers every kind of anomaly.
+    /// to its SHA-256 (computed on demand through `hash`). Covers every kind of anomaly except
+    /// impersonation (see [`IgnoreRule::covers`]).
     pub fn for_executable(
         exe: &Path,
         identity: &AppIdentity,
@@ -370,9 +371,14 @@ impl IgnoreRule {
         }
     }
 
-    /// Whether the rule covers this kind of anomaly.
+    /// Whether the rule covers this kind of anomaly. A rule for every kind never covers
+    /// [`AnomalyKind::Impersonation`]: hiding the critical "this program carries the name of a
+    /// system program" alert has to be a deliberate, explicit choice.
     pub fn covers(&self, kind: AnomalyKind) -> bool {
-        self.kind.is_none_or(|k| k == kind)
+        match self.kind {
+            Some(k) => k == kind,
+            None => kind != AnomalyKind::Impersonation,
+        }
     }
 
     /// Whether the anomaly of `kind` on this program is ignored: same path **and** the bound
@@ -1060,6 +1066,44 @@ mod tests {
             package: None,
             impersonation: None,
         }
+    }
+
+    #[test]
+    fn all_kinds_rule_does_not_cover_impersonation() {
+        // "Ignore every anomaly of this program" must never hide the critical alert that a
+        // program carries the name of a system program (R2).
+        let binding = IgnoreBinding::Publisher("Acme Corp".into());
+        let all = rule(ENCODER, binding.clone(), None);
+        assert!(all.covers(AnomalyKind::SustainedCpu));
+        assert!(all.covers(AnomalyKind::NewApplication));
+        assert!(!all.covers(AnomalyKind::Impersonation));
+        let ctx = IgnoreContext {
+            exe_path: ENCODER,
+            publisher: Some("Acme Corp"),
+            sha256: None,
+        };
+        assert!(!all.matches(&ctx, AnomalyKind::Impersonation, Os::Linux));
+        // Naming the kind explicitly is still possible.
+        let named = rule(ENCODER, binding, Some(AnomalyKind::Impersonation));
+        assert!(named.covers(AnomalyKind::Impersonation));
+        assert!(named.matches(&ctx, AnomalyKind::Impersonation, Os::Linux));
+
+        // Through the analyzer: the impersonation alert is kept, the new-application one is not.
+        let h = busy_history(ENCODER, 10);
+        let cfg = settings_with(vec![all]);
+        let (mut a, _) = analyzer_with(Some("Acme Corp"), None);
+        let kept = a.admit(
+            &h,
+            &cfg,
+            vec![
+                Anomaly::impersonation(7, "encoder", "svchost.exe", 1.0),
+                Anomaly::new_application(7, "encoder", &Signature::Unsigned, 1.0),
+            ],
+        );
+        assert_eq!(
+            kept.iter().map(|x| x.kind).collect::<Vec<_>>(),
+            vec![AnomalyKind::Impersonation]
+        );
     }
 
     #[test]

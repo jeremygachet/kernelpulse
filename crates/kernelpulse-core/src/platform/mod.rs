@@ -5,6 +5,7 @@
 
 pub mod child_kill;
 pub mod console;
+pub mod file_stamp;
 pub mod fs_perms;
 pub mod idle;
 pub mod peer_cred;

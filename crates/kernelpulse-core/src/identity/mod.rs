@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -29,6 +29,7 @@ pub use crate::platform::wintrust::{CatalogResult, DirectResult};
 
 use crate::config::Os;
 use crate::lang::Lang;
+use crate::platform::file_stamp::{FileStamp, file_stamp};
 
 /// A text available in both interface languages.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -163,7 +164,7 @@ impl Env {
 }
 
 struct Cached {
-    modified: Option<SystemTime>,
+    stamp: Option<FileStamp>,
     /// Set for an identity whose signature could not be checked: recomputed once passed.
     retry_at: Option<Instant>,
     identity: AppIdentity,
@@ -197,13 +198,14 @@ impl Identifier {
         self.computed.load(Ordering::SeqCst)
     }
 
-    /// Identity of `exe`; computed once per path and modification time. May run external
+    /// Identity of `exe`; computed once per path and [`FileStamp`] (size, modification and change
+    /// times, file identity). May run external
     /// commands and read several files: never call it from the collection loop.
     pub fn identify(&self, exe: &Path, lang: Lang) -> AppIdentity {
-        let modified = std::fs::metadata(exe).and_then(|m| m.modified()).ok();
+        let stamp = file_stamp(exe);
         let key = (exe.to_path_buf(), lang);
         if let Some(hit) = self.cache.lock().expect("identity cache").get(&key)
-            && hit.modified == modified
+            && hit.stamp == stamp
             && hit.retry_at.is_none_or(|at| Instant::now() < at)
         {
             return hit.identity.clone();
@@ -217,7 +219,7 @@ impl Identifier {
         self.cache.lock().expect("identity cache").insert(
             key,
             Cached {
-                modified,
+                stamp,
                 retry_at: unchecked.then(|| Instant::now() + self.env.unknown_retry),
                 identity: identity.clone(),
             },
@@ -282,7 +284,7 @@ pub fn icon(exe: &Path) -> Option<IconSource> {
     }
 }
 
-/// Publisher and hash of executables, cached by file identity (path, size, modification time).
+/// Publisher and hash of executables, cached by file identity (path and [`FileStamp`]).
 /// This is what the ignore rules of the analyzer consult.
 pub trait IdentityLookup: Send + Sync {
     /// The **verified** signer of the program. `None` when it is unsigned, unverifiable or
@@ -298,8 +300,9 @@ struct LookupEntry {
     sha256: Option<Option<String>>,
 }
 
-/// Size and modification time of a file: the identity of its content for caching purposes.
-type Fingerprint = (u64, Option<SystemTime>);
+/// The identity of a file's content for caching purposes: size, modification time, change time
+/// and file identity (see [`FileStamp`]). `None` when the file cannot be examined.
+type Fingerprint = Option<FileStamp>;
 
 /// [`IdentityLookup`] over an [`Identifier`], remembering answers until the file changes.
 pub struct CachedLookup {
@@ -321,9 +324,7 @@ impl CachedLookup {
     }
 
     fn with_entry<T>(&self, exe: &Path, f: impl FnOnce(&mut LookupEntry) -> T) -> T {
-        let fingerprint = std::fs::metadata(exe)
-            .map(|m| (m.len(), m.modified().ok()))
-            .unwrap_or((0, None));
+        let fingerprint = file_stamp(exe);
         let mut entries = self.entries.lock().expect("lookup cache");
         let slot = entries
             .entry(exe.to_path_buf())
