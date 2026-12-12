@@ -735,6 +735,50 @@ fn size_cap_drops_oldest_first() {
     assert_eq!(newest - oldest + 1.0, remaining);
 }
 
+/// Inserts `rows` rows into a rolled-up process tier (`process_minute` or `process_hour`),
+/// timestamps `first_ts + i * step`, with a padded name so that the rows have a realistic size.
+fn bulk_process_tier(path: &Path, table: &str, rows: usize, first_ts: f64, step: f64) {
+    let c = raw(path);
+    c.execute(
+        &format!(
+            "WITH RECURSIVE s(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM s WHERE i + 1 < ?1)
+             INSERT INTO {table}
+             SELECT CAST(?2 + i * ?3 AS INTEGER), 'process-name-padding-padding-' || (i % 40),
+                    5, 1.0, 2.0, 3.0, 4, 5.0, 6.0, 7.0, 8.0, 1
+             FROM s"
+        ),
+        rusqlite::params![rows as i64, first_ts, step],
+    )
+    .unwrap();
+}
+
+#[test]
+fn size_cap_overage_of_twenty_percent_keeps_most_of_the_history() {
+    // CR03: the bytes sit in the recent minute tier while the time span is dominated by the
+    // hour tier. A 20 % overage must not wipe the history.
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    let mut store = Store::open(&path).unwrap();
+    bulk_process_tier(&path, "process_hour", 20_000, NOW - 365.0 * DAY, 1_576.0);
+    bulk_process_tier(&path, "process_minute", 80_000, NOW - 8.0 * DAY, 8.0);
+    let c = raw(&path);
+    let rows_before = count(&c, "process_hour") + count(&c, "process_minute");
+    // Fold the WAL into the file so that `size_bytes` measures the data alone.
+    c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    drop(c);
+    let used_before = store.size_bytes().unwrap();
+    let cap = used_before / 5 * 4;
+    store.enforce_size_cap(cap).unwrap();
+    assert!(store.size_bytes().unwrap() <= cap);
+    let c = raw(&path);
+    let rows_after = count(&c, "process_hour") + count(&c, "process_minute");
+    assert!(
+        rows_after * 100 >= rows_before * 70,
+        "shedding 20 % of the bytes kept only {rows_after} of {rows_before} rows"
+    );
+}
+
 #[test]
 fn size_cap_is_a_noop_under_the_ceiling() {
     let dir = tempfile::tempdir().unwrap();
