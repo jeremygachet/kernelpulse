@@ -19,3 +19,4 @@ pub mod platform;
 pub mod redact;
 pub mod retention;
 pub mod sampler;
+pub mod text;
