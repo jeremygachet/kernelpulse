@@ -269,3 +269,26 @@ fn group_row_menu_terminates_all_instances() {
     assert_eq!(calls[0].action, Action::Terminate);
     assert_eq!(calls[0].target.name, "Web Content");
 }
+
+/// Widths the user gave to the columns follow the column, not its position: after a column was
+/// moved, each header keeps the width of its own column.
+#[test]
+fn column_widths_follow_the_column_after_a_reorder() {
+    let mut harness = common::harness(common::test_app(None));
+    harness.run();
+    let pid_before = harness.get_by_label("PID").rect().min.x;
+    let user_before = harness.get_by_label("User").rect().min.x;
+    let pid_width = user_before - pid_before;
+    assert!(pid_width > 60.0, "PID column is wider than 60: {pid_width}");
+
+    // Put PID right after User: User (90 wide) now leads, PID (64 wide) follows.
+    harness.state_mut().columns.move_column(ColumnId::Pid, 1);
+    harness.run();
+    let user_after = harness.get_by_label("User").rect().min.x;
+    let pid_after = harness.get_by_label("PID").rect().min.x;
+    let user_width = pid_after - user_after;
+    assert!(
+        user_width > 85.0,
+        "User keeps its own width after the move, got {user_width} (PID had {pid_width})"
+    );
+}
