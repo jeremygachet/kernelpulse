@@ -11,5 +11,6 @@ pub mod pipe_acl;
 pub mod priority;
 pub mod proc_ctl;
 pub mod shell;
+pub mod shutdown;
 pub mod user;
 pub mod wintrust;

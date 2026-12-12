@@ -14,6 +14,7 @@ use kernelpulse_collector::{
 };
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::platform::priority::lower_own_priority;
+use kernelpulse_core::platform::shutdown::{install_handler, mark_complete};
 
 const DEFAULT_LOG_FILTER: &str = "warn,kernelpulse_collector=info,kernelpulse_core=info";
 
@@ -63,7 +64,14 @@ fn main() -> ExitCode {
     for w in &warnings {
         log::warn!("startup warning: {w}");
     }
-    finish(run(RunContext::new(Settings::load(), warnings)))
+    let ctx = RunContext::new(Settings::load(), warnings);
+    // Logout, reboot, `kill`, Ctrl+C: end the loop so that the pending rows are written.
+    if let Err(e) = install_handler(ctx.shutdown.clone()) {
+        log::warn!("cannot watch for stop requests, the history window in memory may be lost: {e}");
+    }
+    let result = run(ctx);
+    mark_complete();
+    finish(result)
 }
 
 fn autostart_for_current_exe() -> Option<Autostart> {
