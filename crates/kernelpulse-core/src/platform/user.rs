@@ -98,14 +98,12 @@ fn user_key_raw() -> String {
 /// interface must derive the same pipe name.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn compose_user_key(sid: Option<String>, name: Option<String>) -> String {
-    sid.filter(|s| !s.is_empty())
-        .or(name)
-        .unwrap_or_default()
+    sid.filter(|s| !s.is_empty()).or(name).unwrap_or_default()
 }
 
 /// SID of the user of the current process token, as a string (`S-1-5-21-...`).
 #[cfg(windows)]
-fn windows_sid_string() -> Option<String> {
+pub(crate) fn windows_sid_string() -> Option<String> {
     use std::ffi::c_void;
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};

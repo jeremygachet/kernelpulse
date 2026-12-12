@@ -330,7 +330,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let survived = alive(leftover);
         stop(leftover);
-        assert!(survived, "the group of a reaped leader must not be signalled");
+        assert!(
+            survived,
+            "the group of a reaped leader must not be signalled"
+        );
     }
 
     /// `kill_tree` on a child that was already reaped must not signal its group id: the number
@@ -343,7 +346,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let survived = alive(leftover);
         stop(leftover);
-        assert!(survived, "the group of a reaped child must not be signalled");
+        assert!(
+            survived,
+            "the group of a reaped child must not be signalled"
+        );
     }
 
     /// While the child runs, `kill_tree` still stops the whole group.

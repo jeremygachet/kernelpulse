@@ -182,7 +182,11 @@ mod imp {
         // CloseHandle.
         unsafe {
             // The query right lets us tell a process that already exited from a refusal.
-            let h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            let h = OpenProcess(
+                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                pid,
+            );
             if h.is_null() {
                 return Err(from_last_error());
             }

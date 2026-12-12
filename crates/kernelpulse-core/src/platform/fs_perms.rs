@@ -7,12 +7,27 @@ use std::path::Path;
 use anyhow::Result;
 
 /// Restricts `path` to its owner: `0700` for a directory, `0600` for a file on Unix; on Windows
-/// a protected ACL that grants full control to the owner only (inheritance from the parent is
-/// cut, and children created later inherit the owner-only ACL from a directory).
+/// a protected ACL that grants full control to the current user only, by SID (inheritance from
+/// the parent is cut, and children created later inherit the ACL from a directory).
 ///
 /// Idempotent: nothing is written when the permissions are already right.
 pub fn restrict_to_owner(path: &Path) -> Result<()> {
     imp::restrict_to_owner(path)
+}
+
+/// SDDL of the protected DACL with a single entry: full control for the user `sid`, inherited by
+/// files and sub-folders (`OICI`).
+///
+/// The SID is named explicitly because the "owner rights" entry (`OW`) follows the *owner* of the
+/// object, and an object created by an elevated process is owned by the Administrators group:
+/// the user, whose token has that group deny-only when not elevated, would be locked out. `OW`
+/// is only the fallback when the SID of the user cannot be read.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn owner_only_sddl(sid: Option<&str>) -> String {
+    match sid {
+        Some(sid) => format!("D:P(A;OICI;FA;;;{sid})"),
+        None => "D:P(A;OICI;FA;;;OW)".to_string(),
+    }
 }
 
 #[cfg(unix)]
@@ -42,21 +57,66 @@ mod imp {
     use anyhow::{Result, bail};
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
-        SetNamedSecurityInfoW,
+        ConvertSecurityDescriptorToStringSecurityDescriptorW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
+        SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
     };
     use windows_sys::Win32::Security::{
         ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
         PROTECTED_DACL_SECURITY_INFORMATION,
     };
 
-    /// Protected DACL with a single entry: full control for the owner (`OW`, the "owner
-    /// rights" well-known SID), inherited by files and sub-folders (`OICI`).
-    const OWNER_ONLY_SDDL: &str = "D:P(A;OICI;FA;;;OW)";
+    /// The DACL of `wide_path` as SDDL text, or `None` if it cannot be read.
+    fn current_dacl_sddl(wide_path: &[u16]) -> Option<String> {
+        // SAFETY: `wide_path` is a NUL-terminated UTF-16 buffer. The descriptor and the string
+        // allocated by the two calls are copied or ignored, then released with LocalFree on
+        // every path after their allocation.
+        unsafe {
+            let mut sd: *mut c_void = std::ptr::null_mut();
+            let status = GetNamedSecurityInfoW(
+                wide_path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut sd,
+            );
+            if status != ERROR_SUCCESS || sd.is_null() {
+                return None;
+            }
+            let mut text: *mut u16 = std::ptr::null_mut();
+            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                sd,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut text,
+                std::ptr::null_mut(),
+            );
+            LocalFree(sd);
+            if ok == 0 || text.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast::<c_void>());
+            Some(sddl)
+        }
+    }
 
     pub fn restrict_to_owner(path: &Path) -> Result<()> {
         let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let sddl: Vec<u16> = OWNER_ONLY_SDDL.encode_utf16().chain([0]).collect();
+        let sddl_text =
+            super::owner_only_sddl(crate::platform::user::windows_sid_string().as_deref());
+        // Already right: nothing to write.
+        if current_dacl_sddl(&wide_path).as_deref() == Some(sddl_text.as_str()) {
+            return Ok(());
+        }
+        let sddl: Vec<u16> = sddl_text.encode_utf16().chain([0]).collect();
 
         // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the calls. The
         // security descriptor allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW
