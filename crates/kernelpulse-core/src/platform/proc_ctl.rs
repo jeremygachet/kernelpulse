@@ -50,12 +50,13 @@ pub enum SignalError {
     Other(String),
 }
 
-/// Sends `signal` to the process `pid`.
+/// Sends `signal` to the process `pid`. Crate-private: callers outside go through the checked
+/// variants of `actions`, which verify the target and the protection list first.
 ///
 /// A PID that cannot name a single process (0, or above `i32::MAX`) is reported as
 /// [`SignalError::NotFound`] without reaching the system: `kill` reads 0 as "my own process
 /// group" and a negative number as a group, or as everybody for -1.
-pub fn send_signal(pid: Pid, signal: Signal) -> Result<(), SignalError> {
+pub(crate) fn send_signal(pid: Pid, signal: Signal) -> Result<(), SignalError> {
     if pid == 0 || pid > i32::MAX as u32 {
         return Err(SignalError::NotFound);
     }
