@@ -214,6 +214,30 @@ fn process_rows_written_every_30s_not_every_cycle() {
     assert!(counts.process_rows >= 10);
 }
 
+/// CR22: real timestamps drift a few ms below the nominal cadence (the sample is taken a little
+/// after the loop deadline); the cadence check must not slip a whole cycle because of it.
+#[test]
+fn persist_cadence_tolerates_timestamp_jitter() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, _observer, clock) = collector_on(db.clone(), vec![]);
+
+    // 60 cycles that are 20 ms shorter than the nominal 5 s: 298.8 s covered.
+    for _ in 0..60 {
+        clock.advance(4.98);
+        collector.cycle();
+    }
+    let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert_eq!(
+        counts.system_rows, 30,
+        "one system row every second cycle despite the jitter"
+    );
+    assert_eq!(
+        counts.process_writes, 10,
+        "one process write every sixth cycle despite the jitter"
+    );
+}
+
 #[test]
 fn status_reports_self_cpu_and_rss() {
     let dir = tempfile::tempdir().unwrap();
