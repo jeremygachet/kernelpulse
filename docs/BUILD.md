@@ -67,8 +67,10 @@ xvfb-run -a cargo xtask bench --target gui --secs 600
 ## Autostart
 
 The collector can be started with the session. The installation is safe by design: it refuses
-to install from a temporary, downloaded or world-writable folder, and records the SHA-256 of the
-executable so that a later change is reported.
+to install from a temporary or downloaded folder (and, on Linux, from a world-writable one), and
+records the SHA-256 of the executable so that a later change is reported. On Windows the check
+of the folder's access rights is not done yet: install the collector from a folder that only you
+and the administrators can write to.
 
 - **Linux**: a desktop entry `~/.config/autostart/kernelpulse-collector.desktop` (quoted `Exec=`).
 - **Windows**: a `kernelpulse-collector` value in the user `Run` key (quoted path).
@@ -175,6 +177,7 @@ only proves that the code builds). Before any Windows release, check on a real W
 
 - [ ] Signature check (WinVerifyTrust) gives `Verified` for `notepad.exe` (catalog-signed) and `svchost.exe`, and not for an unsigned binary.
 - [ ] **R2**: a copy of `svchost.exe` placed in `%TEMP%` is flagged `Impersonation`; the real `svchost.exe` is not.
+- [ ] **R5**: `--install-autostart` from a folder where `Everyone` has write access (`icacls <folder> /grant Everyone:(OI)(CI)M`). The Windows check of the folder's access rights does not exist yet, so the installation is expected to succeed: record it (and `icacls <folder> /reset` afterwards). From `%TEMP%` and from `Downloads` the installation must be refused.
 
 ### Collector link and storage
 

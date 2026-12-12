@@ -240,10 +240,22 @@ fn note<T>(outcome: &mut WriteOutcome, kind: WriteKind, attempted: bool, result:
     }
 }
 
+/// Where a cycle gets its snapshot from. The real source is the [`Sampler`]; tests inject a
+/// fixed one so that they never depend on the processes of the machine they run on.
+pub trait SnapshotSource {
+    fn sample(&mut self) -> Snapshot;
+}
+
+impl SnapshotSource for Sampler {
+    fn sample(&mut self) -> Snapshot {
+        Sampler::sample(self)
+    }
+}
+
 /// The collector: one instance owns the sampler, the history, the analyzer and the database.
 pub struct Collector {
     ctx: RunContext,
-    sampler: Sampler,
+    source: Box<dyn SnapshotSource>,
     history: History,
     analyzer: Analyzer,
     exe_watcher: ExeWatcher,
@@ -272,11 +284,11 @@ pub struct Collector {
 impl Collector {
     /// Builds a collector writing to the database at `db_path`. A database that cannot be opened
     /// is not fatal: the error is published in the status and the opening is retried later.
-    pub fn new(ctx: RunContext, db_path: PathBuf, sampler: Sampler) -> Self {
+    pub fn new(ctx: RunContext, db_path: PathBuf, source: impl SnapshotSource + 'static) -> Self {
         let window = read_lock(&ctx.settings).memory_window_secs;
         let mut collector = Self {
             ctx,
-            sampler,
+            source: Box::new(source),
             history: History::new(window),
             analyzer: Analyzer::new(),
             exe_watcher: ExeWatcher::system(),
@@ -347,7 +359,7 @@ impl Collector {
     /// One iteration: sample, analyze, persist what is due, run the maintenance if due, then
     /// publish the live state. Never fails: problems go to the status.
     pub fn cycle(&mut self) {
-        let snap = self.sampler.sample();
+        let snap = self.source.sample();
         let ts = snap.system.ts;
         let interval_ms = clamp_interval_ms(self.ctx.cadence.load(Ordering::Relaxed));
         let interval = f64::from(interval_ms) / 1000.0;
@@ -627,11 +639,15 @@ pub fn run(ctx: RunContext) -> Result<()> {
     run_with(ctx, resolved_db_path(), Sampler::new()?)
 }
 
-/// Like [`run`], with an explicit database and sampler, and no IPC server.
-pub fn run_with(ctx: RunContext, db_path: PathBuf, sampler: Sampler) -> Result<()> {
+/// Like [`run`], with an explicit database and snapshot source, and no IPC server.
+pub fn run_with(
+    ctx: RunContext,
+    db_path: PathBuf,
+    source: impl SnapshotSource + 'static,
+) -> Result<()> {
     let shutdown = ctx.shutdown.clone();
     let cadence = ctx.cadence.clone();
-    let mut collector = Collector::new(ctx, db_path, sampler);
+    let mut collector = Collector::new(ctx, db_path, source);
     let start = Instant::now();
     if wait_for(&shutdown, || start + FIRST_SAMPLE_DELAY) {
         loop {

@@ -14,7 +14,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-pub use run::{Collector, RunContext, run, run_once, run_with};
+pub use run::{Collector, RunContext, SnapshotSource, run, run_once, run_with};
 
 /// Text printed for an unknown argument.
 pub const USAGE: &str = "\
