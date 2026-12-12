@@ -111,8 +111,13 @@ impl SimpleUi {
         self.identities.clear();
     }
 
+    /// The period the timeline data was loaded for; `None` until a load happened.
+    pub fn timeline_range(&self) -> Option<(f64, f64)> {
+        self.loaded_at.map(|_| self.data.range)
+    }
+
     /// Reads the curves again from the history when the last reading is old enough.
-    fn refresh_timeline(&mut self, db_path: &Path, now: f64, mem_total: u64) {
+    pub fn refresh_timeline(&mut self, db_path: &Path, now: f64, mem_total: u64) {
         if self
             .loaded_at
             .is_some_and(|at| at.elapsed() < TIMELINE_REFRESH)

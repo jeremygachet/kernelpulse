@@ -645,3 +645,25 @@ fn simple_light() {
 fn simple_dark() {
     snapshot_check("simple_dark", ThemePref::Dark);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Code-review fixes
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn cr29_timeline_is_not_loaded_before_the_first_real_sample() {
+    use kernelpulse::ui::simple::SimpleUi;
+    let db = common::temp_db_path();
+    let mut simple = SimpleUi::new();
+    // The shared snapshot is still the default seed: no clock, no memory size.
+    simple.refresh_timeline(&db, 0.0, 0);
+    assert_eq!(
+        simple.timeline_range(),
+        None,
+        "nothing must be loaded (nor remembered as loaded) for the 1970 seed"
+    );
+    // The first real sample arrives: the timeline loads for the real period, at once.
+    let now = 1_700_000_000.0;
+    simple.refresh_timeline(&db, now, 8 * 1024 * 1024 * 1024);
+    assert_eq!(simple.timeline_range(), Some((now - 3600.0, now)));
+}
