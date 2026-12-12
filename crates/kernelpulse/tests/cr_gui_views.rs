@@ -315,3 +315,96 @@ fn cr40_send_never_uses_a_stale_question() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR37 (and the AI half of CR04): preparing the dossier reads the history read-only and does not
+// hold the collector lock while it touches the database
+
+#[test]
+fn cr37_prepare_does_not_create_the_database() {
+    let db_path = common::temp_db_path();
+    let mut app = common::test_app_with_db(db_path.clone());
+    app.tab = Tab::Ai;
+    app.ai.target = Some(801);
+    let mut harness = common::harness(app);
+    harness.run();
+    harness.get_by_label_contains("Prepare").click();
+    harness.run();
+    // The dossier is built even without a history.
+    harness.get_by_label_contains("Process dossier");
+
+    let created: Vec<_> = sidecars(&db_path)
+        .into_iter()
+        .filter(|p| p.exists())
+        .collect();
+    remove_db(&db_path);
+    assert!(
+        created.is_empty(),
+        "the AI tab created the history database itself: {created:?}"
+    );
+}
+
+/// The database is a named pipe: opening it blocks until the test lets it go, which stands for
+/// a database that is busy or being migrated. While the interface is stuck there, another thread
+/// (the collector) must still be able to take the shared lock.
+#[cfg(target_os = "linux")]
+#[test]
+fn cr37_prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("history.sqlite3");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&db_path)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+
+    let mut app = common::test_app_with_db(db_path.clone());
+    app.tab = Tab::Ai;
+    app.ai.target = Some(801);
+    let shared = app.collector.shared.clone();
+    let mut harness = common::harness(app);
+    harness.run();
+
+    let lock_was_free = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let lock_was_free = lock_was_free.clone();
+        let done = done.clone();
+        let fifo = db_path.clone();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut tick = 0;
+            while !done.load(Ordering::SeqCst) {
+                // After 1.5 s the interface is stuck at the opening of the database.
+                if tick == 15 && shared.try_lock().is_ok() {
+                    lock_was_free.store(true, Ordering::SeqCst);
+                }
+                // Then keep bytes flowing, so that the opening ends whichever way it is made
+                // (a reader waits for a writer; a read-write opener reads what is written).
+                if tick >= 15 {
+                    // O_NONBLOCK (Linux): fails instead of waiting when nobody reads.
+                    let opened = std::fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(0o4000)
+                        .open(&fifo);
+                    if let Ok(mut w) = opened {
+                        let _ = w.write_all(&[0u8; 4096]);
+                    }
+                }
+                tick += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+    };
+    harness.get_by_label_contains("Prepare").click();
+    harness.run();
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    assert!(
+        lock_was_free.load(Ordering::SeqCst),
+        "the collector lock was held while the history database was being opened"
+    );
+}
