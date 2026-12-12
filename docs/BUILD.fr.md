@@ -51,24 +51,72 @@ cargo xtask check --offline   # sans accès réseau (pas de mise à jour de la b
 # Binaires de production de l'interface et du collecteur
 cargo build --release -p kernelpulse -p kernelpulse-collector
 
-# Benchmark des ressources du collecteur et de l'interface (sous Linux sans écran : xvfb)
-cargo xtask bench
+# Benchmark des ressources : une cible à la fois, échantillonnée pendant --secs secondes (60 par défaut).
+# Il compile le binaire release, écrit target/bench/<cible>-<date>.json et sort en erreur si un budget
+# est dépassé (--no-gate se contente de rapporter). --binary <chemin> mesure un autre binaire.
+cargo xtask bench --target collector --secs 600
+cargo xtask bench --target gui --secs 600
 ```
 
 Sous Linux sans écran, préfixez les tests d'interface et les benchs par `xvfb-run` :
 
 ```bash
-xvfb-run -a cargo xtask bench
+xvfb-run -a cargo xtask bench --target gui --secs 600
 ```
 
 ## Démarrage automatique
 
 Le collecteur peut démarrer avec la session. L'installation est sûre par conception : elle refuse
 de s'installer depuis un dossier temporaire, de téléchargements ou inscriptible par tous, et
-enregistre le SHA-256 de l'exécutable pour signaler toute modification ultérieure.
+enregistre le SHA-256 de l'exécutable pour qu'un changement ultérieur soit signalé.
 
-- **Linux** : une entrée de bureau dans `~/.config/autostart`.
-- **Windows** : une valeur dans la clé `Run` de l'utilisateur (chemin entre guillemets).
+- **Linux** : une entrée de bureau `~/.config/autostart/kernelpulse-collector.desktop` (`Exec=` entre guillemets).
+- **Windows** : une valeur `kernelpulse-collector` dans la clé `Run` de l'utilisateur (chemin entre guillemets).
+- Dans les deux cas : le chemin et le SHA-256 du binaire enregistré sont consignés dans le dossier de configuration.
+
+### Commandes
+
+Chaque option fait une seule action puis quitte. Elle enregistre **l'exécutable que vous lancez** :
+lancez-la donc depuis son emplacement définitif (jamais depuis un dossier temporaire ou de téléchargements).
+
+```bash
+# Linux
+./kernelpulse-collector --install-autostart     # affiche "autostart installed"
+./kernelpulse-collector --autostart-status      # "autostart: installed (Ok)" ou "autostart: not installed (NotInstalled)"
+./kernelpulse-collector --uninstall-autostart   # supprime l'entrée et l'enregistrement : "autostart removed"
+```
+
+```powershell
+# Windows (PowerShell)
+.\kernelpulse-collector.exe --install-autostart   2>&1 | more
+.\kernelpulse-collector.exe --autostart-status    2>&1 | more
+.\kernelpulse-collector.exe --uninstall-autostart 2>&1 | more
+Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run | Select-Object kernelpulse-collector
+```
+
+Le collecteur Windows est compilé sans console : ses messages ne vous parviennent que si la sortie est
+redirigée ou passée dans un tube (d'où `2>&1 | more`). La dernière commande affiche la valeur `Run`
+enregistrée. Réinstaller écrase l'entrée et enregistre à nouveau l'empreinte.
+
+Une installation refusée quitte avec le code 1 et affiche `error: unsafe location for autostart: ...` ;
+rien n'est écrit. Déplacez l'exécutable vers un dossier normal (par exemple `~/.local/bin` ou
+`C:\Program Files\KernelPulse`) et relancez `--install-autostart`.
+
+### Récupération
+
+À chaque démarrage, une seule fois, le collecteur recalcule le SHA-256 du binaire enregistré et le compare
+à l'enregistrement. Un problème n'est jamais corrigé en silence : il apparaît comme avertissement dans
+l'interface (onglet Diagnostic) et comme notification.
+
+- **Programme modifié** (`autostart_hash_changed`, « Le programme de démarrage automatique a changé
+  depuis l'installation ») : le binaire diffère de celui que vous aviez enregistré, par exemple après une mise à
+  jour, ou après un remplacement que vous n'avez pas fait. Si le changement est le vôtre, relancez
+  `--install-autostart` depuis le nouveau binaire pour enregistrer son empreinte. Sinon, considérez la
+  machine comme suspecte : lancez `--uninstall-autostart`, restaurez un binaire de confiance, puis réinstallez.
+- **Programme absent** (`autostart_exe_missing`, « Le programme de démarrage automatique est introuvable ») : le
+  fichier enregistré a été déplacé ou supprimé. Lancez `--uninstall-autostart`, puis `--install-autostart`
+  depuis le nouvel emplacement du binaire. `--autostart-status` affiche l'état entre parenthèses (`Ok`,
+  `NotInstalled`, `ExeMissing` ou `HashChanged { .. }`).
 
 ## Emplacement des données
 
@@ -92,25 +140,64 @@ Le rendu diffère d'un système à l'autre : une référence Linux ne valide jam
 Pour enregistrer ou mettre à jour les références du système courant :
 
 ```bash
-UPDATE_SNAPSHOTS=1 cargo test -p kernelpulse
+UPDATE_SNAPSHOTS=true cargo test -p kernelpulse --test ui_snapshots
 ```
 
 Ne mettez à jour que les références de l'OS sur lequel vous êtes, et relisez les images modifiées avant de les committer.
 
 ## Checklist de test manuel (Windows)
 
-Certains comportements dépendent du système réel et ne peuvent pas être prouvés sous Linux.
-Avant toute publication Windows, vérifiez sur une vraie machine Windows (validation T26) :
+Certains comportements dépendent du système réel et ne peuvent pas être prouvés sous Linux (la
+compilation croisée prouve seulement que le code compile). Avant toute publication Windows, vérifiez sur
+une vraie machine Windows (validation T26), depuis PowerShell à la racine du dépôt.
 
-- [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` réussit sous Windows.
-- [ ] Démarrage automatique : l'entrée est écrite dans la clé `Run` de l'utilisateur avec un chemin entre guillemets, et le collecteur démarre à l'ouverture de session.
-- [ ] Le démarrage automatique refuse une installation depuis un dossier temporaire, de téléchargements ou inscriptible par tous.
-- [ ] La vérification de signature (WinVerifyTrust) donne le résultat attendu « Vérifié » sur des binaires signés et non signés.
-- [ ] Le tube collecteur ↔ interface est réservé à l'utilisateur courant (ACL) et refuse un faux collecteur.
-- [ ] Le trousseau stocke la clé IA et la clé n'est jamais affichée dans l'interface.
-- [ ] Job Object : un processus enfant lancé par la CLI IA est tué au dépassement du délai.
+**Porte de publication** : les mesures Windows sont consignées dans `docs/perf/2026-lot1-windows.md` et
+`docs/perf/2026-lot1-windows.fr.md`. Sans budgets Windows tenus, **aucune version n'est publiée**.
+
+### Compilation et mesures
+
+- [ ] `cargo xtask check` est vert sous Windows.
+- [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` réussit.
+- [ ] `cargo xtask bench --target collector --secs 600` tient les budgets du collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 50 Mo par jour (WAL compris).
+- [ ] `cargo xtask bench --target gui --secs 600` tient les budgets de l'interface : CPU < 2 %, RSS < 80 Mo.
+- [ ] Résultats consignés dans `docs/perf/2026-lot1-windows.md` et `docs/perf/2026-lot1-windows.fr.md` (comparer à `docs/perf/2026-lot1-baseline.md`).
+- [ ] Captures de référence Windows enregistrées : `UPDATE_SNAPSHOTS=true cargo test -p kernelpulse --test ui_snapshots` écrit `tests/snapshots/windows/` ; relire les images, puis retirer les attributs `cfg_attr(windows, ignore = ...)` de `crates/kernelpulse/tests/ui_snapshots.rs` et relancer les tests sans `UPDATE_SNAPSHOTS`.
+- [ ] Le rendu est correct avec le moteur choisi (glow ou wgpu).
+
+### Démarrage automatique (R5)
+
+- [ ] `--install-autostart` écrit la valeur `Run` avec un chemin entre guillemets ; après fermeture puis réouverture de session, le collecteur tourne.
+- [ ] `--install-autostart` est refusé depuis `%TEMP%` et depuis le dossier Téléchargements ; rien n'est écrit.
+- [ ] Après remplacement du binaire enregistré, le démarrage suivant signale le changement (`autostart_hash_changed`) dans l'onglet Diagnostic et par une notification ; `--install-autostart` depuis le nouveau binaire l'efface.
+- [ ] `--uninstall-autostart` supprime la valeur `Run`.
+
+### Identité et signatures
+
+- [ ] La vérification de signature (WinVerifyTrust) donne `Verified` pour `notepad.exe` (signé par catalogue) et `svchost.exe`, et pas pour un binaire non signé.
+- [ ] **R2** : une copie de `svchost.exe` placée dans `%TEMP%` est signalée `Impersonation` ; le vrai `svchost.exe` ne l'est pas.
+
+### Lien avec le collecteur et stockage
+
+- [ ] ACL du tube : un autre utilisateur Windows ne peut pas se connecter au tube du collecteur.
+- [ ] **R6** : un faux serveur créé sur le tube est refusé par l'interface (identifiant du processus serveur via `GetNamedPipeServerProcessId` et chemin de l'exécutable vérifiés).
+- [ ] **R4** : `icacls "%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3"` n'indique que le propriétaire.
+
+### Actions et interface
+
+- [ ] Changement de priorité : dans le panneau de détails d'un processus, réglez le curseur de priorité (valeur `nice` Unix de -20 à 19) puis cliquez sur Appliquer. Le message « Priorité de <pid> réglée à <valeur> » apparaît et la classe de priorité affichée dans le Gestionnaire des tâches change (<= -15 Haute, -14 à -1 Supérieure à la normale, 0 Normale, 1 à 14 Inférieure à la normale, au-delà Faible).
+- [ ] **R7** : la fermeture de `lsass.exe` demande de saisir le nom du processus ; annuler, ne pas confirmer.
 - [ ] Des notifications de bureau apparaissent pour un problème détecté.
-- [ ] Le rendu est correct avec le moteur choisi (glow ou wgpu) et les captures correspondent aux références Windows.
-- [ ] Les budgets de ressources (CPU, RSS, écritures disque) sont tenus sous Windows : c'est la porte de publication.
-- [ ] Une analyse IA réelle fonctionne de bout en bout, et le fichier est affiché et masqué avant envoi.
+- [ ] Ligne de temps : la bande d'inactivité (hachurée, « utilisateur absent ») s'affiche correctement.
+- [ ] Diagnostic complet : l'onglet Diagnostic montre l'état du système et les avertissements du collecteur.
+
+### IA et secrets
+
+- [ ] Aller-retour du trousseau : `cargo test -p kernelpulse-ai -- --ignored` (le test `#[ignore]` de `crates/kernelpulse-ai/tests/keys.rs`) réussit sur le Gestionnaire d'informations d'identification Windows, et la clé n'est jamais affichée dans l'interface.
+- [ ] Job Object : un processus enfant lancé par la CLI Claude Code est tué avec tout son arbre au dépassement du délai.
+- [ ] Revérifier `claude --help` : les options utilisées par `crates/kernelpulse-ai/src/claude_cli.rs` existent toujours et se comportent comme enregistré par le spike de T09.
+- [ ] Analyse IA réelle de bout en bout avec chacun des trois fournisseurs : Claude API, Gemini API et Claude Code CLI. Le fichier est affiché et masqué avant l'envoi.
+
+### Sur les deux PC
+
+- [ ] Linux : la même analyse IA réelle avec les trois fournisseurs, et l'aller-retour du trousseau Secret Service (`cargo test -p kernelpulse-ai -- --ignored`).
 - [ ] L'antivirus reste activé : KernelPulse ne désactive ni ne modifie aucune protection.
