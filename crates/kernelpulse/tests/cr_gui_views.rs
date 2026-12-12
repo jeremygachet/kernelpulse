@@ -591,3 +591,79 @@ fn cr41_terminate_is_disabled_when_the_process_started_after_the_anomaly() {
         "Terminate targets a process that started after the anomaly"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR38: the AI status of the Diagnostic tab is read again when the tab is shown again
+
+struct DiagWorld {
+    ui: kernelpulse::ui::diagnostic_view::DiagnosticUi,
+    input: kernelpulse::ui::diagnostic_view::DiagnosticInput,
+    settings: kernelpulse_core::config::Settings,
+    shown: bool,
+}
+
+#[test]
+fn cr38_diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
+    use kernelpulse::ui::diagnostic_view::{AiState, DbInfo, DiagnosticInput, DiagnosticUi, show};
+    use kernelpulse::ui::live::SourceMode;
+    use kernelpulse_core::diag::Inventory;
+
+    let store = Arc::new(MemoryStore::default());
+    let mut ui = DiagnosticUi::default();
+    ui.set_store(store.clone());
+    ui.set_env(Arc::new(|_| None));
+    ui.set_cli_detector(Arc::new(|| None));
+    let world = DiagWorld {
+        ui,
+        input: DiagnosticInput {
+            inventory: Inventory::default(),
+            system: common::fixture_snapshot().system,
+            capabilities: Vec::new(),
+            source: SourceMode::Fixed,
+            status: None,
+            db: DbInfo::default(),
+            now: common::FIXTURE_TS,
+        },
+        settings: common::test_settings(None),
+        shown: true,
+    };
+    let mut harness = Harness::builder()
+        .with_size(eframe::egui::Vec2::new(1100.0, 3200.0))
+        .with_context_setup(|ctx| kernelpulse::ui::init_context(ctx, Default::default(), 1.0))
+        .build_ui_state(
+            |ui, w: &mut DiagWorld| {
+                if w.shown {
+                    show(ui, &mut w.ui, &w.input, &w.settings);
+                } else {
+                    ui.label("another tab");
+                }
+            },
+            world,
+        );
+
+    let settle = |h: &mut Harness<'static, DiagWorld>, want: AiState| {
+        for _ in 0..300 {
+            h.run();
+            if h.state().ui.ai_state() == &want {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    assert!(
+        settle(&mut harness, AiState::NotConfigured),
+        "no key yet: not configured"
+    );
+
+    // The user leaves the tab, saves a key in the settings, and comes back.
+    harness.state_mut().shown = false;
+    harness.run();
+    store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
+    harness.state_mut().shown = true;
+    assert!(
+        settle(&mut harness, AiState::Configured),
+        "the tab still shows the old status: {:?}",
+        harness.state().ui.ai_state()
+    );
+}
