@@ -1,6 +1,17 @@
 #!/bin/sh
 # KernelPulse pre-push hook, installed by `cargo xtask install-hooks`.
 # There is no CI: the local quality gate must be green before anything is pushed.
-# `--fast` skips only the coverage step (step 8), which is slow; run the full `cargo xtask check`
-# before merging a lot.
+#
+# 1. Secret scan of the full history with gitleaks. A finding blocks the push; a missing gitleaks
+#    only prints a warning (install it, see docs/QUALITY-STRATEGY.md).
+# 2. `--fast` skips only the coverage step (step 8), which is slow; run the full `cargo xtask check`
+#    before merging a lot.
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks detect --no-banner --redact || {
+        echo "pre-push: gitleaks found a secret in the history, push blocked" >&2
+        exit 1
+    }
+else
+    echo "pre-push: warning: gitleaks is not installed, secret scan skipped" >&2
+fi
 exec cargo xtask check --fast
