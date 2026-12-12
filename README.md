@@ -1,78 +1,116 @@
 English | [Français](README.fr.md)
 
-# KernelPulse
+# KernelPulse: a lightweight, open-source process monitor and task manager for Windows and Linux
 
-## KernelPulse is not an antivirus
+![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Language: Rust](https://img.shields.io/badge/language-Rust-orange)
+![GUI: egui](https://img.shields.io/badge/GUI-egui-purple)
+![Platforms: Windows and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey)
+![Status: pre-release](https://img.shields.io/badge/status-pre--release-yellow)
 
-**KernelPulse is not an antivirus. It watches your computer's activity and helps you understand it, but it does not detect, block or remove malware. Keep your antivirus turned on.**
+**KernelPulse is a free, open-source process monitor and task manager for Windows 10/11 and Linux, written in Rust with the egui graphical toolkit.** It is made for advanced users of a workstation: it shows what every program is doing, names it in plain language, records a local history in SQLite, and alerts you to new or impersonating applications. It is designed to be light on the machine, local-first and private; AI analysis is optional and never automatic.
 
-It is a **diagnostic tool**: it does not replace the protection installed on your machine.
+> **KernelPulse is not an antivirus.** It watches your computer's activity and helps you understand it, but it does not detect, block or remove malware. Keep your antivirus turned on.
+>
+> - A **valid publisher signature** (“Verified” badge) does not guarantee that a program is safe.
+> - The AI report **can be wrong**: never disable a protection based only on this analysis.
+> - Faced with a suspicious program, **scan it with your antivirus** rather than relying on KernelPulse.
 
-- A **valid publisher signature** (“Verified” badge) does not guarantee that a program is safe.
-- The AI report **can be wrong**: never disable a protection based only on this analysis.
-- Faced with a suspicious program, **scan it with your antivirus** rather than relying on KernelPulse.
+## Key facts
 
-A **graphical**, **cross-platform** (Ubuntu / Windows) and **lightweight** process monitor written in Rust,
-inspired by htop, with a persistent history, detection of problematic processes and optional AI analysis.
-It is made for the advanced user of a workstation: readable, explained, and as light as possible on the machine.
-
-> Status: pre-release. No version is published yet; Windows is built and checked, and its resource
-> budgets must be measured on a real machine before any release (see [docs/RELEASE.md](docs/RELEASE.md)).
-
-> Comparative analysis of existing tools (htop, btop, bottom, glances, atop, below,
-> Process Explorer, System Informer…) and roadmap: [docs/ANALYSIS.md](docs/ANALYSIS.md).
-
-## Two programs
-
-| Program | Role |
+| | |
 |---|---|
-| `kernelpulse-collector` | Small **windowless** background collector, the only writer of the history. It samples slowly (every 5 s by default), detects problems, records the history and sends desktop notifications. It can start with your session (autostart). |
-| `kernelpulse` | The **graphical interface**. It connects to the collector over local IPC and shows what it samples. Without a collector it still works on its own for the display, **without recording any history**, and a banner says so. |
-
-The collector is started with the user's session, not as a system service.
+| **What it is** | Process monitor, task manager and diagnostic tool with a persistent history |
+| **License** | [Apache-2.0](LICENSE) |
+| **Language and GUI** | Rust (edition 2024, toolchain 1.97), [egui](https://github.com/emilk/egui) through eframe |
+| **Platforms** | Linux (developed and measured on Ubuntu 26.04, GNOME on Wayland); Windows 10/11 (compiles and passes the local checks, manual validation on a real machine pending) |
+| **Storage** | Local SQLite database (WAL mode); nothing leaves your machine unless you send an AI analysis yourself |
+| **Programs** | `kernelpulse` (graphical interface) and `kernelpulse-collector` (small windowless background collector) |
+| **Languages of the interface** | English and French |
+| **Status** | Pre-release (lot 1). No published binaries yet: build from source |
+| **Resource budgets** | Collector: CPU < 0.5 %, RSS < 25 MB, writes < 50 MB/day. Interface: CPU < 2 %, RSS < 80 MB. **Not yet met on Linux** (see [How much CPU and RAM does it use?](#how-much-cpu-and-ram-does-it-use)) |
+| **CI** | None: every build and check runs locally, on Linux and on Windows |
 
 ## Features
 
-| Area | What is available |
-|---|---|
-| **Simple and Advanced modes** | **Simple**: a timeline, one row per application with a plain-language card (what it is, its publisher, its impact) and a feed of alerts. **Advanced**: the full htop-style view below. Chosen at first launch, switchable in one click |
-| **htop view** (Advanced) | Per-core CPU gauges, memory, swap, load, uptime; sortable table (PID, user, nice, state, CPU, memory, threads, disk I/O, duration, command); incremental filter; tree view; global CPU / memory graph |
-| **Timeline** | Interactive curves for CPU, memory, disk and network over the same period; select an instant or zoom on a range; the tooltip names the application behind a peak; idle periods are hatched (Windows) |
-| **Friendly identification** | Known system programs and installed applications are named in plain language, with their publisher and a badge (Verified, Packaged, Unsigned, Unknown). A well-known system name running from the wrong place or signed by the wrong publisher is flagged |
-| **Actions** | End, kill, interrupt, reload (SIGHUP), suspend / resume; priority change (`nice` on Linux, priority class on Windows); a whole process tree or all instances of a program; systematic confirmation, with a typed name for protected programs; the target is checked again so a reused PID is never hit |
-| **Process details** | Full identity, CPU / memory / disk graphs over the sliding window, active anomalies |
-| **Problems** | Real-time detection: sustained CPU, excessive memory, **memory leak** (linear regression), zombie, I/O blocking (state D), I/O storm, **crash loop**, child explosion (fork bomb), **impersonation** of a system name, and a **new application** seen for the first time on this machine (the alert suggests scanning it with your antivirus). Adjustable thresholds |
-| **Notifications** | Desktop notifications for critical problems and for collector warnings, at most one per program every 15 minutes, never containing a command line; can be turned off |
-| **History** | Local SQLite database: system curves, biggest consumers, curve for a program, start / stop log, past anomalies. **Retention** by data type with presets (Light, Standard, Long term) or custom durations, progressive aggregation (raw, per-minute, per-hour) and a size ceiling |
-| **Diagnostic tab** | Hardware inventory (processors, memory), activity (CPU, memory, disks, network), which metrics this system can provide, health of the collector and of the history database, state of the AI provider, and a copyable report |
-| **AI analysis** | Context file (identity, command **with secrets masked**, tree, history, anomalies) shown before sending, then a diagnosis: identification, diagnosis, risks, recommended actions. Three providers: Claude API, Gemini API, Claude Code CLI |
-| **Interface** | English and French, switched in one click and applied immediately (default: the language of the system); dark, light or system theme; adjustable text size |
+### Two modes
 
-Shortcuts: `F3` / `Ctrl+F` search · `F5` tree · `F6` reverse sort · `Delete` end · `F9` kill ·
-right-click a row for the action menu.
+- **Simple mode**: a timeline, one row per application with a plain-language card (what it is, its publisher, its impact) and a feed of alerts.
+- **Advanced mode**: the full htop-style view, with per-core CPU gauges, memory, swap, load average, uptime and a sortable process table.
+- Chosen at first launch, switchable in one click.
 
-## Installation
+### Monitoring and history
 
-KernelPulse is built from source. Prerequisites: Rust (the version is pinned by `rust-toolchain.toml`,
-installed automatically by rustup).
+- **Process table** (Advanced): PID, user, nice, state, CPU, memory, threads, disk I/O, duration, command; incremental filter; parent/child tree view.
+- **Timeline**: interactive curves for CPU, memory, disk and network over the same period; select an instant or zoom on a range; the tooltip names the application behind a peak.
+- **Headless collector**: samples every 5 s by default, records the history, detects problems and sends desktop notifications. It can start with your session.
+- **History in SQLite**: system curves, biggest consumers, curve for one program, start/stop log and past anomalies.
+- **Retention**: per data type, with presets (Light, Standard, Long term) or custom durations, progressive aggregation (raw, per-minute, per-hour) and a size ceiling.
 
-**Ubuntu**: windowing and keyring dependencies:
+### Alerts and identification
+
+- **Friendly application identification**: known system programs and installed applications are named in plain language, with their publisher and a badge (Verified, Packaged, Unsigned, Unknown).
+- **New-application alert**: a program seen for the first time on this machine is reported, with a suggestion to scan it with your antivirus.
+- **Impersonation alert**: a well-known system name running from the wrong place or signed by the wrong publisher is flagged.
+- **Problem detection**: sustained CPU, excessive memory, memory leak (linear regression), zombie, blocked I/O (state D), I/O storm, crash loop, child-process explosion. Thresholds are adjustable.
+- **Desktop notifications** for critical problems and collector warnings: at most one per program every 15 minutes, never containing a command line, can be turned off.
+
+### Diagnostic tab and actions
+
+- **Diagnostic tab**: hardware inventory (processors, memory), activity (CPU, memory, disks, network), which metrics this system can provide, health of the collector and of the history database, state of the AI provider, and a copyable report.
+- **Actions**: end, kill, interrupt, reload (SIGHUP), suspend and resume; priority change (`nice` on Linux, priority class on Windows); a whole process tree or all instances of a program. Every action asks for confirmation (a typed name for protected programs), and the target is checked again so a reused PID is never hit.
+- **Interface**: English and French, dark, light or system theme, adjustable text size.
+
+Shortcuts: `F3` / `Ctrl+F` search, `F5` tree, `F6` reverse sort, `Delete` end, `F9` kill, right-click a row for the action menu. The full feature list and its status is in [docs/FEATURES.md](docs/FEATURES.md).
+
+## How it compares
+
+| | KernelPulse | Windows Task Manager | htop / btop | Process Explorer | GNOME System Monitor |
+|---|---|---|---|---|---|
+| Open source | Yes (Apache-2.0) | No | Yes | No (Sysinternals freeware) | Yes |
+| Windows | Yes | Yes | No (unofficial btop ports exist) | Yes | No |
+| Linux | Yes | No | Yes | No | Yes |
+| Interface | Graphical (egui) | Graphical | Terminal | Graphical | Graphical (GTK) |
+| Background collector with a SQLite history | Yes | No | No | No | No |
+| Publisher and signature badges | Yes | No | No | Publisher and signature columns | No |
+| New-application and impersonation alerts | Yes | No | No | No (new processes are highlighted briefly) | No |
+| Optional AI analysis of a process | Yes (Claude, Gemini or Claude Code CLI) | No | No | No | No |
+
+Windows Task Manager keeps only a limited cumulative "App history", not a queryable history.
+
+This table describes the default features of each tool as of December 2026, to our knowledge. These tools are mature and excellent at what they do. KernelPulse is younger, pre-release, and does not replace them for every use: htop and btop remain better choices in a terminal over SSH, and Process Explorer goes deeper on Windows internals.
+
+The longer comparative study (htop, btop, bottom, glances, atop, below, Process Explorer, System Informer) is in [docs/ANALYSIS.md](docs/ANALYSIS.md).
+
+## Installation and build from source
+
+No binaries are published yet. KernelPulse is built from source. The Rust version is pinned by `rust-toolchain.toml` and installed automatically by [rustup](https://rustup.rs).
+
+**Ubuntu**: install the windowing and keyring dependencies.
 
 ```bash
 sudo apt install build-essential pkg-config libxkbcommon-dev libgtk-3-dev libdbus-1-dev
 ```
 
-**Windows**: Visual Studio Build Tools (“Desktop development with C++” workload).
+**Windows**: install Visual Studio Build Tools (“Desktop development with C++” workload), then rustup.
 
-Build both programs, then run the interface:
+Build both programs:
 
 ```bash
 cargo build --release -p kernelpulse -p kernelpulse-collector
+```
+
+The binaries are written to `target/release/`. The full prerequisites, the benchmarks and the Windows commands are in [docs/BUILD.md](docs/BUILD.md).
+
+## Usage
+
+Run the interface:
+
+```bash
 ./target/release/kernelpulse
 ```
 
-To record the history, run the collector too, from its final location (never from a temporary or
-downloads folder), and optionally start it with your session:
+Without a collector, the interface works on its own for the display, **without recording any history**, and a banner says so. To record the history, run the collector too, from its final location (never from a temporary or downloads folder):
 
 ```bash
 ./target/release/kernelpulse-collector                      # run it now
@@ -81,11 +119,27 @@ downloads folder), and optionally start it with your session:
 ./target/release/kernelpulse-collector --uninstall-autostart
 ```
 
-The autostart refuses unsafe locations and records the SHA-256 of the executable: a later change is
-reported in the Diagnostic tab and by a notification. Details, Windows commands and recovery:
-[docs/BUILD.md](docs/BUILD.md). For a quick start during development, `cargo run --release -p kernelpulse` runs the interface alone.
+The collector starts with your user session, not as a system service. The autostart refuses unsafe locations and records the SHA-256 of the executable: a later change is reported in the Diagnostic tab and by a notification. Recovery steps and the Windows commands are in [docs/BUILD.md](docs/BUILD.md).
 
-## AI analysis
+Data locations:
+
+| | Linux | Windows |
+|---|---|---|
+| Settings | `~/.config/kernelpulse/settings.json` | `%APPDATA%\kernelpulse\kernelpulse\config\settings.json` |
+| History | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
+
+## Privacy and security
+
+- **Local-first**: the history stays in a SQLite database on your machine. KernelPulse has no account, no telemetry and no cloud service.
+- **Nothing is sent unless you ask**: the only network use is the optional AI analysis, which you start yourself after reviewing the file.
+- **Secrets are masked**: sensitive values in command lines and user names in paths are masked before any AI call and before any write to the database. Environment variables are never transmitted.
+- **API keys** are stored in the operating system keyring, never in a file, the database or a log.
+- **Local link**: the interface talks to the collector over a Unix socket on Linux and a named pipe restricted to your user on Windows, and checks that the program behind it is the real collector.
+- **Reviewed**: the lot 1 security review is in [docs/security/2026-lot1.md](docs/security/2026-lot1.md); its four important findings have since been fixed. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+KernelPulse is a diagnostic tool, not a security product. It never issues a “safe” or “malicious” verdict.
+
+## AI analysis (optional)
 
 The analysis is optional and never automatic. In *Settings*, choose a provider:
 
@@ -95,66 +149,93 @@ The analysis is optional and never automatic. In *Settings*, choose a provider:
 | **Gemini API** (Google) | An API key; model `gemini-2.5-pro` by default, changeable |
 | **Claude Code CLI** | The `claude` command installed locally (no key in KernelPulse). It runs with every tool disabled, from an empty folder, with the file on its standard input |
 
-API keys are stored in the **operating system keyring** (Secret Service on Linux, Credential Manager on Windows),
-never in a file, the database or a log. The environment variables `ANTHROPIC_API_KEY` and
-`GEMINI_API_KEY` are only a read-only fallback when no key is stored. A *Test connection* button checks the provider.
+How it works:
 
-Nothing is sent automatically: you prepare the file, review it, then click “Send”.
-The AI can be wrong: never disable a protection (antivirus, firewall, updates) based only on its analysis.
-Sensitive values in the command line (`--password`, `TOKEN=`, credentials in URLs,
-long tokens, `-H "Authorization: ..."`, `-u user:password`, `-p<password>`) and user names in
-paths are masked on a best-effort basis (a secret in an unusual form can slip through, so read the
-file before sending), before any send and before any write to the database;
-environment variables are never transmitted. Process names, paths and arguments are treated as untrusted
-data: they are fenced and escaped in the file, never obeyed, and no action button is ever built from an AI report.
-The server-side automatic fallback (`fallbacks`) is enabled if the main model declines a request.
+1. You prepare a context file: identity, command line with secrets masked, process tree, history and anomalies.
+2. You review it. Then you click “Send”. Nothing is sent before.
+3. The provider returns a diagnosis: identification, diagnosis, risks and recommended actions.
 
-## Local data
+Secret redaction is best effort: values such as `--password`, `TOKEN=`, credentials in URLs, long tokens, `-H "Authorization: ..."`, `-u user:password` and `-p<password>` are masked, but a secret in an unusual form can slip through, so read the file before sending. Process names, paths and arguments are treated as untrusted data: they are fenced and escaped in the file, never obeyed, and no action button is ever built from an AI report. The keys `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are only a read-only fallback when no key is stored.
 
-| | Linux | Windows |
+## FAQ
+
+### What is KernelPulse?
+
+KernelPulse is a free, open-source process monitor and task manager for Windows and Linux, written in Rust with egui. It shows running programs in plain language, keeps a local SQLite history and raises alerts for new or impersonating applications.
+
+### Is KernelPulse an antivirus?
+
+No. KernelPulse does not detect, block or remove malware, and it never says that a program is “safe” or “malicious”. It helps you understand what runs on your computer. Keep your antivirus turned on, and scan any program that looks suspicious.
+
+### Does KernelPulse send my data anywhere?
+
+No, not by default. The history stays in a local SQLite database, and there is no account and no telemetry. The only network use is the optional AI analysis, which you start yourself after reviewing the file. Secrets in command lines are masked on a best-effort basis before sending.
+
+### How much CPU and RAM does it use?
+
+The goal is as light as possible, with budgets of CPU < 0.5 % and RSS < 25 MB for the collector, and CPU < 2 % and RSS < 80 MB for the interface. **Lot 1 does not yet meet these budgets on Linux.** Measured on an Intel Core i7-8665U over 600 seconds ([docs/perf/2026-lot1-linux.md](docs/perf/2026-lot1-linux.md)):
+
+| Program | Measured | Budget |
 |---|---|---|
-| Settings | `~/.config/kernelpulse/settings.json` | `%APPDATA%\kernelpulse\kernelpulse\config\settings.json` |
-| History | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
+| Collector, CPU (mean) | 1.85 % of one core | < 0.5 % (not met) |
+| Collector, RSS (peak) | 12.9 MB | < 25 MB (met) |
+| Collector, writes | 586.7 MB/day extrapolated | < 50 MB/day (not met) |
+| Interface, CPU (mean) | 5.36 % | < 2 % (not met) |
+| Interface, RSS (peak) | 115.2 MB | < 80 MB (not met) |
 
-## Architecture
+The interface memory also grew steadily during the run. Windows has not been measured yet. There will be no release until the budgets hold (see [docs/RELEASE.md](docs/RELEASE.md)).
 
-```
-crates/
-├── kernelpulse-core/       no GUI, no async runtime: the only crate allowed to contain `unsafe`
-│   └── src/
-│       ├── model.rs        shared types (ProcInfo, SystemStats, Snapshot…)
-│       ├── config.rs       settings, thresholds, shared settings types (JSON)
-│       ├── sampler.rs      system sampling (sysinfo) with an injectable clock
-│       ├── history/        in-memory circular buffer, SQLite persistence (WAL), queries
-│       ├── analyzer.rs     detection rules (pure functions, tested)
-│       ├── actions.rs      signals and priority
-│       ├── redact.rs       secret masking (before any AI call and any database write)
-│       ├── ipc/            messages between the collector and the interface
-│       ├── retention.rs    retention policy; diag/, identity/: diagnostic, program identification
-│       └── platform/       all system calls (libc / Win32), the only `unsafe` code
-├── kernelpulse-ai/         AI providers (Claude, Gemini, Claude Code CLI), dossier, key storage
-├── kernelpulse-collector/  windowless background collector (binary `kernelpulse-collector`)
-└── kernelpulse/            egui interface (library + binary `kernelpulse`)
-xtask/                      local tooling: `cargo xtask check`, `bench`…
-```
+### Does it work on Windows 11 and Ubuntu?
 
-The collector is the only writer of the history database. The interface reads it through its own
-read-only SQLite connection (WAL mode) and talks to the collector over local IPC (a Unix socket on Linux,
-a named pipe restricted to your user on Windows); it checks that the program behind the socket is the real collector.
-See [docs/security/2026-lot1.md](docs/security/2026-lot1.md) for the security review and [SECURITY.md](SECURITY.md) to report a vulnerability.
+On Ubuntu: yes. KernelPulse is developed and measured on Ubuntu 26.04 (GNOME on Wayland). On Windows 10/11: the code compiles and passes the local checks, but the manual validation on a real Windows machine is still pending, so treat Windows support as unverified. Other Linux distributions have not been tested.
 
-## Development
+### Is there a download or an installer?
+
+Not yet. There are no published binaries; you build from source with `cargo build --release` (see [Installation and build from source](#installation-and-build-from-source)).
+
+### Which AI providers are supported?
+
+The Claude API (Anthropic), the Gemini API (Google) and the locally installed Claude Code CLI. AI analysis is optional and you can use KernelPulse without it.
+
+### How does it compare with htop, btop or Task Manager?
+
+KernelPulse adds a graphical interface on Linux, a background collector with a persistent history, plain-language application names and alerts for new or impersonating programs. See [How it compares](#how-it-compares) for a table.
+
+### Does it need administrator rights?
+
+KernelPulse runs as your user, and the autostart is per user, not a system service. Some actions on other users' processes or lowering a `nice` value need elevated rights, as with any task manager.
+
+## Roadmap and status
+
+KernelPulse is in **pre-release, lot 1**. Done in lot 1: collector and interface, SQLite history with retention, Diagnostic tab, Simple and Advanced modes, timeline, alerts, notifications, AI providers and a security review.
+
+Open items before a first release:
+
+- Meet the resource budgets on Linux (collector CPU and writes, interface CPU and memory).
+- Validate and measure on a real Windows machine ([checklist](docs/BUILD.md)).
+- Windows-only security checks (the four important findings of the [security review](docs/security/2026-lot1.md) were fixed after it was written; the Windows paths are still only type-checked).
+- Lot 2: export of the history to a centralised tool.
+
+Project documents: [features](docs/FEATURES.md), [release checklist](docs/RELEASE.md), [design guide](docs/DESIGN-GUIDE.md), [quality strategy](docs/QUALITY-STRATEGY.md).
+
+## Contributing
+
+Issues and pull requests are welcome. There is no CI, so run the checks locally before each commit:
 
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all
+cargo xtask check          # docs, fmt, clippy, Windows check, tests, deny, audit, coverage
+cargo xtask check --fast   # same without the coverage step
 ```
 
-There is no CI: every build and check runs locally. Run `cargo xtask check` before
-each commit; see [docs/BUILD.md](docs/BUILD.md) for the prerequisites (Ubuntu and Windows),
-the release build, the benchmarks and the reference screenshots.
+Code, comments and messages are in English; documentation is bilingual (`name.md` and `name.fr.md`). Development is test-first. See [docs/BUILD.md](docs/BUILD.md) and [docs/QUALITY-STRATEGY.md](docs/QUALITY-STRATEGY.md). For a security problem, do not open a public issue: follow [SECURITY.md](SECURITY.md).
 
 ## License
 
 KernelPulse is distributed under the [Apache 2.0 license](LICENSE). See also [NOTICE](NOTICE).
+
+<!--
+Suggested GitHub topics (set in the repository settings by the maintainer):
+process-monitor, task-manager, system-monitor, rust, egui, sqlite, windows, linux, htop-alternative,
+process-explorer-alternative, diagnostics, performance-monitoring, ai-analysis, privacy, open-source
+Suggested repository description: Lightweight, open-source process monitor and task manager for Windows and Linux, in Rust and egui, with SQLite history, alerts and optional AI analysis.
+-->
