@@ -28,7 +28,7 @@ use std::time::Instant;
 use eframe::egui::{self, Key, RichText};
 
 use kernelpulse_core::actions::{Action, ProcTarget, Scope};
-use kernelpulse_core::config::{Settings, ThemePref};
+use kernelpulse_core::config::{Settings, ThemePref, UiMode};
 use kernelpulse_core::history::store::default_db_path;
 use kernelpulse_core::ipc::client::IpcMaintenance;
 use kernelpulse_core::ipc::{LiveState, MaintenanceRunner};
@@ -199,6 +199,14 @@ pub struct App {
     persist_language: bool,
     /// Whether saving the settings writes the settings file (off in tests).
     persist_settings: bool,
+    /// State of the simple mode.
+    pub simple: simple::SimpleUi,
+    /// Where the identity (publisher, signature, icon) of a program comes from.
+    identity_provider: Box<dyn simple::IdentityProvider>,
+    /// The first-launch "not an antivirus" notice is open.
+    notice_open: bool,
+    /// The About window is open.
+    about_open: bool,
 }
 
 impl App {
@@ -225,6 +233,7 @@ impl App {
         app.persist_settings = true;
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
+        app.set_identity_provider(Box::new(simple::SystemIdentity));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -279,6 +288,8 @@ impl App {
         );
         // No test depends on the environment of the machine it runs on.
         app.ai.force_key_present(false);
+        // The clock labels of the timeline do not depend on the machine's time zone.
+        app.simple.utc_offset_secs = 0;
         app
     }
 
@@ -294,6 +305,7 @@ impl App {
             shared.map_or((SourceMode::Fixed, None), |s| (s.mode, s.link.clone()))
         };
         let maintenance = maintenance_for(link.as_ref(), &db_path, &settings);
+        let notice_seen = settings.read().is_ok_and(|s| s.not_antivirus_notice_seen);
         Self {
             settings,
             collector,
@@ -325,6 +337,11 @@ impl App {
             system_lang,
             persist_language: false,
             persist_settings: false,
+            simple: simple::SimpleUi::new(),
+            // Tests never read the files of the machine; `App::new` installs the system one.
+            identity_provider: Box::new(simple::PlainIdentity),
+            notice_open: !notice_seen,
+            about_open: false,
         }
     }
 
@@ -362,6 +379,49 @@ impl App {
     /// Replaces what plans and sends the actions on processes (tests use a simulated one).
     pub fn set_action_runner(&mut self, runner: Box<dyn confirm::ActionRunner>) {
         self.action_runner = runner;
+    }
+
+    /// Replaces where the identity of the programs comes from (tests script it).
+    pub fn set_identity_provider(&mut self, provider: Box<dyn simple::IdentityProvider>) {
+        self.identity_provider = provider;
+        self.simple.clear_identities();
+    }
+
+    /// The interface mode: the chosen one; the simple mode until the user has chosen.
+    pub fn ui_mode(&self) -> UiMode {
+        self.settings
+            .read()
+            .ok()
+            .and_then(|s| s.ui_mode)
+            .unwrap_or(UiMode::Simple)
+    }
+
+    /// Chooses the interface mode, effective on the next frame, and remembers it.
+    pub fn set_ui_mode(&mut self, mode: UiMode) {
+        self.update_settings(|s| s.ui_mode = Some(mode));
+    }
+
+    /// Remembers that the "not an antivirus" notice was shown.
+    fn mark_notice_seen(&mut self) {
+        self.update_settings(|s| s.not_antivirus_notice_seen = true);
+    }
+
+    /// Applies `change` to the live settings and to the settings draft (so that saving the
+    /// settings tab does not undo it), then saves the settings file.
+    fn update_settings(&mut self, change: impl Fn(&mut Settings)) {
+        change(&mut self.settings_draft);
+        let snapshot = match self.settings.write() {
+            Ok(mut s) => {
+                change(&mut s);
+                s.clone()
+            }
+            Err(_) => return,
+        };
+        if self.persist_settings
+            && let Err(e) = snapshot.save()
+        {
+            self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
+        }
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.
@@ -445,6 +505,10 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        // The shortcuts are those of the table of processes: the simple mode has none.
+        if self.ui_mode() == UiMode::Simple {
+            return;
+        }
         ctx.input(|i| {
             if i.key_pressed(Key::F3) || (i.modifiers.command && i.key_pressed(Key::F)) {
                 self.tab = Tab::Processes;
@@ -476,7 +540,7 @@ impl App {
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
+    fn top_bar(&mut self, ui: &mut egui::Ui, mode: UiMode) {
         let (problems, critical) = self
             .collector
             .shared
@@ -498,27 +562,45 @@ impl App {
                 ui.label(theme::semibold("Pulse").size(22.0).color(t.accent));
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.separator();
-                ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
-                let label = if problems > 0 {
-                    let (level, strong) = if critical {
-                        (theme::Level::Crit, true)
+                if mode == UiMode::Simple {
+                    // Home holds the applications, the timeline and the alerts.
+                    let active = if matches!(self.tab, Tab::Ai | Tab::Settings) {
+                        self.tab
                     } else {
-                        (theme::Level::Warn, false)
+                        Tab::Processes
                     };
-                    let txt = format!(
-                        "{} {}",
-                        level.icon(),
-                        tr!("common.tab.problems_count", n = problems)
-                    );
-                    let rt = RichText::new(txt).color(level.color(&t));
-                    if strong { rt.strong() } else { rt }
+                    for (tab, label) in [
+                        (Tab::Processes, tr!("simple.tab.home")),
+                        (Tab::Ai, tr!("common.tab.ai")),
+                        (Tab::Settings, tr!("common.tab.settings")),
+                    ] {
+                        if ui.selectable_label(active == tab, label).clicked() {
+                            self.tab = tab;
+                        }
+                    }
                 } else {
-                    RichText::new(tr!("common.tab.problems"))
-                };
-                ui.selectable_value(&mut self.tab, Tab::Problems, label);
-                ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
-                ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
-                ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
+                    ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
+                    let label = if problems > 0 {
+                        let (level, strong) = if critical {
+                            (theme::Level::Crit, true)
+                        } else {
+                            (theme::Level::Warn, false)
+                        };
+                        let txt = format!(
+                            "{} {}",
+                            level.icon(),
+                            tr!("common.tab.problems_count", n = problems)
+                        );
+                        let rt = RichText::new(txt).color(level.color(&t));
+                        if strong { rt.strong() } else { rt }
+                    } else {
+                        RichText::new(tr!("common.tab.problems"))
+                    };
+                    ui.selectable_value(&mut self.tab, Tab::Problems, label);
+                    ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
+                    ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
+                    ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let paused = self.collector.paused.load(Ordering::Relaxed);
                     let txt = if paused {
@@ -554,9 +636,71 @@ impl App {
                     if let Some(lang) = pick {
                         self.set_language(Some(lang));
                     }
+                    ui.separator();
+                    // Right to left again: "Advanced" is drawn first, so it reads "Simple | Advanced".
+                    let mut pick_mode = None;
+                    for (m, label) in [
+                        (UiMode::Advanced, tr!("simple.mode.advanced")),
+                        (UiMode::Simple, tr!("simple.mode.simple")),
+                    ] {
+                        if ui
+                            .selectable_label(mode == m, label)
+                            .on_hover_text(tr!("simple.mode.tooltip"))
+                            .clicked()
+                        {
+                            pick_mode = Some(m);
+                        }
+                        if m == UiMode::Advanced {
+                            ui.label("|");
+                        }
+                    }
+                    if let Some(m) = pick_mode {
+                        self.set_ui_mode(m);
+                    }
+                    if theme::icon_button(ui, icons::INFO, tr!("simple.about.button")).clicked() {
+                        self.about_open = !self.about_open;
+                    }
                 });
             });
         });
+    }
+
+    /// Footer of the simple mode: the permanent "not an antivirus" line, then the messages.
+    fn simple_footer(&mut self, ui: &mut egui::Ui) {
+        let t = theme::current(ui.ctx());
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr!("safety.footer")).weak());
+                ui.separator();
+                self.status_messages(ui, &t);
+            });
+        });
+    }
+
+    /// The error of the history and the result of the last action, in the status line.
+    fn status_messages(&mut self, ui: &mut egui::Ui, t: &theme::Tokens) {
+        if let Ok(g) = self.collector.shared.lock()
+            && let Some(e) = &g.store_error
+        {
+            ui.label(
+                RichText::new(format!(
+                    "{} {}",
+                    theme::Level::Crit.icon(),
+                    tr!("common.history_unavailable", error = e)
+                ))
+                .color(t.crit),
+            );
+        }
+        if let Some((msg, err, at)) = &self.status
+            && at.elapsed().as_secs() < 8
+        {
+            let level = if *err {
+                theme::Level::Crit
+            } else {
+                theme::Level::Ok
+            };
+            ui.label(RichText::new(format!("{} {msg}", level.icon())).color(level.color(t)));
+        }
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -579,30 +723,7 @@ impl App {
                     ui.label(v);
                 }
                 ui.separator();
-                if let Ok(g) = self.collector.shared.lock()
-                    && let Some(e) = &g.store_error
-                {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {}",
-                            theme::Level::Crit.icon(),
-                            tr!("common.history_unavailable", error = e)
-                        ))
-                        .color(t.crit),
-                    );
-                }
-                if let Some((msg, err, at)) = &self.status
-                    && at.elapsed().as_secs() < 8
-                {
-                    let level = if *err {
-                        theme::Level::Crit
-                    } else {
-                        theme::Level::Ok
-                    };
-                    ui.label(
-                        RichText::new(format!("{} {msg}", level.icon())).color(level.color(&t)),
-                    );
-                }
+                self.status_messages(ui, &t);
             });
         });
     }
@@ -623,16 +744,23 @@ impl eframe::App for App {
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
         self.sync_maintenance();
-        self.top_bar(ui);
+        let mode = self.ui_mode();
+        self.top_bar(ui, mode);
         self.source_banner(ui);
-        self.status_bar(ui);
+        match mode {
+            UiMode::Simple => self.simple_footer(ui),
+            UiMode::Advanced => self.status_bar(ui),
+        }
         confirm::show(self, &ctx);
-        match self.tab {
-            Tab::Processes => process_view::show(self, ui),
-            Tab::Problems => problems_view::show_problems(self, ui),
-            Tab::History => history_view::show(self, ui),
-            Tab::Ai => ai_view::show(self, ui),
-            Tab::Settings => settings_view::show(self, ui),
+        about::show_notice(self, &ctx);
+        about::show_about(self, &ctx);
+        match (mode, self.tab) {
+            (_, Tab::Ai) => ai_view::show(self, ui),
+            (_, Tab::Settings) => settings_view::show(self, ui),
+            (UiMode::Simple, _) => simple::show(self, ui),
+            (UiMode::Advanced, Tab::Processes) => process_view::show(self, ui),
+            (UiMode::Advanced, Tab::Problems) => problems_view::show_problems(self, ui),
+            (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
         }
         // Drawn last, over everything, so that it is never hidden by a panel.
         theme::paint_focus_ring(&ctx);

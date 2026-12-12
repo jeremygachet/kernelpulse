@@ -580,15 +580,21 @@ fn usage_levels_follow_thresholds() {
 // Density, selection, focus
 // ---------------------------------------------------------------------------------------------
 
-/// Vertical distance between the PID cells of two consecutive rows (sorted by CPU, descending:
-/// `rustc` 961 then `cargo` 960).
+/// Vertical distance between two consecutive rows. Advanced: the PID cells of the table (sorted
+/// by CPU, descending: `rustc` 961 then `cargo` 960). Simple: the names of the two heaviest
+/// applications of the list (`rustc`, then `cargo`).
 fn row_pitch(mode: Option<UiMode>) -> f32 {
     let app = common::test_app(None);
     app.settings.write().expect("settings lock").ui_mode = mode;
     let mut harness = common::harness(app);
     harness.run();
-    let first = harness.get_by_label("961").rect().center().y;
-    let second = harness.get_by_label("960").rect().center().y;
+    let (first, second) = if mode == Some(UiMode::Simple) {
+        ("rustc", "cargo")
+    } else {
+        ("961", "960")
+    };
+    let first = harness.get_by_label(first).rect().center().y;
+    let second = harness.get_by_label(second).rect().center().y;
     second - first
 }
 
