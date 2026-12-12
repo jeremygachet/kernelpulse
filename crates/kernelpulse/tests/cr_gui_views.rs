@@ -3,9 +3,15 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use egui_kittest::kittest::Queryable;
-use kernelpulse::ui::Tab;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use kernelpulse::ui::{App, Tab};
+use kernelpulse_ai::keys::{MemoryStore, SecretStore};
+use kernelpulse_ai::{AiProvider, AiReport, ProviderKind};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::model::now_ts;
@@ -133,4 +139,125 @@ fn cr34_reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
     );
     assert!(!live.notifications, "the notifications choice was wiped");
     assert_eq!(live.background_interval_ms, 12_345);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers for the AI tab: a provider that records what it receives and waits for a gate
+
+#[derive(Default)]
+struct Received {
+    /// Dossier of every analysis.
+    dossiers: Mutex<Vec<String>>,
+}
+
+struct GatedProvider {
+    received: Arc<Received>,
+    gate: Arc<Mutex<Receiver<()>>>,
+}
+
+impl AiProvider for GatedProvider {
+    fn analyze(&self, _system: &str, context: &str) -> anyhow::Result<AiReport> {
+        self.received
+            .dossiers
+            .lock()
+            .unwrap()
+            .push(context.to_string());
+        let _ = self
+            .gate
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        Ok(AiReport {
+            text: "Looks like a browser.".into(),
+            model: "fake-model".into(),
+            input_tokens: 10,
+            output_tokens: 20,
+        })
+    }
+
+    fn test_connection(&self) -> anyhow::Result<String> {
+        Ok("fake-model".into())
+    }
+}
+
+/// An AI tab on `target`, with a key and a provider that waits for the returned sender.
+fn ai_app(target: u32) -> (App, Arc<Received>, Sender<()>) {
+    let mut app = common::test_app(None);
+    app.tab = Tab::Ai;
+    app.ai.target = Some(target);
+    let store = Arc::new(MemoryStore::default());
+    store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
+    app.ai.set_store(store);
+    let received = Arc::new(Received::default());
+    let (tx, rx) = channel();
+    let gate = Arc::new(Mutex::new(rx));
+    let r = received.clone();
+    app.ai
+        .set_provider_builder(Arc::new(move |_settings, _lang| {
+            Ok(Box::new(GatedProvider {
+                received: r.clone(),
+                gate: gate.clone(),
+            }) as Box<dyn AiProvider>)
+        }));
+    (app, received, tx)
+}
+
+fn wait_until(
+    h: &mut Harness<'static, App>,
+    what: &str,
+    cond: impl Fn(&Harness<'static, App>) -> bool,
+) {
+    // `step`, not `run`: a running analysis shows a spinner, which keeps repainting.
+    for _ in 0..500 {
+        h.step();
+        if cond(h) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+/// Prepare the dossier, then send it. Returns once the provider has received it.
+fn prepare_and_send(h: &mut Harness<'static, App>, received: &Received) {
+    h.run();
+    h.get_by_label_contains("Prepare").click();
+    wait_until(h, "the send button is enabled", |h| {
+        !h.get_by_label_contains("Send for analysis")
+            .accesskit_node()
+            .is_disabled()
+    });
+    h.get_by_label_contains("Send for analysis").click();
+    wait_until(h, "the provider received the dossier", |_| {
+        !received.dossiers.lock().unwrap().is_empty()
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR35: a report stays attributed to the process it was asked for
+
+#[test]
+fn cr35_report_keeps_the_label_of_the_process_it_was_asked_for() {
+    let (app, received, release) = ai_app(801);
+    let mut harness = common::harness(app);
+    prepare_and_send(&mut harness, &received);
+
+    // The user moves on to another process while the analysis runs.
+    {
+        let app = harness.state_mut();
+        app.ai.target = Some(610);
+        app.ai.reset_for_target();
+    }
+    harness.step();
+    release.send(()).unwrap();
+    wait_until(&mut harness, "the report is shown", |h| {
+        h.query_by_label_contains("Report for").is_some()
+    });
+    let node = harness.get_by_label_contains("Report for");
+    let n = node.accesskit_node();
+    let text = n.value().or_else(|| n.label()).unwrap_or_default();
+    assert!(
+        text.contains("firefox (PID 801)"),
+        "the report is not attributed to the process it was asked for: {text}"
+    );
 }
