@@ -511,6 +511,39 @@ fn truncated_name_from_temp_dir_is_still_impersonation() {
 }
 
 #[test]
+fn truncated_name_with_a_different_suffix_from_temp_dir_is_still_impersonation() {
+    // The kernel shows these files with the same `comm` as the real daemon, so a lookalike whose
+    // file name only shares the first 15 characters must be judged on where it lives.
+    for (comm, exe) in [
+        ("systemd-journal", "/tmp/systemd-journal-evil"),
+        ("systemd-journal", "/tmp/systemd-journalx"),
+        ("systemd-journal", "/home/u/.cache/systemd-journalctl"),
+        ("xdg-desktop-por", "/tmp/xdg-desktop-por-evil"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(comm, Path::new(exe), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{exe} (comm {comm}) must stay an impersonation"
+        );
+    }
+    // The same file names in a system directory are not flagged and not vouched for.
+    for (comm, exe) in [
+        ("systemd-journal", "/usr/lib/systemd/systemd-journal-remote"),
+        ("xdg-desktop-por", "/usr/libexec/xdg-desktop-por-other"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(comm, Path::new(exe), Os::Linux),
+                CatalogMatch::NotListed
+            ),
+            "{exe} (comm {comm}) must be NotListed"
+        );
+    }
+}
+
+#[test]
 fn processes_without_executable_are_handled_explicitly() {
     // Kernel threads and `vmmem` have no executable file.
     assert!(matches!(
