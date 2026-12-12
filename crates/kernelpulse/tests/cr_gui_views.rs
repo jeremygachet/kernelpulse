@@ -84,3 +84,53 @@ fn cr04_history_tab_recovers_after_a_failed_opening() {
     remove_db(&db_path);
     assert!(!still_failing, "a failed opening stayed cached");
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR34: Reset then Save keeps what the settings tab does not edit
+
+#[test]
+fn cr34_reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
+    use kernelpulse_core::config::{IgnoreBinding, IgnoreRule, UiMode};
+
+    let mut app = common::test_app(None);
+    app.tab = Tab::Settings;
+    let rule = IgnoreRule {
+        display_name: "my-program".into(),
+        exe_path: "/usr/bin/my-program".into(),
+        binding: IgnoreBinding::Publisher("Example Corp".into()),
+        kind: None,
+    };
+    app.settings_draft.ignore = vec![rule.clone()];
+    app.settings_draft.ui_mode = Some(UiMode::Advanced);
+    app.settings_draft.not_antivirus_notice_seen = true;
+    app.settings_draft.notifications = false;
+    app.settings_draft.background_interval_ms = 12_345;
+    app.settings_draft.refresh_ms = 4_000;
+    // The live settings differ from the defaults, so that a save that did not happen shows.
+    app.settings.write().unwrap().refresh_ms = 2_000;
+    let mut harness = common::harness(app);
+    harness.run();
+
+    harness
+        .get_by_label_contains("Default values")
+        .scroll_to_me();
+    harness.run();
+    harness.get_by_label_contains("Default values").click();
+    harness.run();
+    harness.get_by_label_contains("Apply and save").click();
+    harness.run();
+
+    let app = harness.state();
+    let live = app.settings.read().unwrap().clone();
+    // What the tab edits is back to its default...
+    assert_eq!(live.refresh_ms, 1000, "the edited fields were not reset");
+    // ...what it does not edit is untouched.
+    assert_eq!(live.ignore, vec![rule], "the ignore rules were wiped");
+    assert_eq!(live.ui_mode, Some(UiMode::Advanced), "the mode was wiped");
+    assert!(
+        live.not_antivirus_notice_seen,
+        "the first-launch notice would be shown again"
+    );
+    assert!(!live.notifications, "the notifications choice was wiped");
+    assert_eq!(live.background_interval_ms, 12_345);
+}
