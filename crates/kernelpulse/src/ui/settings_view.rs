@@ -31,6 +31,22 @@ fn normalize_ai_models(s: &mut Settings) {
 }
 
 /// Colored one-line message of the AI section.
+/// The draft after "Default values": the fields of the tab go back to their defaults, but what
+/// the tab does not edit stays. That is the language (a live choice), the ignore rules (managed
+/// from the problems tab), the interface mode, the first-launch notice flag, the notifications
+/// and the background interval. Saving the draft must not wipe any of them.
+fn reset_edited_fields(draft: &Settings) -> Settings {
+    Settings {
+        language: draft.language,
+        ignore: draft.ignore.clone(),
+        ui_mode: draft.ui_mode,
+        not_antivirus_notice_seen: draft.not_antivirus_notice_seen,
+        notifications: draft.notifications,
+        background_interval_ms: draft.background_interval_ms,
+        ..Settings::default()
+    }
+}
+
 fn notice_line(ui: &mut egui::Ui, notice: &Notice) {
     let t = theme::current(ui.ctx());
     let (level, text) = match notice {
@@ -375,10 +391,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 reset = ui.button(tr!("settings.reset")).clicked();
             });
             if reset {
-                // The language is a live choice: resetting the other settings keeps it.
-                let language = app.settings_draft.language;
-                app.settings_draft = Settings::default();
-                app.settings_draft.language = language;
+                app.settings_draft = reset_edited_fields(&app.settings_draft);
             }
             if save {
                 let mut s = app.settings_draft.clone();
