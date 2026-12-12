@@ -654,6 +654,11 @@ mod tests {
             "/tmp/snap/firefox/x",
             "/snap",
             "/home/u/snap/x",
+            "/tmp/flatpak/app/org.evil.App/x86_64/stable/abc/files/bin/evil",
+            "/tmp/x/flatpak/app/org.evil.App/y",
+            "/home/u/Downloads/.local/share/flatpak/app/org.evil.App/y",
+            "/var/lib/flatpak/app",
+            "/var/lib/flatpak/app/org.evil.App",
         ] {
             assert_eq!(container_owner(Path::new(path)), None, "{path}");
         }
