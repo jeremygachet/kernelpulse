@@ -70,7 +70,9 @@ mod tests {
             "&lt;a href=&quot;x&quot;&gt;&amp;&#39;"
         );
         assert_eq!(plain_text_name("a\u{202e}b\nc", 100), "a b c");
-        assert_eq!(plain_text_name("café 日本語", 100), "café 日本語");
+        // Non-ASCII letters are kept (escaped here: the sources hold no French text).
+        let accented = "caf\u{e9} \u{65e5}\u{672c}";
+        assert_eq!(plain_text_name(accented, 100), accented);
     }
 
     #[test]
