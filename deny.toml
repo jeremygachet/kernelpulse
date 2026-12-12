@@ -10,7 +10,6 @@ all-features = true
 # Review each entry at every lot; remove it as soon as the dependency is bumped or replaced.
 ignore = [
     # Unmaintained notices without a fixed version.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice; no replacement available, used for timestamps only" },
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; transitive via egui font stack, not reachable from untrusted data" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; transitive via the Linux notification / keyring stack" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; transitive via the Linux notification / keyring stack" },

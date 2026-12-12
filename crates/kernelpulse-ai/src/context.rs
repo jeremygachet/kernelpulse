@@ -403,8 +403,8 @@ pub fn build(i: &ContextInput) -> String {
         );
     }
     for a in i.past_anomalies.iter().take(10) {
-        let when = chrono::DateTime::from_timestamp(a.ts as i64, 0)
-            .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+        let when = jiff::Timestamp::from_second(a.ts as i64)
+            .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
             .unwrap_or_default();
         let _ = writeln!(
             o,

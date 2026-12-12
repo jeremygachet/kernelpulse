@@ -78,13 +78,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
             );
             kv(
                 tr!("process.details.started"),
-                chrono::DateTime::from_timestamp(p.start_time as i64, 0)
-                    .map(|d| {
-                        d.with_timezone(&chrono::Local)
-                            .format("%Y-%m-%d %H:%M:%S")
-                            .to_string()
-                    })
-                    .unwrap_or_default(),
+                super::local_time::format_local(p.start_time as f64, "%Y-%m-%d %H:%M:%S"),
             );
             kv(tr!("process.details.duration"), fmt_duration(p.run_time));
             kv(

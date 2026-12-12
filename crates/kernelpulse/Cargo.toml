@@ -32,7 +32,7 @@ renderer-wgpu = ["eframe/wgpu"]
 kernelpulse-core.workspace = true
 kernelpulse-ai.workspace = true
 anyhow.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 eframe.workspace = true
 # `subset` embeds only the icons listed in `ui/icons.rs` (compile-time font subsetting).
 egui-phosphor = { workspace = true, features = ["subset"] }

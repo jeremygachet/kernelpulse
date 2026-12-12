@@ -266,10 +266,10 @@ fn shows_db_size_and_last_purge() {
         &h,
         &format!("Size: {}", fmt_bytes(3 * 1024 * 1024, Lang::En))
     ));
-    let when = chrono::DateTime::from_timestamp(common::FIXTURE_TS as i64, 0)
+    let when = jiff::Timestamp::from_second(common::FIXTURE_TS as i64)
         .unwrap()
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M")
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M")
         .to_string();
     assert!(has(&h, &format!("Last purge: {when}")));
 

@@ -301,13 +301,7 @@ fn cap_level(status: CapStatus) -> theme::Level {
 
 /// Date and time of a Unix timestamp, in the local time zone.
 fn fmt_when(ts: f64) -> String {
-    chrono::DateTime::from_timestamp(ts as i64, 0)
-        .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
+    super::local_time::format_local(ts, "%Y-%m-%d %H:%M")
 }
 
 /// Lines describing the machine.

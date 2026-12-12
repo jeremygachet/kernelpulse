@@ -10,6 +10,7 @@ pub mod diagnostic_view;
 mod history_view;
 pub mod icons;
 pub mod live;
+pub mod local_time;
 pub mod problems_view;
 pub mod process_table;
 mod process_view;
