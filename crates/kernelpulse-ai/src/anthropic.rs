@@ -157,6 +157,7 @@ impl AiProvider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::AiError;
 
     #[test]
     fn parses_text_blocks_and_usage() {
@@ -188,6 +189,46 @@ mod tests {
                 .to_string()
                 .contains("declined")
         );
+    }
+
+    #[test]
+    fn refusal_is_a_typed_error() {
+        // CR60: the interface translates `AiError`, not free text.
+        let v = json!({
+            "stop_reason": "refusal",
+            "stop_details": {"explanation": "non"},
+            "content": []
+        });
+        let e = parse_response(&v).unwrap_err();
+        assert!(matches!(
+            e.downcast_ref::<AiError>(),
+            Some(AiError::Refused(why)) if why.contains("non")
+        ));
+    }
+
+    #[test]
+    fn empty_response_is_a_typed_error() {
+        let v =
+            json!({"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}]});
+        let e = parse_response(&v).unwrap_err();
+        assert!(matches!(
+            e.downcast_ref::<AiError>(),
+            Some(AiError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn truncation_notice_is_english_code_text() {
+        // CR27: no French text is hard-coded in the report whatever the interface language.
+        let v = json!({
+            "stop_reason": "max_tokens",
+            "content": [{"type": "text", "text": "partial"}],
+        });
+        let r = parse_response(&v).unwrap();
+        assert!(r.text.starts_with("partial"));
+        assert!(r.text.is_ascii(), "{}", r.text);
+        assert!(!r.text.contains("réponse"));
+        assert!(r.text.contains("truncated"), "{}", r.text);
     }
 
     #[test]
