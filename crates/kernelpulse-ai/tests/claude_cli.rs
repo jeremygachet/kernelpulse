@@ -91,6 +91,28 @@ fn cli_timeout_kills_child() {
     assert!(!alive(&read(&d, "child.pid")), "grandchild survived");
 }
 
+/// On a normal exit the helpers the CLI left behind are stopped too, as on Windows (Job Object
+/// closed with the guard).
+#[test]
+fn cli_success_stops_helpers_left_behind() {
+    let (d, bin) = fake("leftover");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    let report = p.analyze("sys", "ctx").unwrap();
+    assert_eq!(report.text, "hello report");
+    let helper = read(&d, "child.pid");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while alive(&helper) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let survived = alive(&helper);
+    if survived {
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", helper.trim()])
+            .status();
+    }
+    assert!(!survived, "the helper left behind survived the run");
+}
+
 #[test]
 fn prompt_sent_on_stdin_not_args() {
     let (d, bin) = fake("success");

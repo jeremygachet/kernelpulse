@@ -162,3 +162,95 @@ mod imp {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::Read;
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timeout waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether the process runs (a zombie waiting to be reaped does not).
+    fn alive(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            // The state is the field after the closing parenthesis of the command name.
+            Ok(stat) => !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'),
+            Err(_) => false,
+        }
+    }
+
+    fn stop(pid: u32) {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+
+    fn sleeper() -> Child {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("60").stdin(Stdio::null());
+        configure(&mut cmd);
+        cmd.spawn().expect("start sleep")
+    }
+
+    /// A shell that leaves a `sleep` of its own process group behind and exits: returns the
+    /// shell (not reaped yet) and the PID of the `sleep`.
+    fn shell_with_leftover() -> (Child, u32) {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 60 >/dev/null 2>&1 & echo $!"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        configure(&mut cmd);
+        let mut shell = cmd.spawn().expect("start sh");
+        let mut out = String::new();
+        shell
+            .stdout
+            .take()
+            .expect("stdout")
+            .read_to_string(&mut out)
+            .expect("read the PID");
+        let leftover = out.trim().parse().expect("PID of the leftover");
+        (shell, leftover)
+    }
+
+    /// Dropping the guard kills the tree on Unix as it does on Windows (Job Object).
+    #[test]
+    fn dropping_the_guard_kills_the_group() {
+        let mut child = sleeper();
+        let guard = attach(&child);
+        assert!(alive(child.id()));
+        drop(guard);
+        wait_until("the child to be killed", || {
+            child.try_wait().expect("try_wait").is_some()
+        });
+    }
+
+    /// `kill_tree` on a child that was already reaped must not signal its group id: the number
+    /// may have been recycled as the group of an unrelated program.
+    #[test]
+    fn kill_tree_skips_a_child_that_was_already_reaped() {
+        let (mut shell, leftover) = shell_with_leftover();
+        shell.wait().expect("reap the shell");
+        kill_tree(&mut shell);
+        std::thread::sleep(Duration::from_millis(200));
+        let survived = alive(leftover);
+        stop(leftover);
+        assert!(survived, "the group of a reaped child must not be signalled");
+    }
+
+    /// While the child runs, `kill_tree` still stops the whole group.
+    #[test]
+    fn kill_tree_stops_a_running_child() {
+        let mut child = sleeper();
+        kill_tree(&mut child);
+        assert!(child.try_wait().expect("try_wait").is_some());
+    }
+}
