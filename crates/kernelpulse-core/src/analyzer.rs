@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{IgnoreBinding, IgnoreRule, Os, Settings, Thresholds};
 use crate::history::{History, ProcSample, ProcSeries};
-use crate::identity::{AppIdentity, CachedLookup, IdentityLookup, Signature};
+use crate::identity::{AppIdentity, BackgroundLookup, IdentityLookup, Signature};
 use crate::lang::Lang;
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, fmt_bytes, fmt_rate};
 
@@ -418,7 +418,7 @@ impl Analyzer {
             short_exits: HashMap::new(),
             active: Vec::new(),
             external: Vec::new(),
-            identity: Box::new(CachedLookup::new()),
+            identity: Box::new(BackgroundLookup::new()),
             os: Os::current(),
         }
     }

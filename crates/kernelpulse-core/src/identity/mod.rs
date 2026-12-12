@@ -13,7 +13,7 @@ pub mod catalog;
 pub mod linux;
 pub mod windows;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -333,6 +333,19 @@ impl CachedLookup {
     }
 }
 
+impl CachedLookup {
+    /// The remembered publisher of `exe`, without computing anything. `None` when the question
+    /// has not been answered yet for the current file.
+    fn peek_publisher(&self, exe: &Path) -> Option<Option<String>> {
+        self.with_entry(exe, |e| e.publisher.clone())
+    }
+
+    /// The remembered hash of `exe`, without computing anything.
+    fn peek_sha256(&self, exe: &Path) -> Option<Option<String>> {
+        self.with_entry(exe, |e| e.sha256.clone())
+    }
+}
+
 impl Default for CachedLookup {
     fn default() -> Self {
         Self::new()
@@ -363,5 +376,98 @@ impl IdentityLookup for CachedLookup {
         let hash = sha256(exe).ok();
         self.with_entry(exe, |e| e.sha256 = Some(hash.clone()));
         hash
+    }
+}
+
+/// Which question a background job answers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Question {
+    Publisher,
+    Sha256,
+}
+
+/// [`IdentityLookup`] that never computes in the calling thread.
+///
+/// A signature check or a hash can take seconds (a multi-gigabyte executable, a locked file,
+/// `WinVerifyTrust`); the analyzer asks from threads that hold the shared state or the settings
+/// lock, so a slow answer would freeze the interface and the sampler. The first question about
+/// a file is answered `None` ("no match yet") and computed on a short-lived worker thread; the
+/// later ones are answered from the [`CachedLookup`] behind it. A rule bound to the publisher
+/// or the hash therefore applies from the next analysis once the answer is ready.
+pub struct BackgroundLookup {
+    inner: Arc<CachedLookup>,
+    pending: Arc<Mutex<HashSet<(PathBuf, Question)>>>,
+}
+
+impl BackgroundLookup {
+    /// Lookup over the real machine.
+    pub fn new() -> Self {
+        Self::with_identifier(Arc::new(Identifier::new(Env::system())))
+    }
+
+    pub fn with_identifier(identifier: Arc<Identifier>) -> Self {
+        Self {
+            inner: Arc::new(CachedLookup::with_identifier(identifier)),
+            pending: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    /// Starts computing the answer unless it is already being computed.
+    fn spawn(&self, exe: &Path, question: Question) {
+        let key = (exe.to_path_buf(), question);
+        if !self
+            .pending
+            .lock()
+            .expect("pending lookups")
+            .insert(key.clone())
+        {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let pending = Arc::clone(&self.pending);
+        let spawned = std::thread::Builder::new()
+            .name("kernelpulse-identity".into())
+            .spawn({
+                let key = key.clone();
+                move || {
+                    match key.1 {
+                        Question::Publisher => {
+                            inner.publisher(&key.0);
+                        }
+                        Question::Sha256 => {
+                            inner.sha256(&key.0);
+                        }
+                    }
+                    pending.lock().expect("pending lookups").remove(&key);
+                }
+            });
+        if spawned.is_err() {
+            // No thread available: forget the job, the next analysis tries again.
+            self.pending.lock().expect("pending lookups").remove(&key);
+        }
+    }
+}
+
+impl Default for BackgroundLookup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IdentityLookup for BackgroundLookup {
+    fn publisher(&self, exe: &Path) -> Option<String> {
+        if let Some(known) = self.inner.peek_publisher(exe) {
+            return known;
+        }
+        self.spawn(exe, Question::Publisher);
+        None
+    }
+
+    fn sha256(&self, exe: &Path) -> Option<String> {
+        if let Some(known) = self.inner.peek_sha256(exe) {
+            return known;
+        }
+        self.spawn(exe, Question::Sha256);
+        None
     }
 }
