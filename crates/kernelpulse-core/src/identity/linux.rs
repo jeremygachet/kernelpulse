@@ -180,9 +180,24 @@ fn container_owner(path: &Path) -> Option<(&'static str, String)> {
             return (rest.contains('/') && name != "bin").then(|| ("snap", name.to_string()));
         }
     }
-    let (_, rest) = text.split_once("/flatpak/app/")?;
+    let rest = flatpak_app_rest(&text)?;
     let id = rest.split('/').next().filter(|n| !n.is_empty())?;
     rest.contains('/').then(|| ("flatpak", id.to_string()))
+}
+
+/// The part of `text` below a real flatpak install root: the system one, or the per-user one
+/// directly under a home folder. A `flatpak/app` folder anywhere else (`/tmp/x/flatpak/app/...`)
+/// is not an install, so a binary dropped there must not be taken for a packaged one.
+fn flatpak_app_rest(text: &str) -> Option<&str> {
+    if let Some(rest) = text.strip_prefix("/var/lib/flatpak/app/") {
+        return Some(rest);
+    }
+    let home_rest = text.strip_prefix("/root/").or_else(|| {
+        text.strip_prefix("/home/")
+            .and_then(|r| r.split_once('/'))
+            .map(|(_, r)| r)
+    })?;
+    home_rest.strip_prefix(".local/share/flatpak/app/")
 }
 
 fn package_owner(env: &Env, path: &Path) -> Ownership {
