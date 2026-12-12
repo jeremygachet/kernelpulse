@@ -735,6 +735,12 @@ pub fn get_priority(pid: Pid) -> Option<i32> {
 /// use kernelpulse_core::actions::send;
 /// ```
 ///
+/// The raw system call of the platform layer is not reachable from outside the crate either:
+///
+/// ```compile_fail
+/// use kernelpulse_core::platform::proc_ctl::send_signal;
+/// ```
+///
 /// While the verified variants are public:
 ///
 /// ```
