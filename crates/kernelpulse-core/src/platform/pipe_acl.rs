@@ -68,3 +68,33 @@ pub fn cancel_pending_io(handle: usize) {
         CancelIoEx(handle as *mut std::ffi::c_void, std::ptr::null());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::user_only_sddl;
+
+    #[test]
+    fn descriptor_names_the_user_sid_not_the_owner_rights() {
+        // CR50: "owner rights" follows the owner the system picks when the pipe is created,
+        // which is the Administrators group for an elevated token. The user is named instead.
+        let sddl = user_only_sddl("S-1-5-21-1004336348-1177238915-682003330-1001").unwrap();
+        assert_eq!(
+            sddl,
+            "D:P(A;;GA;;;S-1-5-21-1004336348-1177238915-682003330-1001)"
+        );
+        assert!(!sddl.contains("OW"));
+    }
+
+    #[test]
+    fn descriptor_refuses_anything_that_is_not_a_sid() {
+        for bad in [
+            "",
+            "OW",
+            "S-1-5-21-1)(A;;GA;;;WD",
+            "S-1-5-21 -1",
+            "(A;;GA;;;WD)",
+        ] {
+            assert_eq!(user_only_sddl(bad), None, "{bad:?}");
+        }
+    }
+}
