@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kernelpulse_collector::lock::InstanceLock;
+use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext};
 use kernelpulse_collector::{CappedLog, Cli, data_dir_with_env, parse_args};
 use kernelpulse_core::config::Settings;
@@ -76,6 +76,66 @@ fn second_instance_is_refused() {
     assert!(
         InstanceLock::acquire(dir.path()).is_ok(),
         "the lock is released when its owner goes away"
+    );
+}
+
+/// CR17: contention is the only benign lock failure; every other one is a real error.
+#[test]
+fn lock_errors_tell_contention_from_io_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = InstanceLock::acquire(dir.path()).unwrap();
+    assert!(
+        matches!(
+            InstanceLock::acquire(dir.path()),
+            Err(LockError::AlreadyRunning)
+        ),
+        "a held lock is reported as AlreadyRunning"
+    );
+    drop(held);
+
+    // A directory cannot be created under an ordinary file.
+    let file = dir.path().join("plain-file");
+    std::fs::write(&file, b"x").unwrap();
+    let err = InstanceLock::acquire(&file.join("runtime")).expect_err("the directory is unusable");
+    assert!(
+        !matches!(err, LockError::AlreadyRunning),
+        "an I/O failure is not 'already running': {err}"
+    );
+}
+
+/// CR17: a collector that cannot even create its lock must not exit as if all were well.
+#[test]
+fn unusable_runtime_dir_makes_the_collector_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let not_a_dir = dir.path().join("plain-file");
+    std::fs::write(&not_a_dir, b"x").unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_RUNTIME_DIR", &not_a_dir)
+        .status()
+        .expect("the collector binary starts");
+    assert!(
+        !status.success(),
+        "a lock that cannot be taken for a real reason is a failure: {status}"
+    );
+}
+
+/// CR17: the second launch (autostart + manual start) stays a quiet success.
+#[test]
+fn second_launch_exits_quietly() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("runtime");
+    let _held = InstanceLock::acquire(&runtime.join("kernelpulse")).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .status()
+        .expect("the collector binary starts");
+    assert!(
+        status.success(),
+        "a second launch is not a failure: {status}"
     );
 }
 
