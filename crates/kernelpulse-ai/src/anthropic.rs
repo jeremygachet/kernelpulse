@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::provider::{AiProvider, AiReport, Timeouts, http};
+use crate::provider::{AiError, AiProvider, AiReport, Timeouts, http};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
@@ -30,7 +30,8 @@ impl AnthropicProvider {
     pub fn from_env(model: &str, effort: &str) -> Result<Self> {
         let api_key = std::env::var("ANTHROPIC_API_KEY")
             .ok()
-            .filter(|k| !k.trim().is_empty())
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
             .ok_or_else(|| anyhow!("the ANTHROPIC_API_KEY environment variable is not set"))?;
         Ok(Self::new(
             api_key,
@@ -97,7 +98,7 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
             .pointer("/stop_details/explanation")
             .and_then(Value::as_str)
             .unwrap_or("no explanation provided");
-        bail!("the model declined the request: {why}");
+        return Err(AiError::Refused(format!("the model declined to answer ({why})")).into());
     }
     let text = v
         .get("content")
@@ -112,7 +113,7 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
         })
         .unwrap_or_default();
     if text.trim().is_empty() {
-        bail!("empty response from the model");
+        return Err(AiError::Malformed("empty response from the model".into()).into());
     }
     let mut out = AiReport {
         text,
@@ -131,8 +132,10 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
             .unwrap_or(0),
     };
     if v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens") {
+        // Same English marker as the Gemini provider: no interface language leaks into the
+        // report text.
         out.text
-            .push_str("\n\n_(réponse tronquée : limite de longueur atteinte)_");
+            .push_str("\n\n_(truncated response: length limit reached)_");
     }
     Ok(out)
 }
@@ -188,6 +191,45 @@ mod tests {
                 .to_string()
                 .contains("declined")
         );
+    }
+
+    #[test]
+    fn refusal_is_a_typed_error() {
+        // CR60: the interface translates `AiError`, not free text.
+        let v = json!({
+            "stop_reason": "refusal",
+            "stop_details": {"explanation": "non"},
+            "content": []
+        });
+        let e = parse_response(&v).unwrap_err();
+        assert!(matches!(
+            e.downcast_ref::<AiError>(),
+            Some(AiError::Refused(why)) if why.contains("non")
+        ));
+    }
+
+    #[test]
+    fn empty_response_is_a_typed_error() {
+        let v =
+            json!({"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}]});
+        let e = parse_response(&v).unwrap_err();
+        assert!(matches!(
+            e.downcast_ref::<AiError>(),
+            Some(AiError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn truncation_notice_is_english_code_text() {
+        // CR27: no French text is hard-coded in the report whatever the interface language.
+        let v = json!({
+            "stop_reason": "max_tokens",
+            "content": [{"type": "text", "text": "partial"}],
+        });
+        let r = parse_response(&v).unwrap();
+        assert!(r.text.starts_with("partial"));
+        assert!(r.text.is_ascii(), "{}", r.text);
+        assert!(r.text.contains("truncated"), "{}", r.text);
     }
 
     #[test]

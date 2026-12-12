@@ -39,6 +39,12 @@ const FRENCH_WORDS: &[&str] = &[
     "graphique",
     "autres",
     "onglets",
+    "terminaisons",
+    "rapides",
+    "horodatage",
+    "secondes",
+    "fractionnaire",
+    "masque",
 ];
 
 /// Macros / calls whose string literals are error, log or panic messages.
@@ -67,7 +73,8 @@ const MESSAGE_CALLS: &[&str] = &[
 // Named exclusion.
 
 /// Exclusion: test literals that intentionally contain accents (secret-masking tests, for
-/// example `/home/élodie` and the `<masqué>` mask). Permanent, no task removes it.
+/// example `/home/élodie`). Permanent, no task removes it. The mask itself is English, which a
+/// test of `redact.rs` checks.
 fn has_intentional_accent_literals(rel: &str) -> bool {
     rel == "crates/kernelpulse-core/src/redact.rs"
 }

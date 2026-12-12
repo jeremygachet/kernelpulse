@@ -183,7 +183,7 @@ impl History {
                         name: p.name.clone(),
                         kind: ProcEventKind::Started,
                         lifetime: 0.0,
-                        cmd: p.command_line(),
+                        cmd: p.redacted_command_line(),
                     });
                 }
                 ProcSeries {
@@ -305,6 +305,46 @@ mod tests {
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].kind, ProcEventKind::Exited);
         assert_eq!(ev[0].pid, 10);
+    }
+
+    #[test]
+    fn started_event_masks_secrets_even_after_an_apostrophe() {
+        // CR09: an apostrophe inside a word must not fuse the following arguments into one
+        // quoted blob that the masking rules never inspect.
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![]));
+        let mut p = proc(10, 1);
+        p.cmd = [
+            "prog",
+            "--name=O'Brien",
+            "--password",
+            "hunter2",
+            "--token",
+            "abc123",
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        let ev = h.push(&snap(1.0, vec![p.clone()]));
+        assert_eq!(ev.len(), 1);
+        for secret in ["hunter2", "abc123"] {
+            assert!(!ev[0].cmd.contains(secret), "{}", ev[0].cmd);
+        }
+        // The event is also what the store re-masks: the round trip must stay clean.
+        let stored = crate::redact::redact_for_storage(&ev[0].cmd);
+        for secret in ["hunter2", "abc123"] {
+            assert!(!stored.contains(secret), "{stored}");
+        }
+        // Windows path with an apostrophe in the user name.
+        p.cmd = vec![
+            r"C:\Users\O'Neil\x.exe".to_string(),
+            "--token".to_string(),
+            "abc".to_string(),
+        ];
+        p.pid = 11;
+        let ev = h.push(&snap(2.0, vec![p]));
+        let started = ev.iter().find(|e| e.pid == 11).unwrap();
+        assert!(!started.cmd.contains("abc"), "{}", started.cmd);
     }
 
     #[test]

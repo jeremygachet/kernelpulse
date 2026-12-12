@@ -75,13 +75,14 @@ fn write_rate_under_budget() {
 
 #[test]
 fn bench_runs_fake_binary_and_reports() {
-    // The fake binary outlives the 3 s window so the third tick never races its exit.
+    // The fake binary outlives the 3 s window by a wide margin so no tick races its exit,
+    // even when a loaded machine makes each process refresh take seconds (it is killed at the end).
     #[cfg(unix)]
-    let (program, args) = ("sleep", vec!["6".to_string()]);
+    let (program, args) = ("sleep", vec!["60".to_string()]);
     #[cfg(windows)]
     let (program, args) = (
         "ping",
-        vec!["-n".to_string(), "7".to_string(), "127.0.0.1".to_string()],
+        vec!["-n".to_string(), "61".to_string(), "127.0.0.1".to_string()],
     );
     let samples = sample_command(std::path::Path::new(program), &args, 3, 1000).unwrap();
     assert_eq!(samples.len(), 3);

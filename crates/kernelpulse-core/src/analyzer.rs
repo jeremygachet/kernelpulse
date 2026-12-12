@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{IgnoreBinding, IgnoreRule, Os, Settings, Thresholds};
 use crate::history::{History, ProcSample, ProcSeries};
-use crate::identity::{AppIdentity, CachedLookup, IdentityLookup, Signature};
+use crate::identity::{AppIdentity, BackgroundLookup, IdentityLookup, Signature};
 use crate::lang::Lang;
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, fmt_bytes, fmt_rate};
 
@@ -418,7 +418,7 @@ impl Analyzer {
             short_exits: HashMap::new(),
             active: Vec::new(),
             external: Vec::new(),
-            identity: Box::new(CachedLookup::new()),
+            identity: Box::new(BackgroundLookup::new()),
             os: Os::current(),
         }
     }
@@ -539,7 +539,7 @@ impl Analyzer {
                     AnomalyKind::CrashLoop,
                     Severity::Warning,
                     format!(
-                        "{} terminaisons rapides (< 30 s) en {:.0} s",
+                        "{} quick exits (< 30 s) in {:.0} s",
                         q.len(),
                         t.crash_loop_window_secs
                     ),
@@ -733,6 +733,36 @@ mod tests {
         // No duplicate on the next cycle: the anomaly stays active but is no longer "new".
         assert!(a.run(&h, &[], 1, &cfg).is_empty());
         assert_eq!(a.active.len(), 1);
+    }
+
+    #[test]
+    fn crash_loop_message_is_english() {
+        // CR59: analyzer messages are English like the rest of the code.
+        let cfg = Settings::default();
+        let mut a = Analyzer::new();
+        let mut h = History::new(600.0);
+        h.system.push_back(crate::history::SystemSample {
+            ts: 100.0,
+            cpu: 0.0,
+            mem_used: 0,
+        });
+        let events: Vec<_> = (0..5)
+            .map(|i| ProcEvent {
+                ts: 90.0 + i as f64,
+                pid: 1000 + i,
+                name: "crashy".into(),
+                kind: ProcEventKind::Exited,
+                lifetime: 2.0,
+                cmd: String::new(),
+            })
+            .collect();
+        let fresh = a.run(&h, &events, 1, &cfg);
+        assert!(fresh[0].message.is_ascii(), "{}", fresh[0].message);
+        assert!(
+            fresh[0].message.contains("quick exits"),
+            "{}",
+            fresh[0].message
+        );
     }
 
     // ---- Ignore rules (T19) ----
@@ -989,6 +1019,35 @@ mod tests {
         let (mut a, calls) = analyzer_with(Some("Acme Corp"), Some("ff"));
         a.run(&h, &[], 1 << 40, &cfg);
         assert!(calls.load(Ordering::SeqCst) > 0);
+    }
+
+    #[test]
+    fn default_analyzer_never_hashes_in_the_calling_thread() {
+        // CR13: the default identity lookup answers "not ready" at once and computes in the
+        // background, so a big executable cannot freeze the thread that holds the shared lock.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("encoder");
+        std::fs::write(&exe, b"abc").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let cfg = settings_with(vec![rule(&exe, IgnoreBinding::Sha256(abc.into()), None)]);
+        let h = busy_history(&exe, 10);
+        let mut a = Analyzer::new();
+        assert_eq!(
+            a.run(&h, &[], 1 << 40, &cfg).len(),
+            1,
+            "the hash is not ready on the first analysis: the rule is treated as unmatched"
+        );
+        // Once the background hash is ready, the rule applies.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            a.run(&h, &[], 1 << 40, &cfg);
+            if a.active.is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "rule never applied");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     fn identity(signature: Signature) -> AppIdentity {

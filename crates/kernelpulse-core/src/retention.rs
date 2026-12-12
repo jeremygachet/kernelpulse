@@ -5,6 +5,13 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Shortest and longest duration (hours or days) of any tier, the range of the interface.
+const MIN_DURATION: u32 = 1;
+const MAX_DURATION: u32 = 3650;
+/// Range of the size ceiling (MB), the range of the interface.
+const MIN_DB_MB: u32 = 10;
+const MAX_DB_MB: u32 = 100_000;
+
 /// Durations of the three storage tiers of one kind of measure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tiers {
@@ -37,6 +44,24 @@ pub struct RetentionPolicy {
 }
 
 impl RetentionPolicy {
+    /// The policy with every value brought back into the range the interface allows, so that a
+    /// hand-edited or damaged `settings.json` cannot make the maintenance wipe the history
+    /// (zero days, zero ceiling) or overflow a computation.
+    pub fn clamped(self) -> Self {
+        let tiers = |t: Tiers| Tiers {
+            raw_hours: t.raw_hours.clamp(MIN_DURATION, MAX_DURATION),
+            minute_days: t.minute_days.clamp(MIN_DURATION, MAX_DURATION),
+            hour_days: t.hour_days.clamp(MIN_DURATION, MAX_DURATION),
+        };
+        Self {
+            system: tiers(self.system),
+            process: tiers(self.process),
+            events_days: self.events_days.clamp(MIN_DURATION, MAX_DURATION),
+            anomalies_days: self.anomalies_days.clamp(MIN_DURATION, MAX_DURATION),
+            max_db_mb: self.max_db_mb.clamp(MIN_DB_MB, MAX_DB_MB),
+        }
+    }
+
     /// Values of a preset. `Custom` has no values of its own: it returns the Standard values as a
     /// starting point for the user to edit.
     pub fn preset(preset: Preset) -> Self {
@@ -96,7 +121,8 @@ pub fn estimate_db_bytes(
     };
     let system = rows(&p.system, system_interval_s) * SYSTEM_ROW_BYTES;
     let process = rows(&p.process, process_interval_s) * top_n as f64 * PROCESS_ROW_BYTES;
-    let events = f64::from(p.events_days + p.anomalies_days) * EVENTS_PER_DAY * EVENT_ROW_BYTES;
+    let events =
+        (f64::from(p.events_days) + f64::from(p.anomalies_days)) * EVENTS_PER_DAY * EVENT_ROW_BYTES;
     (system + process + events) as u64
 }
 

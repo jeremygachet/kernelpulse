@@ -285,7 +285,7 @@ impl From<SettingsWire> for Settings {
             ai_effort: w.ai_effort.unwrap_or(d.ai_effort),
             background_interval_ms: w.background_interval_ms.unwrap_or(d.background_interval_ms),
             persist_process_secs: w.persist_process_secs.unwrap_or(d.persist_process_secs),
-            retention: w.retention.unwrap_or(d.retention),
+            retention: w.retention.map_or(d.retention, RetentionPolicy::clamped),
             ai_provider: w.ai_provider.unwrap_or(d.ai_provider),
             ai_models,
             ignore: w.ignore.unwrap_or(d.ignore),
@@ -318,18 +318,97 @@ pub fn data_dir() -> PathBuf {
 impl Settings {
     pub fn load() -> Self {
         config_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .map(|p| Self::load_from(&p))
             .unwrap_or_default()
+    }
+
+    /// Reads the settings stored at `path`.
+    ///
+    /// A missing file gives the defaults. A file that cannot be read as a whole, or in which
+    /// some field is invalid (for instance a value written by a newer version), is copied to
+    /// `<name>.bak` first (the next save would overwrite it), and every valid field is kept:
+    /// only the invalid ones fall back to their default.
+    pub fn load_from(path: &Path) -> Self {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("cannot read {}: {e}", path.display());
+                }
+                return Self::default();
+            }
+        };
+        let (settings, intact) = Self::parse_lenient(&String::from_utf8_lossy(&bytes));
+        if !intact {
+            let backup = backup_path(path);
+            log::warn!(
+                "{} is damaged or has invalid fields, kept as {}",
+                path.display(),
+                backup.display()
+            );
+            if let Err(e) = std::fs::write(&backup, &bytes) {
+                log::warn!("cannot write {}: {e}", backup.display());
+            }
+        }
+        settings
+    }
+
+    /// Parses settings text; the flag is false when something had to be dropped.
+    fn parse_lenient(text: &str) -> (Self, bool) {
+        if let Ok(settings) = serde_json::from_str::<Settings>(text) {
+            return (settings, true);
+        }
+        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(text) else {
+            return (Self::default(), false);
+        };
+        let valid: serde_json::Map<String, serde_json::Value> = fields
+            .into_iter()
+            .filter(|(key, value)| {
+                let one = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+                let ok = serde_json::from_value::<SettingsWire>(one.into()).is_ok();
+                if !ok {
+                    log::warn!("settings field `{key}` is invalid, using its default");
+                }
+                ok
+            })
+            .collect();
+        let settings = serde_json::from_value(valid.into()).unwrap_or_default();
+        (settings, false)
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
         let path =
             config_path().ok_or_else(|| anyhow::anyhow!("configuration directory not found"))?;
+        self.save_to(&path)
+    }
+
+    /// Writes the settings to `path`, creating its directory. The content goes to a temporary
+    /// file of the same directory, which then replaces the target in one step: a crash leaves
+    /// either the old file or the new one, never a truncated one.
+    pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
+        use std::io::Write;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+        tmp_name.push(format!(".{}.tmp", std::process::id()));
+        let tmp = path.with_file_name(tmp_name);
+        let write = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, path)
+        };
+        write().inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
         Ok(())
     }
+}
+
+/// `settings.json` -> `settings.json.bak`.
+fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bak");
+    path.with_file_name(name)
 }

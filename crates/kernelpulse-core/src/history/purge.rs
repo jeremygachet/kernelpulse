@@ -172,7 +172,6 @@ impl Store {
     /// kept for reuse and the file stops growing instead.
     pub fn enforce_size_cap(&mut self, max_bytes: u64) -> Result<usize> {
         let mut deleted = 0;
-        let mut step: Option<f64> = None;
         loop {
             let used = self.used_bytes()?;
             if used <= max_bytes {
@@ -184,26 +183,68 @@ impl Store {
             if oldest >= newest {
                 break;
             }
-            // First guess: the share of the time span that matches the share of excess bytes,
-            // then double while it is not enough.
-            let step_secs = step.map_or_else(
-                || {
-                    let excess = (used - max_bytes) as f64 / used as f64;
-                    ((newest - oldest) * excess * 1.1).max(3_600.0)
-                },
-                |s| s * 2.0,
-            );
-            step = Some(step_secs);
-            let cutoff = (oldest + step_secs).min(newest);
+            let total = self.total_rows()?;
+            // The bytes are not spread evenly over time (the recent tiers are the dense ones),
+            // so the cutoff is searched by rows: the oldest rows, in proportion to the share of
+            // bytes to shed (with a small margin). Whatever is left over is handled by the next
+            // pass, which measures again.
+            let excess = (used - max_bytes) as f64 / used as f64;
+            let target = ((total as f64 * excess * 1.05).ceil() as u64).clamp(1, total);
+            let cutoff = self.cutoff_for_rows(oldest, newest, target)?;
+            let mut pass = 0;
             for table in all_tables() {
-                deleted += delete_older_than(&self.conn, table, cutoff)?;
+                pass += delete_older_than(&self.conn, table, cutoff)?;
             }
+            if pass == 0 {
+                break;
+            }
+            deleted += pass;
         }
         if deleted > 0 {
             self.free_pages("PRAGMA incremental_vacuum")?;
             self.truncate_wal()?;
         }
         Ok(deleted)
+    }
+
+    /// Number of rows over every table.
+    fn total_rows(&self) -> Result<u64> {
+        self.rows_before(f64::INFINITY)
+    }
+
+    /// Number of rows, over every table, strictly older than `cutoff`.
+    fn rows_before(&self, cutoff: f64) -> Result<u64> {
+        let mut total = 0u64;
+        for table in all_tables() {
+            let n: i64 = self.conn.query_row(
+                &format!("SELECT COUNT(*) FROM {} WHERE ts < ?1", table.name),
+                [cutoff],
+                |r| r.get(0),
+            )?;
+            total += n.max(0) as u64;
+        }
+        Ok(total)
+    }
+
+    /// Smallest cutoff in `(oldest, newest]` that has at least `target_rows` rows older than it
+    /// (bisection), or `newest` when even that leaves fewer: the newest instant is never deleted.
+    fn cutoff_for_rows(&self, oldest: f64, newest: f64, target_rows: u64) -> Result<f64> {
+        if self.rows_before(newest)? < target_rows {
+            return Ok(newest);
+        }
+        let (mut lo, mut hi) = (oldest, newest);
+        for _ in 0..64 {
+            let mid = lo + (hi - lo) / 2.0;
+            if mid <= lo || mid >= hi {
+                break;
+            }
+            if self.rows_before(mid)? >= target_rows {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        Ok(hi)
     }
 
     /// Gives back at most `max_pages` free pages to the file system.

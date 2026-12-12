@@ -19,7 +19,7 @@ const SENSITIVE: &[&str] = &[
     "private",
 ];
 
-const MASK: &str = "<masqué>";
+const MASK: &str = "<masked>";
 
 fn is_sensitive_name(name: &str) -> bool {
     let n = name.trim_start_matches('-').to_ascii_lowercase();
@@ -81,18 +81,46 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     out
 }
 
-/// Masks the user name in a personal path (`/home/alice/...`, `C:\Users\alice\...`).
-pub fn redact_home(path: &str) -> String {
-    for prefix in ["/home/", "/Users/", "C:\\Users\\", "c:\\users\\"] {
-        if let Some(rest) = path.strip_prefix(prefix) {
-            let sep = if prefix.contains('\\') { '\\' } else { '/' };
-            return match rest.split_once(sep) {
-                Some((_, tail)) => format!("{prefix}<user>{sep}{tail}"),
-                None => format!("{prefix}<user>"),
-            };
+/// Masks the user name in every personal path found in `text`: `/home/alice/...`,
+/// `/Users/alice/...` and `<drive>:\Users\alice\...` (any drive, any letter case on Windows),
+/// whether the path is the whole text or sits inside it (`--config=/home/alice/x`,
+/// `file:///home/alice/x`, `-Dpath=C:\Users\alice`).
+pub fn redact_home(text: &str) -> String {
+    /// Marker, separator that ends the user name, and whether the marker ignores letter case.
+    const MARKERS: [(&str, char, bool); 3] = [
+        ("/home/", '/', false),
+        ("/Users/", '/', false),
+        ("\\users\\", '\\', true),
+    ];
+    let find = |hay: &str, marker: &str, ignore_case: bool| {
+        if ignore_case {
+            hay.as_bytes()
+                .windows(marker.len())
+                .position(|w| w.eq_ignore_ascii_case(marker.as_bytes()))
+        } else {
+            hay.find(marker)
         }
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = MARKERS
+            .iter()
+            .filter_map(|&(marker, sep, ci)| find(rest, marker, ci).map(|i| (i, marker.len(), sep)))
+            .min_by_key(|&(i, ..)| i);
+        let Some((at, marker_len, sep)) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        let (head, tail) = rest.split_at(at + marker_len);
+        out.push_str(head);
+        out.push_str("<user>");
+        // A Windows user name may contain spaces; a Unix one never does.
+        let end = tail
+            .find(|c: char| c == sep || c == '"' || c == '\'' || (sep == '/' && c.is_whitespace()))
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
     }
-    path.to_string()
 }
 
 /// Longest command line written to the database (bytes).
@@ -202,8 +230,14 @@ mod tests {
         );
         assert_eq!(
             redact_for_storage(r#"prog --password "a b""#),
-            "prog --password <masqué>"
+            "prog --password <masked>"
         );
+    }
+
+    #[test]
+    fn the_mask_is_english() {
+        // CR59: the marker is written to the database and sent to AI providers.
+        assert_eq!(MASK, "<masked>");
     }
 
     #[test]
@@ -224,7 +258,7 @@ mod tests {
                 MASK,
                 "--port",
                 "8080",
-                "--api-key=<masqué>"
+                "--api-key=<masked>"
             ])
         );
     }
@@ -235,8 +269,8 @@ mod tests {
         assert_eq!(
             r,
             v(&[
-                "DB_PASSWORD=<masqué>",
-                "-Dservice.token=<masqué>",
+                "DB_PASSWORD=<masked>",
+                "-Dservice.token=<masked>",
                 "MODE=prod"
             ])
         );
@@ -248,7 +282,7 @@ mod tests {
             "postgres://bob:s3cret@db:5432/app",
             "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7",
         ]));
-        assert_eq!(r[0], "postgres://<masqué>@db:5432/app");
+        assert_eq!(r[0], "postgres://<masked>@db:5432/app");
         assert_eq!(r[1], MASK);
     }
 
@@ -274,6 +308,41 @@ mod tests {
             "C:\\Users\\<user>\\app.exe"
         );
         assert_eq!(redact_home("/usr/bin/x"), "/usr/bin/x");
+    }
+
+    #[test]
+    fn home_paths_inside_an_argument() {
+        // CR47: the user name is masked wherever the home directory appears in the text.
+        assert_eq!(
+            redact_home("--config=/home/alice/app.toml"),
+            "--config=/home/<user>/app.toml"
+        );
+        assert_eq!(redact_home("file:///home/alice/x"), "file:///home/<user>/x");
+        assert_eq!(redact_home("D:\\Users\\alice\\x"), "D:\\Users\\<user>\\x");
+        assert_eq!(redact_home("C:\\USERS\\alice\\x"), "C:\\USERS\\<user>\\x");
+        assert_eq!(
+            redact_home("-Dpath=C:\\Users\\alice"),
+            "-Dpath=C:\\Users\\<user>"
+        );
+        assert_eq!(
+            redact_home("/home/alice/x:/Users/bob/y"),
+            "/home/<user>/x:/Users/<user>/y"
+        );
+        assert_eq!(
+            redact_home("C:\\Users\\John Doe\\a.exe"),
+            "C:\\Users\\<user>\\a.exe"
+        );
+        // Not a home directory.
+        assert_eq!(redact_home("/homework/x"), "/homework/x");
+        assert_eq!(redact_home("/opt/users/x"), "/opt/users/x");
+    }
+
+    #[test]
+    fn home_redaction_is_idempotent() {
+        for s in ["/home/alice/x", "--a=/home/alice", "C:\\Users\\Bob\\x"] {
+            let once = redact_home(s);
+            assert_eq!(redact_home(&once), once);
+        }
     }
 
     #[test]

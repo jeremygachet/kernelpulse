@@ -13,7 +13,7 @@ pub mod catalog;
 pub mod linux;
 pub mod windows;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -52,7 +52,8 @@ impl LocalizedText {
 pub enum Signature {
     /// Authenticode signature checked (directly or through a security catalog).
     Verified { signer: String },
-    /// The file exists and carries no valid signature, and no package manager owns it.
+    /// The file exists and carries no valid signature (Windows), or a package manager was asked
+    /// and none owns it (Linux).
     Unsigned,
     /// Installed by a package manager (Linux). Says who ships the file, not that it is safe.
     Packaged { manager: String },
@@ -124,8 +125,9 @@ pub struct Env {
     /// Icon roots: theme folders containing `hicolor/<size>/apps` and flat folders such as
     /// `/usr/share/pixmaps` (Linux).
     pub icon_roots: Vec<PathBuf>,
-    /// Ask `dpkg -S` which package owns a file (Linux).
-    pub use_dpkg: bool,
+    /// Ask the installed package managers (`dpkg -S`, `rpm -qf`, `pacman -Qo`) which package
+    /// owns a file (Linux). When off, or when none is installed, ownership is unknown.
+    pub use_package_managers: bool,
     /// How long an identity whose signature could not be checked is kept before the check is
     /// tried again (Windows).
     pub unknown_retry: Duration,
@@ -141,7 +143,7 @@ impl Env {
             vars: Arc::new(|_| None),
             desktop_dirs: Vec::new(),
             icon_roots: Vec::new(),
-            use_dpkg: false,
+            use_package_managers: false,
             unknown_retry: Duration::from_secs(30),
         }
     }
@@ -154,7 +156,7 @@ impl Env {
         if os == Os::Linux {
             env.desktop_dirs = linux::default_desktop_dirs(&|name| std::env::var(name).ok());
             env.icon_roots = linux::default_icon_roots(&|name| std::env::var(name).ok());
-            env.use_dpkg = true;
+            env.use_package_managers = true;
         }
         env
     }
@@ -333,6 +335,19 @@ impl CachedLookup {
     }
 }
 
+impl CachedLookup {
+    /// The remembered publisher of `exe`, without computing anything. `None` when the question
+    /// has not been answered yet for the current file.
+    fn peek_publisher(&self, exe: &Path) -> Option<Option<String>> {
+        self.with_entry(exe, |e| e.publisher.clone())
+    }
+
+    /// The remembered hash of `exe`, without computing anything.
+    fn peek_sha256(&self, exe: &Path) -> Option<Option<String>> {
+        self.with_entry(exe, |e| e.sha256.clone())
+    }
+}
+
 impl Default for CachedLookup {
     fn default() -> Self {
         Self::new()
@@ -346,6 +361,10 @@ impl IdentityLookup for CachedLookup {
         }
         let publisher = match self.identifier.identify(exe, Lang::En).signature {
             Signature::Verified { signer } => Some(signer),
+            // The check could not run (locked file, transient failure): answer "none" for now
+            // but do not remember it, so the identifier's own retry delay decides when to look
+            // again. Remembering it would hide the publisher until the file changes.
+            Signature::Unknown => return None,
             _ => None,
         };
         self.with_entry(exe, |e| e.publisher = Some(publisher.clone()));
@@ -359,5 +378,98 @@ impl IdentityLookup for CachedLookup {
         let hash = sha256(exe).ok();
         self.with_entry(exe, |e| e.sha256 = Some(hash.clone()));
         hash
+    }
+}
+
+/// Which question a background job answers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Question {
+    Publisher,
+    Sha256,
+}
+
+/// [`IdentityLookup`] that never computes in the calling thread.
+///
+/// A signature check or a hash can take seconds (a multi-gigabyte executable, a locked file,
+/// `WinVerifyTrust`); the analyzer asks from threads that hold the shared state or the settings
+/// lock, so a slow answer would freeze the interface and the sampler. The first question about
+/// a file is answered `None` ("no match yet") and computed on a short-lived worker thread; the
+/// later ones are answered from the [`CachedLookup`] behind it. A rule bound to the publisher
+/// or the hash therefore applies from the next analysis once the answer is ready.
+pub struct BackgroundLookup {
+    inner: Arc<CachedLookup>,
+    pending: Arc<Mutex<HashSet<(PathBuf, Question)>>>,
+}
+
+impl BackgroundLookup {
+    /// Lookup over the real machine.
+    pub fn new() -> Self {
+        Self::with_identifier(Arc::new(Identifier::new(Env::system())))
+    }
+
+    pub fn with_identifier(identifier: Arc<Identifier>) -> Self {
+        Self {
+            inner: Arc::new(CachedLookup::with_identifier(identifier)),
+            pending: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    /// Starts computing the answer unless it is already being computed.
+    fn spawn(&self, exe: &Path, question: Question) {
+        let key = (exe.to_path_buf(), question);
+        if !self
+            .pending
+            .lock()
+            .expect("pending lookups")
+            .insert(key.clone())
+        {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let pending = Arc::clone(&self.pending);
+        let spawned = std::thread::Builder::new()
+            .name("kernelpulse-identity".into())
+            .spawn({
+                let key = key.clone();
+                move || {
+                    match key.1 {
+                        Question::Publisher => {
+                            inner.publisher(&key.0);
+                        }
+                        Question::Sha256 => {
+                            inner.sha256(&key.0);
+                        }
+                    }
+                    pending.lock().expect("pending lookups").remove(&key);
+                }
+            });
+        if spawned.is_err() {
+            // No thread available: forget the job, the next analysis tries again.
+            self.pending.lock().expect("pending lookups").remove(&key);
+        }
+    }
+}
+
+impl Default for BackgroundLookup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IdentityLookup for BackgroundLookup {
+    fn publisher(&self, exe: &Path) -> Option<String> {
+        if let Some(known) = self.inner.peek_publisher(exe) {
+            return known;
+        }
+        self.spawn(exe, Question::Publisher);
+        None
+    }
+
+    fn sha256(&self, exe: &Path) -> Option<String> {
+        if let Some(known) = self.inner.peek_sha256(exe) {
+            return known;
+        }
+        self.spawn(exe, Question::Sha256);
+        None
     }
 }
