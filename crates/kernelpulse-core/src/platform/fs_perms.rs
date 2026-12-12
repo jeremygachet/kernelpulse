@@ -220,4 +220,27 @@ mod tests {
             assert_eq!(mode(dir.path()), 0o700);
         }
     }
+
+    /// T23-03: a folder other users can write to lets them replace the files inside.
+    #[cfg(unix)]
+    #[test]
+    fn writable_by_group_or_others_is_detected() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        set(0o700);
+        assert!(!is_writable_by_others(dir.path()));
+        set(0o755);
+        assert!(!is_writable_by_others(dir.path()), "readable is not writable");
+        set(0o770);
+        assert!(is_writable_by_others(dir.path()));
+        set(0o757);
+        assert!(is_writable_by_others(dir.path()));
+        // The sticky bit (`/tmp`) stops others from replacing files they do not own.
+        set(0o1777);
+        assert!(!is_writable_by_others(dir.path()));
+        assert!(!is_writable_by_others(&dir.path().join("missing")));
+    }
 }

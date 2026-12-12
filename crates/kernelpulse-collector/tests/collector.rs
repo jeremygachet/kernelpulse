@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext};
-use kernelpulse_collector::{CappedLog, Cli, data_dir_with_env, parse_args};
+use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env, parse_args};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::sampler::{Clock, Sampler};
@@ -516,6 +516,37 @@ fn data_dir_can_be_overridden_by_the_injected_environment() {
         kernelpulse_core::config::data_dir(),
         "an empty value is ignored"
     );
+}
+
+#[cfg(unix)]
+fn env_with_data_dir(dir: &Path) -> impl Fn(&str) -> Option<String> {
+    let value = dir.to_string_lossy().into_owned();
+    move |k: &str| (k == "KERNELPULSE_DATA_DIR").then(|| value.clone())
+}
+
+/// T23-03: a data folder chosen through the environment is not tightened by the application,
+/// so a group-writable one is reported to the interface (Diagnostic tab).
+#[cfg(unix)]
+#[test]
+fn explicit_data_dir_that_is_group_writable_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o775)).unwrap();
+    assert_eq!(
+        data_dir_warnings(&env_with_data_dir(dir.path())),
+        vec!["data_dir_exposed".to_string()]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn private_or_default_data_dir_is_not_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(data_dir_warnings(&env_with_data_dir(dir.path())).is_empty());
+    // No override: the folder of the application is tightened by the store, not reported.
+    assert!(data_dir_warnings(&|_: &str| None).is_empty());
 }
 
 #[test]
