@@ -5,6 +5,8 @@
 all-features = true
 
 [advisories]
+# A yanked release in Cargo.lock fails the gate (the default is a warning, exit code 0).
+yanked = "deny"
 # Advisories to ignore must be listed here, each with a justification. `cargo xtask check` reads this
 # list and passes the same ids to `cargo audit`, so there is a single source of truth.
 # Review each entry at every lot; remove it as soon as the dependency is bumped or replaced.

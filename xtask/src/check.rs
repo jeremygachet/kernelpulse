@@ -196,7 +196,8 @@ pub fn run(args: &[String]) -> Result<()> {
         skipped.push("step 7: cargo audit (offline)".into());
     } else {
         step(7, "cargo audit");
-        let mut audit_args = vec!["audit".to_string()];
+        // `--deny yanked`: a yanked release in Cargo.lock is only a warning by default (exit 0).
+        let mut audit_args = vec!["audit".to_string(), "--deny".into(), "yanked".into()];
         for id in ignored_advisories(&root)? {
             audit_args.push("--ignore".into());
             audit_args.push(id);
