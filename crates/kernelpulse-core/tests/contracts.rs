@@ -241,6 +241,18 @@ fn settings_legacy_model_fills_missing_claude_entry_only() {
 }
 
 #[test]
+fn cr63_refresh_ms_is_clamped_on_load() {
+    // A hand-edited or damaged file must not make `Instant + Duration` overflow at every start.
+    let huge: Settings =
+        serde_json::from_str(r#"{"refresh_ms":18446744073709551615}"#).expect("settings");
+    assert_eq!(huge.refresh_ms, 60_000);
+    let tiny: Settings = serde_json::from_str(r#"{"refresh_ms":0}"#).expect("settings");
+    assert_eq!(tiny.refresh_ms, 200);
+    let fine: Settings = serde_json::from_str(r#"{"refresh_ms":2500}"#).expect("settings");
+    assert_eq!(fine.refresh_ms, 2500);
+}
+
+#[test]
 fn settings_defaults_match_contract() {
     let s = Settings::default();
     assert_eq!(s.background_interval_ms, 5000);

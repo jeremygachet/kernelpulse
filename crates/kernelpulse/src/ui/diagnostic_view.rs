@@ -474,6 +474,10 @@ fn collector_headline(input: &DiagnosticInput) -> (theme::Level, String) {
             theme::Level::Crit,
             tr!("diagnostic.collector.refused").to_string(),
         ),
+        SourceMode::Connecting => (
+            theme::Level::Info,
+            tr!("diagnostic.collector.connecting").to_string(),
+        ),
         SourceMode::Fixed => (
             theme::Level::Info,
             tr!("diagnostic.collector.fixed").to_string(),

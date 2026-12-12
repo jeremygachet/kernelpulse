@@ -1,4 +1,4 @@
-//! Interface graphique (egui / eframe).
+//! Graphical interface (egui / eframe).
 
 pub mod about;
 mod ai_view;
@@ -185,7 +185,7 @@ pub struct App {
     /// Priorities of the rows shown, read on demand and kept a few seconds.
     pub priority_cache: PriorityCache,
     pub status: Option<(String, bool, Instant)>,
-    // Autres onglets
+    // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
     pub settings_draft: Settings,
@@ -203,7 +203,8 @@ pub struct App {
     persist_settings: bool,
     /// State of the simple mode.
     pub simple: simple::SimpleUi,
-    /// Where the identity (publisher, signature, icon) of a program comes from.
+    /// Where the identity (publisher, signature, icon) of a program comes from (shared with the
+    /// simple mode's lookup worker and the signature checks of the problems tab).
     identity_provider: Arc<dyn simple::IdentityProvider>,
     /// The first-launch "not an antivirus" notice is open.
     notice_open: bool,
@@ -219,7 +220,9 @@ impl App {
         let settings = Arc::new(RwLock::new(settings));
         let db_path = default_db_path();
         let refresh_ms = draft.refresh_ms;
-        let source = LiveSource::connect(&LiveLink::for_current_user(), refresh_ms);
+        // The thread of the source looks for the collector: a slow or stuck one must not keep
+        // the window from opening.
+        let source = LiveSource::connecting(LiveLink::for_current_user(), refresh_ms);
         let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), source);
         let mut app = Self::with_parts(
             settings,
@@ -292,6 +295,8 @@ impl App {
         app.ai.force_key_present(false);
         // The clock labels of the timeline do not depend on the machine's time zone.
         app.simple.utc_offset_secs = 0;
+        // Identities are looked up inline: the first frame does not depend on a worker thread.
+        app.simple.identity_lookup_inline = true;
         app
     }
 
@@ -387,7 +392,8 @@ impl App {
     /// Replaces where the identity of the programs comes from (tests script it).
     pub fn set_identity_provider(&mut self, provider: Box<dyn simple::IdentityProvider>) {
         self.identity_provider = Arc::from(provider);
-        self.simple.clear_identities();
+        self.simple
+            .set_identity_provider(self.identity_provider.clone());
     }
 
     /// The interface mode: the chosen one; the simple mode until the user has chosen.
@@ -481,7 +487,7 @@ impl App {
             SourceMode::InProcess(FallbackReason::PeerRejected) => {
                 (theme::Level::Crit, tr!("common.banner.collector_rejected"))
             }
-            SourceMode::Collector | SourceMode::Fixed => return,
+            SourceMode::Connecting | SourceMode::Collector | SourceMode::Fixed => return,
         };
         let t = theme::current(ui.ctx());
         egui::Panel::top("source_banner").show(ui, |ui| {
@@ -525,7 +531,9 @@ impl App {
             }
         });
         let (f9, del) = ctx.input(|i| (i.key_pressed(Key::F9), i.key_pressed(Key::Delete)));
+        // Delete edits the text of a field that has the focus: it is not a shortcut then.
         if (f9 || del)
+            && !ctx.egui_wants_keyboard_input()
             && self.pending.is_none()
             && self.tab == Tab::Processes
             && let Some(pid) = self.selected

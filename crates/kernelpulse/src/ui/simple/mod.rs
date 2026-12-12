@@ -8,8 +8,10 @@ pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -40,7 +42,8 @@ const IDENTITY_TTL: Duration = Duration::from_secs(60);
 const SIDE_WIDTH: f32 = 360.0;
 
 /// Where the identity of a program comes from: the system in the real application, a scripted
-/// one in the tests.
+/// one in the tests. It may be slow (external commands, signature checks that reach the
+/// network): the interface only calls it from a worker thread.
 pub trait IdentityProvider: Send + Sync {
     fn identify(&self, exe: &Path, lang: Lang) -> AppIdentity;
 }
@@ -80,6 +83,143 @@ fn plain_identity(name: &str) -> AppIdentity {
     }
 }
 
+/// Key of an identity: the executable and the language of the descriptions.
+type IdentityKey = (String, Lang);
+
+/// The identities looked up so far. The lookups (signature check, package manager, files) are
+/// slow and may reach the network: they run on one worker thread, never on the interface
+/// thread. Until an answer lands the interface shows the plain identity (or the previous answer
+/// when it is only stale), and the worker asks for a repaint when it has one.
+struct IdentityCache {
+    provider: Arc<dyn IdentityProvider>,
+    entries: HashMap<IdentityKey, (Instant, AppIdentity)>,
+    in_flight: HashSet<IdentityKey>,
+    worker: Option<IdentityWorker>,
+}
+
+/// The worker thread of an [`IdentityCache`]; it stops when the cache drops its sender.
+struct IdentityWorker {
+    requests: Sender<IdentityKey>,
+    results: Receiver<(IdentityKey, AppIdentity)>,
+}
+
+impl IdentityCache {
+    fn new(provider: Arc<dyn IdentityProvider>) -> Self {
+        Self {
+            provider,
+            entries: HashMap::new(),
+            in_flight: HashSet::new(),
+            worker: None,
+        }
+    }
+
+    /// Replaces the provider; what was looked up with the previous one is forgotten (the answer
+    /// of a worker still busy with it is dropped with its channel).
+    fn set_provider(&mut self, provider: Arc<dyn IdentityProvider>) {
+        self.provider = provider;
+        self.entries.clear();
+        self.in_flight.clear();
+        self.worker = None;
+    }
+
+    /// Takes in the answers the worker has produced.
+    fn poll(&mut self) {
+        let Some(worker) = &self.worker else { return };
+        while let Ok((key, identity)) = worker.results.try_recv() {
+            self.in_flight.remove(&key);
+            self.entries.insert(key, (Instant::now(), identity));
+        }
+    }
+
+    /// Asks the worker for `key` (once), starting it when needed.
+    fn request(&mut self, ctx: &egui::Context, key: &IdentityKey) {
+        if self.in_flight.contains(key) {
+            return;
+        }
+        if self.worker.is_none() {
+            self.worker = Some(self.spawn_worker(ctx.clone()));
+        }
+        let sent = self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.requests.send(key.clone()).is_ok());
+        if sent {
+            self.in_flight.insert(key.clone());
+        } else {
+            // The worker is gone (its provider panicked): the next request starts a new one.
+            self.worker = None;
+        }
+    }
+
+    fn spawn_worker(&self, ctx: egui::Context) -> IdentityWorker {
+        let (requests, requested) = channel::<IdentityKey>();
+        let (answer, results) = channel();
+        let provider = self.provider.clone();
+        let spawned = std::thread::Builder::new()
+            .name("identity".into())
+            .spawn(move || {
+                while let Ok(key) = requested.recv() {
+                    let identity = provider.identify(Path::new(&key.0), key.1);
+                    if answer.send((key, identity)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the identity thread: {e}");
+        }
+        IdentityWorker { requests, results }
+    }
+
+    /// The identity of the program at `exe` when it is known and recent. Otherwise `None`, and
+    /// the lookup is under way (inline: done on the spot).
+    fn resolve(
+        &mut self,
+        ctx: &egui::Context,
+        inline: bool,
+        exe: &str,
+        lang: Lang,
+    ) -> Option<AppIdentity> {
+        self.poll();
+        let key = (exe.to_string(), lang);
+        if let Some((at, identity)) = self.entries.get(&key)
+            && at.elapsed() < IDENTITY_TTL
+        {
+            return Some(identity.clone());
+        }
+        if inline {
+            let identity = self.provider.identify(Path::new(exe), lang);
+            self.entries.insert(key, (Instant::now(), identity.clone()));
+            return Some(identity);
+        }
+        self.request(ctx, &key);
+        None
+    }
+
+    /// The identity to show for the program at `exe` (or named `name` when its path is
+    /// unknown): the recent answer, else the previous one, else the plain identity.
+    fn display(
+        &mut self,
+        ctx: &egui::Context,
+        inline: bool,
+        name: &str,
+        exe: Option<&str>,
+        lang: Lang,
+    ) -> AppIdentity {
+        let Some(exe) = exe else {
+            return plain_identity(name);
+        };
+        self.resolve(ctx, inline, exe, lang)
+            .or_else(|| {
+                self.entries
+                    .get(&(exe.to_string(), lang))
+                    .map(|(_, identity)| identity.clone())
+            })
+            .unwrap_or_else(|| plain_identity(name))
+    }
+}
+
 /// State of the simple mode kept between frames.
 pub struct SimpleUi {
     /// Program (name) whose card is open.
@@ -88,9 +228,15 @@ pub struct SimpleUi {
     data: TimelineData,
     loaded_at: Option<Instant>,
     store: Option<Store>,
-    identities: HashMap<(String, Lang), (Instant, AppIdentity)>,
+    identities: IdentityCache,
+    /// "Ignore in future" clicked on an alert whose program is not identified yet: the rule is
+    /// bound to the identity, so it is added once the lookup has landed.
+    pending_ignore: Option<(PathBuf, kernelpulse_core::analyzer::AnomalyKind)>,
     /// Offset of the local time zone, for the clock labels of the timeline.
     pub utc_offset_secs: i32,
+    /// Identities are looked up on the calling thread instead of a worker (tests only: it makes
+    /// the first frame deterministic). The application always uses the worker.
+    pub identity_lookup_inline: bool,
 }
 
 impl SimpleUi {
@@ -101,18 +247,43 @@ impl SimpleUi {
             data: TimelineData::default(),
             loaded_at: None,
             store: None,
-            identities: HashMap::new(),
+            identities: IdentityCache::new(Arc::new(PlainIdentity)),
+            pending_ignore: None,
             utc_offset_secs: timeline::local_utc_offset_secs(),
+            identity_lookup_inline: false,
         }
     }
 
-    /// Forgets the identities looked up so far.
-    pub fn clear_identities(&mut self) {
-        self.identities.clear();
+    /// Replaces where the identities come from; the ones looked up so far are forgotten.
+    pub fn set_identity_provider(&mut self, provider: Arc<dyn IdentityProvider>) {
+        self.identities.set_provider(provider);
+    }
+
+    /// The identity to show for a program (see [`IdentityCache::display`]).
+    fn identity_for(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        exe: Option<&str>,
+        lang: Lang,
+    ) -> AppIdentity {
+        self.identities
+            .display(ctx, self.identity_lookup_inline, name, exe, lang)
+    }
+
+    /// The period the timeline data was loaded for; `None` until a load happened.
+    pub fn timeline_range(&self) -> Option<(f64, f64)> {
+        self.loaded_at.map(|_| self.data.range)
     }
 
     /// Reads the curves again from the history when the last reading is old enough.
-    fn refresh_timeline(&mut self, db_path: &Path, now: f64, mem_total: u64) {
+    pub fn refresh_timeline(&mut self, db_path: &Path, now: f64, mem_total: u64) {
+        // Until the live source delivers its first sample the shared snapshot is the default
+        // seed (clock 0, no RAM size): loading then would read 1970 and block the real load for
+        // a whole refresh period.
+        if now <= 0.0 || mem_total == 0 {
+            return;
+        }
         if self
             .loaded_at
             .is_some_and(|at| at.elapsed() < TIMELINE_REFRESH)
@@ -142,29 +313,6 @@ impl Default for SimpleUi {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// The identity of the program at `exe` (or named `name` when its path is unknown), kept for a
-/// while: the system is not asked again at every frame.
-fn identity_for(
-    cache: &mut HashMap<(String, Lang), (Instant, AppIdentity)>,
-    provider: &dyn IdentityProvider,
-    name: &str,
-    exe: Option<&str>,
-    lang: Lang,
-) -> AppIdentity {
-    let Some(exe) = exe else {
-        return plain_identity(name);
-    };
-    let key = (exe.to_string(), lang);
-    if let Some((at, identity)) = cache.get(&key)
-        && at.elapsed() < IDENTITY_TTL
-    {
-        return identity.clone();
-    }
-    let identity = provider.identify(Path::new(exe), lang);
-    cache.insert(key, (Instant::now(), identity.clone()));
-    identity
 }
 
 /// Draws the simple mode.
@@ -208,9 +356,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .into_iter()
         .map(|(anomaly, exe)| {
             let verified = exe.as_ref().is_some_and(|e| {
-                let identity = identity_for(
-                    &mut app.simple.identities,
-                    app.identity_provider.as_ref(),
+                let identity = app.simple.identity_for(
+                    ui.ctx(),
                     &anomaly.name,
                     Some(&e.display().to_string()),
                     lang,
@@ -237,13 +384,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if let Some(row) = selected_row {
-                    let identity = identity_for(
-                        &mut app.simple.identities,
-                        app.identity_provider.as_ref(),
-                        &row.name,
-                        row.exe.as_deref(),
-                        lang,
-                    );
+                    let identity =
+                        app.simple
+                            .identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     card_action =
                         app_card::show(ui, row, &identity, lang).map(|a| (a, row.clone()));
                     ui.separator();
@@ -276,13 +419,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .auto_shrink([false, false])
             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
                 for row in &rows[range] {
-                    let identity = identity_for(
-                        &mut simple.identities,
-                        app.identity_provider.as_ref(),
-                        &row.name,
-                        row.exe.as_deref(),
-                        lang,
-                    );
+                    let identity =
+                        simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
                     if app_list::show_row(ui, row, &identity, lang, is_selected) {
                         clicked = Some(row.name.clone());
@@ -298,19 +436,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         apply_card_action(app, action, &row);
     }
     if let Some(FeedAction::Ignore { exe, kind }) = feed_action {
-        let identity = identity_for(
-            &mut app.simple.identities,
-            app.identity_provider.as_ref(),
-            "",
-            Some(&exe.display().to_string()),
-            lang,
+        app.simple.pending_ignore = Some((exe, kind));
+    }
+    apply_pending_ignore(app, ui.ctx(), lang);
+}
+
+/// Adds the ignore rule asked for on the feed once the identity of its program is known (the
+/// rule is bound to the publisher or to the hash, depending on it). Until then the request waits
+/// and the repaint of the lookup brings the next frame here.
+fn apply_pending_ignore(app: &mut App, ctx: &egui::Context, lang: Lang) {
+    let Some((exe, kind)) = app.simple.pending_ignore.clone() else {
+        return;
+    };
+    let inline = app.simple.identity_lookup_inline;
+    let Some(identity) =
+        app.simple
+            .identities
+            .resolve(ctx, inline, &exe.display().to_string(), lang)
+    else {
+        return;
+    };
+    app.simple.pending_ignore = None;
+    if let Err(e) = app.ignore_program(&exe, &identity, Some(kind)) {
+        app.notify(
+            tr!("simple.alerts.ignore_failed", error = format!("{e:#}")),
+            true,
         );
-        if let Err(e) = app.ignore_program(&exe, &identity, Some(kind)) {
-            app.notify(
-                tr!("simple.alerts.ignore_failed", error = format!("{e:#}")),
-                true,
-            );
-        }
     }
 }
 

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
 use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
 use kernelpulse_core::ipc::transport::{Endpoint, IpcError};
@@ -31,8 +31,6 @@ const RETRY_ABSENT: Duration = Duration::from_secs(10);
 const RETRY_REJECTED: Duration = Duration::from_secs(60);
 /// Pause of the loop of an own sampling while the window is hidden.
 const HIDDEN_NAP: Duration = Duration::from_secs(1);
-/// Shortest refresh interval of the in-process source (ms).
-const MIN_REFRESH_MS: u64 = 200;
 
 /// Why the interface runs on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +44,8 @@ pub enum FallbackReason {
 /// Where the data shown comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceMode {
+    /// The thread of the source has not yet looked for the collector (the first moments).
+    Connecting,
     Collector,
     InProcess(FallbackReason),
     /// Frozen data (tests).
@@ -83,6 +83,10 @@ pub struct LiveView {
 }
 
 pub enum LiveSource {
+    /// Not connected yet: the thread that owns the source looks for the collector on its first
+    /// call of [`LiveSource::latest`], so that creating the source never waits for a collector
+    /// that is slow or stuck.
+    Connecting { link: LiveLink, refresh_ms: u64 },
     /// Connected to the collector.
     Collector {
         client: IpcClient,
@@ -108,6 +112,11 @@ pub enum LiveSource {
 }
 
 impl LiveSource {
+    /// A source that connects to the collector of `link` later, on the thread that reads it.
+    pub fn connecting(link: LiveLink, refresh_ms: u64) -> Self {
+        Self::Connecting { link, refresh_ms }
+    }
+
     /// Connects to the collector of `link`; falls back to the in-process source when there is
     /// none, or when the program behind the socket is not the expected collector.
     pub fn connect(link: &LiveLink, refresh_ms: u64) -> Self {
@@ -172,6 +181,7 @@ impl LiveSource {
 
     pub fn mode(&self) -> SourceMode {
         match self {
+            Self::Connecting { .. } => SourceMode::Connecting,
             Self::Collector { .. } => SourceMode::Collector,
             Self::InProcess { fallback, .. } => SourceMode::InProcess(*fallback),
             Self::Fixed(_) => SourceMode::Fixed,
@@ -181,7 +191,9 @@ impl LiveSource {
     /// How the collector is reached, when the source is connected to it.
     pub fn collector_link(&self) -> Option<&LiveLink> {
         match self {
-            Self::Collector { link, .. } => Some(link),
+            // While looking for it, maintenance is asked of the collector (and fails if there is
+            // none): never done behind the back of one that may be running.
+            Self::Collector { link, .. } | Self::Connecting { link, .. } => Some(link),
             _ => None,
         }
     }
@@ -202,7 +214,9 @@ impl LiveSource {
                     let _ = client.send(&Request::Subscribe { interval_ms });
                 }
             }
-            Self::InProcess { refresh_ms, .. } => *refresh_ms = new_ms,
+            Self::InProcess { refresh_ms, .. } | Self::Connecting { refresh_ms, .. } => {
+                *refresh_ms = new_ms;
+            }
             _ => {}
         }
     }
@@ -238,6 +252,10 @@ impl LiveSource {
     pub fn latest(&mut self) -> Option<LiveView> {
         let mut replacement = None;
         let view = match self {
+            Self::Connecting { link, refresh_ms } => {
+                replacement = Some(Self::connect(link, *refresh_ms));
+                None
+            }
             Self::Collector {
                 client,
                 link,
@@ -297,8 +315,9 @@ impl LiveSource {
     }
 }
 
-fn refresh_interval(refresh_ms: u64) -> Duration {
-    Duration::from_millis(refresh_ms.max(MIN_REFRESH_MS))
+/// The interval between two samples of an own sampling.
+pub fn refresh_interval(refresh_ms: u64) -> Duration {
+    Duration::from_millis(refresh_ms.clamp(MIN_REFRESH_MS, MAX_REFRESH_MS))
 }
 
 fn retry_delay(reason: FallbackReason) -> Duration {
@@ -543,7 +562,10 @@ fn run(
         let view = if !watched {
             // Keep reading from the collector (its answers, a lost connection) but show
             // nothing; an own sampling stops, and no repaint is requested.
-            if matches!(source, LiveSource::Collector { .. }) {
+            if matches!(
+                source,
+                LiveSource::Collector { .. } | LiveSource::Connecting { .. }
+            ) {
                 let _ = source.latest();
             } else {
                 std::thread::sleep(HIDDEN_NAP);
@@ -552,7 +574,10 @@ fn run(
         } else if paused.load(Ordering::Relaxed) {
             // Frozen display: keep reading from the collector so that it does not see a stuck
             // client, but show nothing new; an own sampling simply stops.
-            if matches!(source, LiveSource::Collector { .. }) {
+            if matches!(
+                source,
+                LiveSource::Collector { .. } | LiveSource::Connecting { .. }
+            ) {
                 let _ = source.latest();
             } else {
                 std::thread::sleep(SLICE);

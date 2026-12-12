@@ -161,6 +161,12 @@ impl AutostartRecord {
     }
 }
 
+/// Shortest refresh interval accepted from a settings file (ms).
+pub const MIN_REFRESH_MS: u64 = 200;
+/// Longest refresh interval accepted from a settings file (ms): a damaged or hand-edited value
+/// must not overflow a clock addition.
+pub const MAX_REFRESH_MS: u64 = 60_000;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
     /// Refresh interval of the interface while it is visible (ms).
@@ -268,7 +274,10 @@ impl From<SettingsWire> for Settings {
                 .unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.to_string())
         });
         Settings {
-            refresh_ms: w.refresh_ms.unwrap_or(d.refresh_ms),
+            refresh_ms: w
+                .refresh_ms
+                .unwrap_or(d.refresh_ms)
+                .clamp(MIN_REFRESH_MS, MAX_REFRESH_MS),
             memory_window_secs: w.memory_window_secs.unwrap_or(d.memory_window_secs),
             persist_every_secs: w.persist_every_secs.unwrap_or(d.persist_every_secs),
             persist_top_n: w.persist_top_n.unwrap_or(d.persist_top_n),

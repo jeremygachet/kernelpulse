@@ -61,7 +61,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             // Room left of the cores group, minus the label (46 px) and the value written to the
             // right of the bar (about 190 px for "used / total" with its icon).
             let right = avail - cores_rect.width() - 12.0 - ui.spacing().item_spacing.x * 2.0;
-            let w = (right - 46.0 - 190.0).clamp(80.0, avail * 0.30);
+            let w = (right - 46.0 - 190.0).min(avail * 0.30).max(80.0);
             meter(
                 ui,
                 tr!("process.meter.cpu"),

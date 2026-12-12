@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::App;
-use kernelpulse::ui::live::{FallbackReason, LiveLink, LiveSource, LiveView, SourceMode};
+use kernelpulse::ui::live::{
+    FallbackReason, LiveLink, LiveSource, LiveView, SourceMode, refresh_interval,
+};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::ipc::client::PeerPolicy;
@@ -179,6 +181,57 @@ fn gui_falls_back_when_no_collector() {
         before,
         "the in-process source never writes the database"
     );
+}
+
+#[test]
+fn cr63_refresh_interval_is_bounded() {
+    // `Instant + Duration` overflows (and panics on Windows) for an astronomical interval, and
+    // a settings file can hold any number: the interval the sources add is always bounded.
+    assert_eq!(refresh_interval(u64::MAX), Duration::from_secs(60));
+    assert_eq!(refresh_interval(0), Duration::from_millis(200));
+    assert_eq!(refresh_interval(2500), Duration::from_millis(2500));
+}
+
+#[test]
+fn cr32_connecting_source_does_not_block_its_creator() {
+    let running = collector();
+    let started = Instant::now();
+    let mut source = LiveSource::connecting(genuine_link(&running.endpoint), 1000);
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "creating the source must not talk to the collector"
+    );
+    assert_eq!(source.mode(), SourceMode::Connecting);
+    // The thread that owns the source does the connection.
+    let view = latest_within(&mut source, Duration::from_secs(5)).expect("a live state");
+    assert_eq!(source.mode(), SourceMode::Collector);
+    assert!(!view.snapshot.processes.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn cr32_stuck_collector_does_not_block_the_creator() {
+    // Something accepts on the collector's socket but never says Hello.
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = endpoint_in(&dir);
+    let listener = std::os::unix::net::UnixListener::bind(endpoint.socket_path().unwrap()).unwrap();
+    let held = std::thread::spawn(move || {
+        let accepted = listener.accept();
+        std::thread::sleep(Duration::from_secs(5));
+        drop(accepted);
+    });
+    let started = Instant::now();
+    let mut source = LiveSource::connecting(genuine_link(&endpoint), 1000);
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "a stuck collector must not freeze the creator (took {:?})",
+        started.elapsed()
+    );
+    assert_eq!(source.mode(), SourceMode::Connecting);
+    // The owning thread gives up on it and samples by itself.
+    let _ = source.latest();
+    assert!(matches!(source.mode(), SourceMode::InProcess(_)));
+    drop(held);
 }
 
 #[test]
