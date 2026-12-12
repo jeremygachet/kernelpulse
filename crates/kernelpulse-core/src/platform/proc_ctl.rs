@@ -127,4 +127,27 @@ mod tests {
     fn own_priority_is_readable() {
         assert!(get_priority(std::process::id()).is_some());
     }
+
+    /// `kill(0)` signals the whole process group and a PID above `i32::MAX` becomes a negative
+    /// number, which `kill` reads as a group (or, for -1, as everybody): those must never reach
+    /// the system call.
+    #[test]
+    fn pids_that_would_signal_a_group_are_refused() {
+        for pid in [0, u32::MAX, i32::MAX as u32 + 1] {
+            assert_eq!(
+                send_signal(pid, Signal::Kill),
+                Err(SignalError::NotFound),
+                "pid {pid}"
+            );
+        }
+    }
+
+    #[test]
+    fn signalling_a_missing_process_reports_not_found() {
+        // Above the highest PID any supported system hands out.
+        assert_eq!(
+            send_signal(i32::MAX as u32, Signal::Terminate),
+            Err(SignalError::NotFound)
+        );
+    }
 }

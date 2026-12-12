@@ -93,3 +93,22 @@ pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
 pub fn get_priority(pid: Pid) -> Option<i32> {
     proc_ctl::get_priority(pid)
 }
+
+/// Documentation test `unchecked_send_not_exported`: the calls that do not verify the target
+/// stay an implementation detail of this module.
+///
+/// ```compile_fail
+/// use kernelpulse_core::actions::{send, send_tree, send_group};
+/// ```
+///
+/// ```compile_fail
+/// use kernelpulse_core::actions::send;
+/// ```
+///
+/// While the verified variants are public:
+///
+/// ```
+/// use kernelpulse_core::actions::{send_checked, send_group_checked, send_tree_checked};
+/// ```
+#[cfg(doctest)]
+mod unchecked_send_not_exported {}
