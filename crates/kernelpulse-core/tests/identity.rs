@@ -643,6 +643,54 @@ fn identity_cache_is_invalidated_when_the_file_changes() {
     assert_eq!(id.computations(), 2);
 }
 
+/// Rewrites `exe` with `content` (same length) and puts its modification time back.
+fn rewrite_keeping_mtime(exe: &Path, content: &[u8]) {
+    let before = std::fs::metadata(exe).unwrap();
+    assert_eq!(before.len(), content.len() as u64, "same size by design");
+    let mtime = before.modified().unwrap();
+    // Let the file system clock move on: the change time must differ from the first write.
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(exe, content).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(exe).unwrap();
+    file.set_modified(mtime).unwrap();
+    drop(file);
+    let after = std::fs::metadata(exe).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified().unwrap(), mtime, "mtime restored");
+}
+
+#[test]
+fn same_size_same_mtime_modification_is_not_ignored() {
+    // A hash-bound ignore rule must not keep covering a binary that was replaced by one of the
+    // same size whose modification time was put back.
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("tool");
+    std::fs::write(&exe, b"abc").unwrap();
+    let lookup = CachedLookup::with_identifier(Arc::new(linux_identifier()));
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(lookup.sha256(&exe).as_deref(), Some(abc));
+
+    rewrite_keeping_mtime(&exe, b"abd");
+    let again = lookup.sha256(&exe).unwrap();
+    assert_ne!(again, abc, "the cached hash of the old content was served");
+    assert_eq!(again, sha256(&exe).unwrap());
+}
+
+#[test]
+fn same_size_same_mtime_modification_recomputes_the_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("tool");
+    std::fs::write(&exe, b"v1").unwrap();
+    let id = linux_identifier();
+    id.identify(&exe, Lang::En);
+    id.identify(&exe, Lang::En);
+    assert_eq!(id.computations(), 1);
+
+    rewrite_keeping_mtime(&exe, b"v2");
+    id.identify(&exe, Lang::En);
+    assert_eq!(id.computations(), 2);
+}
+
 #[test]
 fn sha256_matches_known_value() {
     let dir = tempfile::tempdir().unwrap();
