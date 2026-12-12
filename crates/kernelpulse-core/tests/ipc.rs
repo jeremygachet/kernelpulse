@@ -883,16 +883,26 @@ fn relative_tmpdir_is_not_used_for_the_socket() {
     let endpoint = Endpoint::for_user(&env);
     let path = endpoint.socket_path().unwrap();
     assert!(path.is_absolute(), "{} is not absolute", path.display());
-    assert!(path.starts_with("/tmp"), "{} is not in /tmp", path.display());
+    assert!(
+        path.starts_with("/tmp"),
+        "{} is not in /tmp",
+        path.display()
+    );
 
     // A relative runtime folder is ignored as well.
     let env = |key: &str| (key == "XDG_RUNTIME_DIR").then(|| "run".to_string());
-    let path = Endpoint::for_user(&env).socket_path().unwrap().to_path_buf();
+    let path = Endpoint::for_user(&env)
+        .socket_path()
+        .unwrap()
+        .to_path_buf();
     assert!(path.is_absolute(), "{} is not absolute", path.display());
 
     // An absolute temporary folder is honoured.
     let env = |key: &str| (key == "TMPDIR").then(|| "/var/tmp".to_string());
-    let path = Endpoint::for_user(&env).socket_path().unwrap().to_path_buf();
+    let path = Endpoint::for_user(&env)
+        .socket_path()
+        .unwrap()
+        .to_path_buf();
     assert!(path.starts_with("/var/tmp"), "{}", path.display());
 }
 

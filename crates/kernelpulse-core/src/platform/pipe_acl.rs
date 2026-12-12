@@ -17,7 +17,9 @@
 pub fn user_only_sddl(sid: &str) -> Option<String> {
     let valid = sid.starts_with("S-")
         && sid.len() > 2
-        && sid.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S');
+        && sid
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '-' || c == 'S');
     valid.then(|| format!("D:P(A;;GA;;;{sid})"))
 }
 
