@@ -196,10 +196,9 @@ fn check_truncated(
             },
         };
     }
-    if !real_name.starts_with(entry.name.as_str()) {
-        // A different program that merely shares the first 15 characters.
-        return CatalogMatch::NotListed;
-    }
+    // The file name may extend the entry name (`xdg-desktop-portal-gnome`) or only share its
+    // first 15 characters (`systemd-journal-evil`): the kernel shows both under the entry's
+    // `comm`, so both are judged on where they live, never skipped.
     let mut derived = entry.clone();
     derived.expected_paths = entry
         .expected_paths
