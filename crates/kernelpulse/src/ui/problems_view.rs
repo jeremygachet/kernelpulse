@@ -9,7 +9,7 @@ use super::theme::{self, Level};
 use super::widgets::fmt_duration;
 use super::{App, Tab};
 use crate::tr;
-use kernelpulse_core::analyzer::AnomalyKind;
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::model::Pid;
@@ -244,7 +244,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                         });
                         row.col(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(&a.message);
+                                ui.label(detail_text(a));
                                 if scan_hint {
                                     ui.label(RichText::new(tr!("safety.scan_hint")).weak());
                                 }
@@ -289,5 +289,18 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 true,
             );
         }
+    }
+}
+
+/// Detail of an anomaly in the language of the UI. The messages of new application and
+/// impersonation come from the core in English: they are rebuilt here from the catalog.
+fn detail_text(a: &Anomaly) -> String {
+    match a.kind {
+        AnomalyKind::NewApplication if a.severity == Severity::Warning => {
+            tr!("problems.detail.new_application_unsigned").to_string()
+        }
+        AnomalyKind::NewApplication => tr!("problems.detail.new_application").to_string(),
+        AnomalyKind::Impersonation => tr!("problems.detail.impersonation", name = a.name.as_str()),
+        _ => a.message.clone(),
     }
 }

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
 use kernelpulse_core::config::Settings;
+use kernelpulse_core::history::known_exe::ExeWatcher;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
@@ -245,6 +246,8 @@ pub struct Collector {
     sampler: Sampler,
     history: History,
     analyzer: Analyzer,
+    exe_watcher: ExeWatcher,
+    watch_executables_enabled: bool,
     notifications: Notifications,
     db_path: PathBuf,
     store: Option<Store>,
@@ -276,6 +279,8 @@ impl Collector {
             sampler,
             history: History::new(window),
             analyzer: Analyzer::new(),
+            exe_watcher: ExeWatcher::system(),
+            watch_executables_enabled: true,
             notifications: Notifications::system(),
             db_path,
             store: None,
@@ -293,6 +298,12 @@ impl Collector {
         };
         collector.open_store();
         collector
+    }
+
+    /// Stops the new-application and impersonation checks (tests that need a quiet database:
+    /// processes of the machine start and stop while they run).
+    pub fn disable_executable_watch(&mut self) {
+        self.watch_executables_enabled = false;
     }
 
     fn open_store(&mut self) {
@@ -345,16 +356,42 @@ impl Collector {
         self.history.window_secs = tuning.window_secs;
         self.history.set_expected_interval(interval);
         let events = self.history.push(&snap);
+        let settings = self.ctx.settings.clone();
         let fresh = {
-            let cfg = read_lock(&self.ctx.settings);
-            self.analyzer
-                .run(&self.history, &events, snap.system.mem_total, &cfg)
+            let cfg = read_lock(&settings);
+            let mut fresh = self
+                .analyzer
+                .run(&self.history, &events, snap.system.mem_total, &cfg);
+            fresh.extend(self.watch_executables(&snap, ts, &cfg));
+            fresh
         };
 
         self.notify(&fresh, ts);
         self.persist(&snap, &events, &fresh, &tuning, interval);
         self.maintain(ts);
         self.publish(snap, events, interval_ms);
+    }
+
+    /// New applications and impersonations (T29): looks at the executables of the processes and
+    /// advances the deferred hashing. Needs the database; without it nothing is checked.
+    fn watch_executables(&mut self, snap: &Snapshot, now: f64, cfg: &Settings) -> Vec<Anomaly> {
+        let Some(store) = self
+            .store
+            .as_ref()
+            .filter(|_| self.watch_executables_enabled)
+        else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        match self.exe_watcher.observe(store, &snap.processes, now) {
+            Ok(v) => found.extend(v),
+            Err(e) => log::warn!("executable check failed: {e:#}"),
+        }
+        match self.exe_watcher.hash_step(store, now) {
+            Ok(v) => found.extend(v),
+            Err(e) => log::warn!("executable hashing failed: {e:#}"),
+        }
+        self.analyzer.admit(&self.history, cfg, found)
     }
 
     /// Desktop notifications: the startup warnings (once) and the new critical anomalies.

@@ -101,6 +101,50 @@ pub struct Anomaly {
     pub since: f64,
 }
 
+impl Anomaly {
+    /// A program seen for the first time on this machine (T29). Info; Warning when the program
+    /// is not signed and no package manager owns it. Never a verdict: the message only suggests
+    /// having it scanned when it is unverified.
+    pub fn new_application(pid: Pid, name: &str, signature: &Signature, since: f64) -> Self {
+        let (severity, message) = match signature {
+            Signature::Unsigned => (
+                Severity::Warning,
+                "first time this program is seen on this computer; it carries no valid \
+                 signature and no package manager owns it"
+                    .to_string(),
+            ),
+            _ => (
+                Severity::Info,
+                "first time this program is seen on this computer".to_string(),
+            ),
+        };
+        Self {
+            pid,
+            name: name.to_string(),
+            kind: AnomalyKind::NewApplication,
+            severity,
+            message,
+            since,
+        }
+    }
+
+    /// A program called `claimed` (a well-known system name) that runs from the wrong place or
+    /// is signed by the wrong publisher (R2). Always critical; proposes a scan, gives no verdict.
+    pub fn impersonation(pid: Pid, name: &str, claimed: &str, since: f64) -> Self {
+        Self {
+            pid,
+            name: name.to_string(),
+            kind: AnomalyKind::Impersonation,
+            severity: AnomalyKind::Impersonation.default_severity(),
+            message: format!(
+                "carries the name of {claimed} but does not run from its usual location or is \
+                 not signed by its usual publisher: scan it with your antivirus"
+            ),
+            since,
+        }
+    }
+}
+
 /// Duration (s) for which the condition holds without interruption, going back from
 /// the most recent sample.
 fn trailing_duration(samples: &VecDeque<ProcSample>, cond: impl Fn(&ProcSample) -> bool) -> f64 {
@@ -119,6 +163,17 @@ fn trailing_duration(samples: &VecDeque<ProcSample>, cond: impl Fn(&ProcSample) 
         }
     }
     last.ts - start
+}
+
+/// Whether an anomaly raised outside the rules is still worth showing: its process is alive, or
+/// (no process) it is recent.
+fn external_is_current(h: &History, a: &Anomaly, now: f64) -> bool {
+    if a.pid == 0 {
+        return now - a.since < EXTERNAL_PID0_TTL_SECS;
+    }
+    h.procs
+        .get(&a.pid)
+        .is_some_and(|s| s.alive && s.name == a.name)
 }
 
 /// Simple linear regression: returns (slope, coefficient of determination R²).
@@ -341,9 +396,14 @@ pub struct Analyzer {
     first_seen: HashMap<(Pid, AnomalyKind), f64>,
     short_exits: HashMap<String, VecDeque<f64>>,
     pub active: Vec<Anomaly>,
+    /// Anomalies raised by the executable watcher (T29): kept while their process lives.
+    external: Vec<Anomaly>,
     identity: Box<dyn IdentityLookup>,
     os: Os,
 }
+
+/// How long an external anomaly of no process (pid 0) stays in the active list (s).
+const EXTERNAL_PID0_TTL_SECS: f64 = 600.0;
 
 impl Default for Analyzer {
     fn default() -> Self {
@@ -357,6 +417,7 @@ impl Analyzer {
             first_seen: HashMap::new(),
             short_exits: HashMap::new(),
             active: Vec::new(),
+            external: Vec::new(),
             identity: Box::new(CachedLookup::new()),
             os: Os::current(),
         }
@@ -517,8 +578,37 @@ impl Analyzer {
                 .cmp(&a.severity)
                 .then(a.since.total_cmp(&b.since))
         });
+        // Anomalies of the executable watcher stay while their process lives.
+        self.external.retain(|a| external_is_current(h, a, now));
+        active.extend(self.external.iter().cloned());
+        active.sort_by(|a, b| {
+            b.severity
+                .cmp(&a.severity)
+                .then(a.since.total_cmp(&b.since))
+        });
         self.active = active;
         fresh
+    }
+
+    /// Takes in the anomalies found outside [`Analyzer::run`] (new application, impersonation):
+    /// those an ignore rule covers are dropped, the others join the active list until their
+    /// process ends. Returns the ones kept, to be persisted and notified like fresh anomalies.
+    pub fn admit(&mut self, h: &History, cfg: &Settings, found: Vec<Anomaly>) -> Vec<Anomaly> {
+        let mut kept = Vec::new();
+        for a in found {
+            if !cfg.ignore.is_empty() && self.is_ignored(h, a.pid, a.kind, &cfg.ignore) {
+                continue;
+            }
+            self.external.push(a.clone());
+            self.active.push(a.clone());
+            kept.push(a);
+        }
+        self.active.sort_by(|a, b| {
+            b.severity
+                .cmp(&a.severity)
+                .then(a.since.total_cmp(&b.since))
+        });
+        kept
     }
 
     pub fn for_pid(&self, pid: Pid) -> impl Iterator<Item = &Anomaly> {
