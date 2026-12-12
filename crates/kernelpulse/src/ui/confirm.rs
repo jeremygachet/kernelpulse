@@ -186,6 +186,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
     let mut close = false;
     let mut run = false;
+    let mut field_id = None;
     egui::Window::new(title)
         .id(egui::Id::unique("confirm_action"))
         .collapsible(false)
@@ -207,6 +208,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let field = ui
                     .add(egui::TextEdit::singleline(&mut p.typed).desired_width(260.0))
                     .labelled_by(prompt.id);
+                field_id = Some(field.id);
                 if ctx.memory(|m| m.focused()).is_none() {
                     field.request_focus();
                 }
@@ -222,13 +224,22 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 } else {
                     ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong()))
                 };
-                if confirm.clicked() || (enabled && ui.input(|i| i.key_pressed(Key::Enter))) {
+                let cancel = ui.button(tr!("common.confirm.cancel"));
+                // Enter confirms only when nothing but the confirmation controls could own it:
+                // no focus at all, the confirm button, or the typed-name field. With Cancel (or
+                // any other widget) focused, Enter must never run the action.
+                let enter_confirms = ui.input(|i| i.key_pressed(Key::Enter))
+                    && match ctx.memory(|m| m.focused()) {
+                        None => true,
+                        Some(id) => id == confirm.id || Some(id) == field_id,
+                    };
+                if confirm.clicked() || (enabled && enter_confirms) {
                     run = true;
                     close = true;
                 }
-                if ui.button(tr!("common.confirm.cancel")).clicked()
-                    || ui.input(|i| i.key_pressed(Key::Escape))
-                {
+                // Cancel always wins over a confirmation in the same frame.
+                if cancel.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    run = false;
                     close = true;
                 }
             });

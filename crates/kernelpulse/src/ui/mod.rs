@@ -522,7 +522,9 @@ impl App {
             }
         });
         let (f9, del) = ctx.input(|i| (i.key_pressed(Key::F9), i.key_pressed(Key::Delete)));
+        // Delete edits the text of a field that has the focus: it is not a shortcut then.
         if (f9 || del)
+            && !ctx.egui_wants_keyboard_input()
             && self.pending.is_none()
             && self.tab == Tab::Processes
             && let Some(pid) = self.selected
