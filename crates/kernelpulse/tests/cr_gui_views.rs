@@ -519,3 +519,75 @@ fn cr36_signature_check_runs_off_the_ui_thread_and_off_the_lock() {
             .is_none()
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR41: Terminate only targets the process the anomaly was raised for
+
+fn problems_app_with(anomaly: Anomaly) -> App {
+    let mut app = common::test_app(None);
+    app.collector
+        .shared
+        .lock()
+        .unwrap()
+        .analyzer
+        .active
+        .push(anomaly);
+    app.tab = Tab::Problems;
+    app
+}
+
+fn terminate_is_enabled(app: App) -> bool {
+    let mut harness = common::harness(app);
+    harness.run();
+    let button = harness.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Terminate");
+    !button.accesskit_node().is_disabled()
+}
+
+#[test]
+fn cr41_terminate_is_enabled_for_the_flagged_process() {
+    // Control: same pid, same name, the process started before the anomaly.
+    let app = problems_app_with(Anomaly {
+        pid: 801,
+        name: "firefox".into(),
+        kind: AnomalyKind::MemoryHog,
+        severity: Severity::Warning,
+        message: "injected anomaly".into(),
+        since: common::FIXTURE_TS - 60.0,
+    });
+    assert!(terminate_is_enabled(app));
+}
+
+#[test]
+fn cr41_terminate_is_disabled_when_the_pid_now_belongs_to_another_program() {
+    // The anomaly was raised for "oldprogram" (pid 801), which exited; the pid is now firefox.
+    let app = problems_app_with(Anomaly {
+        pid: 801,
+        name: "oldprogram".into(),
+        kind: AnomalyKind::MemoryHog,
+        severity: Severity::Warning,
+        message: "injected anomaly".into(),
+        since: common::FIXTURE_TS - 60.0,
+    });
+    assert!(
+        !terminate_is_enabled(app),
+        "Terminate targets a program that is not the flagged one"
+    );
+}
+
+#[test]
+fn cr41_terminate_is_disabled_when_the_process_started_after_the_anomaly() {
+    // Same name, but the process with this pid started (fixture: 1_699_990_801) after the
+    // anomaly was first seen: it is a new process that got the pid.
+    let app = problems_app_with(Anomaly {
+        pid: 801,
+        name: "firefox".into(),
+        kind: AnomalyKind::MemoryHog,
+        severity: Severity::Warning,
+        message: "injected anomaly".into(),
+        since: 1_699_990_000.0,
+    });
+    assert!(
+        !terminate_is_enabled(app),
+        "Terminate targets a process that started after the anomaly"
+    );
+}
