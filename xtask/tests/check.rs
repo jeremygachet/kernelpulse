@@ -444,3 +444,73 @@ fn audit_step_denies_yanked_crates() {
         audit[0]
     );
 }
+
+// ---------------------------------------------------------------- F15: the pre-push hook scans for secrets
+
+/// Writes an executable stub named `name` into `dir` that logs its arguments to `<dir>/<name>.log`
+/// and exits with `code`.
+#[cfg(unix)]
+fn stub_tool(dir: &Path, name: &str, code: i32) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join(name);
+    let log = dir.join(format!("{name}.log"));
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nexit {code}\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Runs the repository `scripts/pre-push` with `tools` as the only `PATH` entry.
+#[cfg(unix)]
+fn run_pre_push(tools: &Path) -> Output {
+    let hook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/pre-push");
+    Command::new("/bin/sh")
+        .arg(hook)
+        .env("PATH", tools)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_push_runs_gitleaks_then_the_gate() {
+    let tools = TempDir::new().unwrap();
+    stub_tool(tools.path(), "cargo", 0);
+    stub_tool(tools.path(), "gitleaks", 0);
+    let output = run_pre_push(tools.path());
+    assert!(output.status.success(), "{}", text(&output));
+    let leaks = fs::read_to_string(tools.path().join("gitleaks.log")).unwrap();
+    assert!(leaks.starts_with("detect"), "{leaks}");
+    let gate = fs::read_to_string(tools.path().join("cargo.log")).unwrap();
+    assert_eq!(gate.trim(), "xtask check --fast");
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_push_blocks_the_push_when_gitleaks_finds_a_secret() {
+    let tools = TempDir::new().unwrap();
+    stub_tool(tools.path(), "cargo", 0);
+    stub_tool(tools.path(), "gitleaks", 1);
+    let output = run_pre_push(tools.path());
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(
+        !tools.path().join("cargo.log").exists(),
+        "the gate must not run once a secret was found"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_push_warns_but_continues_when_gitleaks_is_not_installed() {
+    let tools = TempDir::new().unwrap();
+    stub_tool(tools.path(), "cargo", 0);
+    let output = run_pre_push(tools.path());
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("gitleaks"), "{}", text(&output));
+    assert!(tools.path().join("cargo.log").exists());
+}

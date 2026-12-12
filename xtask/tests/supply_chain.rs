@@ -207,6 +207,123 @@ fn security_policy_exists_in_both_languages() {
     assert_eq!(levels(&english), levels(&french));
 }
 
+// ---------------------------------------------------------------- line endings and binaries (F08)
+
+fn repo_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The value git resolves for `attribute` on `path` (`set`, `unset`, `lf`, `unspecified`, ...).
+fn git_attribute(attribute: &str, path: &str) -> String {
+    let output = Command::new("git")
+        .args(["check-attr", attribute, "--", path])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    line.rsplit(": ").next().unwrap().to_string()
+}
+
+#[test]
+fn text_files_are_checked_out_with_lf_everywhere() {
+    // On Windows with core.autocrlf=true a CRLF `#!/bin/sh` hook cannot run.
+    for path in ["scripts/pre-push", "README.md", "xtask/src/check.rs"] {
+        assert_eq!(git_attribute("eol", path), "lf", "{path}");
+    }
+}
+
+#[test]
+fn binary_assets_are_never_converted() {
+    for path in [
+        "crates/kernelpulse/tests/snapshots/linux/ai_dark.png",
+        "crates/kernelpulse/assets/fonts/Inter-Regular.subset.ttf",
+        "any/new/font.woff2",
+        "any/new/image.png",
+    ] {
+        assert_eq!(git_attribute("text", path), "unset", "{path}");
+    }
+}
+
+#[test]
+fn windows_checklist_covers_hooks_and_a_crlf_safe_checkout() {
+    for name in ["BUILD.md", "BUILD.fr.md"] {
+        let build = fs::read_to_string(repo_root().join("docs").join(name)).unwrap();
+        assert!(
+            build.contains("cargo xtask install-hooks"),
+            "{name}: the T26 checklist must verify install-hooks on the Windows checkout"
+        );
+        assert!(
+            build.contains("cargo test --workspace"),
+            "{name}: the T26 checklist must run the tests on the Windows checkout"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- crate graph (F13)
+
+/// Edges between workspace crates, dev-dependencies and target tables included: every line of a
+/// `crates/*/Cargo.toml` whose key is another workspace crate.
+fn workspace_crate_edges() -> Vec<(String, String)> {
+    let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+    let key = regex::Regex::new(r"^(kernelpulse[a-z-]*)\s*[=.]").unwrap();
+    let mut edges = Vec::new();
+    for entry in fs::read_dir(&crates_dir).unwrap() {
+        let dir = entry.unwrap().path();
+        let Ok(manifest) = fs::read_to_string(dir.join("Cargo.toml")) else {
+            continue;
+        };
+        let from = dir.file_name().unwrap().to_string_lossy().into_owned();
+        for line in manifest.lines() {
+            if let Some(capture) = key.captures(line) {
+                edges.push((from.clone(), capture[1].to_string()));
+            }
+        }
+    }
+    edges
+}
+
+#[test]
+fn no_cycle_between_workspace_crates_even_in_dev_dependencies() {
+    // Global constraint "no cycle between crates": `cargo tree -e dev` must stay a DAG, otherwise a
+    // crate is compiled twice for its own tests.
+    let edges = workspace_crate_edges();
+    assert!(!edges.is_empty());
+    let reaches = |start: &str, goal: &str| -> bool {
+        let mut stack = vec![start.to_string()];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(node) = stack.pop() {
+            for (from, to) in &edges {
+                if *from == node {
+                    if to == goal {
+                        return true;
+                    }
+                    if seen.insert(to.clone()) {
+                        stack.push(to.clone());
+                    }
+                }
+            }
+        }
+        false
+    };
+    let cyclic: Vec<&str> = edges
+        .iter()
+        .filter(|(from, to)| from != to)
+        .filter(|(from, to)| reaches(to, from))
+        .map(|(from, to)| {
+            if from < to {
+                from.as_str()
+            } else {
+                to.as_str()
+            }
+        })
+        .collect();
+    assert!(
+        cyclic.is_empty(),
+        "cycle between workspace crates: {cyclic:?}"
+    );
+}
+
 // ---------------------------------------------------------------- yanked crates (T23-09 / F02)
 
 #[test]
