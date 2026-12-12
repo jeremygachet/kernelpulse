@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-12
 | Backlog | 9 |
 | Prêt | 0 |
 | En cours (agent) | 1 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 26 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 27 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 26 / 38**
+**Fusionné : 27 / 38**
 
 ## Statuts
 
@@ -104,7 +104,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | Backlog | — | — | — | |
-| T29 | Alerte « nouvelle application » (M4) | Sonnet medium | M | T04, T05, T19, T20, T28 | En revue (agent neuf) | lot1-T29-new-app-alert | ee20a79..ef796d6 | 2026-12-12 01:10 | |
+| T29 | Alerte « nouvelle application » (M4) | Sonnet medium | M | T04, T05, T19, T20, T28 | Fusionné | lot1-T29-new-app-alert | ee20a79..a004c54 | 2026-12-12 01:16 | |
 
 ## Vague 3c
 
@@ -263,3 +263,4 @@ Le plus récent en dernier.
 - 2026-12-12 01:05 — T15 : En cours (agent) → En revue (agent neuf)
 - 2026-12-12 01:08 — T15 : En revue (agent neuf) → Fusionné (fusion ac30a8f)
 - 2026-12-12 01:10 — T29 : En cours (agent) → En revue (agent neuf)
+- 2026-12-12 01:16 — T29 : En revue (agent neuf) → Fusionné (fusion d226732)
