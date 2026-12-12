@@ -450,7 +450,8 @@ fn copy_report_contains_inventory() {
     h.run();
     h.get_by_role_and_label(Role::Button, "Copy the diagnostic report")
         .click();
-    h.run();
+    // The copy command is in the output of the frame that handled the click.
+    h.step();
     let copied = h
         .output()
         .platform_output
