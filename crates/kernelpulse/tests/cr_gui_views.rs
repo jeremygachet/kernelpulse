@@ -408,3 +408,114 @@ fn cr37_prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
         "the collector lock was held while the history database was being opened"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR36: the signature of the program of an anomaly is checked in the background
+
+/// An identity provider that records the thread of every call and waits for a gate.
+struct SlowIdentity {
+    threads: Arc<Mutex<Vec<std::thread::ThreadId>>>,
+    gate: Mutex<Receiver<()>>,
+    signature: kernelpulse_core::identity::Signature,
+}
+
+impl kernelpulse::ui::simple::IdentityProvider for SlowIdentity {
+    fn identify(
+        &self,
+        exe: &Path,
+        _lang: kernelpulse_core::lang::Lang,
+    ) -> kernelpulse_core::identity::AppIdentity {
+        self.threads
+            .lock()
+            .unwrap()
+            .push(std::thread::current().id());
+        let _ = self
+            .gate
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        kernelpulse_core::identity::AppIdentity {
+            display_name: exe.display().to_string(),
+            publisher: None,
+            signature: self.signature.clone(),
+            description: None,
+            icon_key: None,
+            package: None,
+            impersonation: None,
+        }
+    }
+}
+
+#[test]
+fn cr36_signature_check_runs_off_the_ui_thread_and_off_the_lock() {
+    use kernelpulse_core::identity::Signature;
+
+    let mut snapshot = common::fixture_snapshot();
+    for p in &mut snapshot.processes {
+        if p.pid == 801 {
+            p.exe = Some("/opt/firefox/firefox".into());
+        }
+    }
+    let mut app = kernelpulse::ui::App::new_for_test(
+        common::test_settings(None),
+        snapshot,
+        common::temp_db_path(),
+    );
+    app.collector
+        .shared
+        .lock()
+        .unwrap()
+        .analyzer
+        .active
+        .push(Anomaly {
+            pid: 801,
+            name: "firefox".into(),
+            kind: AnomalyKind::NewApplication,
+            severity: Severity::Info,
+            message: "injected anomaly".into(),
+            since: common::FIXTURE_TS - 60.0,
+        });
+    let threads = Arc::new(Mutex::new(Vec::new()));
+    let (release, gate) = channel();
+    app.set_identity_provider(Box::new(SlowIdentity {
+        threads: threads.clone(),
+        gate: Mutex::new(gate),
+        signature: Signature::Verified {
+            signer: "Mozilla Corporation".into(),
+        },
+    }));
+    app.tab = Tab::Problems;
+    let shared = app.collector.shared.clone();
+    let mut harness = common::harness(app);
+
+    // The check is stuck: the frame must still be drawn, and the collector lock must be free.
+    let started = std::time::Instant::now();
+    harness.step();
+    harness.step();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the frame waited for the signature check"
+    );
+    assert!(
+        shared.try_lock().is_ok(),
+        "the collector lock is held while the signature is checked"
+    );
+    // Until it is known, the program counts as unverified.
+    harness.get_by_label_contains("Scan it with your antivirus");
+
+    wait_until(&mut harness, "the check was started", |_| {
+        !threads.lock().unwrap().is_empty()
+    });
+    let ui_thread = std::thread::current().id();
+    assert!(
+        threads.lock().unwrap().iter().all(|t| *t != ui_thread),
+        "the signature was checked on the UI thread"
+    );
+
+    // Once the signature is verified, the hint goes away.
+    release.send(()).unwrap();
+    wait_until(&mut harness, "the verified program loses the hint", |h| {
+        h.query_by_label_contains("Scan it with your antivirus")
+            .is_none()
+    });
+}
