@@ -204,3 +204,31 @@ fn ignored_rule_can_be_removed() {
             .is_none()
     );
 }
+
+#[test]
+fn new_application_and_impersonation_details_are_localized() {
+    use kernelpulse_core::analyzer::Severity;
+    let cases = [
+        (
+            Lang::En,
+            "first time this program is seen on this computer",
+            "carries the name of svchost.exe",
+        ),
+        (
+            Lang::Fr,
+            "première fois que ce programme est vu sur cet ordinateur",
+            "porte le nom de svchost.exe",
+        ),
+    ];
+    for (lang, new_app, impersonation) in cases {
+        let mut info = anomaly(801, "firefox", AnomalyKind::NewApplication);
+        info.severity = Severity::Info;
+        info.message = "core english message".into();
+        let mut imp = anomaly(802, "svchost.exe", AnomalyKind::Impersonation);
+        imp.message = "core english message".into();
+        let harness = problems_harness(app_with(lang, vec![info, imp]));
+        harness.get_by_label_contains(new_app);
+        harness.get_by_label_contains(impersonation);
+        assert!(harness.query_by_label_contains("core english message").is_none());
+    }
+}
