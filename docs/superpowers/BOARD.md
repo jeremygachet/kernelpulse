@@ -11,8 +11,8 @@ Dernière mise à jour : 2026-12-12
 | Statut | Nombre |
 |---|---|
 | Backlog | 7 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 1 |
 | Fusionné | 29 |
 | Bloqué | 0 |
@@ -103,7 +103,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | Prêt | — | — | 2026-12-12 02:04 | |
+| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | En cours (agent) | lot1-T22b-process-actions | — | 2026-12-12 02:04 | |
 | T29 | Alerte « nouvelle application » (M4) | Sonnet medium | M | T04, T05, T19, T20, T28 | Fusionné | lot1-T29-new-app-alert | ee20a79..a004c54 | 2026-12-12 01:16 | |
 
 ## Vague 3c
@@ -271,3 +271,4 @@ Le plus récent en dernier.
 - 2026-12-12 02:01 — T21 : En cours (agent) → En revue (agent neuf)
 - 2026-12-12 02:04 — T21 : En revue (agent neuf) → Fusionné (fusion 68781fc)
 - 2026-12-12 02:04 — T22b : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 02:04 — T22b : Prêt → En cours (agent)
