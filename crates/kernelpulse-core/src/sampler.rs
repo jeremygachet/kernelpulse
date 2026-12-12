@@ -175,16 +175,16 @@ impl Hardware {
                 tx_total: data.total_transmitted(),
             })
             .collect();
-        // Several mount points can sit on one device: count its I/O once.
-        let mut seen = std::collections::HashSet::new();
-        let (mut disk_read_total, mut disk_write_total) = (0u64, 0u64);
-        for disk in self.disks.iter() {
-            if seen.insert(disk.name().to_owned()) {
-                let usage = disk.usage();
-                disk_read_total = disk_read_total.saturating_add(usage.total_read_bytes);
-                disk_write_total = disk_write_total.saturating_add(usage.total_written_bytes);
+        let (disk_read_total, disk_write_total) = sum_disk_io(self.disks.iter().map(|d| {
+            let usage = d.usage();
+            DiskIo {
+                name: d.name().to_string_lossy().into_owned(),
+                file_system: d.file_system().to_string_lossy().into_owned(),
+                total_space: d.total_space(),
+                read: usage.total_read_bytes,
+                written: usage.total_written_bytes,
             }
-        }
+        }));
         Readings {
             net,
             disk_read_total,
@@ -304,6 +304,37 @@ fn counters(r: &Readings) -> Counters {
         swap_out_total: r.swap_out_bytes,
         ctx_switches_total: r.stat.as_ref().and_then(|s| s.ctxt),
     }
+}
+
+/// One mounted disk, as far as its I/O counters are concerned.
+#[cfg(any(not(target_os = "linux"), test))]
+struct DiskIo {
+    name: String,
+    file_system: String,
+    total_space: u64,
+    read: u64,
+    written: u64,
+}
+
+/// Total bytes read and written by the disks, counting a volume once even when it is mounted
+/// in several places.
+///
+/// sysinfo exposes no device identifier: on Windows `name()` is the volume *label*, which is
+/// empty or identical on many machines, so it cannot identify a volume alone. A volume mounted
+/// twice reports the very same label, file system, size and counters; two distinct volumes
+/// that match on all of them are indistinguishable only when they are equally idle.
+#[cfg(any(not(target_os = "linux"), test))]
+fn sum_disk_io(disks: impl IntoIterator<Item = DiskIo>) -> (u64, u64) {
+    let mut seen = std::collections::HashSet::new();
+    let (mut read, mut written) = (0u64, 0u64);
+    for d in disks {
+        let key = (d.name, d.file_system, d.total_space, d.read, d.written);
+        if seen.insert(key) {
+            read = read.saturating_add(d.read);
+            written = written.saturating_add(d.written);
+        }
+    }
+    (read, written)
 }
 
 /// Space used on each mounted disk (a device mounted twice is listed once per mount point).
