@@ -4,6 +4,9 @@
 //! WAL included) through sysinfo, writes `target/bench/<target>-<date>.json` and compares the
 //! result to the budgets of the specification (exit code != 0 on overrun unless `--no-gate`).
 //!
+//! The write rate counts only the bytes written after the first sample, so start-up writes do not
+//! inflate it; it is only meaningful over a long window (use `--secs 300` or more).
+//!
 //! CPU percentages are expressed in percent of one core, as reported by sysinfo.
 //! Owned by T03.
 
@@ -126,8 +129,15 @@ pub fn check_budget(report: &BenchReport, budget: &Budget) -> Vec<String> {
     failures
 }
 
-/// Pure summary of a run of `secs` seconds. The p95 is the nearest-rank percentile.
-pub fn summarize(samples: &[BenchSample], secs: f64) -> BenchReport {
+/// Pure summary of a run. The p95 is the nearest-rank percentile.
+///
+/// The write rate extrapolates only what was written *after the first sample* (the warm-up):
+/// one-off start-up writes (database file, schema, WAL creation) would otherwise be multiplied by
+/// the number of windows in a day. The figure is therefore only meaningful over a long window
+/// (several minutes); on a short run it is dominated by counter granularity and by buffered
+/// writes that the OS has not flushed yet. `_secs` is kept for API compatibility: the window is
+/// taken from the sample timestamps.
+pub fn summarize(samples: &[BenchSample], _secs: f64) -> BenchReport {
     if samples.is_empty() {
         return BenchReport {
             avg_cpu_pct: 0.0,
@@ -143,10 +153,12 @@ pub fn summarize(samples: &[BenchSample], secs: f64) -> BenchReport {
     cpu.sort_by(f32::total_cmp);
     let rank = ((0.95 * n as f64).ceil() as usize).clamp(1, n);
     let max_rss = samples.iter().map(|s| s.rss_bytes).max().unwrap_or(0);
-    // The counter is cumulative since the launch, so the last value is the total written.
+    // The counter is cumulative since the launch: the baseline is the first sample's value.
+    let baseline = samples.first().map_or(0, |s| s.written_bytes);
     let written = samples.iter().map(|s| s.written_bytes).max().unwrap_or(0);
-    let per_day = if secs > 0.0 {
-        written as f64 / MB / secs * SECS_PER_DAY
+    let window = samples.last().map_or(0.0, |s| s.ts) - samples.first().map_or(0.0, |s| s.ts);
+    let per_day = if window > 0.0 {
+        written.saturating_sub(baseline) as f64 / MB / window * SECS_PER_DAY
     } else {
         0.0
     };
@@ -404,6 +416,11 @@ pub fn run(args: &[String]) -> Result<()> {
         path.display()
     );
 
+    if elapsed_secs(&samples) < 300.0 {
+        println!(
+            "note: the MB/day figure is only meaningful over a long window (--secs 300 or more)"
+        );
+    }
     if died && o.gate {
         bail!(
             "the target exited early ({} of {} expected samples): the measurement is not valid",

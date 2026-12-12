@@ -1,6 +1,6 @@
 # Référence de ressources du lot 1
 
-Outil : `cargo xtask bench` (échantillonne l'arbre de processus de la cible via sysinfo chaque seconde ; le CPU est en pourcentage d'un cœur ; les écritures disque sont les octets écrits par le processus, WAL inclus).
+Outil : `cargo xtask bench` (échantillonne l'arbre de processus de la cible via sysinfo chaque seconde ; le CPU est en pourcentage d'un cœur ; les écritures disque sont les octets écrits par le processus, WAL inclus ; le chiffre en Mo/jour extrapole seulement les écritures postérieures au premier échantillon, il n'a de sens que sur une longue fenêtre de plusieurs minutes).
 
 Budgets contrôlés par l'outil : collecteur < 0,5 % de CPU moyen, < 25 Mo de RSS, < 50 Mo/jour écrits (préréglage Standard) ; interface visible < 2 % de CPU et < 80 Mo.
 
