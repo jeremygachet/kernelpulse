@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-12
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 7 |
-| Prêt | 0 |
+| Backlog | 5 |
+| Prêt | 2 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 29 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 30 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 29 / 38**
+**Fusionné : 30 / 38**
 
 ## Statuts
 
@@ -103,15 +103,15 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | En revue (agent neuf) | lot1-T22b-process-actions | d11aeab..740e0e0 | 2026-12-12 02:33 | |
+| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | Fusionné | lot1-T22b-process-actions | d11aeab..5ef5539 | 2026-12-12 02:41 | |
 | T29 | Alerte « nouvelle application » (M4) | Sonnet medium | M | T04, T05, T19, T20, T28 | Fusionné | lot1-T29-new-app-alert | ee20a79..a004c54 | 2026-12-12 01:16 | |
 
 ## Vague 3c
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T22 | Regroupement par programme | Sonnet medium | M | T22b, T21 | Backlog | — | — | — | Le plan : « après T21 et T22b » (même fichier de table) ; la ligne de données ne cite que T22b, union retenue |
-| T31 | Mode simple et bascule Simple / Avancé (M1) | Sonnet medium | L | T28, T22b, T30, T19, T29, T00d, T02b | Backlog | — | — | — | L'en-tête cite T22b, T29, T30 ; union avec la ligne de données. T21 (`ui/mod.rs`) couverte via T22b |
+| T22 | Regroupement par programme | Sonnet medium | M | T22b, T21 | Prêt | — | — | 2026-12-12 02:41 | Le plan : « après T21 et T22b » (même fichier de table) ; la ligne de données ne cite que T22b, union retenue |
+| T31 | Mode simple et bascule Simple / Avancé (M1) | Sonnet medium | L | T28, T22b, T30, T19, T29, T00d, T02b | Prêt | — | — | 2026-12-12 02:41 | L'en-tête cite T22b, T29, T30 ; union avec la ligne de données. T21 (`ui/mod.rs`) couverte via T22b |
 
 ## Vague 4a
 
@@ -273,3 +273,6 @@ Le plus récent en dernier.
 - 2026-12-12 02:04 — T22b : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 02:04 — T22b : Prêt → En cours (agent)
 - 2026-12-12 02:33 — T22b : En cours (agent) → En revue (agent neuf)
+- 2026-12-12 02:41 — T22b : En revue (agent neuf) → Fusionné (fusion d3f4a55)
+- 2026-12-12 02:41 — T22 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 02:41 — T31 : Backlog → Prêt (dépendances fusionnées)
