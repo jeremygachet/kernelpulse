@@ -491,6 +491,55 @@ fn live_response_carries_anomalies_and_events() {
     assert_eq!(events, vec![event()]);
 }
 
+fn numbered_event(pid: u32, ts: f64) -> ProcEvent {
+    ProcEvent {
+        ts,
+        pid,
+        name: format!("worker-{pid}"),
+        kind: ProcEventKind::Started,
+        lifetime: 0.0,
+        cmd: String::new(),
+    }
+}
+
+/// Publishes one sample the way the collector does: the snapshot, and the events of that cycle
+/// only.
+fn publish(rig: &Rig, ts: f64, events: Vec<ProcEvent>) {
+    let mut live = rig.live.write().unwrap();
+    live.snapshot = snapshot(ts, 1, 4);
+    live.events = events;
+}
+
+#[test]
+fn events_of_skipped_samples_still_reach_a_slow_client() {
+    let rig = rig();
+    publish(&rig, 100.0, vec![numbered_event(1, 100.0)]);
+    let mut client = rig.connect();
+    // The client wants a sample every 2 s; the collector samples every 0.5 s.
+    client
+        .send(&Request::Subscribe { interval_ms: 2000 })
+        .unwrap();
+    let (first, _, events) = wait_live(&mut client);
+    assert_eq!(first.system.ts, 100.0);
+    assert_eq!(events, vec![numbered_event(1, 100.0)]);
+
+    // Three samples that are not due yet, then the one that is. The server looks for a new
+    // sample every 150 ms, so each one is given time to be seen.
+    for (ts, pid) in [(100.5, 2), (101.0, 3), (101.5, 4), (102.0, 5)] {
+        publish(&rig, ts, vec![numbered_event(pid, ts)]);
+        thread::sleep(Duration::from_millis(450));
+    }
+    let (snap, _, events) = wait_live(&mut client);
+    assert_eq!(snap.system.ts, 102.0);
+    let pids: Vec<u32> = events.iter().map(|e| e.pid).collect();
+    assert_eq!(pids, vec![2, 3, 4, 5], "every event since the last frame");
+
+    // They are sent once: the next frame does not repeat them.
+    publish(&rig, 104.0, vec![numbered_event(6, 104.0)]);
+    let (_, _, events) = wait_live(&mut client);
+    assert_eq!(events.iter().map(|e| e.pid).collect::<Vec<_>>(), vec![6]);
+}
+
 #[test]
 fn status_request_returns_the_collector_status() {
     let rig = rig();
