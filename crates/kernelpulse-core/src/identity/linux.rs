@@ -500,3 +500,48 @@ fn resolve_icon(env: &Env, icon: &str) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snap_and_flatpak_paths_are_packaged() {
+        for (path, manager, package) in [
+            (
+                "/snap/firefox/123/usr/lib/firefox/firefox",
+                "snap",
+                "firefox",
+            ),
+            (
+                "/var/lib/snapd/snap/firefox/123/usr/lib/firefox/firefox",
+                "snap",
+                "firefox",
+            ),
+            (
+                "/var/lib/flatpak/app/org.mozilla.firefox/x86_64/stable/abc/files/lib/firefox/firefox",
+                "flatpak",
+                "org.mozilla.firefox",
+            ),
+            (
+                "/home/u/.local/share/flatpak/app/org.gimp.GIMP/x86_64/stable/abc/files/bin/gimp",
+                "flatpak",
+                "org.gimp.GIMP",
+            ),
+        ] {
+            assert_eq!(
+                container_owner(Path::new(path)),
+                Some((manager, package.to_string())),
+                "{path}"
+            );
+        }
+        for path in [
+            "/usr/bin/ls",
+            "/tmp/snap/firefox/x",
+            "/snap",
+            "/home/u/snap/x",
+        ] {
+            assert_eq!(container_owner(Path::new(path)), None, "{path}");
+        }
+    }
+}

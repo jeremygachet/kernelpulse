@@ -1053,3 +1053,18 @@ fn background_lookup_answers_none_at_once_then_the_real_value() {
     let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     assert_eq!(wait_for(|| lookup.sha256(&exe)), abc);
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR14: "unsigned" is only said when a package manager was asked and does not own the file.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn file_with_no_package_manager_to_ask_is_unknown_not_unsigned() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("some-tool");
+    std::fs::write(&exe, b"not a real program").unwrap();
+    // `Env::new` asks no package manager (as on a machine that has none of dpkg, rpm, pacman).
+    let identity = linux_identifier().identify(&exe, Lang::En);
+    assert_eq!(identity.signature, Signature::Unknown);
+    assert_eq!(identity.package, None);
+}
