@@ -7,6 +7,11 @@
 //! command before spawning, then [`attach`] right after, and [`TreeGuard::kill`] to stop the
 //! whole tree. [`kill_tree`] is the one-shot variant.
 //!
+//! On Linux, descendants that left the group (`setsid`, `setpgid`) are found through the parent
+//! links in `/proc` and killed too, as long as the leader is still alive to link them. A
+//! descendant already orphaned (its parent died earlier) can only be reached by a Job Object on
+//! Windows.
+//!
 //! A process group id is only safe to signal while it cannot have been recycled: that holds as
 //! long as the leader has not been reaped (a zombie keeps its PID) or the group still has
 //! members. Once the caller has reaped the leader and nothing is left, the number may name an
@@ -121,13 +126,69 @@ mod imp {
 
     pub fn kill(inner: &Inner) {
         if inner.pgid > 1 && !inner.reaped.load(Ordering::SeqCst) {
+            // Descendants that left the group (`setsid`, `setpgid`) are not reached by `killpg`:
+            // find them through the parent links first, while the leader still links them to
+            // the tree (once it dies they are re-parented to init), and freeze them so they
+            // cannot fork new ones before the kill.
+            let outside = freeze_descendants(inner.pgid);
             // SAFETY: `killpg` only sends a signal; the group id is the pid of a child we
             // spawned and, as `reaped` is not set, have not reaped yet (a zombie leader keeps
             // its pid reserved), and it is greater than 1 (never our own group).
             unsafe {
                 libc::killpg(inner.pgid, libc::SIGKILL);
             }
+            for pid in outside {
+                signal(pid, libc::SIGKILL);
+            }
         }
+    }
+
+    /// Sends `sig` to `pid`.
+    fn signal(pid: i32, sig: i32) {
+        if pid > 1 {
+            // SAFETY: `kill` only sends a signal; `pid` was read from the descendants of a
+            // process we spawned moments ago and is greater than 1 (never a group or init).
+            unsafe {
+                libc::kill(pid, sig);
+            }
+        }
+    }
+
+    /// Parent pid of every process, from `/proc/<pid>/stat` (empty where `/proc` is missing).
+    fn parent_links() -> Vec<(i32, i32)> {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|entry| {
+                let pid: i32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+                // The fields after the closing parenthesis of the command name: state, ppid.
+                let ppid = stat.rsplit(") ").next()?.split(' ').nth(1)?.parse().ok()?;
+                Some((pid, ppid))
+            })
+            .collect()
+    }
+
+    /// Stops (SIGSTOP) every descendant of `root` and returns them. Repeats until a pass finds
+    /// nothing new, so a process that forked meanwhile is caught too.
+    fn freeze_descendants(root: i32) -> Vec<i32> {
+        let mut frozen: Vec<i32> = Vec::new();
+        for _ in 0..8 {
+            let links = parent_links();
+            let mut found = false;
+            for (pid, ppid) in links {
+                if (ppid == root || frozen.contains(&ppid)) && !frozen.contains(&pid) {
+                    signal(pid, libc::SIGSTOP);
+                    frozen.push(pid);
+                    found = true;
+                }
+            }
+            if !found {
+                break;
+            }
+        }
+        frozen
     }
 
     /// Whether the child has exited, without reaping it (`waitid` with `WNOWAIT`).
