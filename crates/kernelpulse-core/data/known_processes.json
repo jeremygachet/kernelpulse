@@ -1384,7 +1384,10 @@
       "fr": "Surveillant du noyau"
     },
     "expected_paths": [
-      "(none)"
+      "(none)",
+      "/usr/**/watchdog",
+      "/sbin/watchdog",
+      "/bin/watchdog"
     ],
     "description": {
       "en": "Checks that each CPU core is still responding.",
@@ -1550,7 +1553,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd",
-      "/lib/systemd/systemd"
+      "/lib/systemd/systemd",
+      "/snap/**/systemd",
+      "/var/lib/snapd/snap/**/systemd"
     ],
     "description": {
       "en": "The first program started by Linux. It starts and supervises the services of the system and of your session.",
@@ -1566,7 +1571,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-journald",
-      "/lib/systemd/systemd-journald"
+      "/lib/systemd/systemd-journald",
+      "/snap/**/systemd-journald",
+      "/var/lib/snapd/snap/**/systemd-journald"
     ],
     "description": {
       "en": "Collects the log messages of the system and of the services.",
@@ -1582,7 +1589,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-udevd",
-      "/lib/systemd/systemd-udevd"
+      "/lib/systemd/systemd-udevd",
+      "/snap/**/systemd-udevd",
+      "/var/lib/snapd/snap/**/systemd-udevd"
     ],
     "description": {
       "en": "Detects hardware being plugged in and sets it up.",
@@ -1598,7 +1607,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-logind",
-      "/lib/systemd/systemd-logind"
+      "/lib/systemd/systemd-logind",
+      "/snap/**/systemd-logind",
+      "/var/lib/snapd/snap/**/systemd-logind"
     ],
     "description": {
       "en": "Tracks user sessions, seats and power buttons.",
@@ -1614,7 +1625,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-resolved",
-      "/lib/systemd/systemd-resolved"
+      "/lib/systemd/systemd-resolved",
+      "/snap/**/systemd-resolved",
+      "/var/lib/snapd/snap/**/systemd-resolved"
     ],
     "description": {
       "en": "Translates website names into network addresses and caches the answers.",
@@ -1630,7 +1643,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-timesyncd",
-      "/lib/systemd/systemd-timesyncd"
+      "/lib/systemd/systemd-timesyncd",
+      "/snap/**/systemd-timesyncd",
+      "/var/lib/snapd/snap/**/systemd-timesyncd"
     ],
     "description": {
       "en": "Keeps the computer's clock accurate using network time servers.",
@@ -1646,7 +1661,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-networkd",
-      "/lib/systemd/systemd-networkd"
+      "/lib/systemd/systemd-networkd",
+      "/snap/**/systemd-networkd",
+      "/var/lib/snapd/snap/**/systemd-networkd"
     ],
     "description": {
       "en": "Configures network interfaces on systems that use systemd-networkd.",
@@ -1662,7 +1679,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-oomd",
-      "/lib/systemd/systemd-oomd"
+      "/lib/systemd/systemd-oomd",
+      "/snap/**/systemd-oomd",
+      "/var/lib/snapd/snap/**/systemd-oomd"
     ],
     "description": {
       "en": "Stops memory-hungry programs early when memory is almost exhausted.",
@@ -1678,7 +1697,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-machined",
-      "/lib/systemd/systemd-machined"
+      "/lib/systemd/systemd-machined",
+      "/snap/**/systemd-machined",
+      "/var/lib/snapd/snap/**/systemd-machined"
     ],
     "description": {
       "en": "Keeps track of virtual machines and containers.",
@@ -1694,7 +1715,9 @@
     },
     "expected_paths": [
       "/usr/lib/systemd/systemd-userdbd",
-      "/lib/systemd/systemd-userdbd"
+      "/lib/systemd/systemd-userdbd",
+      "/snap/**/systemd-userdbd",
+      "/var/lib/snapd/snap/**/systemd-userdbd"
     ],
     "description": {
       "en": "Provides user and group information to other services.",
@@ -1713,7 +1736,9 @@
       "/lib/**/dbus-daemon",
       "/lib64/**/dbus-daemon",
       "/bin/dbus-daemon",
-      "/sbin/dbus-daemon"
+      "/sbin/dbus-daemon",
+      "/snap/**/dbus-daemon",
+      "/var/lib/snapd/snap/**/dbus-daemon"
     ],
     "description": {
       "en": "Lets programs and services on the computer talk to each other.",
@@ -1732,7 +1757,9 @@
       "/lib/**/dbus-broker",
       "/lib64/**/dbus-broker",
       "/bin/dbus-broker",
-      "/sbin/dbus-broker"
+      "/sbin/dbus-broker",
+      "/snap/**/dbus-broker",
+      "/var/lib/snapd/snap/**/dbus-broker"
     ],
     "description": {
       "en": "An alternative message bus that lets programs and services talk to each other.",
@@ -1751,7 +1778,9 @@
       "/lib/**/dbus-broker-launch",
       "/lib64/**/dbus-broker-launch",
       "/bin/dbus-broker-launch",
-      "/sbin/dbus-broker-launch"
+      "/sbin/dbus-broker-launch",
+      "/snap/**/dbus-broker-launch",
+      "/var/lib/snapd/snap/**/dbus-broker-launch"
     ],
     "description": {
       "en": "Starts the message bus that programs and services use to talk to each other.",
@@ -1770,7 +1799,9 @@
       "/lib/**/NetworkManager",
       "/lib64/**/NetworkManager",
       "/bin/NetworkManager",
-      "/sbin/NetworkManager"
+      "/sbin/NetworkManager",
+      "/snap/**/NetworkManager",
+      "/var/lib/snapd/snap/**/NetworkManager"
     ],
     "description": {
       "en": "Connects the computer to Wi-Fi, Ethernet and VPN networks.",
@@ -1789,7 +1820,9 @@
       "/lib/**/wpa_supplicant",
       "/lib64/**/wpa_supplicant",
       "/bin/wpa_supplicant",
-      "/sbin/wpa_supplicant"
+      "/sbin/wpa_supplicant",
+      "/snap/**/wpa_supplicant",
+      "/var/lib/snapd/snap/**/wpa_supplicant"
     ],
     "description": {
       "en": "Handles the secure connection to Wi-Fi networks.",
@@ -1808,7 +1841,9 @@
       "/lib/**/sshd",
       "/lib64/**/sshd",
       "/bin/sshd",
-      "/sbin/sshd"
+      "/sbin/sshd",
+      "/snap/**/sshd",
+      "/var/lib/snapd/snap/**/sshd"
     ],
     "description": {
       "en": "Lets other computers open a remote command-line session on this one.",
@@ -1827,7 +1862,9 @@
       "/lib/**/ssh-agent",
       "/lib64/**/ssh-agent",
       "/bin/ssh-agent",
-      "/sbin/ssh-agent"
+      "/sbin/ssh-agent",
+      "/snap/**/ssh-agent",
+      "/var/lib/snapd/snap/**/ssh-agent"
     ],
     "description": {
       "en": "Keeps your unlocked SSH keys in memory so you do not retype the passphrase.",
@@ -1846,7 +1883,9 @@
       "/lib/**/cron",
       "/lib64/**/cron",
       "/bin/cron",
-      "/sbin/cron"
+      "/sbin/cron",
+      "/snap/**/cron",
+      "/var/lib/snapd/snap/**/cron"
     ],
     "description": {
       "en": "Runs jobs at fixed times, such as nightly clean-ups.",
@@ -1865,7 +1904,9 @@
       "/lib/**/crond",
       "/lib64/**/crond",
       "/bin/crond",
-      "/sbin/crond"
+      "/sbin/crond",
+      "/snap/**/crond",
+      "/var/lib/snapd/snap/**/crond"
     ],
     "description": {
       "en": "Runs jobs at fixed times, such as nightly clean-ups.",
@@ -1884,7 +1925,9 @@
       "/lib/**/rsyslogd",
       "/lib64/**/rsyslogd",
       "/bin/rsyslogd",
-      "/sbin/rsyslogd"
+      "/sbin/rsyslogd",
+      "/snap/**/rsyslogd",
+      "/var/lib/snapd/snap/**/rsyslogd"
     ],
     "description": {
       "en": "Writes system messages to log files under /var/log.",
@@ -1903,7 +1946,9 @@
       "/lib/**/polkitd",
       "/lib64/**/polkitd",
       "/bin/polkitd",
-      "/sbin/polkitd"
+      "/sbin/polkitd",
+      "/snap/**/polkitd",
+      "/var/lib/snapd/snap/**/polkitd"
     ],
     "description": {
       "en": "Decides whether a program may do administrative actions, such as mounting a disk.",
@@ -1922,7 +1967,9 @@
       "/lib/**/udisksd",
       "/lib64/**/udisksd",
       "/bin/udisksd",
-      "/sbin/udisksd"
+      "/sbin/udisksd",
+      "/snap/**/udisksd",
+      "/var/lib/snapd/snap/**/udisksd"
     ],
     "description": {
       "en": "Lets you mount and unmount USB sticks and disks without a password.",
@@ -1941,7 +1988,9 @@
       "/lib/**/upowerd",
       "/lib64/**/upowerd",
       "/bin/upowerd",
-      "/sbin/upowerd"
+      "/sbin/upowerd",
+      "/snap/**/upowerd",
+      "/var/lib/snapd/snap/**/upowerd"
     ],
     "description": {
       "en": "Reports battery and power state to the desktop.",
@@ -1960,7 +2009,9 @@
       "/lib/**/avahi-daemon",
       "/lib64/**/avahi-daemon",
       "/bin/avahi-daemon",
-      "/sbin/avahi-daemon"
+      "/sbin/avahi-daemon",
+      "/snap/**/avahi-daemon",
+      "/var/lib/snapd/snap/**/avahi-daemon"
     ],
     "description": {
       "en": "Finds printers and other devices on the local network.",
@@ -1979,7 +2030,9 @@
       "/lib/**/bluetoothd",
       "/lib64/**/bluetoothd",
       "/bin/bluetoothd",
-      "/sbin/bluetoothd"
+      "/sbin/bluetoothd",
+      "/snap/**/bluetoothd",
+      "/var/lib/snapd/snap/**/bluetoothd"
     ],
     "description": {
       "en": "Manages Bluetooth devices such as headphones and mice.",
@@ -1998,7 +2051,9 @@
       "/lib/**/cupsd",
       "/lib64/**/cupsd",
       "/bin/cupsd",
-      "/sbin/cupsd"
+      "/sbin/cupsd",
+      "/snap/**/cupsd",
+      "/var/lib/snapd/snap/**/cupsd"
     ],
     "description": {
       "en": "Manages printers and print jobs.",
@@ -2017,7 +2072,9 @@
       "/lib/**/cups-browsed",
       "/lib64/**/cups-browsed",
       "/bin/cups-browsed",
-      "/sbin/cups-browsed"
+      "/sbin/cups-browsed",
+      "/snap/**/cups-browsed",
+      "/var/lib/snapd/snap/**/cups-browsed"
     ],
     "description": {
       "en": "Finds printers on the network and adds them automatically.",
@@ -2036,7 +2093,9 @@
       "/lib/**/ModemManager",
       "/lib64/**/ModemManager",
       "/bin/ModemManager",
-      "/sbin/ModemManager"
+      "/sbin/ModemManager",
+      "/snap/**/ModemManager",
+      "/var/lib/snapd/snap/**/ModemManager"
     ],
     "description": {
       "en": "Manages mobile data modems and SIM cards.",
@@ -2055,7 +2114,9 @@
       "/lib/**/gdm3",
       "/lib64/**/gdm3",
       "/bin/gdm3",
-      "/sbin/gdm3"
+      "/sbin/gdm3",
+      "/snap/**/gdm3",
+      "/var/lib/snapd/snap/**/gdm3"
     ],
     "description": {
       "en": "Shows the graphical sign-in screen on GNOME desktops.",
@@ -2074,7 +2135,9 @@
       "/lib/**/gdm",
       "/lib64/**/gdm",
       "/bin/gdm",
-      "/sbin/gdm"
+      "/sbin/gdm",
+      "/snap/**/gdm",
+      "/var/lib/snapd/snap/**/gdm"
     ],
     "description": {
       "en": "Shows the graphical sign-in screen on GNOME desktops.",
@@ -2093,7 +2156,9 @@
       "/lib/**/gdm-session-worker",
       "/lib64/**/gdm-session-worker",
       "/bin/gdm-session-worker",
-      "/sbin/gdm-session-worker"
+      "/sbin/gdm-session-worker",
+      "/snap/**/gdm-session-worker",
+      "/var/lib/snapd/snap/**/gdm-session-worker"
     ],
     "description": {
       "en": "Checks your password and starts your desktop session.",
@@ -2112,7 +2177,9 @@
       "/lib/**/lightdm",
       "/lib64/**/lightdm",
       "/bin/lightdm",
-      "/sbin/lightdm"
+      "/sbin/lightdm",
+      "/snap/**/lightdm",
+      "/var/lib/snapd/snap/**/lightdm"
     ],
     "description": {
       "en": "Shows the graphical sign-in screen.",
@@ -2131,7 +2198,9 @@
       "/lib/**/sddm",
       "/lib64/**/sddm",
       "/bin/sddm",
-      "/sbin/sddm"
+      "/sbin/sddm",
+      "/snap/**/sddm",
+      "/var/lib/snapd/snap/**/sddm"
     ],
     "description": {
       "en": "Shows the graphical sign-in screen on KDE desktops.",
@@ -2150,7 +2219,9 @@
       "/lib/**/gnome-shell",
       "/lib64/**/gnome-shell",
       "/bin/gnome-shell",
-      "/sbin/gnome-shell"
+      "/sbin/gnome-shell",
+      "/snap/**/gnome-shell",
+      "/var/lib/snapd/snap/**/gnome-shell"
     ],
     "description": {
       "en": "Draws the GNOME desktop: top bar, activities overview and window effects.",
@@ -2169,7 +2240,9 @@
       "/lib/**/gnome-session-binary",
       "/lib64/**/gnome-session-binary",
       "/bin/gnome-session-binary",
-      "/sbin/gnome-session-binary"
+      "/sbin/gnome-session-binary",
+      "/snap/**/gnome-session-binary",
+      "/var/lib/snapd/snap/**/gnome-session-binary"
     ],
     "description": {
       "en": "Starts and supervises the programs of your GNOME session.",
@@ -2188,7 +2261,9 @@
       "/lib/**/gnome-keyring-daemon",
       "/lib64/**/gnome-keyring-daemon",
       "/bin/gnome-keyring-daemon",
-      "/sbin/gnome-keyring-daemon"
+      "/sbin/gnome-keyring-daemon",
+      "/snap/**/gnome-keyring-daemon",
+      "/var/lib/snapd/snap/**/gnome-keyring-daemon"
     ],
     "description": {
       "en": "Stores passwords and keys for your applications and unlocks them when you sign in.",
@@ -2207,7 +2282,9 @@
       "/lib/**/gnome-terminal-server",
       "/lib64/**/gnome-terminal-server",
       "/bin/gnome-terminal-server",
-      "/sbin/gnome-terminal-server"
+      "/sbin/gnome-terminal-server",
+      "/snap/**/gnome-terminal-server",
+      "/var/lib/snapd/snap/**/gnome-terminal-server"
     ],
     "description": {
       "en": "The background process that shows the GNOME Terminal windows.",
@@ -2226,7 +2303,9 @@
       "/lib/**/nautilus",
       "/lib64/**/nautilus",
       "/bin/nautilus",
-      "/sbin/nautilus"
+      "/sbin/nautilus",
+      "/snap/**/nautilus",
+      "/var/lib/snapd/snap/**/nautilus"
     ],
     "description": {
       "en": "The GNOME file manager.",
@@ -2245,7 +2324,9 @@
       "/lib/**/Xorg",
       "/lib64/**/Xorg",
       "/bin/Xorg",
-      "/sbin/Xorg"
+      "/sbin/Xorg",
+      "/snap/**/Xorg",
+      "/var/lib/snapd/snap/**/Xorg"
     ],
     "description": {
       "en": "Draws windows on the screen on desktops that use X11.",
@@ -2264,7 +2345,9 @@
       "/lib/**/Xwayland",
       "/lib64/**/Xwayland",
       "/bin/Xwayland",
-      "/sbin/Xwayland"
+      "/sbin/Xwayland",
+      "/snap/**/Xwayland",
+      "/var/lib/snapd/snap/**/Xwayland"
     ],
     "description": {
       "en": "Lets older X11 applications run on a Wayland desktop.",
@@ -2283,7 +2366,9 @@
       "/lib/**/pipewire",
       "/lib64/**/pipewire",
       "/bin/pipewire",
-      "/sbin/pipewire"
+      "/sbin/pipewire",
+      "/snap/**/pipewire",
+      "/var/lib/snapd/snap/**/pipewire"
     ],
     "description": {
       "en": "Routes sound and video between applications and devices.",
@@ -2302,7 +2387,9 @@
       "/lib/**/pipewire-pulse",
       "/lib64/**/pipewire-pulse",
       "/bin/pipewire-pulse",
-      "/sbin/pipewire-pulse"
+      "/sbin/pipewire-pulse",
+      "/snap/**/pipewire-pulse",
+      "/var/lib/snapd/snap/**/pipewire-pulse"
     ],
     "description": {
       "en": "Lets applications written for PulseAudio use PipeWire.",
@@ -2321,7 +2408,9 @@
       "/lib/**/wireplumber",
       "/lib64/**/wireplumber",
       "/bin/wireplumber",
-      "/sbin/wireplumber"
+      "/sbin/wireplumber",
+      "/snap/**/wireplumber",
+      "/var/lib/snapd/snap/**/wireplumber"
     ],
     "description": {
       "en": "Decides how sound and video devices are connected in PipeWire.",
@@ -2340,7 +2429,9 @@
       "/lib/**/pulseaudio",
       "/lib64/**/pulseaudio",
       "/bin/pulseaudio",
-      "/sbin/pulseaudio"
+      "/sbin/pulseaudio",
+      "/snap/**/pulseaudio",
+      "/var/lib/snapd/snap/**/pulseaudio"
     ],
     "description": {
       "en": "Mixes and routes sound between applications and speakers.",
@@ -2359,7 +2450,9 @@
       "/lib/**/gvfsd",
       "/lib64/**/gvfsd",
       "/bin/gvfsd",
-      "/sbin/gvfsd"
+      "/sbin/gvfsd",
+      "/snap/**/gvfsd",
+      "/var/lib/snapd/snap/**/gvfsd"
     ],
     "description": {
       "en": "Lets the desktop open network shares, cameras and other special locations.",
@@ -2378,7 +2471,9 @@
       "/lib/**/at-spi-bus-launcher",
       "/lib64/**/at-spi-bus-launcher",
       "/bin/at-spi-bus-launcher",
-      "/sbin/at-spi-bus-launcher"
+      "/sbin/at-spi-bus-launcher",
+      "/snap/**/at-spi-bus-launcher",
+      "/var/lib/snapd/snap/**/at-spi-bus-launcher"
     ],
     "description": {
       "en": "Starts the service that lets screen readers talk to applications.",
@@ -2397,7 +2492,9 @@
       "/lib/**/at-spi2-registryd",
       "/lib64/**/at-spi2-registryd",
       "/bin/at-spi2-registryd",
-      "/sbin/at-spi2-registryd"
+      "/sbin/at-spi2-registryd",
+      "/snap/**/at-spi2-registryd",
+      "/var/lib/snapd/snap/**/at-spi2-registryd"
     ],
     "description": {
       "en": "Keeps track of the applications that assistive tools can read.",
@@ -2416,7 +2513,9 @@
       "/lib/**/xdg-desktop-portal",
       "/lib64/**/xdg-desktop-portal",
       "/bin/xdg-desktop-portal",
-      "/sbin/xdg-desktop-portal"
+      "/sbin/xdg-desktop-portal",
+      "/snap/**/xdg-desktop-portal",
+      "/var/lib/snapd/snap/**/xdg-desktop-portal"
     ],
     "description": {
       "en": "Lets sandboxed applications ask for files, screen sharing and other desktop features.",
@@ -2435,7 +2534,9 @@
       "/lib/**/xdg-document-portal",
       "/lib64/**/xdg-document-portal",
       "/bin/xdg-document-portal",
-      "/sbin/xdg-document-portal"
+      "/sbin/xdg-document-portal",
+      "/snap/**/xdg-document-portal",
+      "/var/lib/snapd/snap/**/xdg-document-portal"
     ],
     "description": {
       "en": "Gives sandboxed applications controlled access to your documents.",
@@ -2454,7 +2555,9 @@
       "/lib/**/xdg-permission-store",
       "/lib64/**/xdg-permission-store",
       "/bin/xdg-permission-store",
-      "/sbin/xdg-permission-store"
+      "/sbin/xdg-permission-store",
+      "/snap/**/xdg-permission-store",
+      "/var/lib/snapd/snap/**/xdg-permission-store"
     ],
     "description": {
       "en": "Remembers the permissions granted to sandboxed applications.",
@@ -2473,7 +2576,9 @@
       "/lib/**/dconf-service",
       "/lib64/**/dconf-service",
       "/bin/dconf-service",
-      "/sbin/dconf-service"
+      "/sbin/dconf-service",
+      "/snap/**/dconf-service",
+      "/var/lib/snapd/snap/**/dconf-service"
     ],
     "description": {
       "en": "Stores the settings of desktop applications.",
@@ -2492,7 +2597,9 @@
       "/lib/**/ibus-daemon",
       "/lib64/**/ibus-daemon",
       "/bin/ibus-daemon",
-      "/sbin/ibus-daemon"
+      "/sbin/ibus-daemon",
+      "/snap/**/ibus-daemon",
+      "/var/lib/snapd/snap/**/ibus-daemon"
     ],
     "description": {
       "en": "Handles keyboard layouts and input methods for languages such as Chinese or Japanese.",
@@ -2511,7 +2618,9 @@
       "/lib/**/snapd",
       "/lib64/**/snapd",
       "/bin/snapd",
-      "/sbin/snapd"
+      "/sbin/snapd",
+      "/snap/**/snapd",
+      "/var/lib/snapd/snap/**/snapd"
     ],
     "description": {
       "en": "Installs and updates applications packaged as snaps.",
@@ -2530,7 +2639,9 @@
       "/lib/**/fwupd",
       "/lib64/**/fwupd",
       "/bin/fwupd",
-      "/sbin/fwupd"
+      "/sbin/fwupd",
+      "/snap/**/fwupd",
+      "/var/lib/snapd/snap/**/fwupd"
     ],
     "description": {
       "en": "Checks for and installs firmware updates for your hardware.",
@@ -2549,7 +2660,9 @@
       "/lib/**/packagekitd",
       "/lib64/**/packagekitd",
       "/bin/packagekitd",
-      "/sbin/packagekitd"
+      "/sbin/packagekitd",
+      "/snap/**/packagekitd",
+      "/var/lib/snapd/snap/**/packagekitd"
     ],
     "description": {
       "en": "Installs and updates software on behalf of graphical tools.",
@@ -2568,7 +2681,9 @@
       "/lib/**/irqbalance",
       "/lib64/**/irqbalance",
       "/bin/irqbalance",
-      "/sbin/irqbalance"
+      "/sbin/irqbalance",
+      "/snap/**/irqbalance",
+      "/var/lib/snapd/snap/**/irqbalance"
     ],
     "description": {
       "en": "Spreads hardware interrupts across CPU cores.",
@@ -2587,7 +2702,9 @@
       "/lib/**/thermald",
       "/lib64/**/thermald",
       "/bin/thermald",
-      "/sbin/thermald"
+      "/sbin/thermald",
+      "/snap/**/thermald",
+      "/var/lib/snapd/snap/**/thermald"
     ],
     "description": {
       "en": "Keeps the processor temperature under control on Intel computers.",
@@ -2606,7 +2723,9 @@
       "/lib/**/acpid",
       "/lib64/**/acpid",
       "/bin/acpid",
-      "/sbin/acpid"
+      "/sbin/acpid",
+      "/snap/**/acpid",
+      "/var/lib/snapd/snap/**/acpid"
     ],
     "description": {
       "en": "Reacts to power buttons, lid closing and similar events.",
@@ -2625,7 +2744,9 @@
       "/lib/**/accounts-daemon",
       "/lib64/**/accounts-daemon",
       "/bin/accounts-daemon",
-      "/sbin/accounts-daemon"
+      "/sbin/accounts-daemon",
+      "/snap/**/accounts-daemon",
+      "/var/lib/snapd/snap/**/accounts-daemon"
     ],
     "description": {
       "en": "Provides information about user accounts to the desktop.",
@@ -2644,7 +2765,9 @@
       "/lib/**/colord",
       "/lib64/**/colord",
       "/bin/colord",
-      "/sbin/colord"
+      "/sbin/colord",
+      "/snap/**/colord",
+      "/var/lib/snapd/snap/**/colord"
     ],
     "description": {
       "en": "Manages colour profiles for screens and printers.",
@@ -2663,7 +2786,9 @@
       "/lib/**/rtkit-daemon",
       "/lib64/**/rtkit-daemon",
       "/bin/rtkit-daemon",
-      "/sbin/rtkit-daemon"
+      "/sbin/rtkit-daemon",
+      "/snap/**/rtkit-daemon",
+      "/var/lib/snapd/snap/**/rtkit-daemon"
     ],
     "description": {
       "en": "Gives audio programs a high priority so sound does not stutter.",
@@ -2682,7 +2807,9 @@
       "/lib/**/power-profiles-daemon",
       "/lib64/**/power-profiles-daemon",
       "/bin/power-profiles-daemon",
-      "/sbin/power-profiles-daemon"
+      "/sbin/power-profiles-daemon",
+      "/snap/**/power-profiles-daemon",
+      "/var/lib/snapd/snap/**/power-profiles-daemon"
     ],
     "description": {
       "en": "Switches between power saving, balanced and performance modes.",
@@ -2701,7 +2828,9 @@
       "/lib/**/switcheroo-control",
       "/lib64/**/switcheroo-control",
       "/bin/switcheroo-control",
-      "/sbin/switcheroo-control"
+      "/sbin/switcheroo-control",
+      "/snap/**/switcheroo-control",
+      "/var/lib/snapd/snap/**/switcheroo-control"
     ],
     "description": {
       "en": "Lets applications choose between integrated and dedicated graphics cards.",
@@ -2720,7 +2849,9 @@
       "/lib/**/chronyd",
       "/lib64/**/chronyd",
       "/bin/chronyd",
-      "/sbin/chronyd"
+      "/sbin/chronyd",
+      "/snap/**/chronyd",
+      "/var/lib/snapd/snap/**/chronyd"
     ],
     "description": {
       "en": "Keeps the computer's clock accurate using network time servers.",
@@ -2739,7 +2870,9 @@
       "/lib/**/ntpd",
       "/lib64/**/ntpd",
       "/bin/ntpd",
-      "/sbin/ntpd"
+      "/sbin/ntpd",
+      "/snap/**/ntpd",
+      "/var/lib/snapd/snap/**/ntpd"
     ],
     "description": {
       "en": "Keeps the computer's clock accurate using network time servers.",
@@ -2758,7 +2891,9 @@
       "/lib/**/dockerd",
       "/lib64/**/dockerd",
       "/bin/dockerd",
-      "/sbin/dockerd"
+      "/sbin/dockerd",
+      "/snap/**/dockerd",
+      "/var/lib/snapd/snap/**/dockerd"
     ],
     "description": {
       "en": "Runs and manages Docker containers.",
@@ -2777,7 +2912,9 @@
       "/lib/**/containerd",
       "/lib64/**/containerd",
       "/bin/containerd",
-      "/sbin/containerd"
+      "/sbin/containerd",
+      "/snap/**/containerd",
+      "/var/lib/snapd/snap/**/containerd"
     ],
     "description": {
       "en": "Starts and supervises containers on behalf of Docker or Kubernetes.",
@@ -2796,7 +2933,9 @@
       "/lib/**/libvirtd",
       "/lib64/**/libvirtd",
       "/bin/libvirtd",
-      "/sbin/libvirtd"
+      "/sbin/libvirtd",
+      "/snap/**/libvirtd",
+      "/var/lib/snapd/snap/**/libvirtd"
     ],
     "description": {
       "en": "Manages virtual machines (KVM/QEMU).",
@@ -2815,7 +2954,9 @@
       "/lib/**/nginx",
       "/lib64/**/nginx",
       "/bin/nginx",
-      "/sbin/nginx"
+      "/sbin/nginx",
+      "/snap/**/nginx",
+      "/var/lib/snapd/snap/**/nginx"
     ],
     "description": {
       "en": "Serves web pages and forwards web traffic.",
@@ -2834,7 +2975,9 @@
       "/lib/**/apache2",
       "/lib64/**/apache2",
       "/bin/apache2",
-      "/sbin/apache2"
+      "/sbin/apache2",
+      "/snap/**/apache2",
+      "/var/lib/snapd/snap/**/apache2"
     ],
     "description": {
       "en": "Serves web pages.",
@@ -2853,7 +2996,9 @@
       "/lib/**/mysqld",
       "/lib64/**/mysqld",
       "/bin/mysqld",
-      "/sbin/mysqld"
+      "/sbin/mysqld",
+      "/snap/**/mysqld",
+      "/var/lib/snapd/snap/**/mysqld"
     ],
     "description": {
       "en": "Stores data for applications and websites.",
@@ -2872,7 +3017,9 @@
       "/lib/**/mariadbd",
       "/lib64/**/mariadbd",
       "/bin/mariadbd",
-      "/sbin/mariadbd"
+      "/sbin/mariadbd",
+      "/snap/**/mariadbd",
+      "/var/lib/snapd/snap/**/mariadbd"
     ],
     "description": {
       "en": "Stores data for applications and websites.",
@@ -2892,7 +3039,9 @@
       "/lib64/**/postgres",
       "/bin/postgres",
       "/sbin/postgres",
-      "/usr/lib/postgresql/**/postgres"
+      "/usr/lib/postgresql/**/postgres",
+      "/snap/**/postgres",
+      "/var/lib/snapd/snap/**/postgres"
     ],
     "description": {
       "en": "Stores data for applications and websites. Several processes are normal.",
@@ -2911,7 +3060,9 @@
       "/lib/**/redis-server",
       "/lib64/**/redis-server",
       "/bin/redis-server",
-      "/sbin/redis-server"
+      "/sbin/redis-server",
+      "/snap/**/redis-server",
+      "/var/lib/snapd/snap/**/redis-server"
     ],
     "description": {
       "en": "Keeps data in memory for fast access by applications.",
@@ -2930,7 +3081,9 @@
       "/lib/**/bash",
       "/lib64/**/bash",
       "/bin/bash",
-      "/sbin/bash"
+      "/sbin/bash",
+      "/snap/**/bash",
+      "/var/lib/snapd/snap/**/bash"
     ],
     "description": {
       "en": "A command-line shell that runs your commands and scripts.",
@@ -2949,7 +3102,9 @@
       "/lib/**/zsh",
       "/lib64/**/zsh",
       "/bin/zsh",
-      "/sbin/zsh"
+      "/sbin/zsh",
+      "/snap/**/zsh",
+      "/var/lib/snapd/snap/**/zsh"
     ],
     "description": {
       "en": "A command-line shell that runs your commands and scripts.",
@@ -2968,7 +3123,9 @@
       "/lib/**/dash",
       "/lib64/**/dash",
       "/bin/dash",
-      "/sbin/dash"
+      "/sbin/dash",
+      "/snap/**/dash",
+      "/var/lib/snapd/snap/**/dash"
     ],
     "description": {
       "en": "A small shell used to run system scripts.",
@@ -2987,7 +3144,9 @@
       "/lib/**/login",
       "/lib64/**/login",
       "/bin/login",
-      "/sbin/login"
+      "/sbin/login",
+      "/snap/**/login",
+      "/var/lib/snapd/snap/**/login"
     ],
     "description": {
       "en": "Asks for a user name and password on a text console.",
@@ -3006,7 +3165,9 @@
       "/lib/**/agetty",
       "/lib64/**/agetty",
       "/bin/agetty",
-      "/sbin/agetty"
+      "/sbin/agetty",
+      "/snap/**/agetty",
+      "/var/lib/snapd/snap/**/agetty"
     ],
     "description": {
       "en": "Shows the sign-in prompt on text consoles.",
@@ -3025,7 +3186,9 @@
       "/lib/**/sudo",
       "/lib64/**/sudo",
       "/bin/sudo",
-      "/sbin/sudo"
+      "/sbin/sudo",
+      "/snap/**/sudo",
+      "/var/lib/snapd/snap/**/sudo"
     ],
     "description": {
       "en": "Runs a command with administrator rights after checking your password.",
@@ -3044,7 +3207,9 @@
       "/lib/**/tracker-miner-fs-3",
       "/lib64/**/tracker-miner-fs-3",
       "/bin/tracker-miner-fs-3",
-      "/sbin/tracker-miner-fs-3"
+      "/sbin/tracker-miner-fs-3",
+      "/snap/**/tracker-miner-fs-3",
+      "/var/lib/snapd/snap/**/tracker-miner-fs-3"
     ],
     "description": {
       "en": "Indexes your files so desktop search is fast. It can be busy for a while after big changes.",
@@ -3063,7 +3228,9 @@
       "/lib/**/localsearch-3",
       "/lib64/**/localsearch-3",
       "/bin/localsearch-3",
-      "/sbin/localsearch-3"
+      "/sbin/localsearch-3",
+      "/snap/**/localsearch-3",
+      "/var/lib/snapd/snap/**/localsearch-3"
     ],
     "description": {
       "en": "Indexes your files so desktop search is fast. It can be busy for a while after big changes.",

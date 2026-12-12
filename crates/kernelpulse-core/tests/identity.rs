@@ -10,8 +10,8 @@ use kernelpulse_core::identity::catalog::{CatalogMatch, catalog_check, entries};
 use kernelpulse_core::identity::linux::path_aliases;
 use kernelpulse_core::identity::windows::signature_of;
 use kernelpulse_core::identity::{
-    CachedLookup, CatalogResult, DirectResult, Env, Identifier, IdentityLookup, Impersonation,
-    Signature, SignatureVerifier, identify, sha256,
+    BackgroundLookup, CachedLookup, CatalogResult, DirectResult, Env, Identifier, IdentityLookup,
+    Impersonation, Signature, SignatureVerifier, identify, sha256,
 };
 use kernelpulse_core::lang::Lang;
 
@@ -305,6 +305,11 @@ fn dpkg_owned_binary_is_packaged() {
 
 #[test]
 fn unknown_binary_in_tmp_is_unsigned() {
+    if !dpkg_available() {
+        // Without a package manager to ask, the answer is `Unknown` (see CR14 test below).
+        eprintln!("skipped: dpkg is not installed on this machine");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let exe = dir.path().join("mystery-tool");
     std::fs::write(&exe, b"not a real program").unwrap();
@@ -823,4 +828,248 @@ fn genuine_linux_binary_keeps_description_and_wrong_path_is_flagged() {
             claimed: "systemd".into()
         })
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR10: per-user catalog paths must not depend on the account KernelPulse runs under.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn per_user_catalog_paths_match_other_accounts_profiles() {
+    use kernelpulse_core::identity::catalog::catalog_check_with;
+    // KernelPulse runs as user A (or as a service whose LocalAppData is the system profile).
+    let vars = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "localappdata" => Some(r"C:\Users\A\AppData\Local".to_string()),
+        _ => None,
+    };
+    for (name, exe) in [
+        (
+            "chrome.exe",
+            r"C:\Users\B\AppData\Local\Google\Chrome\Application\chrome.exe",
+        ),
+        (
+            "msedge.exe",
+            r"C:\Users\B\AppData\Local\Microsoft\Edge\Application\msedge.exe",
+        ),
+        (
+            "Code.exe",
+            r"D:\Users\Zoë\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+        ),
+    ] {
+        assert!(
+            matches!(
+                catalog_check_with(name, Path::new(exe), Os::Windows, &vars),
+                CatalogMatch::Genuine(_)
+            ),
+            "{name} in another user's profile must be genuine"
+        );
+    }
+    // A wrong folder inside a profile is still a wrong path.
+    assert!(matches!(
+        catalog_check_with(
+            "chrome.exe",
+            Path::new(r"C:\Users\B\AppData\Local\Temp\chrome.exe"),
+            Os::Windows,
+            &vars
+        ),
+        CatalogMatch::WrongPath { .. }
+    ));
+    assert!(matches!(
+        catalog_check_with(
+            "chrome.exe",
+            Path::new(r"C:\ProgramData\Google\Chrome\Application\chrome.exe"),
+            Os::Windows,
+            &vars
+        ),
+        CatalogMatch::WrongPath { .. }
+    ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR11: legitimate Linux locations the catalog must know (snap, userspace `watchdog`).
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn linux_catalog_accepts_snap_and_userspace_locations() {
+    for (name, path) in [
+        ("snapd", "/snap/snapd/21759/usr/lib/snapd/snapd"),
+        (
+            "snapd",
+            "/var/lib/snapd/snap/snapd/21759/usr/lib/snapd/snapd",
+        ),
+        ("bash", "/snap/core22/1380/usr/bin/bash"),
+        ("dash", "/snap/core22/1380/usr/bin/dash"),
+        ("sudo", "/snap/core22/1380/usr/bin/sudo"),
+        ("login", "/snap/core22/1380/usr/bin/login"),
+        // The Debian `watchdog` daemon shares its name with a kernel thread.
+        ("watchdog", "/usr/sbin/watchdog"),
+        ("watchdog", "/usr/bin/watchdog"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(name, Path::new(path), Os::Linux),
+                CatalogMatch::Genuine(_)
+            ),
+            "{name} at {path} must be genuine"
+        );
+    }
+    // The kernel thread itself has no executable.
+    assert!(matches!(
+        catalog_check("watchdog", Path::new(""), Os::Linux),
+        CatalogMatch::Genuine(_)
+    ));
+    // Impersonation stays detected: a snap path does not excuse a program outside /snap.
+    for (name, path) in [
+        ("snapd", "/tmp/snapd"),
+        ("bash", "/home/u/snap/bash"),
+        ("kworker", "/tmp/kworker"),
+        ("watchdog", "/tmp/watchdog"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(name, Path::new(path), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{name} at {path} must stay a wrong path"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR12: a signature that could not be checked must not be cached as "no publisher".
+// ---------------------------------------------------------------------------------------------
+
+struct Switch {
+    working: std::sync::atomic::AtomicBool,
+}
+
+impl SignatureVerifier for Switch {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        if self.working.load(Ordering::SeqCst) {
+            DirectResult::Signed {
+                signer: "Acme Corp".into(),
+            }
+        } else {
+            DirectResult::Unavailable
+        }
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}
+
+#[test]
+fn cached_lookup_retries_a_publisher_whose_signature_was_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("app.exe");
+    std::fs::write(&exe, b"abc").unwrap();
+    let switch = Arc::new(Switch {
+        working: std::sync::atomic::AtomicBool::new(false),
+    });
+    let verifier: Arc<dyn SignatureVerifier> = switch.clone();
+    let mut env = Env::new(Os::Windows, verifier);
+    env.unknown_retry = Duration::ZERO;
+    let lookup = CachedLookup::with_identifier(Arc::new(Identifier::new(env)));
+
+    // The verification fails (locked file, transient WinVerifyTrust error): no publisher yet.
+    assert_eq!(lookup.publisher(&exe), None);
+    // It works later, with the file unchanged: the publisher must now be found.
+    switch.working.store(true, Ordering::SeqCst);
+    assert_eq!(lookup.publisher(&exe).as_deref(), Some("Acme Corp"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR13: identity questions of the ignore rules must never block the caller.
+// ---------------------------------------------------------------------------------------------
+
+/// A verifier that does not answer until it is released.
+struct Gate {
+    open: std::sync::Mutex<bool>,
+    cond: std::sync::Condvar,
+}
+
+impl Gate {
+    fn release(&self) {
+        *self.open.lock().unwrap() = true;
+        self.cond.notify_all();
+    }
+}
+
+impl SignatureVerifier for Gate {
+    fn verify_direct(&self, _exe: &Path) -> DirectResult {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.cond.wait(open).unwrap();
+        }
+        DirectResult::Signed {
+            signer: "Acme Corp".into(),
+        }
+    }
+
+    fn verify_catalog(&self, _exe: &Path) -> CatalogResult {
+        CatalogResult::Unavailable
+    }
+}
+
+fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background answer never came"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn background_lookup_answers_none_at_once_then_the_real_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("app.exe");
+    std::fs::write(&exe, b"abc").unwrap();
+
+    let gate = Arc::new(Gate {
+        open: std::sync::Mutex::new(false),
+        cond: std::sync::Condvar::new(),
+    });
+    let verifier: Arc<dyn SignatureVerifier> = gate.clone();
+    let lookup = BackgroundLookup::with_identifier(Arc::new(Identifier::new(Env::new(
+        Os::Windows,
+        verifier,
+    ))));
+
+    // The verifier is stuck: the call must still return, without a publisher.
+    let started = std::time::Instant::now();
+    assert_eq!(lookup.publisher(&exe), None);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "publisher() blocked"
+    );
+    gate.release();
+    let publisher = wait_for(|| lookup.publisher(&exe));
+    assert_eq!(publisher, "Acme Corp");
+
+    // The hash is computed off the caller's thread too: the first answer is "not ready".
+    assert_eq!(lookup.sha256(&exe), None);
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(wait_for(|| lookup.sha256(&exe)), abc);
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR14: "unsigned" is only said when a package manager was asked and does not own the file.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn file_with_no_package_manager_to_ask_is_unknown_not_unsigned() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("some-tool");
+    std::fs::write(&exe, b"not a real program").unwrap();
+    // `Env::new` asks no package manager (as on a machine that has none of dpkg, rpm, pacman).
+    let identity = linux_identifier().identify(&exe, Lang::En);
+    assert_eq!(identity.signature, Signature::Unknown);
+    assert_eq!(identity.package, None);
 }

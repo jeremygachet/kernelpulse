@@ -85,12 +85,23 @@ impl ProcInfo {
             self.cmd.join(" ")
         }
     }
+
+    /// Command line with the secrets masked, built from the argument vector. Masking must run
+    /// on the vector: once joined, a stray quote (`O'Brien`) would make a later lexer fuse the
+    /// following arguments, hiding a password flag from the masking rules.
+    pub fn redacted_command_line(&self) -> String {
+        if self.cmd.is_empty() {
+            self.command_line()
+        } else {
+            crate::redact::redact_args(&self.cmd).join(" ")
+        }
+    }
 }
 
 /// Global system metrics.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SystemStats {
-    /// Horodatage (secondes Unix, fractionnaire).
+    /// Timestamp (Unix seconds, fractional).
     pub ts: f64,
     pub cpu_total: f32,
     pub per_core: Vec<f32>,

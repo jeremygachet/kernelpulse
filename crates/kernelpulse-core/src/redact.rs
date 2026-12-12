@@ -19,7 +19,7 @@ const SENSITIVE: &[&str] = &[
     "private",
 ];
 
-const MASK: &str = "<masqué>";
+const MASK: &str = "<masked>";
 
 fn is_sensitive_name(name: &str) -> bool {
     let n = name.trim_start_matches('-').to_ascii_lowercase();
@@ -202,8 +202,14 @@ mod tests {
         );
         assert_eq!(
             redact_for_storage(r#"prog --password "a b""#),
-            "prog --password <masqué>"
+            "prog --password <masked>"
         );
+    }
+
+    #[test]
+    fn the_mask_is_english() {
+        // CR59: the marker is written to the database and sent to AI providers.
+        assert_eq!(MASK, "<masked>");
     }
 
     #[test]
@@ -224,7 +230,7 @@ mod tests {
                 MASK,
                 "--port",
                 "8080",
-                "--api-key=<masqué>"
+                "--api-key=<masked>"
             ])
         );
     }
@@ -235,8 +241,8 @@ mod tests {
         assert_eq!(
             r,
             v(&[
-                "DB_PASSWORD=<masqué>",
-                "-Dservice.token=<masqué>",
+                "DB_PASSWORD=<masked>",
+                "-Dservice.token=<masked>",
                 "MODE=prod"
             ])
         );
@@ -248,7 +254,7 @@ mod tests {
             "postgres://bob:s3cret@db:5432/app",
             "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7",
         ]));
-        assert_eq!(r[0], "postgres://<masqué>@db:5432/app");
+        assert_eq!(r[0], "postgres://<masked>@db:5432/app");
         assert_eq!(r[1], MASK);
     }
 
