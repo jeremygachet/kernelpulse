@@ -879,3 +879,53 @@ fn per_user_catalog_paths_match_other_accounts_profiles() {
         CatalogMatch::WrongPath { .. }
     ));
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR11: legitimate Linux locations the catalog must know (snap, userspace `watchdog`).
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn linux_catalog_accepts_snap_and_userspace_locations() {
+    for (name, path) in [
+        ("snapd", "/snap/snapd/21759/usr/lib/snapd/snapd"),
+        (
+            "snapd",
+            "/var/lib/snapd/snap/snapd/21759/usr/lib/snapd/snapd",
+        ),
+        ("bash", "/snap/core22/1380/usr/bin/bash"),
+        ("dash", "/snap/core22/1380/usr/bin/dash"),
+        ("sudo", "/snap/core22/1380/usr/bin/sudo"),
+        ("login", "/snap/core22/1380/usr/bin/login"),
+        // The Debian `watchdog` daemon shares its name with a kernel thread.
+        ("watchdog", "/usr/sbin/watchdog"),
+        ("watchdog", "/usr/bin/watchdog"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(name, Path::new(path), Os::Linux),
+                CatalogMatch::Genuine(_)
+            ),
+            "{name} at {path} must be genuine"
+        );
+    }
+    // The kernel thread itself has no executable.
+    assert!(matches!(
+        catalog_check("watchdog", Path::new(""), Os::Linux),
+        CatalogMatch::Genuine(_)
+    ));
+    // Impersonation stays detected: a snap path does not excuse a program outside /snap.
+    for (name, path) in [
+        ("snapd", "/tmp/snapd"),
+        ("bash", "/home/u/snap/bash"),
+        ("kworker", "/tmp/kworker"),
+        ("watchdog", "/tmp/watchdog"),
+    ] {
+        assert!(
+            matches!(
+                catalog_check(name, Path::new(path), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{name} at {path} must stay a wrong path"
+        );
+    }
+}
