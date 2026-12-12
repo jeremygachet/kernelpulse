@@ -12,8 +12,8 @@ Dernière mise à jour : 2026-12-12
 |---|---|
 | Backlog | 9 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 1 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 2 |
 | Fusionné | 27 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -88,7 +88,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T15 | Interface : onglet Diagnostic | Sonnet medium | M | T07, T13, T18, T10, T05, T04 | Fusionné | lot1-T15-diagnostic-ui | a84e36c..cd25684 | 2026-12-12 01:08 | |
 | T16 | Interface : réglages IA et défense contre l'injection de prompt | Sonnet high | M | T02b, T08, T09, T10, T14 | Fusionné | lot1-T16-ai-ui | 48df8a1..ebbb36b | 2026-12-12 00:14 | |
-| T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | En cours (agent) | lot1-T17-ui-perf | — | 2026-12-12 00:32 | |
+| T17 | Optimisation de l'interface | Sonnet high | M | T03, T13 | En revue (agent neuf) | lot1-T17-ui-perf | a84e36c..fa1f5ca | 2026-12-12 01:39 | |
 
 ## Vague 3
 
@@ -264,3 +264,4 @@ Le plus récent en dernier.
 - 2026-12-12 01:08 — T15 : En revue (agent neuf) → Fusionné (fusion ac30a8f)
 - 2026-12-12 01:10 — T29 : En cours (agent) → En revue (agent neuf)
 - 2026-12-12 01:16 — T29 : En revue (agent neuf) → Fusionné (fusion d226732)
+- 2026-12-12 01:39 — T17 : En cours (agent) → En revue (agent neuf)
