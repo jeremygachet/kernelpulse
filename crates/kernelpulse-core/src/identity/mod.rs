@@ -346,6 +346,10 @@ impl IdentityLookup for CachedLookup {
         }
         let publisher = match self.identifier.identify(exe, Lang::En).signature {
             Signature::Verified { signer } => Some(signer),
+            // The check could not run (locked file, transient failure): answer "none" for now
+            // but do not remember it, so the identifier's own retry delay decides when to look
+            // again. Remembering it would hide the publisher until the file changes.
+            Signature::Unknown => return None,
             _ => None,
         };
         self.with_entry(exe, |e| e.publisher = Some(publisher.clone()));
