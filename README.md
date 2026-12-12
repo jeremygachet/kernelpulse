@@ -68,13 +68,15 @@ Shortcuts: `F3` / `Ctrl+F` search, `F5` tree, `F6` reverse sort, `Delete` end, `
 | | KernelPulse | Windows Task Manager | htop / btop | Process Explorer | GNOME System Monitor |
 |---|---|---|---|---|---|
 | Open source | Yes (Apache-2.0) | No | Yes | No (Sysinternals freeware) | Yes |
-| Windows | Yes | Yes | No | Yes | No |
+| Windows | Yes | Yes | No (unofficial btop ports exist) | Yes | No |
 | Linux | Yes | No | Yes | No | Yes |
 | Interface | Graphical (egui) | Graphical | Terminal | Graphical | Graphical (GTK) |
 | Background collector with a SQLite history | Yes | No | No | No | No |
-| Plain-language names and publisher badges | Yes | No | No | Publisher and signature columns | No |
-| New-application and impersonation alerts | Yes | No | No | No | No |
+| Publisher and signature badges | Yes | No | No | Publisher and signature columns | No |
+| New-application and impersonation alerts | Yes | No | No | No (new processes are highlighted briefly) | No |
 | Optional AI analysis of a process | Yes (Claude, Gemini or Claude Code CLI) | No | No | No | No |
+
+Windows Task Manager keeps only a limited cumulative "App history", not a queryable history.
 
 This table describes the default features of each tool as of December 2026, to our knowledge. These tools are mature and excellent at what they do. KernelPulse is younger, pre-release, and does not replace them for every use: htop and btop remain better choices in a terminal over SSH, and Process Explorer goes deeper on Windows internals.
 
@@ -133,7 +135,7 @@ Data locations:
 - **Secrets are masked**: sensitive values in command lines and user names in paths are masked before any AI call and before any write to the database. Environment variables are never transmitted.
 - **API keys** are stored in the operating system keyring, never in a file, the database or a log.
 - **Local link**: the interface talks to the collector over a Unix socket on Linux and a named pipe restricted to your user on Windows, and checks that the program behind it is the real collector.
-- **Reviewed**: the lot 1 security review is in [docs/security/2026-lot1.md](docs/security/2026-lot1.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+- **Reviewed**: the lot 1 security review is in [docs/security/2026-lot1.md](docs/security/2026-lot1.md); its four important findings have since been fixed. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 KernelPulse is a diagnostic tool, not a security product. It never issues a “safe” or “malicious” verdict.
 
@@ -211,7 +213,7 @@ Open items before a first release:
 
 - Meet the resource budgets on Linux (collector CPU and writes, interface CPU and memory).
 - Validate and measure on a real Windows machine ([checklist](docs/BUILD.md)).
-- Fix the findings of the [security review](docs/security/2026-lot1.md).
+- Windows-only security checks (the four important findings of the [security review](docs/security/2026-lot1.md) were fixed after it was written; the Windows paths are still only type-checked).
 - Lot 2: export of the history to a centralised tool.
 
 Project documents: [features](docs/FEATURES.md), [release checklist](docs/RELEASE.md), [design guide](docs/DESIGN-GUIDE.md), [quality strategy](docs/QUALITY-STRATEGY.md).

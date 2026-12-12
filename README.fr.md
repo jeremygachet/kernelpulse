@@ -68,13 +68,15 @@ Raccourcis : `F3` / `Ctrl+F` recherche, `F5` arbre, `F6` inverser le tri, `Suppr
 | | KernelPulse | Gestionnaire des tâches Windows | htop / btop | Process Explorer | Moniteur système GNOME |
 |---|---|---|---|---|---|
 | Open source | Oui (Apache-2.0) | Non | Oui | Non (gratuiciel Sysinternals) | Oui |
-| Windows | Oui | Oui | Non | Oui | Non |
+| Windows | Oui | Oui | Non (portages btop non officiels) | Oui | Non |
 | Linux | Oui | Non | Oui | Non | Oui |
 | Interface | Graphique (egui) | Graphique | Terminal | Graphique | Graphique (GTK) |
 | Collecteur d'arrière-plan avec historique SQLite | Oui | Non | Non | Non | Non |
-| Noms en langage clair et badges d'éditeur | Oui | Non | Non | Colonnes éditeur et signature | Non |
-| Alertes nouvelle application et usurpation | Oui | Non | Non | Non | Non |
+| Badges d'éditeur et de signature | Oui | Non | Non | Colonnes éditeur et signature | Non |
+| Alertes nouvelle application et usurpation | Oui | Non | Non | Non (les nouveaux processus sont brièvement surlignés) | Non |
 | Analyse IA facultative d'un processus | Oui (Claude, Gemini ou Claude Code CLI) | Non | Non | Non | Non |
+
+Le Gestionnaire des tâches ne conserve qu'un « Historique des applications » cumulé et limité, pas un historique interrogeable.
 
 Ce tableau décrit les fonctionnalités par défaut de chaque outil en décembre 2026, à notre connaissance. Ces outils sont matures et excellents dans leur domaine. KernelPulse est plus jeune, en pré-version, et ne les remplace pas pour tous les usages : htop et btop restent de meilleurs choix dans un terminal via SSH, et Process Explorer va plus loin sur les mécanismes internes de Windows.
 
@@ -133,7 +135,7 @@ Emplacements des données :
 - **Les secrets sont masqués** : les valeurs sensibles des lignes de commande et les noms d'utilisateur dans les chemins sont masqués avant tout appel IA et avant toute écriture en base. Les variables d'environnement ne sont jamais transmises.
 - **Les clés d'API** sont stockées dans le trousseau du système, jamais dans un fichier, la base ou un journal.
 - **Lien local** : l'interface parle au collecteur par un socket Unix sous Linux et un tube nommé restreint à votre utilisateur sous Windows, et vérifie que le programme derrière est bien le vrai collecteur.
-- **Relu** : la revue de sécurité du lot 1 est dans [docs/security/2026-lot1.fr.md](docs/security/2026-lot1.fr.md). Pour signaler une vulnérabilité, voir [SECURITY.fr.md](SECURITY.fr.md).
+- **Revue** : la revue de sécurité du lot 1 est dans [docs/security/2026-lot1.fr.md](docs/security/2026-lot1.fr.md) ; ses quatre constats importants ont depuis été corrigés. Pour signaler une vulnérabilité, voir [SECURITY.fr.md](SECURITY.fr.md).
 
 KernelPulse est un outil de diagnostic, pas un produit de sécurité. Il ne rend jamais de verdict « sûr » ou « malveillant ».
 
@@ -211,7 +213,7 @@ Points ouverts avant une première version :
 
 - Tenir les budgets de ressources sous Linux (CPU et écritures du collecteur, CPU et mémoire de l'interface).
 - Valider et mesurer sur une vraie machine Windows ([liste de contrôle](docs/BUILD.fr.md)).
-- Corriger les constats de la [revue de sécurité](docs/security/2026-lot1.fr.md).
+- Contrôles de sécurité propres à Windows (les quatre constats importants de la [revue de sécurité](docs/security/2026-lot1.fr.md) ont été corrigés après sa rédaction ; les chemins Windows ne sont que vérifiés à la compilation).
 - Lot 2 : export de l'historique vers un outil centralisé.
 
 Documents du projet : [fonctionnalités](docs/FEATURES.fr.md), [liste de publication](docs/RELEASE.fr.md), [guide de design](docs/DESIGN-GUIDE.fr.md), [stratégie qualité](docs/QUALITY-STRATEGY.fr.md).
