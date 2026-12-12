@@ -183,7 +183,7 @@ impl History {
                         name: p.name.clone(),
                         kind: ProcEventKind::Started,
                         lifetime: 0.0,
-                        cmd: p.command_line(),
+                        cmd: p.redacted_command_line(),
                     });
                 }
                 ProcSeries {
