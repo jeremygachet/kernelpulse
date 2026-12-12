@@ -476,6 +476,30 @@ mod tests {
     }
 
     #[test]
+    fn past_anomaly_date_is_utc_with_minute_resolution() {
+        // Pins the exact text (it is part of the dossier sent to the provider): 22:13 UTC, and an
+        // empty date for a timestamp no calendar can hold.
+        let p = worker();
+        let sys = SystemStats::default();
+        let past = |ts: f64| StoredAnomaly {
+            ts,
+            pid: 7,
+            name: "worker".into(),
+            kind: "k".into(),
+            severity: "s".into(),
+            message: "m".into(),
+        };
+        let ctx = build(&input(
+            &p,
+            &sys,
+            vec![past(1_700_000_000.0), past(-1.0), past(f64::MAX)],
+        ));
+        assert!(ctx.contains("- [past 2023-11-14 22:13] "), "{ctx}");
+        assert!(ctx.contains("- [past 1969-12-31 23:59] "), "{ctx}");
+        assert!(ctx.contains("- [past ] "), "{ctx}");
+    }
+
+    #[test]
     fn past_anomalies_print_readable_labels_not_keys() {
         let p = ProcInfo {
             cmd: vec![],

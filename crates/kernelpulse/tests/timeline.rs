@@ -207,6 +207,27 @@ fn idle_unavailable_hides_band() {
 }
 
 #[test]
+fn wall_clock_label_edge_cases_are_pinned() {
+    // Before the epoch, fractional seconds floor, a zone ahead of UTC wraps past midnight, and a
+    // timestamp no calendar can hold gives an empty label.
+    assert_eq!(timeline::axis_label(true, -1.0, 0.0, 0, 300.0), "23:59");
+    assert_eq!(
+        timeline::axis_label(true, T0 + 0.9, T0, 0, 10.0),
+        "22:13:20"
+    );
+    assert_eq!(timeline::axis_label(true, T0, T0, 2 * 3600, 300.0), "00:13");
+    assert_eq!(timeline::axis_label(true, 1e18, 0.0, 0, 300.0), "");
+}
+
+#[test]
+fn local_utc_offset_is_a_plausible_zone_offset() {
+    // Every real zone is within UTC-12..UTC+14 and a multiple of 15 minutes.
+    let offset = timeline::local_utc_offset_secs();
+    assert!((-12 * 3600..=14 * 3600).contains(&offset), "{offset}");
+    assert_eq!(offset % (15 * 60), 0, "{offset}");
+}
+
+#[test]
 fn axis_uses_wall_clock_labels_in_simple_mode() {
     // Pure formatting: 22:13 UTC, and one hour later at UTC+1.
     assert_eq!(timeline::axis_label(true, T0, T0 + HOUR, 0, 300.0), "22:13");
