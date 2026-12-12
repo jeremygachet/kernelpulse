@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ACCENTS: &str = "éèêàùçôîÉÈÊÀÙÇÔÎ";
+/// Non-ASCII letters tolerated in comments, identifiers and messages. Empty: any accented letter
+/// (French or not) is a sign of non-English text, so the guard rejects every non-ASCII letter.
+const ALLOWED_NON_ASCII_LETTERS: &str = "";
 
 /// Closed list of common French words (whole word, case-insensitive).
 const FRENCH_WORDS: &[&str] = &[
@@ -111,7 +113,9 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn french_problem(text: &str) -> Option<String> {
-    if let Some(c) = text.chars().find(|c| ACCENTS.contains(*c)) {
+    let foreign =
+        |c: &char| !c.is_ascii() && c.is_alphabetic() && !ALLOWED_NON_ASCII_LETTERS.contains(*c);
+    if let Some(c) = text.chars().find(foreign) {
         return Some(format!("accent '{c}'"));
     }
     words(text)
@@ -212,8 +216,10 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
         } else if ch == '\'' {
             // Char literal or lifetime.
             if c.get(i + 1) == Some(&'\\') {
-                i += 2;
-                while c[i] != '\'' {
+                // Skip the quote, the backslash and the escaped char (which may be a quote), then
+                // the rest of `\u{..}` / `\x..` up to the closing quote.
+                i += 3;
+                while i < c.len() && c[i] != '\'' {
                     i += 1;
                 }
                 i += 1;
