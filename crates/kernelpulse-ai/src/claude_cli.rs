@@ -40,14 +40,23 @@ pub struct ClaudeCliProvider {
 impl ClaudeCliProvider {
     /// Looks for the CLI in `PATH` (`claude.exe` then `claude.cmd` on Windows).
     pub fn detect() -> Option<PathBuf> {
+        Self::detect_in(&std::env::var_os("PATH")?)
+    }
+
+    /// Looks for the CLI in the given `PATH` value. Empty and relative entries (which mean the
+    /// current directory) are skipped, so a `claude` file lying in the working directory is
+    /// never selected.
+    pub fn detect_in(path: &std::ffi::OsStr) -> Option<PathBuf> {
         let names: &[&str] = if cfg!(windows) {
             &["claude.exe", "claude.cmd"]
         } else {
             &["claude"]
         };
-        let path = std::env::var_os("PATH")?;
         for name in names {
-            for dir in std::env::split_paths(&path) {
+            for dir in std::env::split_paths(path) {
+                if !dir.is_absolute() {
+                    continue;
+                }
                 let candidate = dir.join(name);
                 if is_executable_file(&candidate) {
                     return Some(candidate);
