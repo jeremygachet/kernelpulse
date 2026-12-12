@@ -157,6 +157,7 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 ### Compilation et mesures
 
 - [ ] `cargo xtask check` est vert sous Windows.
+- [ ] Dépôt cloné avec `core.autocrlf=true` : `.gitattributes` force LF ; `cargo xtask install-hooks` installe `scripts/pre-push` et `sh .git/hooks/pre-push` s'exécute sans erreur de fin de ligne (`\r`) ; `cargo test --workspace` est vert sur ce clone.
 - [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` réussit.
 - [ ] `cargo xtask bench --target collector --secs 600` tient les budgets du collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 50 Mo par jour (WAL compris).
 - [ ] `cargo xtask bench --target gui --secs 600` tient les budgets de l'interface : CPU < 2 %, RSS < 80 Mo.
