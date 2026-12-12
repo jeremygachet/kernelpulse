@@ -1,5 +1,3 @@
-//! Owned by T04 (review fix CR16).
-//!
 //! Turning "the system asks the collector to stop" into a flag the loop polls.
 //!
 //! The collector samples in a loop and keeps per-process rows in memory until their window is
@@ -85,6 +83,14 @@ mod imp {
     /// Windows gives a control handler about five seconds before it ends the process anyway.
     const WAIT_FOR_COMPLETION: Duration = Duration::from_secs(4);
 
+    /// Console control handler: records the request and, for close, logoff and shutdown events,
+    /// holds the OS back until the main loop has flushed.
+    ///
+    /// # Safety
+    ///
+    /// Only meant to be registered through `SetConsoleCtrlHandler`, which calls it on a thread
+    /// of its own with a control event code. It reads `FLAG`, which is either null or a pointer
+    /// leaked by `install_handler` and never released.
     unsafe extern "system" fn on_event(event: u32) -> i32 {
         let known = matches!(
             event,
