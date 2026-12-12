@@ -93,7 +93,9 @@ fn key_not_kept_in_ui_state_after_save() {
     wait_until(&mut harness, "the key reaches the store", |_| {
         store.get(ProviderKind::ClaudeApi).unwrap().as_deref() == Some("sk-test-123")
     });
-    harness.run();
+    wait_until(&mut harness, "the field is cleared", |h| {
+        h.state().ai.key_input_len() == 0
+    });
 
     assert_eq!(
         harness.state().ai.key_input_len(),
@@ -107,6 +109,179 @@ fn key_not_kept_in_ui_state_after_save() {
     );
     assert!(harness.query_by_label_contains("sk-test-123").is_none());
     harness.get_by_label_contains("A key is stored in the keyring");
+}
+
+/// F11: a key typed for one provider is never saved under another one.
+#[test]
+fn key_typed_for_one_provider_is_not_saved_under_another() {
+    let (app, store) = settings_app();
+    let mut harness = common::harness(app);
+    show_ai_section(&mut harness);
+
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .type_text("sk-claude-only");
+    harness.run();
+    assert_eq!(harness.state().ai.key_input_len(), "sk-claude-only".len());
+
+    // Switching provider drops what was typed for the previous one.
+    harness.get_by_label("Gemini API").click();
+    harness.run();
+    harness.run();
+    assert_eq!(
+        harness.state().ai.key_input_len(),
+        0,
+        "the key typed for Claude is still in the field after switching to Gemini"
+    );
+    // Nothing can be saved: the Save button is disabled and no store was written.
+    assert!(
+        harness
+            .get_by_label_contains("Save to keyring")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert_eq!(store.get(ProviderKind::GeminiApi).unwrap(), None);
+    assert_eq!(store.get(ProviderKind::ClaudeApi).unwrap(), None);
+}
+
+/// F11: "Default values" switches the provider back to the default one, so a key typed for the
+/// provider that was selected before must not stay in the field.
+#[test]
+fn key_typed_before_default_values_is_not_saved_under_the_default_provider() {
+    let (app, store) = settings_app();
+    let mut harness = common::harness(app);
+    show_ai_section(&mut harness);
+
+    harness.get_by_label("Gemini API").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .type_text("sk-gemini-only");
+    harness.run();
+    assert_eq!(harness.state().ai.key_input_len(), "sk-gemini-only".len());
+
+    harness.get_by_label("Default values").scroll_to_me();
+    harness.run();
+    harness.get_by_label("Default values").click();
+    harness.run();
+    harness.run();
+    assert_eq!(
+        harness.state().settings_draft.ai_provider,
+        ProviderKind::ClaudeApi
+    );
+    assert_eq!(
+        harness.state().ai.key_input_len(),
+        0,
+        "the key typed for Gemini is still in the field after resetting to the Claude default"
+    );
+    assert!(
+        harness
+            .get_by_label_contains("Save to keyring")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert_eq!(store.get(ProviderKind::GeminiApi).unwrap(), None);
+    assert_eq!(store.get(ProviderKind::ClaudeApi).unwrap(), None);
+}
+
+/// A store whose writes always fail.
+struct FailingStore;
+
+impl SecretStore for FailingStore {
+    fn get(&self, _: ProviderKind) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+    fn set(&self, _: ProviderKind, _: &str) -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("keyring locked"))
+    }
+    fn delete(&self, _: ProviderKind) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+/// F11: a failed keyring write must not lose what the user typed.
+#[test]
+fn typed_key_survives_a_failed_keyring_write() {
+    let (mut app, _) = settings_app();
+    app.ai.set_store(Arc::new(FailingStore));
+    let mut harness = common::harness(app);
+    show_ai_section(&mut harness);
+
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .type_text("sk-keep-me");
+    harness.run();
+    harness.get_by_label_contains("Save to keyring").click();
+    wait_until(&mut harness, "the failure is reported", |h| {
+        h.query_by_label_contains("keyring locked").is_some()
+    });
+    assert_eq!(
+        harness.state().ai.key_input_len(),
+        "sk-keep-me".len(),
+        "the typed key was lost although the keyring write failed"
+    );
+}
+
+/// F11: the connection test uses the same normalised draft as Save (a blank model is dropped, not
+/// sent as an empty name).
+#[test]
+fn test_connection_normalises_the_draft() {
+    let (mut app, _) = settings_app();
+    app.settings_draft
+        .ai_models
+        .insert(ProviderKind::ClaudeApi, "  ".into());
+    app.settings_draft
+        .ai_models
+        .insert(ProviderKind::GeminiApi, "  gemini-x  ".into());
+    let seen: Arc<Mutex<Option<kernelpulse_core::config::Settings>>> = Arc::default();
+    let sink = seen.clone();
+    let calls = Arc::new(Calls::default());
+    app.ai.set_provider_builder(Arc::new(move |settings, _| {
+        *sink.lock().unwrap() = Some(settings.clone());
+        Ok(Box::new(FakeProvider {
+            calls: calls.clone(),
+            gate: None,
+        }) as Box<dyn AiProvider>)
+    }));
+    let mut harness = common::harness(app);
+    show_ai_section(&mut harness);
+    harness
+        .get_by_label_contains("Test connection")
+        .scroll_to_me();
+    harness.run();
+    harness.get_by_label_contains("Test connection").click();
+    wait_until(&mut harness, "the provider is built", |_| {
+        seen.lock().unwrap().is_some()
+    });
+    let settings = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        settings
+            .ai_models
+            .get(&ProviderKind::ClaudeApi)
+            .map(String::as_str),
+        Some(DEFAULT_CLAUDE_MODEL),
+        "{:?}",
+        settings.ai_models
+    );
+    assert_eq!(
+        settings
+            .ai_models
+            .get(&ProviderKind::GeminiApi)
+            .map(String::as_str),
+        Some("gemini-x")
+    );
 }
 
 #[test]
