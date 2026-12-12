@@ -231,6 +231,41 @@ fn frame_reader_reassembles_split_frames() {
     assert_eq!(got, vec![Request::Status, Request::Unsubscribe]);
 }
 
+#[test]
+fn frame_reader_times_out_a_peer_that_trickles_bytes() {
+    /// One byte every few milliseconds, never a timeout: the header of a frame of 1000 bytes
+    /// followed by zeros that never complete it. Gives up (as a closed peer) after 3 s, so that
+    /// a reader without a deadline fails the test instead of hanging it.
+    struct Dribble {
+        sent: usize,
+        started: Instant,
+    }
+    impl Read for Dribble {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.started.elapsed() > Duration::from_secs(3) {
+                return Ok(0);
+            }
+            thread::sleep(Duration::from_millis(10));
+            buf[0] = [0xE8, 0x03, 0, 0].get(self.sent).copied().unwrap_or(0);
+            self.sent += 1;
+            Ok(1)
+        }
+    }
+
+    let mut source = Dribble {
+        sent: 0,
+        started: Instant::now(),
+    };
+    let mut reader = FrameReader::with_stall_limit(Duration::from_millis(300));
+    let started = Instant::now();
+    let got = reader.next::<Request, _>(&mut source);
+    assert!(
+        matches!(got, Err(IpcError::Timeout)),
+        "expected a timeout, got {got:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
 proptest! {
     #[test]
     fn decode_garbage_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {
@@ -788,6 +823,28 @@ fn endpoint_name_embeds_the_user_key() {
     let endpoint = Endpoint::for_user(&|_| None);
     let key = kernelpulse_core::platform::user::current_user_key();
     assert_eq!(endpoint.name(), format!("kernelpulse-{key}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_tmpdir_is_not_used_for_the_socket() {
+    // A relative folder would be resolved against the working directory of each process, so the
+    // collector and the interface would look for different sockets.
+    let env = |key: &str| (key == "TMPDIR").then(|| "relative/tmp".to_string());
+    let endpoint = Endpoint::for_user(&env);
+    let path = endpoint.socket_path().unwrap();
+    assert!(path.is_absolute(), "{} is not absolute", path.display());
+    assert!(path.starts_with("/tmp"), "{} is not in /tmp", path.display());
+
+    // A relative runtime folder is ignored as well.
+    let env = |key: &str| (key == "XDG_RUNTIME_DIR").then(|| "run".to_string());
+    let path = Endpoint::for_user(&env).socket_path().unwrap().to_path_buf();
+    assert!(path.is_absolute(), "{} is not absolute", path.display());
+
+    // An absolute temporary folder is honoured.
+    let env = |key: &str| (key == "TMPDIR").then(|| "/var/tmp".to_string());
+    let path = Endpoint::for_user(&env).socket_path().unwrap().to_path_buf();
+    assert!(path.starts_with("/var/tmp"), "{}", path.display());
 }
 
 // ------------------------------------------------------------------------------- R6
