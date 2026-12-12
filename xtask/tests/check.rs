@@ -213,3 +213,110 @@ fn install_hooks_copies_pre_push_script() {
         "#!/bin/sh\nexit 0\n"
     );
 }
+
+// ---------------------------------------------------------------- CR43: --docs-only with a workspace
+
+#[test]
+fn docs_only_in_a_workspace_runs_only_the_documentation_step() {
+    // A root that has a Cargo.toml: `--docs-only` must still skip preflight and every cargo step.
+    // An empty PATH makes any attempt to start a tool (or even preflight) fail loudly.
+    let root = temp_crate(CLEAN_SOURCE);
+    write(root.path(), "docs/x.md", "# X\n");
+    write(root.path(), "docs/x.fr.md", "# X\n");
+    let output = xtask()
+        .args(["check", "--docs-only", "--root"])
+        .arg(root.path())
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("SKIPPED"), "{text}");
+    assert!(text.contains("--docs-only"), "{text}");
+    assert!(!text.contains("missing tools"), "{text}");
+}
+
+#[test]
+fn docs_only_in_a_workspace_still_checks_the_documentation() {
+    let root = temp_crate(CLEAN_SOURCE);
+    write(root.path(), "docs/x.md", "# X\n");
+    let output = xtask()
+        .args(["check", "--docs-only", "--root"])
+        .arg(root.path())
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("x.fr.md"), "{}", text(&output));
+}
+
+// ---------------------------------------------------------------- CR42: stale Cargo.lock
+
+fn run_in(root: &Path, program: &str, args: &[&str]) {
+    let output = Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn stale_lock_file_is_reported_and_left_untouched() {
+    let root = temp_crate(CLEAN_SOURCE);
+    run_in(root.path(), "cargo", &["generate-lockfile", "--offline"]);
+    // Make the committed lock stale: it records another version than the manifest declares.
+    let lock_path = root.path().join("Cargo.lock");
+    let stale = fs::read_to_string(&lock_path)
+        .unwrap()
+        .replace("version = \"0.1.0\"", "version = \"0.0.9\"");
+    fs::write(&lock_path, &stale).unwrap();
+    run_in(root.path(), "git", &["init", "-q"]);
+    run_in(root.path(), "git", &["add", "."]);
+    let output = xtask()
+        .args(["check", "--fast", "--offline", "--root"])
+        .arg(root.path())
+        .env("XTASK_MINGW_GCC", "no-such-mingw-gcc")
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(
+        !output.status.success(),
+        "stale lock went unnoticed: {text}"
+    );
+    assert!(text.contains("Cargo.lock"), "{text}");
+    assert_eq!(
+        fs::read_to_string(&lock_path).unwrap(),
+        stale,
+        "the gate must not rewrite Cargo.lock"
+    );
+}
+
+#[test]
+fn uncommitted_lock_change_is_reported() {
+    let root = temp_crate(CLEAN_SOURCE);
+    run_in(root.path(), "cargo", &["generate-lockfile", "--offline"]);
+    run_in(root.path(), "git", &["init", "-q"]);
+    run_in(root.path(), "git", &["add", "."]);
+    // A path dependency is added and the lock regenerated, but the lock is not staged.
+    write(
+        root.path(),
+        "helper/Cargo.toml",
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\n",
+    );
+    write(root.path(), "helper/src/lib.rs", "");
+    write(
+        root.path(),
+        "Cargo.toml",
+        "[package]\nname = \"tmpcrate\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\n\n[dependencies]\nhelper = { path = \"helper\" }\n",
+    );
+    run_in(root.path(), "cargo", &["generate-lockfile", "--offline"]);
+    let output = xtask()
+        .args(["check", "--supply-chain-only", "--offline", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert!(!output.status.success(), "{text}");
+    assert!(text.contains("Cargo.lock"), "{text}");
+}
