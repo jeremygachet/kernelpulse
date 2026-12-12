@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{AutostartRecord, Settings};
 use kernelpulse_core::ipc::client::{
-    IpcClient, IpcMaintenance, PeerInspector, PeerPolicy, SystemInspector, sha256_file,
+    ExpectedPeer, IpcClient, IpcMaintenance, PeerInspector, PeerPolicy, SystemInspector,
+    sha256_file,
 };
 use kernelpulse_core::ipc::server::{IpcServer, MAX_CLIENTS, MaintenanceLog, ServerConfig};
 use kernelpulse_core::ipc::transport::{
@@ -86,10 +87,7 @@ fn event() -> ProcEvent {
 
 /// The policy of a genuine collector: the server is this very test process.
 fn genuine() -> PeerPolicy {
-    PeerPolicy {
-        expected_exes: vec![std::env::current_exe().unwrap()],
-        expected_sha256: None,
-    }
+    PeerPolicy::path_only([std::env::current_exe().unwrap()])
 }
 
 fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
@@ -922,10 +920,7 @@ fn client_accepts_genuine_collector() {
 #[test]
 fn client_rejects_server_with_unexpected_executable() {
     let rig = rig();
-    let policy = PeerPolicy {
-        expected_exes: vec![PathBuf::from("/definitely/not/the/collector")],
-        expected_sha256: None,
-    };
+    let policy = PeerPolicy::path_only([PathBuf::from("/definitely/not/the/collector")]);
     let err = IpcClient::connect(&rig.endpoint, &policy).expect_err("refused");
     assert!(matches!(err, IpcError::UntrustedPeer { .. }), "got {err:?}");
     // Not a single byte was sent to the unknown program (no Hello).
@@ -955,8 +950,10 @@ impl PeerInspector for KnownHash {
 fn client_rejects_peer_with_wrong_hash() {
     let rig = rig();
     let policy = PeerPolicy {
-        expected_exes: vec![std::env::current_exe().unwrap()],
-        expected_sha256: Some("0".repeat(64)),
+        expected: vec![ExpectedPeer {
+            exe: std::env::current_exe().unwrap(),
+            sha256: Some("0".repeat(64)),
+        }],
     };
     let hash = "a1".repeat(32);
     let err =
@@ -970,8 +967,10 @@ fn client_rejects_peer_with_wrong_hash() {
 fn client_accepts_peer_with_matching_hash() {
     let rig = rig();
     let policy = PeerPolicy {
-        expected_exes: vec![std::env::current_exe().unwrap()],
-        expected_sha256: Some("A1".repeat(32)),
+        expected: vec![ExpectedPeer {
+            exe: std::env::current_exe().unwrap(),
+            sha256: Some("A1".repeat(32)),
+        }],
     };
     // The comparison ignores the case of the hex digits.
     let hash = "a1".repeat(32);
@@ -1039,17 +1038,25 @@ fn peer_policy_lists_the_neighbour_collector_and_the_registered_one() {
 
     // No registration: only the neighbour, no hash.
     let policy = PeerPolicy::for_gui_at(&gui, None);
-    assert_eq!(policy.expected_exes, vec![neighbour.clone()]);
-    assert_eq!(policy.expected_sha256, None);
+    assert_eq!(policy.expected, vec![ExpectedPeer::path_only(&neighbour)]);
 
-    // A registration elsewhere: both paths, but its hash describes another file: not expected.
+    // A registration elsewhere: both paths; the recorded hash belongs to the registered file
+    // alone, the neighbour has none.
     let record = AutostartRecord {
         exe: registered.clone(),
-        sha256: "ab".repeat(32),
+        sha256: "AB".repeat(32),
     };
     let policy = PeerPolicy::for_gui_at(&gui, Some(record));
-    assert_eq!(policy.expected_exes, vec![neighbour.clone(), registered]);
-    assert_eq!(policy.expected_sha256, None);
+    assert_eq!(
+        policy.expected,
+        vec![
+            ExpectedPeer::path_only(&neighbour),
+            ExpectedPeer {
+                exe: registered,
+                sha256: Some("ab".repeat(32)),
+            },
+        ]
+    );
 
     // A registration of the neighbour itself: its hash is expected.
     let record = AutostartRecord {
@@ -1057,8 +1064,13 @@ fn peer_policy_lists_the_neighbour_collector_and_the_registered_one() {
         sha256: "cd".repeat(32),
     };
     let policy = PeerPolicy::for_gui_at(&gui, Some(record));
-    assert_eq!(policy.expected_exes, vec![neighbour]);
-    assert_eq!(policy.expected_sha256, Some("cd".repeat(32)));
+    assert_eq!(
+        policy.expected,
+        vec![ExpectedPeer {
+            exe: neighbour,
+            sha256: Some("cd".repeat(32)),
+        }]
+    );
 }
 
 #[cfg(target_os = "linux")]

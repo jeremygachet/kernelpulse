@@ -241,10 +241,7 @@ fn hidden_window_unsubscribes_from_the_collector() {
     let _server = IpcServer::start(config).unwrap();
     let link = LiveLink {
         endpoint,
-        policy: PeerPolicy {
-            expected_exes: vec![std::env::current_exe().unwrap()],
-            expected_sha256: None,
-        },
+        policy: PeerPolicy::path_only([std::env::current_exe().unwrap()]),
     };
 
     let mut source = LiveSource::connect(&link, 1000);

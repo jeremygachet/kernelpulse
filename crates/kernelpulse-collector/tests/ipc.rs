@@ -49,10 +49,7 @@ fn maintenance_over_ipc(dir: &Path, db: &Path) -> Result<Response, IpcError> {
     let client_thread = {
         let done = done.clone();
         std::thread::spawn(move || {
-            let policy = PeerPolicy {
-                expected_exes: vec![std::env::current_exe().unwrap()],
-                expected_sha256: None,
-            };
+            let policy = PeerPolicy::path_only([std::env::current_exe().unwrap()]);
             let mut client = IpcClient::connect(&endpoint, &policy).unwrap();
             let reply = client.request(&Request::MaintenanceNow);
             done.store(true, Ordering::SeqCst);
