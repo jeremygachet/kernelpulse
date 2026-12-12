@@ -13,12 +13,12 @@ Dernière mise à jour : 2026-12-12
 | Backlog | 5 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 31 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 32 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 31 / 38**
+**Fusionné : 32 / 38**
 
 ## Statuts
 
@@ -111,7 +111,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T22 | Regroupement par programme | Sonnet medium | M | T22b, T21 | Fusionné | lot1-T22-grouping | b8bfc60..2d65d6e | 2026-12-12 03:02 | Le plan : « après T21 et T22b » (même fichier de table) ; la ligne de données ne cite que T22b, union retenue |
-| T31 | Mode simple et bascule Simple / Avancé (M1) | Sonnet medium | L | T28, T22b, T30, T19, T29, T00d, T02b | En revue (agent neuf) | lot1-T31-simple-mode | b8bfc60..a98ebaf | 2026-12-12 03:07 | L'en-tête cite T22b, T29, T30 ; union avec la ligne de données. T21 (`ui/mod.rs`) couverte via T22b |
+| T31 | Mode simple et bascule Simple / Avancé (M1) | Sonnet medium | L | T28, T22b, T30, T19, T29, T00d, T02b | Fusionné | lot1-T31-simple-mode | b8bfc60..177e714 | 2026-12-12 03:15 | L'en-tête cite T22b, T29, T30 ; union avec la ligne de données. T21 (`ui/mod.rs`) couverte via T22b |
 
 ## Vague 4a
 
@@ -281,3 +281,4 @@ Le plus récent en dernier.
 - 2026-12-12 02:58 — T22 : En cours (agent) → En revue (agent neuf)
 - 2026-12-12 03:02 — T22 : En revue (agent neuf) → Fusionné (fusion 090f161)
 - 2026-12-12 03:07 — T31 : En cours (agent) → En revue (agent neuf)
+- 2026-12-12 03:15 — T31 : En revue (agent neuf) → Fusionné (fusion 21c2a9a)
