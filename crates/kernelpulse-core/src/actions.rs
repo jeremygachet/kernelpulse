@@ -730,10 +730,15 @@ pub fn send_group_checked(
     send_group(name, action, procs)
 }
 
-/// Priority expressed as a Unix `nice` value (-20 = highest priority, 19 = lowest).
-/// On Windows, it is converted to a priority class.
-pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
-    proc_ctl::set_priority(pid, nice.clamp(-20, 19))
+/// Sets the priority of `target`, if the process that holds the PID is still the one the user
+/// saw. The priority is a Unix `nice` value (-20 = highest priority, 19 = lowest); on Windows it
+/// is converted to a priority class.
+///
+/// The protection list does not apply: a priority change loses nothing, unlike a stop.
+pub fn set_priority(target: &ProcTarget, nice: i32) -> Result<(), ActionError> {
+    check_identity(target, live_process(target.pid))?;
+    proc_ctl::set_priority(target.pid, nice.clamp(-20, 19))
+        .map_err(|e| ActionError::Failed(format!("{e:#}")))
 }
 
 pub fn get_priority(pid: Pid) -> Option<i32> {
