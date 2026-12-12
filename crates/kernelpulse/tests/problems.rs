@@ -171,6 +171,30 @@ fn ignore_button_adds_rule() {
 }
 
 #[test]
+fn all_kinds_rule_does_not_cover_impersonation() {
+    // "Ignore every anomaly" removes the other alerts of the program from the list at once,
+    // but never the critical impersonation alert.
+    let (mut app, exe) = app_with_real_exe(vec![
+        anomaly(801, "firefox", AnomalyKind::MemoryHog),
+        anomaly(801, "firefox", AnomalyKind::Impersonation),
+    ]);
+    app.ignore_program(&exe, &identity(Signature::Unsigned), None)
+        .expect("ignore every kind");
+    let left: Vec<AnomalyKind> = app
+        .collector
+        .shared
+        .lock()
+        .expect("shared state")
+        .analyzer
+        .active
+        .iter()
+        .map(|a| a.kind)
+        .collect();
+    let _ = std::fs::remove_file(&exe);
+    assert_eq!(left, vec![AnomalyKind::Impersonation]);
+}
+
+#[test]
 fn ignore_button_disabled_without_exe_path() {
     // PID 999999 is not in the history: the executable path is unknown.
     let harness = problems_harness(app_with(
