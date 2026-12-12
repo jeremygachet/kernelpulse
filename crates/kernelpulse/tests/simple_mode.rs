@@ -667,3 +667,60 @@ fn cr29_timeline_is_not_loaded_before_the_first_real_sample() {
     simple.refresh_timeline(&db, now, 8 * 1024 * 1024 * 1024);
     assert_eq!(simple.timeline_range(), Some((now - 3600.0, now)));
 }
+
+/// Fixture snapshot where `firefox` also runs from a second, different file (a look-alike).
+fn snapshot_with_lookalike() -> Snapshot {
+    let mut snapshot = snapshot();
+    let firefox = snapshot
+        .processes
+        .iter()
+        .find(|p| p.pid == 801)
+        .expect("firefox")
+        .clone();
+    snapshot.processes.push(ProcInfo {
+        pid: 900,
+        start_time: 1_699_990_900,
+        exe: Some("/tmp/firefox".to_string()),
+        ..firefox
+    });
+    snapshot
+}
+
+#[test]
+fn cr30_group_with_different_executables_has_no_single_identity() {
+    let mixed = snapshot_with_lookalike();
+    let rows = build_rows(&mixed.processes, &mixed.system);
+    let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
+    assert_eq!(firefox.instances, 4);
+    assert_eq!(
+        firefox.exe, None,
+        "the identity of the oldest instance must not speak for the look-alike"
+    );
+
+    // Same file everywhere: unchanged.
+    let snapshot = snapshot();
+    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
+    assert_eq!(firefox.exe.as_deref(), Some(FIREFOX_EXE));
+}
+
+#[test]
+fn cr30_mixed_group_is_not_shown_as_verified() {
+    let mut app = App::new_for_test(
+        settings(Some(UiMode::Simple), Lang::En, ThemePref::Dark),
+        snapshot_with_lookalike(),
+        common::temp_db_path(),
+    );
+    app.set_identity_provider(Box::new(Scripted {
+        signature: verified(),
+    }));
+    app.simple.selected = Some("firefox".to_string());
+    let harness = run(app);
+    assert_eq!(
+        harness.query_all_by_label("Verified").count(),
+        0,
+        "no Verified badge for a group of different files"
+    );
+    assert_eq!(harness.query_all_by_label_contains(PUBLISHER).count(), 0);
+    harness.get_by_label_contains("different files");
+}
