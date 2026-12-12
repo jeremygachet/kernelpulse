@@ -67,8 +67,10 @@ xvfb-run -a cargo xtask bench --target gui --secs 600
 ## Démarrage automatique
 
 Le collecteur peut démarrer avec la session. L'installation est sûre par conception : elle refuse
-de s'installer depuis un dossier temporaire, de téléchargements ou inscriptible par tous, et
-enregistre le SHA-256 de l'exécutable pour qu'un changement ultérieur soit signalé.
+de s'installer depuis un dossier temporaire ou de téléchargements (et, sous Linux, depuis un dossier
+inscriptible par tous), et enregistre le SHA-256 de l'exécutable pour qu'un changement ultérieur
+soit signalé. Sous Windows, le contrôle des droits d'accès du dossier n'est pas encore fait :
+installez le collecteur depuis un dossier que seuls vous et les administrateurs peuvent modifier.
 
 - **Linux** : une entrée de bureau `~/.config/autostart/kernelpulse-collector.desktop` (`Exec=` entre guillemets).
 - **Windows** : une valeur `kernelpulse-collector` dans la clé `Run` de l'utilisateur (chemin entre guillemets).
@@ -175,6 +177,7 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 
 - [ ] La vérification de signature (WinVerifyTrust) donne `Verified` pour `notepad.exe` (signé par catalogue) et `svchost.exe`, et pas pour un binaire non signé.
 - [ ] **R2** : une copie de `svchost.exe` placée dans `%TEMP%` est signalée `Impersonation` ; le vrai `svchost.exe` ne l'est pas.
+- [ ] **R5** : `--install-autostart` depuis un dossier où `Everyone` a le droit d'écriture (`icacls <dossier> /grant Everyone:(OI)(CI)M`). Le contrôle Windows des droits d'accès du dossier n'existe pas encore : l'installation doit donc réussir, à consigner (puis `icacls <dossier> /reset`). Depuis `%TEMP%` et depuis `Downloads`, l'installation doit être refusée.
 
 ### Lien avec le collecteur et stockage
 
