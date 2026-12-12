@@ -11,6 +11,43 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.banner.collector_rejected",
         "Collector refused: unexpected program. Local mode without history.",
     ),
+    ("common.confirm.affected", "Processes affected: {n}"),
+    ("common.confirm.cancel", "Cancel"),
+    (
+        "common.confirm.title_group",
+        "{verb} all instances of {name}?",
+    ),
+    ("common.confirm.title_single", "{verb} {name}?"),
+    (
+        "common.confirm.title_tree",
+        "{verb} {name} and its children?",
+    ),
+    (
+        "common.confirm.type_name",
+        "Type the exact process name to confirm:",
+    ),
+    (
+        "common.confirm.windows_note",
+        "On Windows, Terminate and Kill both stop the process immediately.",
+    ),
+    ("common.error.failed", "The action failed: {detail}"),
+    (
+        "common.error.needs_name",
+        "Type the exact process name to confirm.",
+    ),
+    (
+        "common.error.permission_denied",
+        "Permission denied: the process belongs to another user.",
+    ),
+    (
+        "common.error.pid_reused",
+        "The process changed since it was displayed (its number now belongs to another program). Nothing was sent.",
+    ),
+    ("common.error.process_gone", "The process no longer exists."),
+    (
+        "common.error.unsupported",
+        "This action is not available on this system.",
+    ),
     ("common.history_unavailable", "History unavailable: {error}"),
     ("common.key.delete", "Del"),
     ("common.key.kill", "Kill"),
@@ -21,6 +58,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("common.lang.en", "EN"),
     ("common.lang.fr", "FR"),
     ("common.lang.tooltip", "Interface language"),
+    ("common.menu.kill_group", "Kill all instances of {name}"),
+    ("common.menu.kill_tree", "Kill process and its children"),
+    (
+        "common.menu.terminate_group",
+        "Terminate all instances of {name}",
+    ),
+    (
+        "common.menu.terminate_tree",
+        "Terminate process and its children",
+    ),
     ("common.pause", "Pause"),
     ("common.pause_tooltip", "Freeze the display (htop: Z)"),
     ("common.percent", "{n} %"),
@@ -28,6 +75,27 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.priority_tooltip",
         "Priority (nice), read only for the rows on screen. Rows not read yet sort last.",
     ),
+    (
+        "common.protection.reason.ancestor",
+        "This program started KernelPulse (terminal or session): stopping it also closes KernelPulse.",
+    ),
+    (
+        "common.protection.reason.own",
+        "KernelPulse itself: stopping it ends this window or the history recording.",
+    ),
+    (
+        "common.protection.reason.system",
+        "Essential system process: stopping it can freeze or shut down the machine.",
+    ),
+    (
+        "common.result.partial",
+        "{failed} of {total} processes could not be reached: {error}",
+    ),
+    (
+        "common.result.sent_many",
+        "{verb}: request sent to {n} processes.",
+    ),
+    ("common.result.sent_one", "{verb}: request sent to {name}."),
     ("common.resume", "Resume"),
     ("common.seconds", "{n} s"),
     ("common.tab.ai", "AI analysis"),
@@ -36,4 +104,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("common.tab.problems_count", "Problems ({n})"),
     ("common.tab.processes", "Processes"),
     ("common.tab.settings", "Settings"),
+    ("common.verb.hangup", "Reload"),
+    ("common.verb.interrupt", "Interrupt"),
+    ("common.verb.kill", "Kill"),
+    ("common.verb.resume", "Resume"),
+    ("common.verb.suspend", "Suspend"),
+    ("common.verb.terminate", "Terminate"),
 ];

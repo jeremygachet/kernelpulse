@@ -27,13 +27,13 @@ use std::time::Instant;
 
 use eframe::egui::{self, Key, RichText};
 
-use kernelpulse_core::actions::Action;
+use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::config::{Settings, ThemePref};
 use kernelpulse_core::history::store::default_db_path;
 use kernelpulse_core::ipc::client::IpcMaintenance;
 use kernelpulse_core::ipc::{LiveState, MaintenanceRunner};
 use kernelpulse_core::lang::Lang;
-use kernelpulse_core::model::{Pid, Snapshot};
+use kernelpulse_core::model::{Pid, ProcInfo, Snapshot};
 
 use crate::i18n;
 use crate::tr;
@@ -113,7 +113,45 @@ pub enum SortKey {
 pub struct PendingAction {
     pub pid: Pid,
     pub name: String,
+    /// Start time of the process when the request was made: the action is refused if the PID
+    /// belongs to another process by the time the user confirms.
+    pub start_time: u64,
     pub action: Action,
+    pub scope: Scope,
+    /// What the user typed to confirm a protected process.
+    pub typed: String,
+}
+
+impl PendingAction {
+    pub fn new(
+        pid: Pid,
+        name: impl Into<String>,
+        start_time: u64,
+        action: Action,
+        scope: Scope,
+    ) -> Self {
+        Self {
+            pid,
+            name: name.into(),
+            start_time,
+            action,
+            scope,
+            typed: String::new(),
+        }
+    }
+
+    /// A request on the process as it is shown in `p`.
+    pub fn from_proc(p: &ProcInfo, action: Action, scope: Scope) -> Self {
+        Self::new(p.pid, p.name.clone(), p.start_time, action, scope)
+    }
+
+    pub fn target(&self) -> ProcTarget {
+        ProcTarget {
+            pid: self.pid,
+            start_time: self.start_time,
+            name: self.name.clone(),
+        }
+    }
 }
 
 pub struct App {
@@ -141,6 +179,8 @@ pub struct App {
     pub group_by_program: bool,
     pub selected: Option<Pid>,
     pub pending: Option<PendingAction>,
+    /// Plans and sends the actions on processes (tests replace it with a simulated one).
+    action_runner: Box<dyn confirm::ActionRunner>,
     pub nice_value: i32,
     /// Priorities of the rows shown, read on demand and kept a few seconds.
     pub priority_cache: PriorityCache,
@@ -184,6 +224,7 @@ impl App {
         app.persist_language = true;
         app.persist_settings = true;
         app.set_priority_provider(Box::new(SystemPriority));
+        app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -270,6 +311,8 @@ impl App {
             group_by_program: false,
             selected: None,
             pending: None,
+            // Tests never touch the real processes; `App::new` installs the system runner.
+            action_runner: Box::new(confirm::DisabledActions),
             nice_value: 0,
             // Tests never look at the real processes; `App::new` installs the system provider.
             priority_cache: PriorityCache::new(Box::new(NoPriority)),
@@ -314,6 +357,11 @@ impl App {
     /// Replaces where the priority of the displayed processes is read (tests count the calls).
     pub fn set_priority_provider(&mut self, provider: Box<dyn PriorityProvider>) {
         self.priority_cache = PriorityCache::new(provider);
+    }
+
+    /// Replaces what plans and sends the actions on processes (tests use a simulated one).
+    pub fn set_action_runner(&mut self, runner: Box<dyn confirm::ActionRunner>) {
+        self.action_runner = runner;
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.
@@ -415,19 +463,16 @@ impl App {
             && self.tab == Tab::Processes
             && let Some(pid) = self.selected
         {
-            let name = {
-                let g = self.collector.shared.lock().ok();
-                g.and_then(|g| {
-                    g.snapshot
-                        .processes
-                        .iter()
-                        .find(|p| p.pid == pid)
-                        .map(|p| p.name.clone())
-                })
-                .unwrap_or_default()
-            };
-            let action = if f9 { Action::Kill } else { Action::Terminate };
-            self.pending = Some(PendingAction { pid, name, action });
+            let process = self
+                .collector
+                .shared
+                .lock()
+                .ok()
+                .and_then(|g| g.snapshot.processes.iter().find(|p| p.pid == pid).cloned());
+            if let Some(p) = process {
+                let action = if f9 { Action::Kill } else { Action::Terminate };
+                self.pending = Some(PendingAction::from_proc(&p, action, Scope::Single));
+            }
         }
     }
 

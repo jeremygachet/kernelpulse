@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::confirm::destructive_button;
 use super::theme::{self, Level};
 use super::widgets::fmt_duration;
-use super::{App, Tab};
+use super::{App, PendingAction, Tab};
 use crate::tr;
+use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
@@ -140,6 +142,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let Ok(g) = shared.lock() else { return };
     let mut goto: Option<Pid> = None;
     let mut analyze: Option<Pid> = None;
+    let mut terminate: Option<PendingAction> = None;
     let mut ignore: Option<IgnoreRequest> = None;
     let mut unignore: Option<usize> = None;
     let t = theme::current(ui.ctx());
@@ -184,7 +187,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .column(Column::initial(160.0))
             .column(Column::initial(90.0))
             .column(Column::remainder().clip(true))
-            .column(Column::initial(230.0))
+            .column(Column::initial(330.0))
             .header(20.0, |mut h| {
                 for t in [
                     tr!("problems.col.severity"),
@@ -259,6 +262,20 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                     if ui.small_button(tr!("problems.analyze")).clicked() {
                                         analyze = Some(a.pid);
                                     }
+                                    // The process may have exited since the anomaly was raised:
+                                    // without a current entry there is no start time to check.
+                                    let current =
+                                        g.snapshot.processes.iter().find(|p| p.pid == a.pid);
+                                    let label = tr!(Action::Terminate.verb_key());
+                                    if destructive_button(ui, label, current.is_some()).clicked()
+                                        && let Some(p) = current
+                                    {
+                                        terminate = Some(PendingAction::from_proc(
+                                            p,
+                                            Action::Terminate,
+                                            Scope::Single,
+                                        ));
+                                    }
                                 }
                                 ignore_button(ui, exe.as_ref(), a.kind, &mut ignore);
                             });
@@ -277,6 +294,9 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         app.ai.target = Some(pid);
         app.ai.reset_for_target();
         app.tab = Tab::Ai;
+    }
+    if terminate.is_some() && app.pending.is_none() {
+        app.pending = terminate;
     }
     if let Some(i) = unignore {
         app.remove_ignore_rule(i);
