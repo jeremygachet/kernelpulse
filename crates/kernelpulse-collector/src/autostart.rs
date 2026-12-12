@@ -386,23 +386,27 @@ impl Autostart {
 
     #[cfg(windows)]
     fn remove_entry(&self) -> Result<(), AutostartError> {
-        let launcher = self.launcher(&self.exe)?;
-        if launcher.is_enabled().unwrap_or(false) {
-            launcher
-                .disable()
-                .map_err(|e| AutostartError::Backend(e.to_string()))?;
-        }
-        Ok(())
+        // Unconditional: `is_enabled` is also false when the entry is switched off in the Task
+        // Manager (or when the registry cannot be read) while its `Run` value is still there.
+        // `disable` tolerates a value that does not exist.
+        self.launcher(&self.exe)?
+            .disable()
+            .map_err(|e| AutostartError::Backend(e.to_string()))
     }
 
+    /// `auto-launch` cannot tell "registered" from "enabled" (it reports an entry switched off in
+    /// the Task Manager as absent), so the record written at installation, which only
+    /// `uninstall` removes, counts as well.
     #[cfg(windows)]
     fn entry_exists(&self) -> bool {
-        self.launcher(&self.exe)
+        let enabled = self
+            .launcher(&self.exe)
             .and_then(|l| {
                 l.is_enabled()
                     .map_err(|e| AutostartError::Backend(e.to_string()))
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        enabled || self.record_path().exists()
     }
 }
 
