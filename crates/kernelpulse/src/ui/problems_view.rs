@@ -314,7 +314,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
 
 /// Detail of an anomaly in the language of the UI. The messages of new application and
 /// impersonation come from the core in English: they are rebuilt here from the catalog.
-fn detail_text(a: &Anomaly) -> String {
+pub(super) fn detail_text(a: &Anomaly) -> String {
     match a.kind {
         AnomalyKind::NewApplication if a.severity == Severity::Warning => {
             tr!("problems.detail.new_application_unsigned").to_string()

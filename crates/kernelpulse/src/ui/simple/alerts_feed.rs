@@ -1,3 +1,98 @@
 //! Owned by T31.
 //!
-//! Simple mode: feed of the alerts.
+//! Simple mode: feed of the alerts, in plain language. An alert about a program nobody can vouch
+//! for (a new unsigned application, an impersonation) suggests having it scanned by the user's
+//! antivirus and never gives a verdict.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, RichText};
+
+use super::super::problems_view::detail_text;
+use super::super::theme::{self, Level};
+use crate::tr;
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind};
+
+/// An active anomaly with what the feed needs to know about its program.
+#[derive(Debug, Clone)]
+pub struct AlertItem {
+    pub anomaly: Anomaly,
+    /// Executable of the program, when known.
+    pub exe: Option<PathBuf>,
+    /// Whether the alert suggests scanning the program with an antivirus.
+    pub scan_hint: bool,
+}
+
+/// What the user asked for in the feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedAction {
+    /// Stop reporting this kind of anomaly for the program at `exe` (a rule bound to its path and
+    /// to its publisher or its hash, never to its name alone).
+    Ignore { exe: PathBuf, kind: AnomalyKind },
+}
+
+/// Whether an alert of `kind` about a program whose publisher is (or is not) verified suggests an
+/// antivirus scan: an impersonation always, a new application when nobody vouches for it.
+pub fn needs_scan_hint(kind: AnomalyKind, verified: bool) -> bool {
+    match kind {
+        AnomalyKind::Impersonation => true,
+        AnomalyKind::NewApplication => !verified,
+        _ => false,
+    }
+}
+
+/// Draws the feed.
+pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
+    let t = theme::current(ui.ctx());
+    let mut action = None;
+    ui.heading(tr!("simple.alerts.title"));
+    if items.is_empty() {
+        ui.label(
+            RichText::new(format!(
+                "{} {}",
+                Level::Ok.icon(),
+                tr!("simple.alerts.none")
+            ))
+            .color(t.ok),
+        );
+        return None;
+    }
+    for item in items {
+        let a = &item.anomaly;
+        egui::Frame::new()
+            .fill(t.surface)
+            .stroke(egui::Stroke::new(1.0, t.border))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    theme::badge(ui, Level::from(a.severity), tr!(a.severity.label_key()));
+                    ui.label(theme::semibold(&a.name));
+                });
+                ui.label(detail_text(a));
+                if item.scan_hint {
+                    ui.label(RichText::new(tr!("safety.scan_hint")).weak());
+                }
+                let button = ui.add_enabled(
+                    item.exe.is_some(),
+                    egui::Button::new(tr!("simple.alerts.ignore")).small(),
+                );
+                let button = if item.exe.is_none() {
+                    button.on_disabled_hover_text(tr!("simple.alerts.ignore_no_path"))
+                } else {
+                    button
+                };
+                if button.clicked()
+                    && let Some(exe) = &item.exe
+                {
+                    action = Some(FeedAction::Ignore {
+                        exe: exe.clone(),
+                        kind: a.kind,
+                    });
+                }
+            });
+        ui.add_space(4.0);
+    }
+    action
+}
