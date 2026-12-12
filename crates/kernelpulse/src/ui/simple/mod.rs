@@ -118,6 +118,12 @@ impl SimpleUi {
 
     /// Reads the curves again from the history when the last reading is old enough.
     pub fn refresh_timeline(&mut self, db_path: &Path, now: f64, mem_total: u64) {
+        // Until the live source delivers its first sample the shared snapshot is the default
+        // seed (clock 0, no RAM size): loading then would read 1970 and block the real load for
+        // a whole refresh period.
+        if now <= 0.0 || mem_total == 0 {
+            return;
+        }
         if self
             .loaded_at
             .is_some_and(|at| at.elapsed() < TIMELINE_REFRESH)
