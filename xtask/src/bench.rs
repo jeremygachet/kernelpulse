@@ -197,7 +197,9 @@ fn tree_totals(sys: &System, root: Pid) -> (f32, u64, u64) {
     let (mut rss, mut written) = (0, 0);
     for pid in &members {
         if let Some(p) = sys.process(*pid) {
-            if is_display_server(&p.name().to_string_lossy()) {
+            // On Linux sysinfo lists each thread as an entry carrying the whole process totals;
+            // counting them would multiply RSS and CPU by the thread count.
+            if p.thread_kind().is_some() || is_display_server(&p.name().to_string_lossy()) {
                 continue;
             }
             cpu += p.cpu_usage();
