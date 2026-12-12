@@ -346,3 +346,30 @@ impl Drop for ScratchDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::cmd_shim_command_line;
+
+    #[test]
+    fn cmd_shim_line_survives_a_path_with_spaces() {
+        // CR25: `cmd /C` strips the first and the last quote of the line when there are more
+        // than two; `/S` plus one explicit outer pair keeps the inner quotes intact.
+        let line = cmd_shim_command_line(
+            Path::new(r"C:\Users\John Doe\AppData\Roaming\npm\claude.cmd"),
+            &["-p", "--tools", "", "--system-prompt-file", "system.txt"],
+        );
+        assert_eq!(
+            line,
+            r#"/S /C ""C:\Users\John Doe\AppData\Roaming\npm\claude.cmd" -p --tools "" --system-prompt-file system.txt""#
+        );
+    }
+
+    #[test]
+    fn cmd_shim_line_without_spaces_is_still_wrapped() {
+        let line = cmd_shim_command_line(Path::new(r"C:\npm\claude.cmd"), &["--version"]);
+        assert_eq!(line, r#"/S /C ""C:\npm\claude.cmd" --version""#);
+    }
+}
