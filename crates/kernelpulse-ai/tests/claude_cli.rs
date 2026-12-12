@@ -226,3 +226,23 @@ fn reported_model_is_the_most_used_one() {
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
     assert_eq!(p.analyze("sys", "ctx").unwrap().model, "claude-z-main");
 }
+
+/// T23-07: only absolute `PATH` entries may select a CLI, so a `claude` file sitting in the
+/// current directory (relative or empty entry) is never run.
+#[test]
+fn relative_path_entries_are_ignored() {
+    // Relative to the crate directory (the test working directory) this entry holds an
+    // executable file named `claude`.
+    assert!(Path::new("tests/fake_claude/claude").is_file());
+    let relative = std::ffi::OsString::from("tests/fake_claude");
+    assert_eq!(ClaudeCliProvider::detect_in(&relative), None);
+    let dotted = std::ffi::OsString::from("./tests/fake_claude");
+    assert_eq!(ClaudeCliProvider::detect_in(&dotted), None);
+    // An empty entry means the current directory: skipped, the absolute entry still wins.
+    let (dir, _bin) = fake("ok");
+    let empty_then_abs = std::env::join_paths([Path::new(""), dir.path()]).unwrap();
+    assert_eq!(
+        ClaudeCliProvider::detect_in(&empty_then_abs),
+        Some(dir.path().join("claude"))
+    );
+}
