@@ -194,7 +194,8 @@ pub struct AiUi {
     running: Option<(Receiver<anyhow::Result<AiReport>>, Instant, String)>,
     result: Option<(String, anyhow::Result<AiReport>)>,
     backend: Backend,
-    /// The API key being typed. Emptied as soon as it is handed to the keyring.
+    /// The API key being typed. Emptied once the keyring accepted it, and whenever the provider
+    /// changes (a key typed for one provider must never be saved under another).
     pub(super) key_input: String,
     pub(super) status: Option<Status>,
     job: Option<Receiver<JobDone>>,
@@ -318,10 +319,15 @@ impl AiUi {
         self.job = Some(rx);
     }
 
-    /// Hands the typed key to the keyring and empties the field at once.
+    /// Drops the typed key (the provider it was typed for is no longer the selected one).
+    pub(super) fn clear_key_input(&mut self) {
+        self.key_input.clear();
+    }
+
+    /// Hands the typed key to the keyring. The field is emptied only once the keyring accepted
+    /// the key (see `poll_job`), so a failed write does not lose what was typed.
     pub(super) fn save_key(&mut self, ctx: &egui::Context, kind: ProviderKind) {
-        let key = std::mem::take(&mut self.key_input);
-        let key = key.trim().to_string();
+        let key = self.key_input.trim().to_string();
         if key.is_empty() {
             return;
         }
@@ -335,7 +341,13 @@ impl AiUi {
     }
 
     /// Tests the provider of `settings` (the unsaved choices of the settings screen).
-    pub(super) fn test_connection(&mut self, ctx: &egui::Context, settings: Settings, lang: Lang) {
+    pub(super) fn test_connection(
+        &mut self,
+        ctx: &egui::Context,
+        mut settings: Settings,
+        lang: Lang,
+    ) {
+        super::settings_view::normalize_ai_models(&mut settings);
         self.notice = None;
         self.testing = true;
         self.spawn_job(
@@ -369,7 +381,10 @@ impl AiUi {
         }
         self.notice = match done.outcome {
             Outcome::Refreshed => None,
-            Outcome::Saved(Ok(())) => Some(Notice::KeySaved),
+            Outcome::Saved(Ok(())) => {
+                self.key_input.clear();
+                Some(Notice::KeySaved)
+            }
             Outcome::Saved(Err(e)) => Some(Notice::KeySaveFailed(e)),
             Outcome::Deleted(Ok(())) => Some(Notice::KeyDeleted),
             Outcome::Deleted(Err(e)) => Some(Notice::KeyDeleteFailed(e)),

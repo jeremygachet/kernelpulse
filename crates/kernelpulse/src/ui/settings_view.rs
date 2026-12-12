@@ -20,7 +20,7 @@ fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> eg
 
 /// Drops blank model names (the provider default applies) and keeps the Claude API entry the
 /// settings promise to have.
-fn normalize_ai_models(s: &mut Settings) {
+pub(super) fn normalize_ai_models(s: &mut Settings) {
     for model in s.ai_models.values_mut() {
         *model = model.trim().to_string();
     }
@@ -86,6 +86,10 @@ fn ai_section(ui: &mut egui::Ui, d: &mut Settings, ai: &mut AiUi, lang: Lang) {
             ui.horizontal(|ui| {
                 for &choice in ProviderKind::ALL {
                     ui.selectable_value(&mut d.ai_provider, choice, provider_name(choice));
+                }
+                if d.ai_provider != kind {
+                    // The typed key belongs to the provider it was typed for.
+                    ai.clear_key_input();
                 }
             });
             ui.end_row();
