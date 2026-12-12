@@ -127,6 +127,28 @@ fn production_store_is_not_the_mock_backend() {
     }
 }
 
+#[test]
+fn keys_are_returned_trimmed() {
+    // CR61: a trailing newline or space would make the HTTP header invalid.
+    let env = |name: &str| (name == "ANTHROPIC_API_KEY").then(|| "  sk-from-env\n".to_string());
+    let store = MemoryStore::default();
+    assert_eq!(
+        get_key_or_env(&store, ProviderKind::ClaudeApi, &env)
+            .unwrap()
+            .as_deref(),
+        Some("sk-from-env")
+    );
+    store
+        .set(ProviderKind::ClaudeApi, " sk-stored \r\n")
+        .unwrap();
+    assert_eq!(
+        get_key_or_env(&store, ProviderKind::ClaudeApi, &env)
+            .unwrap()
+            .as_deref(),
+        Some("sk-stored")
+    );
+}
+
 struct FailingStore;
 
 impl SecretStore for FailingStore {
