@@ -125,6 +125,7 @@ impl App {
     ) -> anyhow::Result<()> {
         let mut rule = IgnoreRule::for_executable(exe, identity, || identity::sha256(exe))?;
         rule.kind = kind;
+        let covered = rule.clone();
         self.update_ignore_rules(|rules| {
             if !rules.contains(&rule) {
                 rules.push(rule.clone());
@@ -138,7 +139,7 @@ impl App {
             } = &mut *g;
             analyzer.active.retain(|a| {
                 let exe_of = history.procs.get(&a.pid).and_then(|s| s.exe.as_deref());
-                !(exe_of == Some(path.as_str()) && kind.is_none_or(|k| k == a.kind))
+                !(exe_of == Some(path.as_str()) && covered.covers(a.kind))
             });
         }
         Ok(())

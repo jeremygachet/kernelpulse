@@ -343,7 +343,8 @@ pub struct IgnoreContext<'a> {
 
 impl IgnoreRule {
     /// A rule for `exe`: bound to the verified publisher when the program is signed, otherwise
-    /// to its SHA-256 (computed on demand through `hash`). Covers every kind of anomaly.
+    /// to its SHA-256 (computed on demand through `hash`). Covers every kind of anomaly except
+    /// impersonation (see [`IgnoreRule::covers`]).
     pub fn for_executable(
         exe: &Path,
         identity: &AppIdentity,
@@ -370,9 +371,14 @@ impl IgnoreRule {
         }
     }
 
-    /// Whether the rule covers this kind of anomaly.
+    /// Whether the rule covers this kind of anomaly. A rule for every kind never covers
+    /// [`AnomalyKind::Impersonation`]: hiding the critical "this program carries the name of a
+    /// system program" alert has to be a deliberate, explicit choice.
     pub fn covers(&self, kind: AnomalyKind) -> bool {
-        self.kind.is_none_or(|k| k == kind)
+        match self.kind {
+            Some(k) => k == kind,
+            None => kind != AnomalyKind::Impersonation,
+        }
     }
 
     /// Whether the anomaly of `kind` on this program is ignored: same path **and** the bound
