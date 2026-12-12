@@ -173,6 +173,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le programme de démarrage automatique a changé depuis l'installation",
     ),
     (
+        "diagnostic.warning.autostart_record_missing",
+        "Le programme de démarrage automatique ne peut pas être vérifié : son enregistrement est absent",
+    ),
+    (
         "diagnostic.warning.unknown",
         "Avertissement inconnu ({key})",
     ),
