@@ -99,7 +99,7 @@ fn user_key_raw() -> String {
 
 /// SID of the user of the current process token, as a string (`S-1-5-21-...`).
 #[cfg(windows)]
-fn windows_sid_string() -> Option<String> {
+pub(crate) fn windows_sid_string() -> Option<String> {
     use std::ffi::c_void;
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
