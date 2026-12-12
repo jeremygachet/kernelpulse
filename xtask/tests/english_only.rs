@@ -34,6 +34,9 @@ const FRENCH_WORDS: &[&str] = &[
     "gras",
     "processus",
     "introuvable",
+    "graphique",
+    "autres",
+    "onglets",
 ];
 
 /// Macros / calls whose string literals are error, log or panic messages.
