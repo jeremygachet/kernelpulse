@@ -22,6 +22,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("process.col.time", "Durée"),
     ("process.col.user", "Utilisateur"),
     ("process.col.write", "Écriture"),
+    ("process.columns", "Colonnes"),
+    ("process.columns.down", "Descendre la colonne"),
+    ("process.columns.reset", "Colonnes par défaut"),
+    ("process.columns.up", "Monter la colonne"),
     ("process.confirm.cancel", "Annuler"),
     ("process.confirm.ok", "Confirmer"),
     (
