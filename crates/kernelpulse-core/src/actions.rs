@@ -1,10 +1,25 @@
 //! Actions on processes: signals, suspension, priority.
+//!
+//! The public way to stop a process is one of the three **verified** calls:
+//! [`send_checked`] (one process), [`send_tree_checked`] (a process and its descendants) and
+//! [`send_group_checked`] (every instance of a program). Each one
+//!
+//! 1. refuses a target whose PID now belongs to another process (the start time differs from
+//!    the one that was displayed), and
+//! 2. refuses a protected process (see [`protection`]) unless the caller passes its exact name.
+//!
+//! The calls without these checks (`send`, `send_tree`, `send_group`) are an implementation
+//! detail of this module.
 
-use anyhow::{Result, anyhow, bail};
-use sysinfo::{Pid as SPid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
+use std::collections::{HashMap, HashSet};
 
-use crate::model::Pid;
-use crate::platform::proc_ctl;
+use anyhow::Result;
+use sysinfo::{Pid as SPid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use thiserror::Error;
+
+use crate::config::Os;
+use crate::model::{Pid, ProcInfo, ProcState};
+use crate::platform::proc_ctl::{self, Signal, SignalError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -35,6 +50,19 @@ impl Action {
         }
     }
 
+    /// Catalog key (domain `common`) of the plain verb ("Terminate", "Kill"...), used in the
+    /// titles and buttons of the confirmation window.
+    pub fn verb_key(self) -> &'static str {
+        match self {
+            Action::Terminate => "common.verb.terminate",
+            Action::Kill => "common.verb.kill",
+            Action::Suspend => "common.verb.suspend",
+            Action::Resume => "common.verb.resume",
+            Action::Hangup => "common.verb.hangup",
+            Action::Interrupt => "common.verb.interrupt",
+        }
+    }
+
     pub fn all() -> &'static [Action] {
         &[
             Action::Terminate,
@@ -48,7 +76,7 @@ impl Action {
 
     fn signal(self) -> Signal {
         match self {
-            Action::Terminate => Signal::Term,
+            Action::Terminate => Signal::Terminate,
             Action::Kill => Signal::Kill,
             Action::Suspend => Signal::Stop,
             Action::Resume => Signal::Continue,
@@ -58,30 +86,632 @@ impl Action {
     }
 }
 
-pub fn send(pid: Pid, action: Action) -> Result<()> {
-    let mut sys = System::new().map_err(|e| anyhow!("{e}"))?;
+// ---------------------------------------------------------------------------------------------
+// Targets, errors and reports
+// ---------------------------------------------------------------------------------------------
+
+/// A process as the user saw it: the PID alone is not enough, since the system may give it to
+/// another process once the first one is gone. The start time tells them apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcTarget {
+    pub pid: Pid,
+    /// Start time (Unix seconds), as in [`ProcInfo::start_time`].
+    pub start_time: u64,
+    pub name: String,
+}
+
+impl ProcTarget {
+    pub fn from_proc(p: &ProcInfo) -> Self {
+        Self {
+            pid: p.pid,
+            start_time: p.start_time,
+            name: p.name.clone(),
+        }
+    }
+}
+
+/// How far an action reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The process itself.
+    Single,
+    /// The process and all its descendants.
+    Tree,
+    /// Every instance of the program (every process with the same name).
+    Group,
+}
+
+/// Why an action was not carried out.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ActionError {
+    /// The process is protected and the exact name was not typed.
+    #[error("the exact name of the process must be typed to confirm")]
+    NeedsTypedName,
+    /// The process no longer exists.
+    #[error("the process no longer exists")]
+    ProcessGone,
+    /// The PID now belongs to another process than the one that was displayed.
+    #[error("the process changed since it was displayed (its PID now belongs to another program)")]
+    PidReused,
+    /// The process belongs to another user, or the system protects it.
+    #[error("permission denied")]
+    PermissionDenied,
+    /// This system has no such action.
+    #[error("this action is not supported on this system")]
+    Unsupported,
+    /// Any other refusal, with the text of the system.
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl ActionError {
+    /// Catalog key (domain `common`) of the plain-language message.
+    pub fn message_key(&self) -> &'static str {
+        match self {
+            ActionError::NeedsTypedName => "common.error.needs_name",
+            ActionError::ProcessGone => "common.error.process_gone",
+            ActionError::PidReused => "common.error.pid_reused",
+            ActionError::PermissionDenied => "common.error.permission_denied",
+            ActionError::Unsupported => "common.error.unsupported",
+            ActionError::Failed(_) => "common.error.failed",
+        }
+    }
+}
+
+impl From<SignalError> for ActionError {
+    fn from(e: SignalError) -> Self {
+        match e {
+            SignalError::NotFound => ActionError::ProcessGone,
+            SignalError::PermissionDenied => ActionError::PermissionDenied,
+            SignalError::Unsupported => ActionError::Unsupported,
+            SignalError::Other(text) => ActionError::Failed(text),
+        }
+    }
+}
+
+/// What a tree or group action did, in the order it acted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeReport {
+    /// PIDs the action was delivered to, in order (descendants before their parent).
+    pub sent: Vec<Pid>,
+    /// PIDs that refused, with the reason. A member that had already exited is not a failure.
+    pub failed: Vec<(Pid, ActionError)>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Protected processes
+// ---------------------------------------------------------------------------------------------
+
+/// Reason keys (domain `common`) of a protection.
+const REASON_SYSTEM: &str = "common.protection.reason.system";
+const REASON_OWN: &str = "common.protection.reason.own";
+const REASON_ANCESTOR: &str = "common.protection.reason.ancestor";
+
+/// Linux truncates the name of a process to 15 bytes.
+const LINUX_NAME_LEN: usize = 15;
+/// How far up the parents of the interface are followed.
+const MAX_ANCESTORS: usize = 64;
+
+/// Whether a process is critical enough to ask for its exact name before acting on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protection {
+    None,
+    Protected {
+        /// Catalog key of the reason shown to the user.
+        reason_key: &'static str,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum Matcher {
+    Exact(String),
+    Prefix(String),
+    /// A program that is critical only when started with this argument (`systemd --user`).
+    WithArg {
+        name: String,
+        arg: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct Rule {
+    matcher: Matcher,
+    reason_key: &'static str,
+}
+
+impl Rule {
+    fn matches(&self, os: Os, name: &str, cmd: &[String]) -> bool {
+        match &self.matcher {
+            Matcher::Exact(n) => same_name(os, n, name),
+            Matcher::Prefix(p) => match os {
+                Os::Linux => name.starts_with(p.as_str()),
+                Os::Windows => name
+                    .to_ascii_lowercase()
+                    .starts_with(&p.to_ascii_lowercase()),
+            },
+            Matcher::WithArg { name: n, arg } => {
+                same_name(os, n, name) && cmd.iter().skip(1).any(|a| a == arg)
+            }
+        }
+    }
+}
+
+/// Names are case sensitive on Linux and not on Windows. A Linux name cut at 15 bytes matches the
+/// start of the longer name it comes from.
+fn same_name(os: Os, rule: &str, actual: &str) -> bool {
+    match os {
+        Os::Windows => rule.eq_ignore_ascii_case(actual),
+        Os::Linux => {
+            rule == actual
+                || (rule.len() > LINUX_NAME_LEN
+                    && actual.len() == LINUX_NAME_LEN
+                    && rule.starts_with(actual))
+        }
+    }
+}
+
+/// The processes whose loss freezes or shuts down the machine, or the session, or this program.
+/// Injectable: the interface gets [`ProtectedList::default_for`], tests build their own.
+#[derive(Debug, Clone)]
+pub struct ProtectedList {
+    os: Os,
+    pid1: bool,
+    own_ancestors: bool,
+    pids: Vec<Pid>,
+    rules: Vec<Rule>,
+}
+
+impl ProtectedList {
+    /// A list that protects nothing but the interface's own process (always protected).
+    pub fn empty() -> Self {
+        Self {
+            os: Os::current(),
+            pid1: false,
+            own_ancestors: false,
+            pids: Vec::new(),
+            rules: Vec::new(),
+        }
+    }
+
+    /// The list of `os`.
+    ///
+    /// Windows: the core system processes. Linux: PID 1, the display server, the session
+    /// manager, and the parents of the interface itself (terminal and login shell included).
+    /// Both: the interface and its collector.
+    pub fn default_for(os: Os) -> Self {
+        let mut list = Self {
+            os,
+            ..Self::empty()
+        };
+        match os {
+            Os::Windows => {
+                for name in [
+                    "csrss.exe",
+                    "wininit.exe",
+                    "winlogon.exe",
+                    "lsass.exe",
+                    "smss.exe",
+                    "services.exe",
+                    "explorer.exe",
+                    "svchost.exe",
+                    "dwm.exe",
+                ] {
+                    list.push(Matcher::Exact(name.into()), REASON_SYSTEM);
+                }
+                list.push(Matcher::Exact("kernelpulse.exe".into()), REASON_OWN);
+                list.push(
+                    Matcher::Exact("kernelpulse-collector.exe".into()),
+                    REASON_OWN,
+                );
+            }
+            Os::Linux => {
+                list.pid1 = true;
+                list.own_ancestors = true;
+                for name in [
+                    "Xorg",
+                    "Xwayland",
+                    "gnome-shell",
+                    "kwin_wayland",
+                    "kwin_x11",
+                    "sway",
+                    "lightdm",
+                    "sddm",
+                    "logind",
+                    "systemd-logind",
+                    "dbus-daemon",
+                ] {
+                    list.push(Matcher::Exact(name.into()), REASON_SYSTEM);
+                }
+                list.push(Matcher::Prefix("gdm".into()), REASON_SYSTEM);
+                list.push(
+                    Matcher::WithArg {
+                        name: "systemd".into(),
+                        arg: "--user".into(),
+                    },
+                    REASON_SYSTEM,
+                );
+                list.push(Matcher::Exact("kernelpulse".into()), REASON_OWN);
+                list.push(Matcher::Exact("kernelpulse-collector".into()), REASON_OWN);
+            }
+        }
+        list
+    }
+
+    fn push(&mut self, matcher: Matcher, reason_key: &'static str) {
+        self.rules.push(Rule {
+            matcher,
+            reason_key,
+        });
+    }
+
+    /// Also protects the processes called `name`.
+    pub fn with_name(mut self, name: &str) -> Self {
+        self.push(Matcher::Exact(name.to_string()), REASON_SYSTEM);
+        self
+    }
+
+    /// Also protects the process `pid`.
+    pub fn with_pid(mut self, pid: Pid) -> Self {
+        self.pids.push(pid);
+        self
+    }
+}
+
+/// The parents of `own_pid`, nearest first (cycle-safe, bounded).
+fn ancestors_of(own_pid: Pid, procs: &[ProcInfo]) -> HashSet<Pid> {
+    let parent: HashMap<Pid, Option<Pid>> = procs.iter().map(|p| (p.pid, p.ppid)).collect();
+    let mut out = HashSet::new();
+    let mut current = own_pid;
+    for _ in 0..MAX_ANCESTORS {
+        let Some(Some(ppid)) = parent.get(&current).copied() else {
+            break;
+        };
+        if ppid == 0 || !out.insert(ppid) {
+            break;
+        }
+        current = ppid;
+    }
+    out
+}
+
+fn protection_with(
+    target: &ProcTarget,
+    cmd: &[String],
+    list: &ProtectedList,
+    own_pid: Pid,
+    ancestors: &HashSet<Pid>,
+) -> Protection {
+    let protected = |reason_key| Protection::Protected { reason_key };
+    if target.pid == own_pid {
+        return protected(REASON_OWN);
+    }
+    if (list.pid1 && target.pid == 1) || list.pids.contains(&target.pid) {
+        return protected(REASON_SYSTEM);
+    }
+    if let Some(rule) = list
+        .rules
+        .iter()
+        .find(|r| r.matches(list.os, &target.name, cmd))
+    {
+        return protected(rule.reason_key);
+    }
+    if list.own_ancestors && ancestors.contains(&target.pid) {
+        return protected(REASON_ANCESTOR);
+    }
+    Protection::None
+}
+
+/// Whether `target` is critical. `procs` is the list of processes the user sees: it gives the
+/// parents of `own_pid` (the process of the interface) and the arguments of the target.
+pub fn protection(
+    target: &ProcTarget,
+    procs: &[ProcInfo],
+    list: &ProtectedList,
+    own_pid: u32,
+) -> Protection {
+    let cmd = procs
+        .iter()
+        .find(|p| p.pid == target.pid)
+        .map(|p| p.cmd.as_slice())
+        .unwrap_or_default();
+    protection_with(target, cmd, list, own_pid, &ancestors_of(own_pid, procs))
+}
+
+// ---------------------------------------------------------------------------------------------
+// What an action reaches
+// ---------------------------------------------------------------------------------------------
+
+/// What an action would reach, and whether it needs the name typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// The processes reached, in the order the action acts (descendants before their parent).
+    pub members: Vec<ProcTarget>,
+    /// [`Protection::Protected`] as soon as one member is protected.
+    pub protection: Protection,
+    /// The name to type to confirm when protected: the process, the root of the tree, or the
+    /// name of the group.
+    pub confirm_name: String,
+}
+
+/// Processes of the subtree of `root`, descendants first and `root` last.
+fn tree_members(root: &ProcTarget, procs: &[ProcInfo]) -> Vec<ProcTarget> {
+    let mut children: HashMap<Pid, Vec<&ProcInfo>> = HashMap::new();
+    for p in procs {
+        // A child cannot be older than its parent: this drops a stale link to a reused PID.
+        if let Some(parent) = p.ppid
+            && p.pid != parent
+            && p.start_time >= root.start_time
+        {
+            children.entry(parent).or_default().push(p);
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::from([root.pid]);
+    // Post-order without recursion: (process, whether its children were queued already).
+    let mut stack: Vec<(ProcTarget, bool)> = vec![(root.clone(), false)];
+    while let Some((node, expanded)) = stack.pop() {
+        if expanded {
+            out.push(node);
+            continue;
+        }
+        let kids: Vec<ProcTarget> = children
+            .get(&node.pid)
+            .into_iter()
+            .flatten()
+            .filter(|c| seen.insert(c.pid))
+            .map(|c| ProcTarget::from_proc(c))
+            .collect();
+        stack.push((node, true));
+        for kid in kids.into_iter().rev() {
+            stack.push((kid, false));
+        }
+    }
+    out
+}
+
+fn group_members(name: &str, procs: &[ProcInfo]) -> Vec<ProcTarget> {
+    procs
+        .iter()
+        .filter(|p| p.name == name)
+        .map(ProcTarget::from_proc)
+        .collect()
+}
+
+fn plan_members(
+    members: Vec<ProcTarget>,
+    confirm_name: String,
+    procs: &[ProcInfo],
+    list: &ProtectedList,
+    own_pid: Pid,
+) -> Plan {
+    let ancestors = ancestors_of(own_pid, procs);
+    let by_pid: HashMap<Pid, &ProcInfo> = procs.iter().map(|p| (p.pid, p)).collect();
+    let protection = members
+        .iter()
+        .map(|m| {
+            let cmd = by_pid.get(&m.pid).map_or(&[][..], |p| p.cmd.as_slice());
+            protection_with(m, cmd, list, own_pid, &ancestors)
+        })
+        .find(|p| matches!(p, Protection::Protected { .. }))
+        .unwrap_or(Protection::None);
+    Plan {
+        members,
+        protection,
+        confirm_name,
+    }
+}
+
+/// What an action on `target` would reach with the given `scope` (for [`Scope::Group`], the
+/// group is the program named like `target`).
+pub fn plan(
+    scope: Scope,
+    target: &ProcTarget,
+    procs: &[ProcInfo],
+    list: &ProtectedList,
+    own_pid: u32,
+) -> Plan {
+    let members = match scope {
+        Scope::Single => vec![target.clone()],
+        Scope::Tree => tree_members(target, procs),
+        Scope::Group => group_members(&target.name, procs),
+    };
+    plan_members(members, target.name.clone(), procs, list, own_pid)
+}
+
+/// Passes when nothing is protected or when `typed` is exactly `expected` (case sensitive).
+fn require_name(
+    protection: Protection,
+    expected: &str,
+    typed: Option<&str>,
+) -> Result<(), ActionError> {
+    match protection {
+        Protection::None => Ok(()),
+        Protection::Protected { .. } if typed == Some(expected) => Ok(()),
+        Protection::Protected { .. } => Err(ActionError::NeedsTypedName),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Looking at the live system
+// ---------------------------------------------------------------------------------------------
+
+/// The processes that exist right now, with what is needed to recognise them (no metrics).
+fn live_procs() -> Vec<ProcInfo> {
+    let Ok(mut sys) = System::new() else {
+        return Vec::new();
+    };
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+    );
+    sys.processes()
+        .iter()
+        .map(|(pid, p)| ProcInfo {
+            pid: pid.as_u32(),
+            ppid: p.parent().map(|pp| pp.as_u32()),
+            name: p.name().to_string_lossy().into_owned(),
+            exe: None,
+            cmd: p
+                .cmd()
+                .iter()
+                .map(|c| c.to_string_lossy().into_owned())
+                .collect(),
+            user: None,
+            state: ProcState::Other,
+            cpu: 0.0,
+            mem: 0,
+            vmem: 0,
+            threads: None,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: p.start_time(),
+            run_time: 0,
+            nice: None,
+        })
+        .collect()
+}
+
+/// Start time and name of the process that holds `pid` right now.
+fn live_process(pid: Pid) -> Option<(u64, String)> {
+    let mut sys = System::new().ok()?;
     let spid = SPid::from_u32(pid);
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[spid]),
         true,
         ProcessRefreshKind::nothing(),
     );
-    let proc_ = sys
-        .process(spid)
-        .ok_or_else(|| anyhow!("process {pid} not found"))?;
-    match proc_.kill_with(action.signal()) {
-        Some(true) => Ok(()),
-        Some(false) => bail!("failed to send the signal: insufficient permissions?"),
-        None if action == Action::Terminate => {
-            // No SIGTERM on this platform: standard stop.
-            if proc_.kill() {
-                Ok(())
-            } else {
-                bail!("failed to stop the process: insufficient permissions?")
-            }
-        }
-        None => bail!("'{}' is not supported on this platform", action.label_key()),
+    sys.process(spid)
+        .map(|p| (p.start_time(), p.name().to_string_lossy().into_owned()))
+}
+
+/// Fails unless the process that holds `target.pid` is still the one that was displayed; gives
+/// its current name.
+fn check_identity(target: &ProcTarget, live: Option<(u64, String)>) -> Result<String, ActionError> {
+    match live {
+        None => Err(ActionError::ProcessGone),
+        Some((start, _)) if start != target.start_time => Err(ActionError::PidReused),
+        Some((_, name)) => Ok(name),
     }
+}
+
+fn deliver(pid: Pid, action: Action) -> Result<(), ActionError> {
+    proc_ctl::send_signal(pid, action.signal()).map_err(ActionError::from)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sending without the protection check (implementation detail)
+// ---------------------------------------------------------------------------------------------
+
+/// Delivers `action` to `target` if it is still the same process.
+pub(crate) fn send(target: &ProcTarget, action: Action) -> Result<(), ActionError> {
+    check_identity(target, live_process(target.pid))?;
+    deliver(target.pid, action)
+}
+
+/// Delivers `action` to each member in order. A member that exited meanwhile is skipped (it
+/// reached the goal); the others that refuse are listed in the report. Fails only when nothing
+/// could be delivered at all.
+fn send_members(members: &[ProcTarget], action: Action) -> Result<TreeReport, ActionError> {
+    let mut report = TreeReport::default();
+    for member in members {
+        match send(member, action) {
+            Ok(()) => report.sent.push(member.pid),
+            Err(ActionError::ProcessGone) => {}
+            Err(e) => report.failed.push((member.pid, e)),
+        }
+    }
+    if report.sent.is_empty() {
+        return Err(report
+            .failed
+            .into_iter()
+            .next()
+            .map_or(ActionError::ProcessGone, |(_, e)| e));
+    }
+    Ok(report)
+}
+
+/// `root` and its descendants, descendants first. Nothing is sent when `root` is not the
+/// process that was displayed.
+pub(crate) fn send_tree(
+    root: &ProcTarget,
+    action: Action,
+    procs: &[ProcInfo],
+) -> Result<TreeReport, ActionError> {
+    check_identity(root, live_process(root.pid))?;
+    send_members(&tree_members(root, procs), action)
+}
+
+/// Every process called `name`.
+pub(crate) fn send_group(
+    name: &str,
+    action: Action,
+    procs: &[ProcInfo],
+) -> Result<TreeReport, ActionError> {
+    send_members(&group_members(name, procs), action)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public, verified API
+// ---------------------------------------------------------------------------------------------
+
+/// Sends `action` to `target`, if the process that holds the PID is still the one the user saw
+/// and, when it is protected, `typed_name` is exactly its name.
+pub fn send_checked(
+    target: &ProcTarget,
+    action: Action,
+    list: &ProtectedList,
+    own_pid: u32,
+    typed_name: Option<&str>,
+) -> Result<(), ActionError> {
+    let procs = live_procs();
+    let live = procs
+        .iter()
+        .find(|p| p.pid == target.pid)
+        .map(|p| (p.start_time, p.name.clone()));
+    let name = check_identity(target, live)?;
+    let live_target = ProcTarget {
+        name: name.clone(),
+        ..target.clone()
+    };
+    require_name(
+        protection(&live_target, &procs, list, own_pid),
+        &name,
+        typed_name,
+    )?;
+    deliver(target.pid, action)
+}
+
+/// Sends `action` to `root` and all its descendants (descendants first, then `root`). When one
+/// member is protected, `typed_name` must be exactly the name of `root`. Nothing is sent if
+/// `root` is not the process that was displayed, or if the name is missing or wrong.
+pub fn send_tree_checked(
+    root: &ProcTarget,
+    action: Action,
+    procs: &[ProcInfo],
+    list: &ProtectedList,
+    own_pid: u32,
+    typed_name: Option<&str>,
+) -> Result<TreeReport, ActionError> {
+    let plan = plan(Scope::Tree, root, procs, list, own_pid);
+    require_name(plan.protection, &plan.confirm_name, typed_name)?;
+    send_tree(root, action, procs)
+}
+
+/// Sends `action` to every process called `name`. When one of them is protected, `typed_name`
+/// must be exactly `name`.
+pub fn send_group_checked(
+    name: &str,
+    action: Action,
+    procs: &[ProcInfo],
+    list: &ProtectedList,
+    own_pid: u32,
+    typed_name: Option<&str>,
+) -> Result<TreeReport, ActionError> {
+    let members = group_members(name, procs);
+    let plan = plan_members(members, name.to_string(), procs, list, own_pid);
+    require_name(plan.protection, name, typed_name)?;
+    send_group(name, action, procs)
 }
 
 /// Priority expressed as a Unix `nice` value (-20 = highest priority, 19 = lowest).

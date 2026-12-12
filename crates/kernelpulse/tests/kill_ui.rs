@@ -104,7 +104,10 @@ fn harness_with_pending(
     (harness, calls)
 }
 
-fn confirm_button<'a>(harness: &'a Harness<'static, App>, label: &str) -> egui_kittest::Node<'a> {
+fn confirm_button<'a>(
+    harness: &'a Harness<'static, App>,
+    label: &'a str,
+) -> egui_kittest::Node<'a> {
     harness.get_by_role_and_label(Role::Button, label)
 }
 
@@ -175,8 +178,61 @@ fn terminate_button_in_the_table_bar_needs_a_selection() {
     let (runner, _) = MockRunner::new(ProtectedList::empty());
     let mut harness = common::harness(app_with(runner, Lang::En));
     harness.run();
-    let button = harness.get_by_role_and_label(Role::Button, &format!("{} Terminate", icons::STOP));
+    let label = format!("{} Terminate", icons::STOP);
+    let button = harness.get_by_role_and_label(Role::Button, &label);
     assert!(button.accesskit_node().is_disabled());
+}
+
+/// Right-clicks the row whose name cell reads `name`, at the far right of the row: the labels of
+/// the cells take the clicks that land on them.
+fn right_click_row(harness: &mut Harness<'static, App>, name: &str) {
+    let y = harness.get_by_label(name).rect().center().y;
+    let pos = eframe::egui::pos2(common::WINDOW_SIZE.x - 40.0, y);
+    harness.hover_at(pos);
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(eframe::egui::Event::PointerButton {
+            pos,
+            button: eframe::egui::PointerButton::Secondary,
+            pressed,
+            modifiers: eframe::egui::Modifiers::default(),
+        });
+    }
+    harness.run();
+}
+
+#[test]
+fn context_menu_offers_tree_and_group_actions() {
+    for (label, action, scope) in [
+        (
+            "Terminate process and its children",
+            Action::Terminate,
+            Scope::Tree,
+        ),
+        ("Kill process and its children", Action::Kill, Scope::Tree),
+        (
+            "Terminate all instances of firefox",
+            Action::Terminate,
+            Scope::Group,
+        ),
+        ("Kill all instances of firefox", Action::Kill, Scope::Group),
+        ("Terminate (SIGTERM)", Action::Terminate, Scope::Single),
+    ] {
+        let (runner, _) = MockRunner::new(ProtectedList::empty());
+        let mut harness = common::harness(app_with(runner, Lang::En));
+        harness.run();
+        right_click_row(&mut harness, "firefox");
+        harness.get_by_label(label).click();
+        harness.run();
+        let state = harness.state();
+        let pending = state.pending.as_ref().unwrap_or_else(|| panic!("{label}"));
+        assert_eq!(
+            (pending.pid, pending.action, pending.scope),
+            (801, action, scope),
+            "{label}"
+        );
+        assert_eq!(pending.start_time, start_time(801));
+    }
 }
 
 #[test]
@@ -235,7 +291,8 @@ fn ui_protected_confirm_disabled_until_exact_name_typed() {
         ProtectedList::empty().with_name("firefox"),
         pending(801, "firefox", Action::Terminate, Scope::Single),
     );
-    harness.get_by_label_contains("essential system process");
+    harness
+        .get_by_label_contains("system process: stopping it can freeze or shut down the machine");
     assert!(
         confirm_button(&harness, "Terminate")
             .accesskit_node()

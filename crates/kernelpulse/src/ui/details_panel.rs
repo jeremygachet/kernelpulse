@@ -9,7 +9,7 @@ use super::widgets::{
 };
 use super::{App, PendingAction, Tab, icons};
 use crate::tr;
-use kernelpulse_core::actions::{self, Action};
+use kernelpulse_core::actions::{self, Action, Scope};
 use kernelpulse_core::model::Pid;
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
@@ -185,11 +185,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
             Action::Resume,
         ] {
             if ui.button(tr!(a.label_key())).clicked() {
-                app.pending = Some(PendingAction {
-                    pid,
-                    name: p.name.clone(),
-                    action: a,
-                });
+                app.pending = Some(PendingAction::from_proc(p, a, Scope::Single));
             }
         }
     });

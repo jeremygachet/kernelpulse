@@ -1,6 +1,8 @@
-//! Process control that needs system calls: reading and changing the priority of a process.
+//! Process control that needs system calls: reading and changing the priority of a process, and
+//! sending it a signal (stop, suspend, resume...).
 //!
-//! Owned by T01 (moved from `actions.rs`); T22b extends it.
+//! Owned by T01 (moved from `actions.rs`); T22b adds the signals, so that a refusal can be told
+//! from a missing process (`sysinfo` only says whether it worked).
 
 use anyhow::Result;
 
@@ -17,11 +19,78 @@ pub fn get_priority(pid: Pid) -> Option<i32> {
     imp::get_priority(pid)
 }
 
+/// What can be sent to a process. Not every signal exists on every system: see
+/// [`SignalError::Unsupported`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// Request for a stop (SIGTERM). On Windows there is no such request: it stops at once.
+    Terminate,
+    /// Immediate stop (SIGKILL, `TerminateProcess`).
+    Kill,
+    /// Interruption (SIGINT). Unix only.
+    Interrupt,
+    /// Configuration reload (SIGHUP). Unix only.
+    Hangup,
+    /// Suspension (SIGSTOP). Unix only.
+    Stop,
+    /// Resumption (SIGCONT). Unix only.
+    Continue,
+}
+
+/// Why a signal could not be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignalError {
+    /// There is no such process (any more), or the PID cannot name one.
+    NotFound,
+    /// The process belongs to someone else, or the system protects it.
+    PermissionDenied,
+    /// This system has no such signal.
+    Unsupported,
+    /// Any other refusal, with the text of the system.
+    Other(String),
+}
+
+/// Sends `signal` to the process `pid`.
+///
+/// A PID that cannot name a single process (0, or above `i32::MAX`) is reported as
+/// [`SignalError::NotFound`] without reaching the system: `kill` reads 0 as "my own process
+/// group" and a negative number as a group, or as everybody for -1.
+pub fn send_signal(pid: Pid, signal: Signal) -> Result<(), SignalError> {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return Err(SignalError::NotFound);
+    }
+    imp::send_signal(pid, signal)
+}
+
 #[cfg(unix)]
 mod imp {
     use anyhow::{Result, bail};
 
+    use super::{Signal, SignalError};
     use crate::model::Pid;
+
+    pub fn send_signal(pid: Pid, signal: Signal) -> Result<(), SignalError> {
+        let number = match signal {
+            Signal::Terminate => libc::SIGTERM,
+            Signal::Kill => libc::SIGKILL,
+            Signal::Interrupt => libc::SIGINT,
+            Signal::Hangup => libc::SIGHUP,
+            Signal::Stop => libc::SIGSTOP,
+            Signal::Continue => libc::SIGCONT,
+        };
+        // SAFETY: system call without pointers. `pid` is within 1..=i32::MAX (checked by the
+        // caller), so it names one process and never a group.
+        let rc = unsafe { libc::kill(pid as libc::pid_t, number) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        Err(match err.raw_os_error() {
+            Some(libc::ESRCH) => SignalError::NotFound,
+            Some(libc::EPERM) => SignalError::PermissionDenied,
+            _ => SignalError::Other(err.to_string()),
+        })
+    }
 
     pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
         // SAFETY: system call without pointers; errors are read through errno.
@@ -71,7 +140,39 @@ mod imp {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, SetPriorityClass,
     };
 
+    use super::{Signal, SignalError};
     use crate::model::Pid;
+
+    pub fn send_signal(pid: Pid, signal: Signal) -> Result<(), SignalError> {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
+        use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+
+        // Windows has no request to stop, no suspension signal and no reload: only the immediate
+        // stop exists.
+        if !matches!(signal, Signal::Terminate | Signal::Kill) {
+            return Err(SignalError::Unsupported);
+        }
+        let from_last_error = || {
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error().map(|c| c as u32) {
+                Some(ERROR_ACCESS_DENIED) => SignalError::PermissionDenied,
+                Some(ERROR_INVALID_PARAMETER) => SignalError::NotFound,
+                _ => SignalError::Other(err.to_string()),
+            }
+        };
+        // SAFETY: the handle is opened, used and closed within this block; it is not used after
+        // CloseHandle.
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if h.is_null() {
+                return Err(from_last_error());
+            }
+            let ok = TerminateProcess(h, 1);
+            let error = (ok == 0).then(from_last_error);
+            CloseHandle(h);
+            error.map_or(Ok(()), Err)
+        }
+    }
 
     pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
         let class = match nice {

@@ -1,61 +1,295 @@
-//! Confirmation window of an action on a process (terminate, kill, suspend...).
+//! Confirmation window of an action on a process (terminate, kill, suspend...), and the plumbing
+//! that carries the confirmed action to the core.
+//!
+//! The interface never calls the core directly: it goes through an [`ActionRunner`], so that
+//! tests can simulate the actions and count the calls.
 
 use eframe::egui::{self, Key, RichText};
 
 use super::{App, theme};
 use crate::tr;
-use kernelpulse_core::actions::Action;
+use kernelpulse_core::actions::{
+    Action, ActionError, Plan, ProcTarget, ProtectedList, Protection, Scope, TreeReport, plan,
+    send_checked, send_group_checked, send_tree_checked,
+};
+use kernelpulse_core::config::Os;
+use kernelpulse_core::model::ProcInfo;
+
+/// A confirmed action, ready to be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionRequest {
+    pub scope: Scope,
+    pub target: ProcTarget,
+    pub action: Action,
+    /// What the user typed to confirm a protected process; `None` when nothing was asked.
+    pub typed_name: Option<String>,
+}
+
+/// Plans and sends the actions on processes.
+pub trait ActionRunner {
+    /// The operating system the actions run on (decides what the window says about it).
+    fn os(&self) -> Os;
+    /// What `scope` reaches from `target`, and whether it is protected.
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan;
+    /// Sends the action.
+    fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError>;
+}
+
+/// The real runner: the verified calls of the core, with the protected list of the system.
+pub struct SystemActions {
+    list: ProtectedList,
+    own_pid: u32,
+}
+
+impl SystemActions {
+    pub fn new() -> Self {
+        Self {
+            list: ProtectedList::default_for(Os::current()),
+            own_pid: std::process::id(),
+        }
+    }
+}
+
+impl Default for SystemActions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ActionRunner for SystemActions {
+    fn os(&self) -> Os {
+        Os::current()
+    }
+
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan {
+        plan(scope, target, procs, &self.list, self.own_pid)
+    }
+
+    fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError> {
+        let typed = request.typed_name.as_deref();
+        let target = &request.target;
+        match request.scope {
+            Scope::Single => send_checked(target, request.action, &self.list, self.own_pid, typed)
+                .map(|()| TreeReport {
+                    sent: vec![target.pid],
+                    failed: Vec::new(),
+                }),
+            Scope::Tree => send_tree_checked(
+                target,
+                request.action,
+                procs,
+                &self.list,
+                self.own_pid,
+                typed,
+            ),
+            Scope::Group => send_group_checked(
+                &target.name,
+                request.action,
+                procs,
+                &self.list,
+                self.own_pid,
+                typed,
+            ),
+        }
+    }
+}
+
+/// The runner of an app that was not given another one (tests): it plans like the system does
+/// and sends nothing, so that no test ever touches a real process.
+pub struct DisabledActions;
+
+impl ActionRunner for DisabledActions {
+    fn os(&self) -> Os {
+        Os::current()
+    }
+
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan {
+        let list = ProtectedList::default_for(Os::current());
+        plan(scope, target, procs, &list, std::process::id())
+    }
+
+    fn run(
+        &self,
+        _request: &ActionRequest,
+        _procs: &[ProcInfo],
+    ) -> Result<TreeReport, ActionError> {
+        Err(ActionError::Failed("actions are disabled".to_string()))
+    }
+}
+
+/// Plain-language text of an action error, in the language of the interface.
+pub fn error_text(error: &ActionError) -> String {
+    match error {
+        ActionError::Failed(detail) => tr!("common.error.failed", detail = detail),
+        other => tr!(other.message_key()).to_string(),
+    }
+}
+
+/// A button for an action that cannot be undone: crit text and outline (the guide keeps a crit
+/// background for a dedicated confirmation design).
+pub fn destructive_button(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    enabled: bool,
+) -> egui::Response {
+    let crit = theme::current(ui.ctx()).crit;
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).strong().color(crit))
+            .stroke(egui::Stroke::new(1.0, crit)),
+    )
+}
+
+/// Whether `action` stops the process for good: it gets the destructive style.
+pub fn is_destructive(action: Action) -> bool {
+    matches!(action, Action::Terminate | Action::Kill)
+}
 
 /// Shows the confirmation window while an action is pending, and runs the action once
 /// confirmed.
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let Some(p) = &app.pending else { return };
+    let Some(p) = app.pending.as_mut() else {
+        return;
+    };
+    let target = p.target();
+    let (action, scope) = (p.action, p.scope);
+    let planned = match app.collector.shared.lock() {
+        Ok(g) => app
+            .action_runner
+            .plan(scope, &target, &g.snapshot.processes),
+        Err(_) => return,
+    };
+    let reason = match planned.protection {
+        Protection::Protected { reason_key } => Some(reason_key),
+        Protection::None => None,
+    };
+    let windows_note = app.action_runner.os() == Os::Windows && is_destructive(action);
+    let verb = tr!(action.verb_key());
+    let title = match scope {
+        Scope::Single => tr!(
+            "common.confirm.title_single",
+            verb = verb,
+            name = &target.name
+        ),
+        Scope::Tree => tr!(
+            "common.confirm.title_tree",
+            verb = verb,
+            name = &target.name
+        ),
+        Scope::Group => tr!(
+            "common.confirm.title_group",
+            verb = verb,
+            name = &target.name
+        ),
+    };
+    let tokens = theme::current(ctx);
+
     let mut close = false;
-    let mut run = None;
-    egui::Window::new(tr!("process.confirm.title"))
+    let mut run = false;
+    egui::Window::new(title)
+        .id(egui::Id::unique("confirm_action"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(tr!(
-                "process.confirm.question",
-                action = tr!(p.action.label_key()),
-                name = &p.name,
-                pid = p.pid
-            ));
-            ui.horizontal(|ui| {
-                // Terminating or killing is destructive: crit text and outline (the guide keeps a
-                // crit background for a dedicated confirmation design).
-                let destructive = matches!(p.action, Action::Terminate | Action::Kill);
-                let mut confirm = RichText::new(tr!("process.confirm.ok")).strong();
-                if destructive {
-                    confirm = confirm.color(theme::current(ctx).crit);
+            ui.label(tr!("common.confirm.affected", n = planned.members.len()));
+            if windows_note {
+                ui.label(RichText::new(tr!("common.confirm.windows_note")).weak());
+            }
+            if let Some(reason) = reason {
+                let level = theme::Level::Warn;
+                ui.label(
+                    RichText::new(format!("{} {}", level.icon(), crate::i18n::tr_key(reason)))
+                        .color(level.color(&tokens)),
+                );
+                let prompt = ui.label(tr!("common.confirm.type_name"));
+                ui.label(RichText::new(&planned.confirm_name).monospace().strong());
+                let field = ui
+                    .add(egui::TextEdit::singleline(&mut p.typed).desired_width(260.0))
+                    .labelled_by(prompt.id);
+                if ctx.memory(|m| m.focused()).is_none() {
+                    field.request_focus();
                 }
-                if ui.button(confirm).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    run = Some((p.pid, p.action));
+            }
+            // Protected: the exact name, and nothing else, unlocks the button.
+            let enabled = reason.is_none() || p.typed == planned.confirm_name;
+            ui.add_space(4.0);
+            // Right to left: the destructive button is drawn first, so it sits on the right.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = tr!(action.verb_key());
+                let confirm = if is_destructive(action) {
+                    destructive_button(ui, label, enabled)
+                } else {
+                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong()))
+                };
+                if confirm.clicked() || (enabled && ui.input(|i| i.key_pressed(Key::Enter))) {
+                    run = true;
                     close = true;
                 }
-                if ui.button(tr!("process.confirm.cancel")).clicked()
+                if ui.button(tr!("common.confirm.cancel")).clicked()
                     || ui.input(|i| i.key_pressed(Key::Escape))
                 {
                     close = true;
                 }
             });
         });
-    if let Some((pid, action)) = run {
-        match kernelpulse_core::actions::send(pid, action) {
-            Ok(()) => app.notify(
-                tr!(
-                    "process.confirm.sent",
-                    action = tr!(action.label_key()),
-                    pid = pid
-                ),
-                false,
-            ),
-            Err(e) => app.notify(format!("{pid} : {e:#}"), true),
-        }
+
+    if run {
+        let typed_name = reason.map(|_| p.typed.clone());
+        let request = ActionRequest {
+            scope,
+            target,
+            action,
+            typed_name,
+        };
+        let procs = app
+            .collector
+            .shared
+            .lock()
+            .map(|g| g.snapshot.processes.clone())
+            .unwrap_or_default();
+        let result = app.action_runner.run(&request, &procs);
+        announce(app, &request, result);
     }
     if close {
         app.pending = None;
+    }
+}
+
+/// Tells the user what the action did, in the status bar.
+fn announce(app: &mut App, request: &ActionRequest, result: Result<TreeReport, ActionError>) {
+    let name = &request.target.name;
+    let verb = tr!(request.action.verb_key());
+    match result {
+        Ok(report) if report.failed.is_empty() => {
+            let text = if report.sent.len() == 1 {
+                tr!("common.result.sent_one", verb = verb, name = name)
+            } else {
+                tr!(
+                    "common.result.sent_many",
+                    verb = verb,
+                    n = report.sent.len()
+                )
+            };
+            app.notify(text, false);
+        }
+        Ok(report) => {
+            let total = report.sent.len() + report.failed.len();
+            let reason = report
+                .failed
+                .first()
+                .map(|(_, e)| error_text(e))
+                .unwrap_or_default();
+            app.notify(
+                tr!(
+                    "common.result.partial",
+                    failed = report.failed.len(),
+                    total = total,
+                    error = reason
+                ),
+                true,
+            );
+        }
+        Err(e) => app.notify(format!("{name}: {}", error_text(&e)), true),
     }
 }

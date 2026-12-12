@@ -12,7 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::theme::{self, Level, Series, StrokeStyle, Tokens};
 use kernelpulse::ui::{self, PendingAction, Tab, widgets};
-use kernelpulse_core::actions::Action;
+use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::{Settings, ThemePref, UiMode};
 
@@ -302,11 +302,13 @@ fn no_missing_glyphs() {
 
         // Confirmation window.
         let mut app = common::test_app(Some(theme));
-        app.pending = Some(PendingAction {
-            pid: 801,
-            name: "firefox".into(),
-            action: Action::Kill,
-        });
+        app.pending = Some(PendingAction::new(
+            801,
+            "firefox",
+            1_699_990_801,
+            Action::Kill,
+            Scope::Single,
+        ));
         let mut harness = common::harness(app);
         harness.run();
 

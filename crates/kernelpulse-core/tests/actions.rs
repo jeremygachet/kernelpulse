@@ -14,7 +14,6 @@ use kernelpulse_core::actions::{
 };
 use kernelpulse_core::config::Os;
 use kernelpulse_core::model::{Pid, ProcInfo, ProcState};
-use kernelpulse_core::platform::user::is_elevated;
 use kernelpulse_core::sampler::Sampler;
 use sysinfo::{Pid as SPid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
@@ -34,11 +33,15 @@ impl Sleeper {
 
     fn spawn_named(name: &str) -> Self {
         let dir = tempfile::tempdir().expect("temporary directory");
+        // `sleep` cannot be renamed: on recent systems it is one applet of a multi-call binary
+        // that picks what to run from its own name. On Unix the sleeper is therefore this test
+        // program itself, started under the unique name and running `sleeper_helper` below.
         #[cfg(unix)]
         let (program, args): (_, &[&str]) = {
             let link = dir.path().join(name);
-            std::os::unix::fs::symlink(which("sleep"), &link).expect("symlink to sleep");
-            (link, &["60"])
+            std::os::unix::fs::symlink(std::env::current_exe().expect("test program"), &link)
+                .expect("symlink to the test program");
+            (link, &["--exact", "sleeper_helper", "--test-threads=1"])
         };
         #[cfg(windows)]
         let (program, args): (_, &[&str]) = {
@@ -48,6 +51,7 @@ impl Sleeper {
         };
         let child = Command::new(&program)
             .args(args)
+            .env("KERNELPULSE_TEST_SLEEPER", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -82,13 +86,13 @@ impl Drop for Sleeper {
     }
 }
 
-#[cfg(unix)]
-fn which(program: &str) -> std::path::PathBuf {
-    let path = std::env::var_os("PATH").expect("PATH");
-    std::env::split_paths(&path)
-        .map(|d| d.join(program))
-        .find(|p| p.is_file())
-        .expect("program in PATH")
+/// Not a test: the body of the sleeper processes started by [`Sleeper`] on Unix. It does nothing
+/// in a normal run.
+#[test]
+fn sleeper_helper() {
+    if std::env::var_os("KERNELPULSE_TEST_SLEEPER").is_some() {
+        std::thread::sleep(Duration::from_secs(60));
+    }
 }
 
 /// A parent that starts two children and waits for them.
@@ -687,6 +691,7 @@ fn protection_gives_a_translatable_reason() {
 #[cfg(unix)]
 #[test]
 fn permission_denied_is_reported() {
+    use kernelpulse_core::platform::user::is_elevated;
     use std::os::unix::fs::MetadataExt;
 
     if is_elevated() {

@@ -8,12 +8,13 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::columns::ColumnId;
+use super::confirm::destructive_button;
 use super::live::Shared;
 use super::theme::{self, Level};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
 use super::{App, PendingAction, SortKey, Tab, icons};
 use crate::tr;
-use kernelpulse_core::actions::{self, Action};
+use kernelpulse_core::actions::{self, Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::model::{Pid, ProcInfo, ProcState};
 
@@ -191,7 +192,31 @@ fn build_rows<'a>(app: &App, procs: &'a [ProcInfo]) -> Vec<(usize, &'a ProcInfo)
     out
 }
 
+/// The row above the table: the "Terminate" button, which acts on the selected process.
+fn action_bar(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
+    let selected = app
+        .selected
+        .and_then(|pid| g.snapshot.processes.iter().find(|p| p.pid == pid));
+    ui.horizontal(|ui| {
+        let label = format!("{} {}", icons::STOP, tr!(Action::Terminate.verb_key()));
+        if destructive_button(ui, label, selected.is_some()).clicked()
+            && let Some(p) = selected
+            && app.pending.is_none()
+        {
+            app.pending = Some(PendingAction::from_proc(
+                p,
+                Action::Terminate,
+                Scope::Single,
+            ));
+        }
+        if let Some(p) = selected {
+            ui.label(RichText::new(format!("{} ({})", p.name, p.pid)).weak());
+        }
+    });
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
+    action_bar(app, ui, g);
     let rows = build_rows(app, &g.snapshot.processes);
     let anomalous: HashMap<Pid, Severity> =
         g.analyzer.active.iter().fold(HashMap::new(), |mut m, a| {
@@ -363,11 +388,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                     ui.separator();
                     for a in Action::all() {
                         if ui.button(tr!(a.label_key())).clicked() {
-                            ctx_action = Some(PendingAction {
-                                pid: p.pid,
-                                name: p.name.clone(),
-                                action: *a,
-                            });
+                            ctx_action = Some(PendingAction::from_proc(p, *a, Scope::Single));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    for (label, action, scope) in [
+                        (
+                            tr!("common.menu.terminate_tree").to_string(),
+                            Action::Terminate,
+                            Scope::Tree,
+                        ),
+                        (
+                            tr!("common.menu.kill_tree").to_string(),
+                            Action::Kill,
+                            Scope::Tree,
+                        ),
+                        (
+                            tr!("common.menu.terminate_group", name = &p.name),
+                            Action::Terminate,
+                            Scope::Group,
+                        ),
+                        (
+                            tr!("common.menu.kill_group", name = &p.name),
+                            Action::Kill,
+                            Scope::Group,
+                        ),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ctx_action = Some(PendingAction::from_proc(p, action, scope));
                             ui.close();
                         }
                     }
