@@ -33,7 +33,7 @@ cargo install cargo-deny cargo-audit cargo-llvm-cov
 
 La version de Rust est épinglée par `rust-toolchain.toml` et installée automatiquement par rustup.
 
-### Windows
+## Windows
 
 Installez **Visual Studio Build Tools** avec la charge de travail « Développement Desktop en C++ »,
 puis [rustup](https://rustup.rs). La version de Rust reste épinglée par `rust-toolchain.toml`.
@@ -45,8 +45,9 @@ Lancez tout depuis la racine du dépôt.
 ```bash
 # Barrière qualité : docs, fmt, clippy, vérification Windows, tests, deny, audit, couverture
 cargo xtask check
-cargo xtask check --fast      # sous-ensemble plus rapide, pour la boucle de développement
-cargo xtask check --offline   # sans accès réseau (pas de mise à jour de la base des avis de sécurité)
+cargo xtask check --fast      # mêmes contrôles sans l'étape de couverture, pour la boucle de développement
+cargo xtask check --offline   # sans accès réseau : saute entièrement `cargo audit` et le contrôle des avis
+                              # de `cargo deny` (licences, interdits et sources restent vérifiés)
 
 # Binaires de production de l'interface et du collecteur
 cargo build --release -p kernelpulse -p kernelpulse-collector
@@ -126,8 +127,10 @@ l'interface (onglet Diagnostic) et comme notification.
 | Historique | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
 
 **Attention** : la migration de la base exécute un `VACUUM` unique sur la base d'historique. Il peut
-durer longtemps sur un historique volumineux et a besoin d'un espace disque libre de l'ordre de la
-taille de la base. Ne l'interrompez pas et ne tuez pas le processus pendant qu'il tourne.
+durer longtemps sur un historique volumineux. Il écrit une copie complète : il a besoin d'un espace
+disque libre d'au moins deux fois la taille de la base plus son fichier WAL ; à défaut, la conversion
+est reportée à l'ouverture suivante et un avertissement est journalisé. Ne l'interrompez pas et ne
+tuez pas le processus pendant qu'il tourne.
 
 ## Captures de référence par OS
 
@@ -170,6 +173,8 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 - [ ] `--install-autostart` est refusé depuis `%TEMP%` et depuis le dossier Téléchargements ; rien n'est écrit.
 - [ ] Après remplacement du binaire enregistré, le démarrage suivant signale le changement (`autostart_hash_changed`) dans l'onglet Diagnostic et par une notification ; `--install-autostart` depuis le nouveau binaire l'efface.
 - [ ] `--uninstall-autostart` supprime la valeur `Run`.
+- [ ] **CR19** : désactivez l'entrée `kernelpulse-collector` dans le Gestionnaire des tâches (Applications de démarrage), puis lancez `--uninstall-autostart` : la valeur `Run` est supprimée malgré tout et `--autostart-status` indique « non installé ».
+- [ ] **CR21** : depuis une console PowerShell, `--autostart-status` et `--install-autostart` affichent leur message dans cette console, sans rediriger la sortie (`2>&1 | more`) ; sans console (double-clic, ou démarrage automatique à l'ouverture de session) aucune fenêtre n'apparaît.
 
 ### Identité et signatures
 
@@ -179,6 +184,7 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 ### Lien avec le collecteur et stockage
 
 - [ ] ACL du tube : un autre utilisateur Windows ne peut pas se connecter au tube du collecteur.
+- [ ] **CR50 / CR58** : le tube et le fichier de base sont accordés au SID de l'utilisateur, pas aux « droits du propriétaire ». Lancez le collecteur depuis un PowerShell non élevé et l'interface depuis un PowerShell élevé, puis l'inverse : l'interface se connecte chaque fois. `icacls` sur la base affiche le SID de l'utilisateur, pas `CREATOR OWNER` ni `Administrateurs`.
 - [ ] **R6** : un faux serveur créé sur le tube est refusé par l'interface (identifiant du processus serveur via `GetNamedPipeServerProcessId` et chemin de l'exécutable vérifiés).
 - [ ] **R4** : `icacls "%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3"` n'indique que le propriétaire.
 
@@ -186,13 +192,14 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 
 - [ ] Changement de priorité : dans le panneau de détails d'un processus, réglez le curseur de priorité (valeur `nice` Unix de -20 à 19) puis cliquez sur Appliquer. Le message « Priorité de <pid> réglée à <valeur> » apparaît et la classe de priorité affichée dans le Gestionnaire des tâches change (<= -15 Haute, -14 à -1 Supérieure à la normale, 0 Normale, 1 à 14 Inférieure à la normale, au-delà Faible).
 - [ ] **R7** : la fermeture de `lsass.exe` demande de saisir le nom du processus ; annuler, ne pas confirmer.
-- [ ] Des notifications de bureau apparaissent pour un problème détecté.
+- [ ] Des notifications de bureau apparaissent pour un problème détecté. **CR20** (connu, non traité) : l'étiquette de l'expéditeur du toast affiche « Windows PowerShell » au lieu de KernelPulse, faute d'identifiant d'application (AUMID) enregistré ; notez ce que vous voyez, ce n'est pas bloquant.
 - [ ] Ligne de temps : la bande d'inactivité (hachurée, « utilisateur absent ») s'affiche correctement.
 - [ ] Diagnostic complet : l'onglet Diagnostic montre l'état du système et les avertissements du collecteur.
 
 ### IA et secrets
 
 - [ ] Aller-retour du trousseau : `cargo test -p kernelpulse-ai -- --ignored` (le test `#[ignore]` de `crates/kernelpulse-ai/tests/keys.rs`) réussit sur le Gestionnaire d'informations d'identification Windows, et la clé n'est jamais affichée dans l'interface.
+- [ ] **CR25** : avec la CLI Claude Code installée sous la forme `claude.cmd` dans un dossier dont le chemin contient des espaces (par exemple `C:\Users\Jean Dupont\AppData\Roaming\npm`), une analyse IA avec le fournisseur Claude Code CLI s'exécute et renvoie un rapport.
 - [ ] Job Object : un processus enfant lancé par la CLI Claude Code est tué avec tout son arbre au dépassement du délai.
 - [ ] Revérifier `claude --help` : les options utilisées par `crates/kernelpulse-ai/src/claude_cli.rs` existent toujours et se comportent comme enregistré par le spike de T09.
 - [ ] Analyse IA réelle de bout en bout avec chacun des trois fournisseurs : Claude API, Gemini API et Claude Code CLI. Le fichier est affiché et masqué avant l'envoi.
