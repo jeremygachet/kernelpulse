@@ -667,3 +667,65 @@ fn cr38_diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
         harness.state().ui.ai_state()
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR39: the manual purge runs off the UI thread
+
+struct GatedMaintenance {
+    started: std::sync::atomic::AtomicBool,
+    gate: Mutex<Receiver<()>>,
+}
+
+impl kernelpulse_core::ipc::MaintenanceRunner for GatedMaintenance {
+    fn run_now(&self) -> anyhow::Result<kernelpulse_core::ipc::MaintenanceReport> {
+        self.started
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self
+            .gate
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        Ok(kernelpulse_core::ipc::MaintenanceReport {
+            purged_rows: 42,
+            size_bytes: 1024,
+        })
+    }
+
+    fn reload_settings(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn cr39_manual_purge_does_not_block_the_frame() {
+    let mut app = common::test_app(None);
+    app.tab = Tab::Settings;
+    let (release, gate) = channel();
+    let runner = Arc::new(GatedMaintenance {
+        started: std::sync::atomic::AtomicBool::new(false),
+        gate: Mutex::new(gate),
+    });
+    app.maintenance = runner.clone();
+    let mut harness = common::harness(app);
+    harness.run();
+
+    harness.get_by_label_contains("Purge now").click();
+    harness.run();
+    let started = std::time::Instant::now();
+    harness.get_by_label("Purge").click();
+    // `step`: the frames of a running purge keep repainting.
+    harness.step();
+    harness.step();
+    let elapsed = started.elapsed();
+    let _ = release.send(());
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "the frame waited {elapsed:?} for the purge"
+    );
+
+    // The purge goes on in the background and its result is shown once it ends.
+    wait_until(&mut harness, "the purge is reported", |h| {
+        h.query_by_label_contains("Purge done").is_some()
+    });
+    assert!(runner.started.load(std::sync::atomic::Ordering::SeqCst));
+}
