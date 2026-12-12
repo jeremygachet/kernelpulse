@@ -201,8 +201,6 @@ pub struct App {
     persist_settings: bool,
     /// State of the simple mode.
     pub simple: simple::SimpleUi,
-    /// Where the identity (publisher, signature, icon) of a program comes from.
-    identity_provider: Box<dyn simple::IdentityProvider>,
     /// The first-launch "not an antivirus" notice is open.
     notice_open: bool,
     /// The About window is open.
@@ -290,6 +288,8 @@ impl App {
         app.ai.force_key_present(false);
         // The clock labels of the timeline do not depend on the machine's time zone.
         app.simple.utc_offset_secs = 0;
+        // Identities are looked up inline: the first frame does not depend on a worker thread.
+        app.simple.identity_lookup_inline = true;
         app
     }
 
@@ -338,8 +338,6 @@ impl App {
             persist_language: false,
             persist_settings: false,
             simple: simple::SimpleUi::new(),
-            // Tests never read the files of the machine; `App::new` installs the system one.
-            identity_provider: Box::new(simple::PlainIdentity),
             notice_open: !notice_seen,
             about_open: false,
         }
@@ -383,8 +381,7 @@ impl App {
 
     /// Replaces where the identity of the programs comes from (tests script it).
     pub fn set_identity_provider(&mut self, provider: Box<dyn simple::IdentityProvider>) {
-        self.identity_provider = provider;
-        self.simple.clear_identities();
+        self.simple.set_identity_provider(provider);
     }
 
     /// The interface mode: the chosen one; the simple mode until the user has chosen.
