@@ -67,14 +67,18 @@ impl ClaudeCliProvider {
             .bin
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-        let mut cmd = if cfg!(windows) && is_cmd_shim {
-            // A `.cmd` shim can only run through `cmd`; the arguments below are fixed.
+        #[cfg(windows)]
+        if is_cmd_shim {
+            // A `.cmd` shim can only run through `cmd`; the arguments are fixed. The line is
+            // built by hand because `Command::arg` quoting does not survive cmd's own rules.
+            use std::os::windows::process::CommandExt;
             let mut c = Command::new("cmd");
-            c.arg("/C").arg(&self.bin);
-            c
-        } else {
-            Command::new(&self.bin)
-        };
+            c.raw_arg(cmd_shim_command_line(&self.bin, args));
+            return c;
+        }
+        #[cfg(not(windows))]
+        let _ = is_cmd_shim;
+        let mut cmd = Command::new(&self.bin);
         cmd.args(args);
         cmd
     }
@@ -277,6 +281,30 @@ fn read_in_thread<R: Read + Send + 'static>(pipe: Option<R>) -> PipeReader {
         overflow,
         done,
     }
+}
+
+/// Raw argument line that runs the `.cmd` shim `bin` through `cmd.exe`.
+///
+/// `cmd /C` removes the first and the last quote of its line when the line holds more than two
+/// quotes, which cuts a quoted path with spaces and a trailing empty argument. `/S` makes the
+/// rule unconditional (only the outermost pair is removed), so the whole command is wrapped in
+/// one explicit pair. Every argument of the CLI is a fixed constant of this module.
+pub fn cmd_shim_command_line(bin: &Path, args: &[&str]) -> String {
+    let quote = |a: &str| {
+        let needs = a.is_empty() || a.contains([' ', '\t', '&', '|', '<', '>', '^', '(', ')']);
+        if needs {
+            format!("\"{a}\"")
+        } else {
+            a.to_string()
+        }
+    };
+    let mut line = format!("/S /C \"\"{}\"", bin.display());
+    for a in args {
+        line.push(' ');
+        line.push_str(&quote(a));
+    }
+    line.push('"');
+    line
 }
 
 /// Makes CLI text safe to show: personal paths masked, scratch directory hidden, truncated.
