@@ -546,9 +546,12 @@ impl Endpoint {
             let (dir, private_dir) = match runtime {
                 Some(dir) => (dir, false),
                 None => {
+                    // A relative folder would be resolved against the working directory of
+                    // each process: the collector and the interface would not meet.
                     let tmp = env("TMPDIR")
-                        .filter(|t| !t.is_empty())
-                        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+                        .map(PathBuf::from)
+                        .filter(|t| t.is_absolute())
+                        .unwrap_or_else(|| PathBuf::from("/tmp"));
                     let uid = crate::platform::user::current_uid().unwrap_or_default();
                     (tmp.join(format!("kernelpulse-{uid}")), true)
                 }
