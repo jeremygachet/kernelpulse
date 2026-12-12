@@ -229,7 +229,6 @@ mod tests {
         let r = parse_response(&v).unwrap();
         assert!(r.text.starts_with("partial"));
         assert!(r.text.is_ascii(), "{}", r.text);
-        assert!(!r.text.contains("réponse"));
         assert!(r.text.contains("truncated"), "{}", r.text);
     }
 
