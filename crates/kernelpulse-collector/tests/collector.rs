@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kernelpulse_collector::lock::{InstanceLock, LockError};
-use kernelpulse_collector::run::{Collector, RunContext};
+use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
 use kernelpulse_collector::{CappedLog, Cli, data_dir_with_env, parse_args};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
-use kernelpulse_core::sampler::{Clock, Sampler};
+use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
+use kernelpulse_core::sampler::Clock;
 
 const BASE_WALL: f64 = 1_700_000_000.0;
 
@@ -44,9 +45,62 @@ impl Clock for TestClock {
     }
 }
 
+/// Quiet, fixed process list: the collector tests never read the machine they run on, so the
+/// processes of a loaded computer cannot raise anomalies or change the rows written.
+struct FixedSource {
+    clock: TestClock,
+}
+
+impl FixedSource {
+    /// The collector's own process (the status reads it) and two idle ones.
+    fn processes() -> Vec<ProcInfo> {
+        let process = |pid: u32, name: &str| ProcInfo {
+            pid,
+            ppid: Some(1),
+            name: name.into(),
+            exe: None,
+            cmd: vec![name.into()],
+            user: Some("fixture".into()),
+            state: ProcState::Sleeping,
+            cpu: 0.1,
+            mem: 4 << 20,
+            vmem: 8 << 20,
+            threads: Some(1),
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: BASE_WALL as u64 - 3600,
+            run_time: 3600,
+            nice: None,
+        };
+        vec![
+            process(std::process::id(), "collector-fixture"),
+            process(900_001, "fixture-a"),
+            process(900_002, "fixture-b"),
+        ]
+    }
+}
+
+impl SnapshotSource for FixedSource {
+    fn sample(&mut self) -> Snapshot {
+        let processes = Self::processes();
+        let system = SystemStats {
+            ts: self.clock.now_wall(),
+            mem_total: 8 << 30,
+            mem_used: 1 << 30,
+            mem_available: 7 << 30,
+            proc_count: processes.len(),
+            thread_count: processes.len(),
+            ..SystemStats::default()
+        };
+        Snapshot { system, processes }
+    }
+}
+
 fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, TestClock) {
     let clock = TestClock::new();
-    let sampler = Sampler::with_clock(Box::new(clock.clone())).unwrap();
+    let source = FixedSource {
+        clock: clock.clone(),
+    };
     let ctx = RunContext::new(Settings::default(), warnings);
     // The collector shares the context's `Arc`s: keep a second handle for the assertions.
     let observer = RunContext {
@@ -58,10 +112,30 @@ fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, T
         maintenance_log: ctx.maintenance_log.clone(),
         startup_warnings: ctx.startup_warnings.clone(),
     };
-    let mut collector = Collector::new(ctx, db, sampler);
-    // Programs of the machine start while a test runs: keep the anomaly table quiet.
+    let mut collector = Collector::new(ctx, db, source);
+    // The executable watcher reads the real files behind the processes: keep it off.
     collector.disable_executable_watch();
     (collector, observer, clock)
+}
+
+/// F05: the collector tests are deterministic only if the collector never reads the machine.
+#[test]
+fn collector_reads_only_the_injected_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, observer, clock) = collector_on(db.clone(), vec![]);
+    for _ in 0..7 {
+        clock.advance(5.0);
+        collector.cycle();
+    }
+    let live = observer.live.read().unwrap();
+    let mut pids: Vec<u32> = live.snapshot.processes.iter().map(|p| p.pid).collect();
+    pids.sort_unstable();
+    let mut expected: Vec<u32> = FixedSource::processes().iter().map(|p| p.pid).collect();
+    expected.sort_unstable();
+    assert_eq!(pids, expected, "only the fixture processes are seen");
+    assert!(live.anomalies.is_empty(), "{:?}", live.anomalies);
+    assert!(live.status.self_rss > 0);
 }
 
 #[test]
