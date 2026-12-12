@@ -978,6 +978,42 @@ fn client_accepts_peer_with_matching_hash() {
     IpcClient::connect_with(&rig.endpoint, &policy, &KnownHash(hash)).expect("the hash matches");
 }
 
+/// The interface sits in `dir`, so the neighbour collector is `dir/kernelpulse-collector`; the
+/// autostart record registers this very test executable (where the server runs) elsewhere.
+fn registered_elsewhere(dir: &Path, sha256: &str) -> PeerPolicy {
+    PeerPolicy::for_gui_at(
+        &dir.join("kernelpulse"),
+        Some(AutostartRecord {
+            exe: std::env::current_exe().unwrap(),
+            sha256: sha256.to_string(),
+        }),
+    )
+}
+
+#[test]
+fn client_rejects_registered_collector_with_wrong_hash_at_other_path() {
+    let rig = rig();
+    let dir = tempfile::tempdir().unwrap();
+    // The registered collector is not the neighbour, but its recorded hash still applies to it.
+    let policy = registered_elsewhere(dir.path(), &"0".repeat(64));
+    let hash = "a1".repeat(32);
+    let err =
+        IpcClient::connect_with(&rig.endpoint, &policy, &KnownHash(hash)).expect_err("refused");
+    assert!(matches!(err, IpcError::UntrustedPeer { .. }), "got {err:?}");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.server.bytes_received(), 0);
+}
+
+#[test]
+fn client_accepts_registered_collector_with_matching_hash_at_other_path() {
+    let rig = rig();
+    let dir = tempfile::tempdir().unwrap();
+    let policy = registered_elsewhere(dir.path(), &"A1".repeat(32));
+    let hash = "a1".repeat(32);
+    IpcClient::connect_with(&rig.endpoint, &policy, &KnownHash(hash))
+        .expect("the hash of the registered collector matches");
+}
+
 #[test]
 fn sha256_file_matches_the_known_vector() {
     let dir = tempfile::tempdir().unwrap();
