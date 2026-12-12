@@ -297,7 +297,8 @@ impl LiveSource {
     }
 }
 
-fn refresh_interval(refresh_ms: u64) -> Duration {
+/// The interval between two samples of an own sampling.
+pub fn refresh_interval(refresh_ms: u64) -> Duration {
     Duration::from_millis(refresh_ms.max(MIN_REFRESH_MS))
 }
 

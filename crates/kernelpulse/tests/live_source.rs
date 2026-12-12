@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::App;
-use kernelpulse::ui::live::{FallbackReason, LiveLink, LiveSource, LiveView, SourceMode};
+use kernelpulse::ui::live::{
+    FallbackReason, LiveLink, LiveSource, LiveView, SourceMode, refresh_interval,
+};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::ipc::client::PeerPolicy;
@@ -179,6 +181,15 @@ fn gui_falls_back_when_no_collector() {
         before,
         "the in-process source never writes the database"
     );
+}
+
+#[test]
+fn cr63_refresh_interval_is_bounded() {
+    // `Instant + Duration` overflows (and panics on Windows) for an astronomical interval, and
+    // a settings file can hold any number: the interval the sources add is always bounded.
+    assert_eq!(refresh_interval(u64::MAX), Duration::from_secs(60));
+    assert_eq!(refresh_interval(0), Duration::from_millis(200));
+    assert_eq!(refresh_interval(2500), Duration::from_millis(2500));
 }
 
 #[test]
