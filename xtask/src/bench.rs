@@ -455,7 +455,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
     let dir = target_directory().join("bench");
     std::fs::create_dir_all(&dir)?;
-    let date = chrono::Local::now().format("%Y-%m-%d");
+    let date = jiff::ZonedDateTime::now().strftime("%Y-%m-%d");
     let path = dir.join(format!("{label}-{date}.json"));
     std::fs::write(&path, serde_json::to_string_pretty(&report.to_json())?)?;
     println!(

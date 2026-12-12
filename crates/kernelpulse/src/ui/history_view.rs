@@ -135,13 +135,7 @@ impl HistoryUi {
 }
 
 fn fmt_ts(ts: f64) -> String {
-    chrono::DateTime::from_timestamp(ts as i64, 0)
-        .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%d/%m %H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_default()
+    super::local_time::format_local(ts, "%d/%m %H:%M:%S")
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {

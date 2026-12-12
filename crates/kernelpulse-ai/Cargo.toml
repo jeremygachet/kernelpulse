@@ -11,7 +11,7 @@ authors.workspace = true
 [dependencies]
 kernelpulse-core.workspace = true
 anyhow.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

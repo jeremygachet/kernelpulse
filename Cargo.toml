@@ -54,7 +54,10 @@ sys-locale = "0.3"
 sysinfo = "0.40"
 rusqlite = { version = "0.43", features = ["bundled"] }
 directories = "6"
-chrono = "0.4"
+# Local time zone and timestamp formatting (replaces the unmaintained chrono, RUSTSEC-2026-0543). The
+# system zone comes from the OS; on Windows the IANA database is bundled, on Linux it is read from
+# /usr/share/zoneinfo.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 # Serialization and errors
 serde = { version = "1", features = ["derive"] }

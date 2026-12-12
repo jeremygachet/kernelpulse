@@ -156,7 +156,7 @@ pub struct TimelineEnv<'a> {
 
 /// Offset of the local time zone from UTC, in seconds.
 pub fn local_utc_offset_secs() -> i32 {
-    chrono::Local::now().offset().local_minus_utc()
+    super::local_time::local_utc_offset_secs()
 }
 
 /// State kept between frames.
@@ -196,9 +196,9 @@ pub fn axis_label(simple: bool, ts: f64, now: f64, utc_offset_secs: i32, step_se
 /// Wall-clock time of `ts` in the zone `utc_offset_secs` east of UTC.
 fn clock(ts: f64, utc_offset_secs: i32, with_seconds: bool) -> String {
     let local = ts.floor() as i64 + i64::from(utc_offset_secs);
-    chrono::DateTime::from_timestamp(local, 0)
-        .map(|d| {
-            d.format(if with_seconds { "%H:%M:%S" } else { "%H:%M" })
+    jiff::Timestamp::from_second(local)
+        .map(|t| {
+            t.strftime(if with_seconds { "%H:%M:%S" } else { "%H:%M" })
                 .to_string()
         })
         .unwrap_or_default()

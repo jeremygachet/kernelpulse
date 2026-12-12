@@ -634,3 +634,27 @@ fn label_keys_are_unique_and_namespaced() {
     sorted.dedup();
     assert_eq!(sorted.len(), keys.len(), "a label key is used twice");
 }
+
+#[test]
+fn chrono_is_gone_from_the_dependency_graph() {
+    // RUSTSEC-2026-0543: chrono is unmaintained and has no patched version. Timestamps are
+    // formatted with `jiff`, which the tree already contained through env_logger.
+    let root = workspace_root();
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock");
+    assert!(
+        !lock.contains("name = \"chrono\""),
+        "Cargo.lock still contains chrono"
+    );
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(
+        !manifest
+            .lines()
+            .any(|l| l.trim_start().starts_with("chrono")),
+        "the workspace manifest still declares chrono"
+    );
+    let deny = std::fs::read_to_string(root.join("deny.toml")).expect("read deny.toml");
+    assert!(
+        !deny.contains("RUSTSEC-2026-0543"),
+        "deny.toml still ignores the chrono advisory"
+    );
+}
