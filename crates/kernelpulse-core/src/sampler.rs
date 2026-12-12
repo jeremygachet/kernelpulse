@@ -387,3 +387,31 @@ fn snapshot(sys: &System, users: Option<&Users>, elapsed: f64, ts: f64) -> Snaps
     };
     Snapshot { system, processes }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn io(name: &str, read: u64, written: u64) -> DiskIo {
+        DiskIo {
+            name: name.into(),
+            file_system: "NTFS".into(),
+            total_space: 500 << 30,
+            read,
+            written,
+        }
+    }
+
+    #[test]
+    fn volumes_with_the_same_label_are_all_counted() {
+        // CR15: C: is labelled, D: and E: are two distinct unlabelled volumes.
+        let disks = [io("Windows", 100, 50), io("", 10, 5), io("", 20, 7)];
+        assert_eq!(sum_disk_io(disks), (130, 62));
+    }
+
+    #[test]
+    fn one_volume_on_several_mount_points_is_counted_once() {
+        let disks = [io("Data", 10, 5), io("Data", 10, 5), io("Other", 1, 1)];
+        assert_eq!(sum_disk_io(disks), (11, 6));
+    }
+}
