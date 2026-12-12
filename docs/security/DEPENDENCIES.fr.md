@@ -23,7 +23,7 @@ Lecture : la version est celle verrouillée dans `Cargo.lock` ; la licence est c
 | rusqlite | 0.43.0 | Stockage SQLite (bibliothèque embarquée) | MIT | 2026-11-15 | yes (FFI to bundled SQLite) | Conservée |
 | directories | 6.0.0 | Dossiers de données et de configuration par utilisateur | MIT OR Apache-2.0 | 2025-01-12 | none known | Conservée |
 | jiff | 1.1.0 | Fuseau horaire local et formatage des horodatages (remplace chrono, non maintenu, RUSTSEC-2026-0543 ; déjà dans l'arbre via env_logger ; ses crates de base IANA propres à Windows, jiff-tzdb et jiff-tzdb-platform, viennent avec) | Unlicense OR MIT | 2026-12-02 | limited | Conservée |
-| serde | 1.0.229 | Cadre de sérialisation | MIT OR Apache-2.0 | 2026-07-18 | limited | Conservée |
+| serde | 1.0.230 | Cadre de sérialisation | MIT OR Apache-2.0 | 2026-12-08 | limited | Conservée |
 | serde_json | 1.0.157 | JSON pour les réglages et les échanges IA | MIT OR Apache-2.0 | 2026-12-07 | limited | Conservée |
 | postcard | 1.2.0 | Format binaire compact pour l'IPC du collecteur | MIT OR Apache-2.0 | 2026-11-21 | none known | Conservée |
 | anyhow | 1.0.105 | Gestion d'erreurs applicative | MIT OR Apache-2.0 | 2026-11-23 | limited | Conservée |
