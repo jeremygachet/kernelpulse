@@ -322,6 +322,7 @@ impl ExeWatcher {
         };
         let mut out = Vec::new();
         let mut current = HashSet::new();
+        let mut failures = 0usize;
         self.running.clear();
         for p in procs {
             let Some(exe) = p.exe.as_deref().filter(|e| !e.is_empty()) else {
@@ -331,50 +332,60 @@ impl ExeWatcher {
             current.insert(key);
             let path = PathBuf::from(exe);
             self.running.insert(path.clone(), (p.pid, p.name.clone()));
-            if !self.seen.insert(key) {
+            if self.seen.contains(&key) {
                 continue;
             }
             let (size, mtime) = file_stamp(&path);
-            if store.observe_executable(&path, &p.name, size, mtime, now)? != Observation::New {
-                continue;
+            // A sighting counts only once the table has taken it: if the write fails (database
+            // busy), the process is looked at again at the next collection, and the alert is
+            // not lost. The other processes of this collection are still handled.
+            match store.observe_executable(&path, &p.name, size, mtime, now) {
+                Ok(Observation::New) => {
+                    self.seen.insert(key);
+                }
+                Ok(_) => {
+                    self.seen.insert(key);
+                    continue;
+                }
+                Err(e) => {
+                    if failures == 0 {
+                        log::warn!("cannot register {}, will retry: {e:#}", path.display());
+                    }
+                    failures += 1;
+                    continue;
+                }
             }
             if let CatalogMatch::WrongPath { claimed } = catalog_check(&p.name, &path, self.os) {
                 out.push(Anomaly::impersonation(p.pid, &p.name, &claimed, now));
             } else if baseline_done {
-                out.extend(self.appearance(store, p.pid, &p.name, &path, now)?);
+                out.push(self.appearance(store, p.pid, &p.name, &path, now));
             }
         }
         self.seen.retain(|k| current.contains(k));
-        if !baseline_done {
-            store.mark_baseline_done(now)?;
+        // The baseline is over only when every executable of the first collection is registered.
+        if failures == 0 {
+            if !baseline_done {
+                store.mark_baseline_done(now)?;
+            }
+            self.baseline_done = Some(true);
         }
-        self.baseline_done = Some(true);
         Ok(out)
     }
 
     /// The anomaly of an executable that appeared: impersonation when the identity shows an
     /// unexpected signer, otherwise a new application.
-    fn appearance(
-        &self,
-        store: &Store,
-        pid: Pid,
-        name: &str,
-        path: &Path,
-        now: f64,
-    ) -> Result<Option<Anomaly>> {
+    fn appearance(&self, store: &Store, pid: Pid, name: &str, path: &Path, now: f64) -> Anomaly {
         let identity = self.probe.identify(path);
         if let Some(i) = &identity.impersonation {
-            return Ok(Some(Anomaly::impersonation(pid, name, &i.claimed, now)));
+            return Anomaly::impersonation(pid, name, &i.claimed, now);
         }
         if let crate::identity::Signature::Verified { signer } = &identity.signature {
-            store.set_publisher(path, signer)?;
+            // Display only: failing to store the publisher must not lose the alert.
+            if let Err(e) = store.set_publisher(path, signer) {
+                log::warn!("cannot store the publisher of {}: {e:#}", path.display());
+            }
         }
-        Ok(Some(Anomaly::new_application(
-            pid,
-            name,
-            &identity.signature,
-            now,
-        )))
+        Anomaly::new_application(pid, name, &identity.signature, now)
     }
 
     /// One step of the deferred hashing: collects the finished hash, if any, then starts the next
@@ -400,7 +411,7 @@ impl ExeWatcher {
                                         .unwrap_or_default();
                                     (0, name)
                                 });
-                            out.extend(self.appearance(store, pid, &name, &path, now)?);
+                            out.push(self.appearance(store, pid, &name, &path, now));
                         }
                     }
                     Err(TryRecvError::Empty) => break,
