@@ -193,7 +193,16 @@ pub(crate) fn entry_matches_path(
         .expected_paths
         .iter()
         .filter(|p| p.as_str() != NO_EXECUTABLE)
-        .filter_map(|pattern| expand(pattern, entry.os, vars))
+        .flat_map(|pattern| {
+            // A per-user location belongs to whichever account installed the program, not
+            // only to the account KernelPulse runs under (another user, an elevated admin, a
+            // service): the process value is tried first, then any profile.
+            let mut candidates: Vec<String> = expand(pattern, entry.os, vars).into_iter().collect();
+            if entry.os == Os::Windows && pattern.contains(LOCAL_APP_DATA) {
+                candidates.push(pattern.replace(LOCAL_APP_DATA, ANY_PROFILE_LOCAL_APP_DATA));
+            }
+            candidates
+        })
         .any(|pattern| {
             let pattern: Vec<char> = normalize(&pattern, entry.os).chars().collect();
             glob(&pattern, &exe_chars, sep)
@@ -204,6 +213,12 @@ pub(crate) fn entry_matches_path(
         PathVerdict::Differs
     }
 }
+
+/// Per-user variable of the catalog patterns.
+const LOCAL_APP_DATA: &str = "%LocalAppData%";
+
+/// Any account's `%LocalAppData%` (the drive and the user folder are wildcards).
+const ANY_PROFILE_LOCAL_APP_DATA: &str = "*\\Users\\*\\AppData\\Local";
 
 /// Does `signer` satisfy the `expected` signer of an entry?
 pub fn signer_matches(expected: &str, signer: &str) -> bool {

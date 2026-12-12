@@ -314,10 +314,17 @@ mod tests {
         let mut h = History::new(60.0);
         h.push(&snap(0.0, vec![]));
         let mut p = proc(10, 1);
-        p.cmd = ["prog", "--name=O'Brien", "--password", "hunter2", "--token", "abc123"]
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        p.cmd = [
+            "prog",
+            "--name=O'Brien",
+            "--password",
+            "hunter2",
+            "--token",
+            "abc123",
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
         let ev = h.push(&snap(1.0, vec![p.clone()]));
         assert_eq!(ev.len(), 1);
         for secret in ["hunter2", "abc123"] {
