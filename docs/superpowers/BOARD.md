@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-12
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 3 |
+| Backlog | 2 |
 | Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 34 |
+| Fusionné | 35 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 34 / 38**
+**Fusionné : 35 / 38**
 
 ## Statuts
 
@@ -124,13 +124,13 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | T23 | Revue de sécurité | Sonnet high | M | toutes les tâches T01–T32 | Fusionné | lot1-T23-security-review | 43f84f4..aafd859 | 2026-12-12 07:34 | Parallèle à T24 |
-| T24 | Revue globale de la branche | Sonnet high | M | toutes les tâches T01–T32 | Prêt | — | — | 2026-12-12 05:58 | Parallèle à T23 |
+| T24 | Revue globale de la branche | Sonnet high | M | toutes les tâches T01–T32 | Fusionné | — | — | 2026-12-12 10:43 | Rapport de revue globale ; constats F02–F17 corrigés par les branches lot1-fu-* (F01 budgets → T25) |
 
 ## Vague 4c
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T25 | Mesures finales Linux | Sonnet low | S | T23, T24 | Backlog | — | — | — | |
+| T25 | Mesures finales Linux | Sonnet low | S | T23, T24 | Prêt | — | — | 2026-12-12 10:43 | |
 | T26 | Validation manuelle (vous) | Manuel (Jeremy) | — | T25 | Backlog | — | — | — | Pas de taille dans le plan ; porte de publication Windows |
 | T27 | Publication GitHub | Haiku low | S | T26, T32 | Backlog | — | — | — | Exige aussi le feu vert explicite de Jeremy dans le chat |
 
@@ -286,3 +286,5 @@ Le plus récent en dernier.
 - 2026-12-12 05:58 — T23 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 05:58 — T24 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 07:34 — T23 : Prêt → Fusionné (fusion 1752eec)
+- 2026-12-12 10:43 — T24 : Prêt → Fusionné (revue globale livrée, correctifs fusionnés jusqu'à f3639a6)
+- 2026-12-12 10:43 — T25 : Backlog → Prêt (dépendances fusionnées)
