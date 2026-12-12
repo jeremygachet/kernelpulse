@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::provider::{AiProvider, AiReport, Timeouts, http};
+use crate::provider::{AiError, AiProvider, AiReport, Timeouts, http};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
@@ -97,7 +97,7 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
             .pointer("/stop_details/explanation")
             .and_then(Value::as_str)
             .unwrap_or("no explanation provided");
-        bail!("the model declined the request: {why}");
+        return Err(AiError::Refused(format!("the model declined to answer ({why})")).into());
     }
     let text = v
         .get("content")
@@ -112,7 +112,7 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
         })
         .unwrap_or_default();
     if text.trim().is_empty() {
-        bail!("empty response from the model");
+        return Err(AiError::Malformed("empty response from the model".into()).into());
     }
     let mut out = AiReport {
         text,
@@ -131,8 +131,10 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
             .unwrap_or(0),
     };
     if v.get("stop_reason").and_then(Value::as_str) == Some("max_tokens") {
+        // Same English marker as the Gemini provider: no interface language leaks into the
+        // report text.
         out.text
-            .push_str("\n\n_(réponse tronquée : limite de longueur atteinte)_");
+            .push_str("\n\n_(truncated response: length limit reached)_");
     }
     Ok(out)
 }
@@ -157,7 +159,6 @@ impl AiProvider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::AiError;
 
     #[test]
     fn parses_text_blocks_and_usage() {
