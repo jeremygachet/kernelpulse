@@ -1,4 +1,4 @@
-//! Interface graphique (egui / eframe).
+//! Graphical interface (egui / eframe).
 
 pub mod about;
 mod ai_view;
@@ -185,7 +185,7 @@ pub struct App {
     /// Priorities of the rows shown, read on demand and kept a few seconds.
     pub priority_cache: PriorityCache,
     pub status: Option<(String, bool, Instant)>,
-    // Autres onglets
+    // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
     pub settings_draft: Settings,
