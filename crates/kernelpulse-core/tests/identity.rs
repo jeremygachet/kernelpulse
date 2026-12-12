@@ -464,6 +464,53 @@ fn catalog_check_matches_truncated_linux_names() {
 }
 
 #[test]
+fn truncated_name_of_a_longer_genuine_program_is_not_impersonation() {
+    // `comm` cuts "xdg-desktop-portal-gnome" to "xdg-desktop-por", which is also the start of
+    // the catalog entry "xdg-desktop-portal": a different, genuine program must not be flagged.
+    for exe in [
+        "/usr/libexec/xdg-desktop-portal-gnome",
+        "/usr/libexec/xdg-desktop-portal-gtk",
+        "/usr/lib/x86_64-linux-gnu/xdg-desktop-portal-kde",
+    ] {
+        assert!(
+            !matches!(
+                catalog_check("xdg-desktop-por", Path::new(exe), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{exe} must not be an impersonation"
+        );
+    }
+    // The entry itself, truncated by the kernel, is still recognised where it should be.
+    assert!(matches!(
+        catalog_check(
+            "xdg-desktop-por",
+            Path::new("/usr/libexec/xdg-desktop-portal"),
+            Os::Linux
+        ),
+        CatalogMatch::Genuine(_)
+    ));
+}
+
+#[test]
+fn truncated_name_from_temp_dir_is_still_impersonation() {
+    for exe in [
+        "/tmp/xdg-desktop-portal",
+        "/tmp/xdg-desktop-portal-gnome",
+        "/home/u/.cache/xdg-desktop-portal-gtk",
+        // The file name is the truncated name itself.
+        "/tmp/xdg-desktop-por",
+    ] {
+        assert!(
+            matches!(
+                catalog_check("xdg-desktop-por", Path::new(exe), Os::Linux),
+                CatalogMatch::WrongPath { .. }
+            ),
+            "{exe} must stay an impersonation"
+        );
+    }
+}
+
+#[test]
 fn processes_without_executable_are_handled_explicitly() {
     // Kernel threads and `vmmem` have no executable file.
     assert!(matches!(
