@@ -59,11 +59,13 @@ Règles heuristiques, chacune avec un niveau (Info / Attention / Critique) et un
 ### Analyse IA (nouveau)
 - Bouton "Analyser avec l'IA" sur un processus : construit un dossier contexte (identité, commande
   **expurgée des secrets au mieux (relisez le dossier avant l'envoi)**, parent/enfants, statistiques historiques, anomalies détectées) et l'envoie
-  à Claude (API Anthropic, modèle `claude-opus-5-5`).
+  au fournisseur choisi : API Claude (Anthropic, modèle `claude-opus-5-5` par défaut), API Gemini
+  (Google) ou la CLI Claude Code locale.
 - Réponse structurée : rôle probable du programme, diagnostic, risques (sécurité / stabilité),
   actions recommandées.
 - Jamais automatique : l'envoi est explicite, le contenu envoyé est visible avant l'envoi.
-- Clé via `ANTHROPIC_API_KEY` ; architecture `AiProvider` extensible (autres fournisseurs plus tard).
+- Les clés d'API sont conservées dans le trousseau du système (les variables `ANTHROPIC_API_KEY` / `GEMINI_API_KEY`
+  ne servent que de repli) ; architecture `AiProvider` extensible.
 
 ## 3. Pistes ultérieures (roadmap)
 - Connexions réseau par processus, fichiers / handles ouverts, modules chargés (Process Explorer).

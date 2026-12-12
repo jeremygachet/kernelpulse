@@ -58,11 +58,13 @@ Heuristic rules, each with a level (Info / Warning / Critical) and an explanatio
 ### AI analysis (new)
 - "Analyse with AI" button on a process: builds a context file (identity, command
   **with secrets redacted (best effort, review the file before sending)**, parent/children, historical statistics, detected anomalies) and sends it
-  to Claude (Anthropic API, model `claude-opus-5-5`).
+  to the chosen provider: Claude API (Anthropic, model `claude-opus-5-5` by default), Gemini API
+  (Google) or the local Claude Code CLI.
 - Structured reply: probable role of the program, diagnosis, risks (security / stability),
   recommended actions.
 - Never automatic: sending is explicit, and the content sent is visible before sending.
-- Key via `ANTHROPIC_API_KEY`; extensible `AiProvider` architecture (other providers later).
+- API keys live in the operating system keyring (the `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` variables are only a
+  fallback); extensible `AiProvider` architecture.
 
 ## 3. Later ideas (roadmap)
 - Per-process network connections, open files / handles, loaded modules (Process Explorer).

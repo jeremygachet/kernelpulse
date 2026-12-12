@@ -33,7 +33,7 @@ cargo install cargo-deny cargo-audit cargo-llvm-cov
 
 The Rust version is pinned by `rust-toolchain.toml` and installed automatically by rustup.
 
-### Windows
+## Windows
 
 Install **Visual Studio Build Tools** with the “Desktop development with C++” workload,
 then [rustup](https://rustup.rs). The Rust version is still pinned by `rust-toolchain.toml`.
@@ -45,8 +45,9 @@ Run everything from the repository root.
 ```bash
 # Quality gate: docs, fmt, clippy, Windows check, tests, deny, audit, coverage
 cargo xtask check
-cargo xtask check --fast      # quicker subset, for the inner loop
-cargo xtask check --offline   # no network access (no advisory database refresh)
+cargo xtask check --fast      # same checks without the coverage step, for the inner loop
+cargo xtask check --offline   # no network access: skips `cargo audit` and the `cargo deny` advisories
+                              # check entirely (licenses, bans and sources still run)
 
 # Release binaries of the interface and of the collector
 cargo build --release -p kernelpulse -p kernelpulse-collector
@@ -128,8 +129,9 @@ and as a notification.
 | History | `~/.local/share/kernelpulse/history.sqlite3` | `%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3` |
 
 **Warning**: the database migration runs a single `VACUUM` on the history database. It can take
-a while on a large history and needs free disk space in the same order as the database size.
-Do not interrupt it or kill the process while it runs.
+a while on a large history. It writes a full copy, so it needs free disk space of at least twice the
+size of the database plus its WAL file; with less, the conversion is postponed to the next opening
+and a warning is logged. Do not interrupt it or kill the process while it runs.
 
 ## Reference screenshots per OS
 
@@ -172,6 +174,8 @@ only proves that the code builds). Before any Windows release, check on a real W
 - [ ] `--install-autostart` is refused from `%TEMP%` and from the Downloads folder (`Téléchargements` on a French profile); nothing is written.
 - [ ] After replacing the registered binary, the next start flags the change (`autostart_hash_changed`) in the Diagnostic tab and in a notification; `--install-autostart` from the new binary clears it.
 - [ ] `--uninstall-autostart` removes the `Run` value.
+- [ ] **CR19**: disable the `kernelpulse-collector` entry in Task Manager (Startup apps), then run `--uninstall-autostart`: the `Run` value is removed anyway and `--autostart-status` reports “not installed”.
+- [ ] **CR21**: from a PowerShell console, `--autostart-status` and `--install-autostart` print their message in that console, without piping the output (`2>&1 | more`); with no console (double-click, or autostart at sign-in) no window appears.
 
 ### Identity and signatures
 
@@ -182,6 +186,7 @@ only proves that the code builds). Before any Windows release, check on a real W
 ### Collector link and storage
 
 - [ ] Pipe ACL: another Windows user cannot connect to the collector pipe.
+- [ ] **CR50 / CR58**: the pipe and the database file are granted to the user SID, not to the “owner rights”. Start the collector from a non-elevated PowerShell and the interface from an elevated one, then the reverse: the interface connects each time. `icacls` on the database shows the user's SID, not `CREATOR OWNER` or `Administrators`.
 - [ ] **R6**: a fake server created on the pipe is refused by the interface (server process id from `GetNamedPipeServerProcessId` and executable path checked).
 - [ ] **R4**: `icacls "%APPDATA%\kernelpulse\kernelpulse\data\history.sqlite3"` lists the owner only.
 - [ ] **T23-03**: `icacls "%APPDATA%\kernelpulse\kernelpulse\data"` lists the owner only, also when the folder existed before (created by an older version) and was open to other users. A folder chosen with `KERNELPULSE_DATA_DIR` that other users can write to is not tightened and is not reported yet on Windows (the check reads Unix permissions only): check it by hand.
@@ -190,13 +195,14 @@ only proves that the code builds). Before any Windows release, check on a real W
 
 - [ ] Priority change: in the details panel of a process, set the priority slider (a Unix `nice` value from -20 to 19) and click Apply. The message “Priority of <pid> set to <value>” appears and the priority class shown in Task Manager changes (<= -15 High, -14 to -1 Above normal, 0 Normal, 1 to 14 Below normal, above that Idle).
 - [ ] **R7**: closing `lsass.exe` asks to type the process name; cancel, do not confirm.
-- [ ] Desktop notifications appear for a detected problem.
+- [ ] Desktop notifications appear for a detected problem. **CR20** (known, skipped): the toast sender label shows “Windows PowerShell” instead of KernelPulse because no application identifier (AUMID) is registered; record what you see, it is not a blocker.
 - [ ] Timeline: the inactivity band (hatched, “user away”) is drawn correctly.
 - [ ] Full diagnostic: the Diagnostic tab shows the system state and the collector warnings.
 
 ### AI and secrets
 
 - [ ] Keyring round trip: `cargo test -p kernelpulse-ai -- --ignored` (the `#[ignore]` test of `crates/kernelpulse-ai/tests/keys.rs`) passes on the Windows Credential Manager, and the key is never shown in the interface.
+- [ ] **CR25**: with the Claude Code CLI installed as `claude.cmd` in a folder whose path contains spaces (for example `C:\Users\John Doe\AppData\Roaming\npm`), an AI analysis through the Claude Code CLI provider runs and returns a report.
 - [ ] Job Object: a child process spawned by the Claude Code CLI is killed with its whole tree on timeout.
 - [ ] Recheck `claude --help`: the options used by `crates/kernelpulse-ai/src/claude_cli.rs` still exist and behave as recorded by the T09 spike.
 - [ ] Real AI analysis end to end with each of the three providers: Claude API, Gemini API and Claude Code CLI. The file is shown and masked before sending.
