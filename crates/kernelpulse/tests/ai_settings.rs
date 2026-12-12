@@ -148,6 +148,50 @@ fn key_typed_for_one_provider_is_not_saved_under_another() {
     assert_eq!(store.get(ProviderKind::ClaudeApi).unwrap(), None);
 }
 
+/// F11: "Default values" switches the provider back to the default one, so a key typed for the
+/// provider that was selected before must not stay in the field.
+#[test]
+fn key_typed_before_default_values_is_not_saved_under_the_default_provider() {
+    let (app, store) = settings_app();
+    let mut harness = common::harness(app);
+    show_ai_section(&mut harness);
+
+    harness.get_by_label("Gemini API").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .focus();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::PasswordInput, "API key")
+        .type_text("sk-gemini-only");
+    harness.run();
+    assert_eq!(harness.state().ai.key_input_len(), "sk-gemini-only".len());
+
+    harness.get_by_label("Default values").scroll_to_me();
+    harness.run();
+    harness.get_by_label("Default values").click();
+    harness.run();
+    harness.run();
+    assert_eq!(
+        harness.state().settings_draft.ai_provider,
+        ProviderKind::ClaudeApi
+    );
+    assert_eq!(
+        harness.state().ai.key_input_len(),
+        0,
+        "the key typed for Gemini is still in the field after resetting to the Claude default"
+    );
+    assert!(
+        harness
+            .get_by_label_contains("Save to keyring")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert_eq!(store.get(ProviderKind::GeminiApi).unwrap(), None);
+    assert_eq!(store.get(ProviderKind::ClaudeApi).unwrap(), None);
+}
+
 /// A store whose writes always fail.
 struct FailingStore;
 
