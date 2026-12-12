@@ -8,14 +8,27 @@ use anyhow::Result;
 
 use crate::model::Pid;
 
+/// Whether `pid` can name one process: 0 means "the calling thread" to `setpriority` and
+/// `getpriority`, and a PID above `i32::MAX` is not a PID.
+fn names_a_process(pid: Pid) -> bool {
+    pid != 0 && pid <= i32::MAX as u32
+}
+
 /// Sets the priority of a process, expressed as a Unix `nice` value already clamped to
-/// -20..=19. On Windows it is converted to a priority class.
-pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
+/// -20..=19. On Windows it is converted to a priority class. Crate-private: callers outside go
+/// through `actions::set_priority`, which verifies the target first.
+pub(crate) fn set_priority(pid: Pid, nice: i32) -> Result<()> {
+    if !names_a_process(pid) {
+        anyhow::bail!("no process has the PID {pid}");
+    }
     imp::set_priority(pid, nice)
 }
 
 /// Reads the priority of a process as a `nice`-style value; `None` if it cannot be read.
 pub fn get_priority(pid: Pid) -> Option<i32> {
+    if !names_a_process(pid) {
+        return None;
+    }
     imp::get_priority(pid)
 }
 
@@ -145,8 +158,12 @@ mod imp {
     use crate::model::Pid;
 
     pub fn send_signal(pid: Pid, signal: Signal) -> Result<(), SignalError> {
-        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
-        use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+        use windows_sys::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, PROCESS_TERMINATE, TerminateProcess,
+        };
 
         // Windows has no request to stop, no suspension signal and no reload: only the immediate
         // stop exists.
@@ -164,12 +181,28 @@ mod imp {
         // SAFETY: the handle is opened, used and closed within this block; it is not used after
         // CloseHandle.
         unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            // The query right lets us tell a process that already exited from a refusal.
+            let h = OpenProcess(
+                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                pid,
+            );
             if h.is_null() {
                 return Err(from_last_error());
             }
             let ok = TerminateProcess(h, 1);
-            let error = (ok == 0).then(from_last_error);
+            let error = (ok == 0).then(|| {
+                let error = from_last_error();
+                // `TerminateProcess` on a process that exited but whose handles are still open
+                // fails with ACCESS_DENIED: it reached the goal, it is not a refusal.
+                let mut code = 0u32;
+                let exited = GetExitCodeProcess(h, &mut code) != 0 && code != STILL_ACTIVE as u32;
+                if error == SignalError::PermissionDenied && exited {
+                    SignalError::NotFound
+                } else {
+                    error
+                }
+            });
             CloseHandle(h);
             error.map_or(Ok(()), Err)
         }
@@ -224,6 +257,13 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PID 0 means "the calling thread" to `setpriority` and `getpriority`: it is no process.
+    #[test]
+    fn priority_of_pid_zero_is_refused() {
+        assert!(set_priority(0, 19).is_err());
+        assert_eq!(get_priority(0), None);
+    }
 
     #[test]
     fn own_priority_is_readable() {

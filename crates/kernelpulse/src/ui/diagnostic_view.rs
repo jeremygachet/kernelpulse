@@ -163,6 +163,9 @@ pub struct DiagnosticUi {
     /// Provider the current `state` was read for.
     probed: Option<ProviderKind>,
     job: Option<Receiver<Probe>>,
+    /// Frame in which the AI section was last drawn: a gap means the tab was left and shown
+    /// again, and the keys or the Claude Code installation may have changed meanwhile.
+    last_shown_frame: Option<u64>,
     /// The report was just copied.
     copied: bool,
 }
@@ -174,6 +177,7 @@ impl Default for DiagnosticUi {
             state: AiState::Unknown,
             probed: None,
             job: None,
+            last_shown_frame: None,
             copied: false,
         }
     }
@@ -651,6 +655,14 @@ fn collector_section(ui: &mut egui::Ui, input: &DiagnosticInput) {
 
 fn ai_section(ui: &mut egui::Ui, state: &mut DiagnosticUi, settings: &Settings) {
     let lang = i18n::lang();
+    // Shown again after the tab was left: a key may have been saved or deleted in the
+    // settings since, so the configuration is read again.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let shown_again = state.last_shown_frame.is_some_and(|last| frame > last + 1);
+    state.last_shown_frame = Some(frame);
+    if shown_again && state.job.is_none() {
+        state.reset_ai();
+    }
     // First frame, or the provider chosen in the settings changed: read the configuration.
     if state.job.is_none() && state.probed != Some(settings.ai_provider) {
         state.spawn(ui.ctx(), settings, lang, false);

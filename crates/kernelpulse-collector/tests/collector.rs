@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kernelpulse_collector::lock::InstanceLock;
+use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext};
 use kernelpulse_collector::{CappedLog, Cli, data_dir_with_env, parse_args};
 use kernelpulse_core::config::Settings;
@@ -76,6 +76,136 @@ fn second_instance_is_refused() {
     assert!(
         InstanceLock::acquire(dir.path()).is_ok(),
         "the lock is released when its owner goes away"
+    );
+}
+
+/// CR17: contention is the only benign lock failure; every other one is a real error.
+#[test]
+fn lock_errors_tell_contention_from_io_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = InstanceLock::acquire(dir.path()).unwrap();
+    assert!(
+        matches!(
+            InstanceLock::acquire(dir.path()),
+            Err(LockError::AlreadyRunning)
+        ),
+        "a held lock is reported as AlreadyRunning"
+    );
+    drop(held);
+
+    // A directory cannot be created under an ordinary file.
+    let file = dir.path().join("plain-file");
+    std::fs::write(&file, b"x").unwrap();
+    let err = InstanceLock::acquire(&file.join("runtime")).expect_err("the directory is unusable");
+    assert!(
+        !matches!(err, LockError::AlreadyRunning),
+        "an I/O failure is not 'already running': {err}"
+    );
+}
+
+/// CR21: the autostart actions are real command-line flags: the usage text must list them.
+#[test]
+fn usage_lists_the_autostart_actions() {
+    for flag in [
+        "--install-autostart",
+        "--uninstall-autostart",
+        "--autostart-status",
+    ] {
+        assert!(kernelpulse_collector::USAGE.contains(flag), "{flag}");
+    }
+}
+
+/// CR16: SIGTERM (logout, reboot, `kill`) must end the loop cleanly so that the process rows
+/// still aggregated in memory are written.
+#[cfg(unix)]
+#[test]
+fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_RUNTIME_DIR", dir.path().join("runtime"))
+        .spawn()
+        .expect("the collector binary starts");
+
+    // Wait for the first cycle: one system row is written at once, the process rows stay in
+    // memory for 30 s.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let rows = Store::open_read_only(&db)
+            .and_then(|s| s.sample_counts())
+            .map_or(0, |c| c.system_rows);
+        if rows > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the collector never sampled");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("the collector ignored SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        status.success(),
+        "a clean stop exits with code 0, not by signal: {status}"
+    );
+    let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert!(
+        counts.process_writes >= 1,
+        "the pending process rows are flushed on the way out"
+    );
+}
+
+/// CR17: a collector that cannot even create its lock must not exit as if all were well.
+#[test]
+fn unusable_runtime_dir_makes_the_collector_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let not_a_dir = dir.path().join("plain-file");
+    std::fs::write(&not_a_dir, b"x").unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_RUNTIME_DIR", &not_a_dir)
+        .status()
+        .expect("the collector binary starts");
+    assert!(
+        !status.success(),
+        "a lock that cannot be taken for a real reason is a failure: {status}"
+    );
+}
+
+/// CR17: the second launch (autostart + manual start) stays a quiet success.
+#[test]
+fn second_launch_exits_quietly() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("runtime");
+    let _held = InstanceLock::acquire(&runtime.join("kernelpulse")).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+        .env("KERNELPULSE_DATA_DIR", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .status()
+        .expect("the collector binary starts");
+    assert!(
+        status.success(),
+        "a second launch is not a failure: {status}"
     );
 }
 
@@ -212,6 +342,30 @@ fn process_rows_written_every_30s_not_every_cycle() {
     assert_eq!(counts.system_rows, 30, "one system row every 10 s");
     assert_eq!(counts.process_writes, 10, "one process write every 30 s");
     assert!(counts.process_rows >= 10);
+}
+
+/// CR22: real timestamps drift a few ms below the nominal cadence (the sample is taken a little
+/// after the loop deadline); the cadence check must not slip a whole cycle because of it.
+#[test]
+fn persist_cadence_tolerates_timestamp_jitter() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, _observer, clock) = collector_on(db.clone(), vec![]);
+
+    // 60 cycles that are 20 ms shorter than the nominal 5 s: 298.8 s covered.
+    for _ in 0..60 {
+        clock.advance(4.98);
+        collector.cycle();
+    }
+    let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert_eq!(
+        counts.system_rows, 30,
+        "one system row every second cycle despite the jitter"
+    );
+    assert_eq!(
+        counts.process_writes, 10,
+        "one process write every sixth cycle despite the jitter"
+    );
 }
 
 #[test]
@@ -383,4 +537,36 @@ fn log_file_is_capped() {
     std::fs::write(&path, vec![b'y'; 5000]).unwrap();
     drop(CappedLog::open(&path, 1024).unwrap());
     assert!(std::fs::metadata(&path).unwrap().len() <= 1024);
+}
+
+/// CR18: two processes can hold the same log (a second launch, `--once` next to a running
+/// collector). Each keeps its own state: neither may overwrite the other or leave a hole.
+#[test]
+fn log_shared_by_two_writers_keeps_every_line_and_has_no_hole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("collector.log");
+    let mut first = CappedLog::open(&path, 1024).unwrap();
+    writeln!(first, "first: running").unwrap();
+    let mut second = CappedLog::open(&path, 1024).unwrap();
+    writeln!(second, "second: not starting").unwrap();
+    writeln!(first, "first: still running").unwrap();
+    first.flush().unwrap();
+    second.flush().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    for line in [
+        "first: running",
+        "second: not starting",
+        "first: still running",
+    ] {
+        assert!(text.contains(line), "`{line}` was overwritten: {text:?}");
+    }
+
+    // Past the cap, whoever crosses it empties the file; the other keeps writing at the new end.
+    for i in 0..100 {
+        writeln!(first, "first {i:03} {}", "x".repeat(30)).unwrap();
+        writeln!(second, "second {i:03} {}", "y".repeat(30)).unwrap();
+    }
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.len() <= 1024, "size {}", bytes.len());
+    assert!(!bytes.contains(&0), "the log has a NUL-filled hole");
 }

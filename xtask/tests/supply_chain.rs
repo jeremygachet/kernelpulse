@@ -157,6 +157,37 @@ fn fails_when_lock_file_untracked() {
     assert!(text(&output).contains("Cargo.lock"), "{}", text(&output));
 }
 
+#[test]
+fn xtask_runtime_dependencies_are_used_by_the_shipped_code() {
+    // CR68: a crate only used by the tests (tempfile) belongs in [dev-dependencies], not in the
+    // tool that is built and shipped.
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
+    let mut in_dependencies = false;
+    let mut runtime = Vec::new();
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            in_dependencies = line.trim() == "[dependencies]";
+        } else if in_dependencies && line.contains('=') {
+            let name = line.split(['=', '.']).next().unwrap().trim();
+            runtime.push(name.replace('-', "_"));
+        }
+    }
+    assert!(!runtime.is_empty());
+    let mut source = String::new();
+    for entry in fs::read_dir(crate_dir.join("src")).unwrap() {
+        source.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
+    }
+    let unused: Vec<&String> = runtime
+        .iter()
+        .filter(|n| !source.contains(n.as_str()))
+        .collect();
+    assert!(
+        unused.is_empty(),
+        "[dependencies] of xtask not used by xtask/src (move to [dev-dependencies]): {unused:?}"
+    );
+}
+
 // ---------------------------------------------------------------- security policy
 
 #[test]

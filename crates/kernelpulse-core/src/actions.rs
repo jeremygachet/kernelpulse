@@ -585,12 +585,28 @@ fn live_process(pid: Pid) -> Option<(u64, String)> {
         .map(|p| (p.start_time(), p.name().to_string_lossy().into_owned()))
 }
 
+/// How many seconds two readings of the same process start time may differ.
+///
+/// On Linux the start time is `starttime / CLK_TCK + btime`, where `btime` (the boot time read
+/// from `/proc/stat`) is derived from the wall clock. A reading taken by a long-lived `System`
+/// and one taken by a fresh `System` therefore differ by whatever the clock drifted or was
+/// stepped in between (NTP, resume from suspend), and by rounding. Windows reads the exact
+/// creation time of the process: any difference there is a different process.
+const START_TIME_SLACK_SECS: u64 = if cfg!(windows) { 0 } else { 10 };
+
+/// Whether the start time `live` read now is the one that was `displayed`.
+fn same_start_time(displayed: u64, live: u64) -> bool {
+    displayed.abs_diff(live) <= START_TIME_SLACK_SECS
+}
+
 /// Fails unless the process that holds `target.pid` is still the one that was displayed; gives
 /// its current name.
 fn check_identity(target: &ProcTarget, live: Option<(u64, String)>) -> Result<String, ActionError> {
     match live {
         None => Err(ActionError::ProcessGone),
-        Some((start, _)) if start != target.start_time => Err(ActionError::PidReused),
+        Some((start, _)) if !same_start_time(target.start_time, start) => {
+            Err(ActionError::PidReused)
+        }
         Some((_, name)) => Ok(name),
     }
 }
@@ -714,10 +730,15 @@ pub fn send_group_checked(
     send_group(name, action, procs)
 }
 
-/// Priority expressed as a Unix `nice` value (-20 = highest priority, 19 = lowest).
-/// On Windows, it is converted to a priority class.
-pub fn set_priority(pid: Pid, nice: i32) -> Result<()> {
-    proc_ctl::set_priority(pid, nice.clamp(-20, 19))
+/// Sets the priority of `target`, if the process that holds the PID is still the one the user
+/// saw. The priority is a Unix `nice` value (-20 = highest priority, 19 = lowest); on Windows it
+/// is converted to a priority class.
+///
+/// The protection list does not apply: a priority change loses nothing, unlike a stop.
+pub fn set_priority(target: &ProcTarget, nice: i32) -> Result<(), ActionError> {
+    check_identity(target, live_process(target.pid))?;
+    proc_ctl::set_priority(target.pid, nice.clamp(-20, 19))
+        .map_err(|e| ActionError::Failed(format!("{e:#}")))
 }
 
 pub fn get_priority(pid: Pid) -> Option<i32> {

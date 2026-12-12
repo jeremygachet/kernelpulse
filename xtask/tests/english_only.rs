@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ACCENTS: &str = "éèêàùçôîÉÈÊÀÙÇÔÎ";
+/// Non-ASCII letters tolerated in comments, identifiers and messages. Empty: any accented letter
+/// (French or not) is a sign of non-English text, so the guard rejects every non-ASCII letter.
+const ALLOWED_NON_ASCII_LETTERS: &str = "";
 
 /// Closed list of common French words (whole word, case-insensitive).
 const FRENCH_WORDS: &[&str] = &[
@@ -114,7 +116,9 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn french_problem(text: &str) -> Option<String> {
-    if let Some(c) = text.chars().find(|c| ACCENTS.contains(*c)) {
+    let foreign =
+        |c: &char| !c.is_ascii() && c.is_alphabetic() && !ALLOWED_NON_ASCII_LETTERS.contains(*c);
+    if let Some(c) = text.chars().find(foreign) {
         return Some(format!("accent '{c}'"));
     }
     words(text)
@@ -215,8 +219,10 @@ fn scan(rel: &str, src: &str) -> Vec<(Kind, String, usize)> {
         } else if ch == '\'' {
             // Char literal or lifetime.
             if c.get(i + 1) == Some(&'\\') {
-                i += 2;
-                while c[i] != '\'' {
+                // Skip the quote, the backslash and the escaped char (which may be a quote), then
+                // the rest of `\u{..}` / `\x..` up to the closing quote.
+                i += 3;
+                while i < c.len() && c[i] != '\'' {
                     i += 1;
                 }
                 i += 1;
@@ -269,6 +275,56 @@ fn scanned_files(root: &Path) -> Vec<PathBuf> {
         rust_files(&dir.join("src"), &mut files);
     }
     files
+}
+
+// ---------------------------------------------------------------- guard self-tests
+
+#[test]
+fn every_french_accent_is_detected() {
+    // CR66: the guard used to know only a dozen accented letters.
+    for text in [
+        "// pâte à tartiner",
+        "// sûr de l'âge",
+        "// naïve",
+        "// Noël, ëtre",
+        "// über",
+        "// cœur",
+        "// ÂÛËÏÜŒ",
+        "// ÿ",
+    ] {
+        assert!(french_problem(text).is_some(), "not detected: {text}");
+    }
+    assert!(french_problem("// plain English comment, 5 % of a core …").is_none());
+}
+
+#[test]
+fn escaped_quote_char_literal_does_not_desynchronise_the_scanner() {
+    // CR67: after the char literal '\'' the scanner used to read the closing quote as the start
+    // of a new literal and swallowed the following comment into a string.
+    let src = r#"const Q: [char; 2] = ['\'','"'];
+// pour le test
+const S: &str = "x";
+"#;
+    let items = scan("crates/x/src/lib.rs", src);
+    assert!(
+        items
+            .iter()
+            .any(|(kind, text, _)| *kind == Kind::Comment && text.contains("pour le test")),
+        "the comment after the char literals was swallowed: {items:?}"
+    );
+}
+
+#[test]
+fn char_literals_of_every_shape_are_skipped() {
+    let src = r#"let a = 'x'; let b = '\n'; let c = '\u{e9}'; let d = '\''; let e: &'static str = "s"; // done
+"#;
+    let items = scan("crates/x/src/lib.rs", src);
+    assert!(
+        items
+            .iter()
+            .any(|(kind, text, _)| *kind == Kind::Comment && text.contains("done")),
+        "{items:?}"
+    );
 }
 
 /// Guard: a moved or renamed directory would leave the scan empty and the test green.

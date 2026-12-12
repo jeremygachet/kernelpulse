@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use crate::config::Settings;
 use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
 use crate::ipc::{LiveState, MaintenanceReport, PROTO_VERSION, Request, Response};
+use crate::model::ProcEvent;
 
 /// Number of interfaces served at the same time.
 pub const MAX_CLIENTS: usize = 8;
@@ -36,6 +37,9 @@ const TICK_IDLE: Duration = Duration::from_secs(1);
 /// Bounds of the interval a client may ask for (ms).
 const MIN_INTERVAL_MS: u32 = 500;
 const MAX_INTERVAL_MS: u32 = 3_600_000;
+/// Process events held for a client between two frames. Bounded so that a client with a very
+/// slow rate cannot make the frame grow past the transport limit: the oldest are dropped.
+const MAX_PENDING_EVENTS: usize = 512;
 /// How long a maintenance request waits for the collector loop to run it.
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -358,7 +362,38 @@ fn serve_client(shared: &Shared, id: u64, mut stream: Stream) {
 /// Per-client state of the push loop.
 struct Push {
     interval_ms: Option<u32>,
+    /// Timestamp of the last sample sent.
     last_ts: f64,
+    /// Timestamp of the last sample looked at (sent or not): its events are already collected.
+    seen_ts: f64,
+    /// Events of the samples looked at since the last frame, sent with the next one. The
+    /// collector publishes the events of its latest cycle only, and a client whose interval is
+    /// longer than the cadence is not sent every sample.
+    pending_events: Vec<ProcEvent>,
+}
+
+impl Push {
+    fn new() -> Self {
+        Self {
+            interval_ms: None,
+            last_ts: f64::NEG_INFINITY,
+            seen_ts: f64::NEG_INFINITY,
+            pending_events: Vec::new(),
+        }
+    }
+
+    /// Forgets everything: the client stopped receiving samples.
+    fn reset(&mut self) {
+        self.last_ts = f64::NEG_INFINITY;
+        self.seen_ts = f64::NEG_INFINITY;
+        self.pending_events.clear();
+    }
+
+    fn collect(&mut self, events: &[ProcEvent]) {
+        self.pending_events.extend_from_slice(events);
+        let excess = self.pending_events.len().saturating_sub(MAX_PENDING_EVENTS);
+        self.pending_events.drain(..excess);
+    }
 }
 
 fn run_client(shared: &Shared, id: u64, stream: &mut Stream) -> Result<(), IpcError> {
@@ -415,10 +450,7 @@ fn run_client(shared: &Shared, id: u64, stream: &mut Stream) -> Result<(), IpcEr
         }
     }
 
-    let mut push = Push {
-        interval_ms: None,
-        last_ts: f64::NEG_INFINITY,
-    };
+    let mut push = Push::new();
     let mut tick = None;
     while !shared.shutdown.load(Ordering::Acquire) {
         let wanted = if push.interval_ms.is_some() {
@@ -457,6 +489,11 @@ fn push_live(
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         let ts = live.snapshot.system.ts;
+        if ts != push.seen_ts {
+            // Every sample brings the events of its cycle, whether or not it is sent.
+            push.seen_ts = ts;
+            push.collect(&live.events);
+        }
         let due = ts < push.last_ts || ts - push.last_ts >= f64::from(interval_ms) / 1000.0 * 0.9;
         if ts == push.last_ts || !due {
             return Ok(());
@@ -465,7 +502,7 @@ fn push_live(
         Response::Live {
             snapshot: live.snapshot.clone(),
             anomalies: live.anomalies.clone(),
-            events: live.events.clone(),
+            events: std::mem::take(&mut push.pending_events),
         }
     };
     write_frame(stream, &response)
@@ -495,13 +532,15 @@ fn handle(
         Request::Subscribe { interval_ms } => {
             let interval_ms = interval_ms.clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS);
             push.interval_ms = Some(interval_ms);
-            // The first state is sent at once, without waiting for the next sample.
+            // The first state is sent at once, without waiting for the next sample (the events
+            // already collected are kept: asking for another rate loses none).
             push.last_ts = f64::NEG_INFINITY;
             shared.subscribe(id, Some(interval_ms));
             Ok(())
         }
         Request::Unsubscribe => {
             push.interval_ms = None;
+            push.reset();
             shared.subscribe(id, None);
             Ok(())
         }

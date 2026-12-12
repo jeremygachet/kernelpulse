@@ -138,6 +138,14 @@ fn purge_calls_runner_once_after_confirm() {
     harness.run();
     harness.get_by_label("Purge").click();
     harness.run();
+    // The purge runs on a worker thread: give it time to start.
+    for _ in 0..200 {
+        if runner.runs.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        harness.run();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     harness.run();
 
     assert_eq!(runner.runs.load(Ordering::SeqCst), 1);

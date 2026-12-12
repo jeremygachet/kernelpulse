@@ -255,8 +255,8 @@ impl SimpleUi {
     }
 
     /// Replaces where the identities come from; the ones looked up so far are forgotten.
-    pub fn set_identity_provider(&mut self, provider: Box<dyn IdentityProvider>) {
-        self.identities.set_provider(Arc::from(provider));
+    pub fn set_identity_provider(&mut self, provider: Arc<dyn IdentityProvider>) {
+        self.identities.set_provider(provider);
     }
 
     /// The identity to show for a program (see [`IdentityCache::display`]).

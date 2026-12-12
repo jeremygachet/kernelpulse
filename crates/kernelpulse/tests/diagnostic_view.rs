@@ -200,7 +200,11 @@ fn unavailable_metric_shows_reason() {
 
 #[test]
 fn every_capability_key_has_translation() {
-    let warnings = ["autostart_hash_changed", "autostart_exe_missing"];
+    let warnings = [
+        "autostart_hash_changed",
+        "autostart_exe_missing",
+        "autostart_record_missing",
+    ];
     for lang in [Lang::En, Lang::Fr] {
         for key in METRIC_KEYS {
             assert!(

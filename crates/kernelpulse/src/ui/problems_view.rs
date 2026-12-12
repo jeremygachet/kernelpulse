@@ -1,11 +1,16 @@
 //! "Problems" tab: the anomalies currently active.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::confirm::destructive_button;
+use super::simple::IdentityProvider;
 use super::theme::{self, Level};
 use super::widgets::fmt_duration;
 use super::{App, PendingAction, Tab};
@@ -14,10 +19,94 @@ use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
+use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Pid;
 
 /// Number of hexadecimal digits of a hash shown in the list of ignored programs.
 const SHORT_HASH_LEN: usize = 12;
+
+/// A signature verdict is asked again after this long (a check that failed is retried).
+const SIGNATURE_TTL: Duration = Duration::from_secs(60);
+
+type CheckKey = (PathBuf, Lang);
+
+/// Whether the programs of the anomalies carry a verified signature. The check can run `dpkg`,
+/// read files or call the system's signature API: it runs on a worker thread, never in a frame
+/// and never while the collector lock is held. Until an answer comes, a program counts as
+/// unverified (the cautious side: the hint to scan it with an antivirus stays).
+pub struct SignatureChecks {
+    known: HashMap<CheckKey, (Instant, bool)>,
+    pending: HashSet<CheckKey>,
+    tx: Sender<(CheckKey, bool)>,
+    rx: Receiver<(CheckKey, bool)>,
+}
+
+impl Default for SignatureChecks {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        Self {
+            known: HashMap::new(),
+            pending: HashSet::new(),
+            tx,
+            rx,
+        }
+    }
+}
+
+impl SignatureChecks {
+    /// Takes in the answers of the finished checks.
+    fn collect(&mut self) {
+        while let Ok((key, verified)) = self.rx.try_recv() {
+            self.pending.remove(&key);
+            self.known.insert(key, (Instant::now(), verified));
+        }
+    }
+
+    /// Whether the signature of `exe` is verified, as far as it is known. Starts a check when
+    /// there is none or the last one is old; the interface is repainted when it ends.
+    fn is_verified(
+        &mut self,
+        ctx: &egui::Context,
+        provider: &Arc<dyn IdentityProvider>,
+        exe: &Path,
+        lang: Lang,
+    ) -> bool {
+        let key = (exe.to_path_buf(), lang);
+        let known = self.known.get(&key).copied();
+        let fresh = known.is_some_and(|(at, _)| at.elapsed() < SIGNATURE_TTL);
+        if !fresh && self.pending.insert(key.clone()) {
+            let (provider, ctx, tx) = (provider.clone(), ctx.clone(), self.tx.clone());
+            std::thread::spawn(move || {
+                let identity = provider.identify(&key.0, lang);
+                let verified = matches!(identity.signature, Signature::Verified { .. });
+                let _ = tx.send((key, verified));
+                ctx.request_repaint();
+            });
+        }
+        known.is_some_and(|(_, verified)| verified)
+    }
+}
+
+/// Start times are whole seconds, the first sighting of an anomaly is not: a process counts as
+/// started before the anomaly when it started at most this long after it.
+const START_TOLERANCE_SECS: f64 = 2.0;
+
+/// Whether the live process `name` / `start_time` is the one `anomaly` was raised for. A pid can
+/// be reused once its process exited: a process with another name, or one that started after the
+/// anomaly was first seen, is not the flagged one and must not be offered as a target.
+fn is_flagged_process(anomaly: &Anomaly, name: &str, start_time: u64) -> bool {
+    name == anomaly.name && start_time as f64 <= anomaly.since + START_TOLERANCE_SECS
+}
+
+/// One anomaly of the table, with what the row needs from the live data. Copied out of the
+/// shared state so that the lock is not held while the table is drawn.
+struct Row {
+    anomaly: Anomaly,
+    exe: Option<PathBuf>,
+    /// Name and start time of the process that has the pid of the anomaly now, when it is the
+    /// one that was flagged (see [`is_flagged_process`]).
+    current: Option<(String, u64)>,
+}
 
 /// An "Ignore…" choice made in a row of the table.
 struct IgnoreRequest {
@@ -139,13 +228,41 @@ fn describe_rule(rule: &IgnoreRule) -> String {
 
 pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let shared = app.collector.shared.clone();
-    let Ok(g) = shared.lock() else { return };
+    let (rows, now) = {
+        let Ok(g) = shared.lock() else { return };
+        let rows: Vec<Row> = g
+            .analyzer
+            .active
+            .iter()
+            .map(|a| Row {
+                anomaly: a.clone(),
+                exe: g
+                    .history
+                    .procs
+                    .get(&a.pid)
+                    .and_then(|s| s.exe.as_deref())
+                    .filter(|_| a.pid != 0)
+                    .map(PathBuf::from),
+                current: g
+                    .snapshot
+                    .processes
+                    .iter()
+                    .find(|p| p.pid == a.pid && is_flagged_process(a, &p.name, p.start_time))
+                    .map(|p| (p.name.clone(), p.start_time)),
+            })
+            .collect();
+        (rows, g.snapshot.system.ts)
+    };
+    app.problems.collect();
+    let provider = app.identity_provider.clone();
     let mut goto: Option<Pid> = None;
     let mut analyze: Option<Pid> = None;
     let mut terminate: Option<PendingAction> = None;
     let mut ignore: Option<IgnoreRequest> = None;
     let mut unignore: Option<usize> = None;
     let t = theme::current(ui.ctx());
+    let ui_ctx = ui.ctx().clone();
+    let ui_ctx = &ui_ctx;
     let lang = app.current_lang();
     let rules = app
         .settings
@@ -165,12 +282,13 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+    let checks = &mut app.problems;
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading(tr!("problems.title"));
         ui.label(RichText::new(tr!("problems.rules")).weak());
         ui.label(RichText::new(tr!("safety.footer")).weak());
         ui.separator();
-        if g.analyzer.active.is_empty() {
+        if rows.is_empty() {
             ui.label(
                 RichText::new(format!("{} {}", Level::Ok.icon(), tr!("problems.none")))
                     .color(t.ok)
@@ -204,24 +322,18 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 }
             })
             .body(|mut body| {
-                let now = g.snapshot.system.ts;
-                for a in &g.analyzer.active {
-                    let exe = g
-                        .history
-                        .procs
-                        .get(&a.pid)
-                        .and_then(|s| s.exe.as_deref())
-                        .filter(|_| a.pid != 0)
-                        .map(PathBuf::from);
+                for Row {
+                    anomaly: a,
+                    exe,
+                    current,
+                } in &rows
+                {
                     // An unverified program is the one to have scanned by an antivirus.
                     let scan_hint = match a.kind {
                         AnomalyKind::Impersonation => true,
-                        AnomalyKind::NewApplication => exe.as_deref().is_none_or(|e| {
-                            !matches!(
-                                identity::identify(e, lang).signature,
-                                Signature::Verified { .. }
-                            )
-                        }),
+                        AnomalyKind::NewApplication => exe
+                            .as_deref()
+                            .is_none_or(|e| !checks.is_verified(ui_ctx, &provider, e, lang)),
                         _ => false,
                     };
                     let height = if scan_hint { 40.0 } else { 22.0 };
@@ -264,14 +376,14 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                     }
                                     // The process may have exited since the anomaly was raised:
                                     // without a current entry there is no start time to check.
-                                    let current =
-                                        g.snapshot.processes.iter().find(|p| p.pid == a.pid);
                                     let label = tr!(Action::Terminate.verb_key());
                                     if destructive_button(ui, label, current.is_some()).clicked()
-                                        && let Some(p) = current
+                                        && let Some((name, start_time)) = current
                                     {
-                                        terminate = Some(PendingAction::from_proc(
-                                            p,
+                                        terminate = Some(PendingAction::new(
+                                            a.pid,
+                                            name.clone(),
+                                            *start_time,
                                             Action::Terminate,
                                             Scope::Single,
                                         ));
@@ -284,7 +396,6 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
     });
-    drop(g);
     if let Some(pid) = goto {
         app.selected = Some(pid);
         app.filter.clear();
@@ -302,7 +413,8 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         app.remove_ignore_rule(i);
     }
     if let Some(req) = ignore {
-        let identity = identity::identify(&req.exe, lang);
+        // The user asked for it: the answer is needed now (usually already known).
+        let identity = app.identity_provider.identify(&req.exe, lang);
         if let Err(e) = app.ignore_program(&req.exe, &identity, req.kind) {
             app.notify(
                 tr!("problems.ignore.failed", error = format!("{e:#}")),

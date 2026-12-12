@@ -189,7 +189,9 @@ pub struct AiUi {
     question: String,
     context: Option<String>,
     show_context: bool,
-    running: Option<(Receiver<anyhow::Result<AiReport>>, Instant)>,
+    /// The analysis in flight: its answer, when it started, and the label of the process it was
+    /// asked for (the target may change while it runs).
+    running: Option<(Receiver<anyhow::Result<AiReport>>, Instant, String)>,
     result: Option<(String, anyhow::Result<AiReport>)>,
     backend: Backend,
     /// The API key being typed. Emptied as soon as it is handed to the keyring.
@@ -376,16 +378,18 @@ impl AiUi {
         };
     }
 
-    fn poll(&mut self, target_label: &str) {
-        let Some((rx, _)) = &self.running else { return };
+    fn poll(&mut self) {
+        let Some((rx, _, who)) = &self.running else {
+            return;
+        };
         match rx.try_recv() {
             Ok(r) => {
-                self.result = Some((target_label.to_string(), r));
+                self.result = Some((who.clone(), r));
                 self.running = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.result = Some((target_label.to_string(), Err(ThreadStopped.into())));
+                self.result = Some((who.clone(), Err(ThreadStopped.into())));
                 self.running = None;
             }
         }
@@ -453,17 +457,33 @@ fn provider_summary(settings: &Settings) -> String {
     }
 }
 
+/// Builds the dossier of `pid`. The history is read read-only (the collector is the only writer)
+/// and without the collector lock: the lock is taken once to read the name of the program, then
+/// again, after the database was read, to read the live data.
 fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
+    let name = {
+        let g = app.collector.shared.lock().ok()?;
+        g.snapshot
+            .processes
+            .iter()
+            .find(|p| p.pid == pid)?
+            .name
+            .clone()
+    };
+    let (past, starts) = if app.db_path.exists() {
+        match Store::open_read_only(&app.db_path) {
+            Ok(s) => (
+                s.anomalies_for(&name, 10).unwrap_or_default(),
+                s.start_count(&name, now_ts() - 86_400.0).ok(),
+            ),
+            Err(_) => (Vec::new(), None),
+        }
+    } else {
+        (Vec::new(), None)
+    };
     let g = app.collector.shared.lock().ok()?;
     let procs = &g.snapshot.processes;
     let p = procs.iter().find(|p| p.pid == pid)?;
-    let (past, starts) = match Store::open(&app.db_path) {
-        Ok(s) => (
-            s.anomalies_for(&p.name, 10).unwrap_or_default(),
-            s.start_count(&p.name, now_ts() - 86_400.0).ok(),
-        ),
-        Err(_) => (Vec::new(), None),
-    };
     Some(build(&ContextInput {
         proc_: p,
         parent: p.ppid.and_then(|pp| procs.iter().find(|x| x.pid == pp)),
@@ -492,7 +512,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .find(|p| p.pid == pid)
             .map(|p| format!("{} (PID {pid})", p.name))
     });
-    app.ai.poll(target_label.as_deref().unwrap_or("?"));
+    app.ai.poll();
     app.ai.poll_job();
     app.ai.ensure_status(ui.ctx());
     let kind = settings.ai_provider;
@@ -548,11 +568,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
         ui.horizontal(|ui| {
             ui.label(tr!("ai.question"));
-            ui.add(
+            let edit = ui.add(
                 egui::TextEdit::singleline(&mut app.ai.question)
                     .hint_text(tr!("ai.question_hint"))
                     .desired_width(520.0),
             );
+            if edit.changed() {
+                // The dossier embeds the question: what is shown is what is sent, so a new
+                // question needs a new preparation.
+                app.ai.context = None;
+            }
         });
         ui.horizontal(|ui| {
             if ui
@@ -587,10 +612,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let _ = tx.send(r);
                     ctx.request_repaint();
                 });
-                app.ai.running = Some((rx, Instant::now()));
+                app.ai.running = Some((rx, Instant::now(), label.clone()));
                 app.ai.result = None;
             }
-            if let Some((_, started)) = &app.ai.running {
+            if let Some((_, started, _)) = &app.ai.running {
                 ui.spinner();
                 ui.label(tr!("ai.running", n = started.elapsed().as_secs()));
             }
