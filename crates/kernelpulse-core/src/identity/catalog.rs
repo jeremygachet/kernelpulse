@@ -153,12 +153,67 @@ pub fn catalog_check_with(
     let Some(entry) = lookup(name, os) else {
         return CatalogMatch::NotListed;
     };
+    if let Some(real_name) = truncated_real_name(name, entry, exe, os) {
+        return check_truncated(entry, real_name, exe, vars);
+    }
     match entry_matches_path(entry, exe, vars) {
         PathVerdict::Matches => CatalogMatch::Genuine(entry),
         PathVerdict::Unknown => CatalogMatch::NotListed,
         PathVerdict::Differs => CatalogMatch::WrongPath {
             claimed: entry.name.clone(),
         },
+    }
+}
+
+/// When `name` is a 15-character `comm` (Linux) that matched `entry` only by prefix, the file
+/// name of the executable if it is longer than `name` and starts with it: the kernel cut the
+/// name of a longer program (`xdg-desktop-portal-gnome` is seen as `xdg-desktop-por`).
+fn truncated_real_name<'a>(name: &str, entry: &Entry, exe: &'a Path, os: Os) -> Option<&'a str> {
+    if os != Os::Linux || name.chars().count() != 15 || entry.name.chars().count() <= 15 {
+        return None;
+    }
+    let real = exe.file_name()?.to_str()?;
+    (real.chars().count() > 15 && real.starts_with(name)).then_some(real)
+}
+
+/// Check of a program whose `comm` was cut by the kernel, using the real file name.
+///
+/// The directory patterns of the entry are applied to the real name. A file that is not the
+/// entry itself is never given the entry's description (`Genuine`): it is only judged on where
+/// it lives, so that a lookalike dropped in a temporary folder is still reported.
+fn check_truncated(
+    entry: &'static Entry,
+    real_name: &str,
+    exe: &Path,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> CatalogMatch {
+    if real_name == entry.name {
+        return match entry_matches_path(entry, exe, vars) {
+            PathVerdict::Matches => CatalogMatch::Genuine(entry),
+            PathVerdict::Unknown => CatalogMatch::NotListed,
+            PathVerdict::Differs => CatalogMatch::WrongPath {
+                claimed: entry.name.clone(),
+            },
+        };
+    }
+    if !real_name.starts_with(entry.name.as_str()) {
+        // A different program that merely shares the first 15 characters.
+        return CatalogMatch::NotListed;
+    }
+    let mut derived = entry.clone();
+    derived.expected_paths = entry
+        .expected_paths
+        .iter()
+        .map(|p| match p.strip_suffix(entry.name.as_str()) {
+            Some(dir) => format!("{dir}{real_name}"),
+            None => p.clone(),
+        })
+        .collect();
+    match entry_matches_path(&derived, exe, vars) {
+        PathVerdict::Differs => CatalogMatch::WrongPath {
+            claimed: entry.name.clone(),
+        },
+        PathVerdict::Matches | PathVerdict::Unknown => CatalogMatch::NotListed,
     }
 }
 
