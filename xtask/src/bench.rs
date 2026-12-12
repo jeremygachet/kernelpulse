@@ -1,8 +1,11 @@
 //! `cargo xtask bench`: resource benchmark of the collector and the interface.
 //!
 //! Launches the target binary, samples the process tree (CPU, resident memory, bytes written,
-//! WAL included) through sysinfo, writes `target/bench/<target>-<date>.json` and compares the
+//! WAL included) through sysinfo, writes `<target dir>/bench/<target>-<date>.json` and compares the
 //! result to the budgets of the specification (exit code != 0 on overrun unless `--no-gate`).
+//!
+//! The write rate counts only the bytes written after the first sample, so start-up writes do not
+//! inflate it; it is only meaningful over a long window (use `--secs 300` or more).
 //!
 //! CPU percentages are expressed in percent of one core, as reported by sysinfo.
 //! Owned by T03.
@@ -126,8 +129,15 @@ pub fn check_budget(report: &BenchReport, budget: &Budget) -> Vec<String> {
     failures
 }
 
-/// Pure summary of a run of `secs` seconds. The p95 is the nearest-rank percentile.
-pub fn summarize(samples: &[BenchSample], secs: f64) -> BenchReport {
+/// Pure summary of a run. The p95 is the nearest-rank percentile.
+///
+/// The write rate extrapolates only what was written *after the first sample* (the warm-up):
+/// one-off start-up writes (database file, schema, WAL creation) would otherwise be multiplied by
+/// the number of windows in a day. The figure is therefore only meaningful over a long window
+/// (several minutes); on a short run it is dominated by counter granularity and by buffered
+/// writes that the OS has not flushed yet. `_secs` is kept for API compatibility: the window is
+/// taken from the sample timestamps.
+pub fn summarize(samples: &[BenchSample], _secs: f64) -> BenchReport {
     if samples.is_empty() {
         return BenchReport {
             avg_cpu_pct: 0.0,
@@ -143,10 +153,12 @@ pub fn summarize(samples: &[BenchSample], secs: f64) -> BenchReport {
     cpu.sort_by(f32::total_cmp);
     let rank = ((0.95 * n as f64).ceil() as usize).clamp(1, n);
     let max_rss = samples.iter().map(|s| s.rss_bytes).max().unwrap_or(0);
-    // The counter is cumulative since the launch, so the last value is the total written.
+    // The counter is cumulative since the launch: the baseline is the first sample's value.
+    let baseline = samples.first().map_or(0, |s| s.written_bytes);
     let written = samples.iter().map(|s| s.written_bytes).max().unwrap_or(0);
-    let per_day = if secs > 0.0 {
-        written as f64 / MB / secs * SECS_PER_DAY
+    let window = samples.last().map_or(0.0, |s| s.ts) - samples.first().map_or(0.0, |s| s.ts);
+    let per_day = if window > 0.0 {
+        written.saturating_sub(baseline) as f64 / MB / window * SECS_PER_DAY
     } else {
         0.0
     };
@@ -328,19 +340,71 @@ fn workspace_root() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Builds the release binary of `target` and returns its path.
-fn build_release(target: Target) -> Result<PathBuf> {
+/// Path of the executable named `bin` in the JSON messages of `cargo build --message-format=json`
+/// (the `executable` field of its `compiler-artifact` message), wherever cargo put it.
+pub fn executable_from_cargo_messages(messages: &str, bin: &str) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact")
+        .filter(|message| message["target"]["name"] == bin)
+        .filter(|message| {
+            message["target"]["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+        })
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+}
+
+/// `target_directory` of the output of `cargo metadata`.
+pub fn target_directory_from_metadata(metadata: &str) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_str(metadata).ok()?;
+    value["target_directory"].as_str().map(PathBuf::from)
+}
+
+fn cargo_command() -> Command {
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+}
+
+/// Cargo's target directory (honours `CARGO_TARGET_DIR` and `build.target-dir`); falls back to
+/// `<root>/target` when cargo cannot say.
+fn target_directory() -> PathBuf {
     let root = workspace_root();
-    let status = Command::new("cargo")
-        .args(["build", "--release", "-p", target.package()])
+    cargo_command()
+        .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(&root)
-        .status()
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| target_directory_from_metadata(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_else(|| root.join("target"))
+}
+
+/// Builds the release binary of `target` and returns the path cargo reports for it.
+fn build_release(target: Target) -> Result<PathBuf> {
+    let output = cargo_command()
+        .args([
+            "build",
+            "--release",
+            "-p",
+            target.package(),
+            "--message-format=json-render-diagnostics",
+        ])
+        .current_dir(workspace_root())
+        .stderr(Stdio::inherit())
+        .output()
         .context("cannot run cargo build")?;
-    if !status.success() {
+    if !output.status.success() {
         bail!("cargo build --release -p {} failed", target.package());
     }
-    let exe = format!("{}{}", target.package(), std::env::consts::EXE_SUFFIX);
-    Ok(root.join("target").join("release").join(exe))
+    executable_from_cargo_messages(&String::from_utf8_lossy(&output.stdout), target.package())
+        .with_context(|| {
+            format!(
+                "cargo did not report an executable for {}",
+                target.package()
+            )
+        })
 }
 
 fn has_command(name: &str) -> bool {
@@ -389,7 +453,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let report = summarize(&samples, elapsed_secs(&samples));
     let died = exited_early(samples.len(), o.secs, o.interval_ms);
 
-    let dir = workspace_root().join("target").join("bench");
+    let dir = target_directory().join("bench");
     std::fs::create_dir_all(&dir)?;
     let date = chrono::Local::now().format("%Y-%m-%d");
     let path = dir.join(format!("{label}-{date}.json"));
@@ -404,6 +468,11 @@ pub fn run(args: &[String]) -> Result<()> {
         path.display()
     );
 
+    if elapsed_secs(&samples) < 300.0 {
+        println!(
+            "note: the MB/day figure is only meaningful over a long window (--secs 300 or more)"
+        );
+    }
     if died && o.gate {
         bail!(
             "the target exited early ({} of {} expected samples): the measurement is not valid",

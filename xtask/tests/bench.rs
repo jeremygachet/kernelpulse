@@ -5,8 +5,9 @@
 mod bench;
 
 use bench::{
-    BenchReport, BenchSample, Target, budget_for, check_budget, elapsed_secs, exited_early,
-    is_display_server, sample_command, summarize,
+    BenchReport, BenchSample, Target, budget_for, check_budget, elapsed_secs,
+    executable_from_cargo_messages, exited_early, is_display_server, sample_command, summarize,
+    target_directory_from_metadata,
 };
 
 const MB: u64 = 1024 * 1024;
@@ -100,6 +101,26 @@ fn write_rate_uses_elapsed_time_not_requested() {
 }
 
 #[test]
+fn start_up_writes_are_not_extrapolated_to_a_day() {
+    // CR44: 10 MB written while the collector creates its database, then nothing at all over the
+    // 60 s window. The one-off start-up cost must not be multiplied by 1440.
+    let samples = [sample(1.0, 0.0, 5, 10), sample(61.0, 0.0, 5, 10)];
+    let r = summarize(&samples, elapsed_secs(&samples));
+    assert_eq!(r.disk_write_mb_per_day, 0.0);
+    // Only the delta after the first sample counts: 0.5 MB over 60 s is 720 MB/day.
+    let mut steady = samples;
+    steady[1].written_bytes = 10 * MB + MB / 2;
+    let r = summarize(&steady, elapsed_secs(&steady));
+    assert!((r.disk_write_mb_per_day - 720.0).abs() < 1e-6, "{r:?}");
+}
+
+#[test]
+fn write_rate_needs_two_samples() {
+    let single = [sample(1.0, 0.0, 5, 10)];
+    assert_eq!(summarize(&single, 1.0).disk_write_mb_per_day, 0.0);
+}
+
+#[test]
 fn early_exit_is_detected() {
     // 60 s at 1000 ms expects 60 samples; 5 samples means the target died.
     assert!(exited_early(5, 60, 1000));
@@ -134,4 +155,39 @@ fn threads_are_not_counted_as_extra_processes() {
         "RSS of one process with threads must be counted once, got {} MB",
         r.max_rss_mb
     );
+}
+
+#[test]
+fn executable_is_read_from_cargo_messages() {
+    // CR65: with CARGO_TARGET_DIR, build.target-dir or --target the binary is not under
+    // <root>/target/release; cargo reports where it really put it.
+    let messages = concat!(
+        r#"{"reason":"compiler-artifact","package_id":"x 0.1.0","target":{"kind":["lib"],"name":"kernelpulse_collector"},"executable":null}"#,
+        "\n",
+        r#"{"reason":"compiler-artifact","package_id":"x 0.1.0","target":{"kind":["bin"],"name":"kernelpulse-collector"},"executable":"/elsewhere/release/kernelpulse-collector"}"#,
+        "\n",
+        r#"{"reason":"build-finished","success":true}"#,
+        "\n"
+    );
+    assert_eq!(
+        executable_from_cargo_messages(messages, "kernelpulse-collector"),
+        Some(std::path::PathBuf::from(
+            "/elsewhere/release/kernelpulse-collector"
+        ))
+    );
+    assert_eq!(
+        executable_from_cargo_messages(messages, "kernelpulse"),
+        None
+    );
+    assert_eq!(executable_from_cargo_messages("not json\n", "x"), None);
+}
+
+#[test]
+fn target_directory_is_read_from_cargo_metadata() {
+    let metadata = r#"{"packages":[],"target_directory":"/custom/target","workspace_root":"/w"}"#;
+    assert_eq!(
+        target_directory_from_metadata(metadata),
+        Some(std::path::PathBuf::from("/custom/target"))
+    );
+    assert_eq!(target_directory_from_metadata("{}"), None);
 }
