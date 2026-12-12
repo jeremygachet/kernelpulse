@@ -286,6 +286,37 @@ fn refuses_when_pid_reused() {
     assert!(alive(sleeper.pid()), "the process must be left intact");
 }
 
+/// On Linux the start time is `starttime / CLK_TCK + btime`, and `btime` follows the wall clock:
+/// a long-lived sampler and a fresh one disagree by the clock drift or step in between. A few
+/// seconds of difference is therefore not a reused PID.
+#[cfg(target_os = "linux")]
+#[test]
+fn tolerates_small_start_time_drift_on_linux() {
+    for shift in [-3_i64, -1, 1, 3] {
+        let sleeper = Sleeper::spawn();
+        let mut target = sleeper.target();
+        target.start_time = target.start_time.checked_add_signed(shift).unwrap();
+        let result = send_checked(&target, Action::Kill, &ProtectedList::empty(), own(), None);
+        assert!(result.is_ok(), "shift {shift}: {result:?}");
+        wait_gone(sleeper.pid());
+    }
+}
+
+/// A shift well beyond the clock drift is still a different process.
+#[cfg(target_os = "linux")]
+#[test]
+fn refuses_a_large_start_time_shift_on_linux() {
+    let sleeper = Sleeper::spawn();
+    let mut target = sleeper.target();
+    target.start_time -= 600;
+    let result = send_checked(&target, Action::Kill, &ProtectedList::empty(), own(), None);
+    assert!(
+        matches!(result, Err(ActionError::PidReused)),
+        "got {result:?}"
+    );
+    assert!(alive(sleeper.pid()), "the process must be left intact");
+}
+
 #[test]
 fn refuses_a_process_that_is_gone() {
     let mut sleeper = Sleeper::spawn();
