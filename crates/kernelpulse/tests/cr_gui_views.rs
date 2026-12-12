@@ -261,3 +261,57 @@ fn cr35_report_keeps_the_label_of_the_process_it_was_asked_for() {
         "the report is not attributed to the process it was asked for: {text}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR40: what is sent is the question that is in the field
+
+#[test]
+fn cr40_send_never_uses_a_stale_question() {
+    use eframe::egui::accesskit::Role;
+
+    let (app, received, release) = ai_app(801);
+    let mut harness = common::harness(app);
+    harness.run();
+
+    let field = harness.get_by_role(Role::TextInput);
+    field.focus();
+    harness.run();
+    harness
+        .get_by_role(Role::TextInput)
+        .type_text("firstquestion");
+    harness.run();
+    harness.get_by_label_contains("Prepare").click();
+    wait_until(&mut harness, "the dossier is prepared", |h| {
+        h.query_by_label_contains("firstquestion").is_some()
+            && !h
+                .get_by_label_contains("Send for analysis")
+                .accesskit_node()
+                .is_disabled()
+    });
+
+    // The question changes after the dossier was prepared.
+    harness.get_by_role(Role::TextInput).focus();
+    harness.run();
+    harness
+        .get_by_role(Role::TextInput)
+        .type_text("secondquestion");
+    harness.step();
+    harness.step();
+
+    let send_enabled = !harness
+        .get_by_label_contains("Send for analysis")
+        .accesskit_node()
+        .is_disabled();
+    if send_enabled {
+        harness.get_by_label_contains("Send for analysis").click();
+        wait_until(&mut harness, "the provider received the dossier", |_| {
+            !received.dossiers.lock().unwrap().is_empty()
+        });
+        let sent = received.dossiers.lock().unwrap()[0].clone();
+        let _ = release.send(());
+        assert!(
+            sent.contains("secondquestion"),
+            "a stale question was sent while the field shows another one: {sent}"
+        );
+    }
+}
