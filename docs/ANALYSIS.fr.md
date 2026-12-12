@@ -58,7 +58,7 @@ Règles heuristiques, chacune avec un niveau (Info / Attention / Critique) et un
 
 ### Analyse IA (nouveau)
 - Bouton "Analyser avec l'IA" sur un processus : construit un dossier contexte (identité, commande
-  **expurgée des secrets**, parent/enfants, statistiques historiques, anomalies détectées) et l'envoie
+  **expurgée des secrets au mieux (relisez le dossier avant l'envoi)**, parent/enfants, statistiques historiques, anomalies détectées) et l'envoie
   à Claude (API Anthropic, modèle `claude-opus-5-5`).
 - Réponse structurée : rôle probable du programme, diagnostic, risques (sécurité / stabilité),
   actions recommandées.

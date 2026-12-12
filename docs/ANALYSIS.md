@@ -57,7 +57,7 @@ Heuristic rules, each with a level (Info / Warning / Critical) and an explanatio
 
 ### AI analysis (new)
 - "Analyse with AI" button on a process: builds a context file (identity, command
-  **with secrets redacted**, parent/children, historical statistics, detected anomalies) and sends it
+  **with secrets redacted (best effort, review the file before sending)**, parent/children, historical statistics, detected anomalies) and sends it
   to Claude (Anthropic API, model `claude-opus-5-5`).
 - Structured reply: probable role of the program, diagnosis, risks (security / stability),
   recommended actions.

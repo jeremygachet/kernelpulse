@@ -59,8 +59,9 @@ export ANTHROPIC_API_KEY=sk-ant-...   # PowerShell : $env:ANTHROPIC_API_KEY="sk-
 Rien n'est envoyé automatiquement : on prépare le dossier, on le relit, puis on clique sur « Envoyer ».
 L'IA peut se tromper : ne désactivez jamais une protection (antivirus, pare-feu, mises à jour) sur la seule foi de son analyse.
 Les valeurs sensibles de la ligne de commande (`--password`, `TOKEN=`, identifiants dans les URL,
-jetons longs) et les noms d'utilisateur dans les chemins sont masqués ; les variables d'environnement
-ne sont jamais transmises. Le repli automatique côté serveur (`fallbacks`) est activé si le modèle
+jetons longs, `-H "Authorization: ..."`, `-u utilisateur:mot_de_passe`, `-p<mot_de_passe>`) et les
+noms d'utilisateur dans les chemins sont masqués au mieux (un secret sous une forme inhabituelle peut
+passer : relisez le dossier avant l'envoi) ; les variables d'environnement ne sont jamais transmises. Le repli automatique côté serveur (`fallbacks`) est activé si le modèle
 principal décline une requête.
 
 ## Données locales
