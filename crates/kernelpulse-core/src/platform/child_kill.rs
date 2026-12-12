@@ -249,7 +249,7 @@ mod imp {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::io::Read;
+    use std::io::{BufRead, Read};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -270,6 +270,13 @@ mod tests {
             Ok(stat) => !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'),
             Err(_) => false,
         }
+    }
+
+    /// Session id of the process (field 6 of `/proc/<pid>/stat`), if it exists.
+    fn session_of(pid: u32) -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // Fields after the closing parenthesis of the command name: state, ppid, pgrp, session.
+        stat.rsplit(") ").next()?.split(' ').nth(3)?.parse().ok()
     }
 
     fn stop(pid: u32) {
@@ -350,6 +357,57 @@ mod tests {
             survived,
             "the group of a reaped child must not be signalled"
         );
+    }
+
+    /// A shell that starts a `sleep` in its own session (`setsid`, so outside the shell's process
+    /// group) and keeps running: returns the shell and the PID of the `sleep`.
+    fn shell_with_session_leader_descendant() -> (Child, u32) {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!; wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        configure(&mut cmd);
+        let mut shell = cmd.spawn().expect("start sh");
+        let mut line = String::new();
+        std::io::BufReader::new(shell.stdout.as_mut().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read the PID");
+        let descendant: u32 = line.trim().parse().expect("PID of the descendant");
+        // The shell prints the PID before the `setsid` program has run: wait until the process
+        // really leads its own session.
+        wait_until("the descendant to lead its own session", || {
+            session_of(descendant) == Some(descendant)
+        });
+        (shell, descendant)
+    }
+
+    /// A descendant that left the process group through `setsid` is killed with the tree.
+    #[test]
+    fn descendant_in_its_own_session_is_killed() {
+        let (mut shell, descendant) = shell_with_session_leader_descendant();
+        assert!(alive(descendant));
+        kill_tree(&mut shell);
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            !alive(descendant)
+        });
+        stop(descendant);
+        assert!(gone, "a descendant in its own session must be killed too");
+    }
+
+    /// Same through the guard, the path the AI provider takes.
+    #[test]
+    fn guard_kill_reaches_a_descendant_in_its_own_session() {
+        let (mut shell, descendant) = shell_with_session_leader_descendant();
+        let guard = attach(&shell);
+        guard.kill();
+        shell.wait().expect("reap the shell");
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            !alive(descendant)
+        });
+        stop(descendant);
+        assert!(gone, "a descendant in its own session must be killed too");
     }
 
     /// While the child runs, `kill_tree` still stops the whole group.
