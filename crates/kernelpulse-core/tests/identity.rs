@@ -824,3 +824,58 @@ fn genuine_linux_binary_keeps_description_and_wrong_path_is_flagged() {
         })
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// CR10: per-user catalog paths must not depend on the account KernelPulse runs under.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn per_user_catalog_paths_match_other_accounts_profiles() {
+    use kernelpulse_core::identity::catalog::catalog_check_with;
+    // KernelPulse runs as user A (or as a service whose LocalAppData is the system profile).
+    let vars = |name: &str| match name.to_ascii_lowercase().as_str() {
+        "localappdata" => Some(r"C:\Users\A\AppData\Local".to_string()),
+        _ => None,
+    };
+    for (name, exe) in [
+        (
+            "chrome.exe",
+            r"C:\Users\B\AppData\Local\Google\Chrome\Application\chrome.exe",
+        ),
+        (
+            "msedge.exe",
+            r"C:\Users\B\AppData\Local\Microsoft\Edge\Application\msedge.exe",
+        ),
+        (
+            "Code.exe",
+            r"D:\Users\Zoë\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+        ),
+    ] {
+        assert!(
+            matches!(
+                catalog_check_with(name, Path::new(exe), Os::Windows, &vars),
+                CatalogMatch::Genuine(_)
+            ),
+            "{name} in another user's profile must be genuine"
+        );
+    }
+    // A wrong folder inside a profile is still a wrong path.
+    assert!(matches!(
+        catalog_check_with(
+            "chrome.exe",
+            Path::new(r"C:\Users\B\AppData\Local\Temp\chrome.exe"),
+            Os::Windows,
+            &vars
+        ),
+        CatalogMatch::WrongPath { .. }
+    ));
+    assert!(matches!(
+        catalog_check_with(
+            "chrome.exe",
+            Path::new(r"C:\ProgramData\Google\Chrome\Application\chrome.exe"),
+            Os::Windows,
+            &vars
+        ),
+        CatalogMatch::WrongPath { .. }
+    ));
+}
