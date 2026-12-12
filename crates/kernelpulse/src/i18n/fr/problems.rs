@@ -10,6 +10,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("problems.col.program", "Programme"),
     ("problems.col.severity", "Gravité"),
     ("problems.col.since", "Depuis"),
+    (
+        "problems.detail.impersonation",
+        "porte le nom de {name} mais ne s'exécute pas depuis son emplacement habituel ou n'est pas signé par son éditeur habituel",
+    ),
+    (
+        "problems.detail.new_application",
+        "première fois que ce programme est vu sur cet ordinateur",
+    ),
+    (
+        "problems.detail.new_application_unsigned",
+        "première fois que ce programme est vu sur cet ordinateur ; il ne porte aucune signature valide et aucun gestionnaire de paquets ne le fournit",
+    ),
     ("problems.ignore", "Ignorer…"),
     (
         "problems.ignore.all_kinds",

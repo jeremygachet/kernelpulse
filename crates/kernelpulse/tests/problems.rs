@@ -229,6 +229,10 @@ fn new_application_and_impersonation_details_are_localized() {
         let harness = problems_harness(app_with(lang, vec![info, imp]));
         harness.get_by_label_contains(new_app);
         harness.get_by_label_contains(impersonation);
-        assert!(harness.query_by_label_contains("core english message").is_none());
+        assert!(
+            harness
+                .query_by_label_contains("core english message")
+                .is_none()
+        );
     }
 }
