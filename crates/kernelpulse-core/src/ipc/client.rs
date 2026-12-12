@@ -1,5 +1,3 @@
-//! Owned by T13.
-//!
 //! Interface side of the IPC (collector detection, subscription).
 //!
 //! The interface never trusts the socket: before it sends anything, it asks the operating system

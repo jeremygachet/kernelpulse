@@ -1,5 +1,3 @@
-//! Owned by T10.
-//!
 //! API keys in the OS keyring (service `kernelpulse`, account = provider name). A key is never
 //! written to the settings file, the database or a log. The environment variables
 //! `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` are a read-only fallback.

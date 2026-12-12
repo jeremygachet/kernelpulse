@@ -1,5 +1,3 @@
-//! Owned by T13.
-//!
 //! PID and executable path of the peer of a local connection.
 //!
 //! The interface uses them to check that the program behind the collector's socket is the

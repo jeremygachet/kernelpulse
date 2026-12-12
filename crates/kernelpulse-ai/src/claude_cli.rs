@@ -1,5 +1,3 @@
-//! Owned by T09.
-//!
 //! Claude Code CLI provider.
 //!
 //! Runs `claude -p` as a child process: the dossier goes to its standard input (never on the

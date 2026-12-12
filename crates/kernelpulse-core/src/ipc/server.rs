@@ -1,5 +1,3 @@
-//! Owned by T13.
-//!
 //! Collector side of the IPC.
 //!
 //! One accept thread and one thread per client (at most [`MAX_CLIENTS`]). The sampling loop of

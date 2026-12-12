@@ -1,5 +1,3 @@
-//! Owned by T04.
-//!
 //! Single-instance file lock of the collector.
 //!
 //! The lock is an advisory lock on a file in the user's runtime directory

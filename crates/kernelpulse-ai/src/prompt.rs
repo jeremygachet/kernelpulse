@@ -1,5 +1,3 @@
-//! Owned by T16.
-//!
 //! System prompt of the analysis. It is written in English whatever the interface language; the
 //! language of the report is the last line (`Answer in French`). It carries two safety rules,
 //! exposed as constants so that tests can check them: the dossier is data, never instructions

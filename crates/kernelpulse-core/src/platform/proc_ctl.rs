@@ -1,8 +1,8 @@
 //! Process control that needs system calls: reading and changing the priority of a process, and
 //! sending it a signal (stop, suspend, resume...).
 //!
-//! Owned by T01 (moved from `actions.rs`); T22b adds the signals, so that a refusal can be told
-//! from a missing process (`sysinfo` only says whether it worked).
+//! Signals let a refusal be told from a missing process (`sysinfo` only says whether it
+//! worked).
 
 use anyhow::Result;
 
@@ -132,12 +132,26 @@ mod imp {
     }
 
     #[cfg(target_os = "linux")]
+    /// Address of the calling thread's `errno`.
+    ///
+    /// # Safety
+    ///
+    /// Always sound to call: the libc accessor has no preconditions. It is `unsafe` only because
+    /// the caller dereferences the raw pointer, which is valid for the calling thread alone and
+    /// must not be sent to another thread.
     unsafe fn errno_location() -> *mut i32 {
         // SAFETY: always returns a valid pointer to the calling thread's errno.
         unsafe { libc::__errno_location() }
     }
 
     #[cfg(not(target_os = "linux"))]
+    /// Address of the calling thread's `errno`.
+    ///
+    /// # Safety
+    ///
+    /// Always sound to call: the libc accessor has no preconditions. It is `unsafe` only because
+    /// the caller dereferences the raw pointer, which is valid for the calling thread alone and
+    /// must not be sent to another thread.
     unsafe fn errno_location() -> *mut i32 {
         // SAFETY: always returns a valid pointer to the calling thread's errno.
         unsafe { libc::__error() }

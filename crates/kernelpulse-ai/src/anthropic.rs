@@ -1,8 +1,6 @@
 //! Claude provider (Anthropic Messages API, raw HTTP, no official Rust SDK).
 
-use std::time::Duration;
-
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::provider::{AiError, AiProvider, AiReport, Timeouts, http};
@@ -11,12 +9,6 @@ const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
 /// Automatic server-side fallback if the main model declines the request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
-
-/// Adaptive reasoning: an analysis can take several minutes.
-const PRODUCTION_TIMEOUTS: Timeouts = Timeouts {
-    connect: Duration::from_secs(10),
-    global: Duration::from_secs(600),
-};
 
 pub struct AnthropicProvider {
     api_key: String,
@@ -27,21 +19,6 @@ pub struct AnthropicProvider {
 }
 
 impl AnthropicProvider {
-    pub fn from_env(model: &str, effort: &str) -> Result<Self> {
-        let api_key = std::env::var("ANTHROPIC_API_KEY")
-            .ok()
-            .map(|k| k.trim().to_string())
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| anyhow!("the ANTHROPIC_API_KEY environment variable is not set"))?;
-        Ok(Self::new(
-            api_key,
-            model.to_string(),
-            effort.to_string(),
-            None,
-            PRODUCTION_TIMEOUTS,
-        ))
-    }
-
     /// `base_url` defaults to the public API; tests point it at a local server.
     pub fn new(
         api_key: String,
@@ -159,6 +136,8 @@ impl AiProvider for AnthropicProvider {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -239,7 +218,10 @@ mod tests {
             "claude-opus-5-5".into(),
             "high".into(),
             None,
-            PRODUCTION_TIMEOUTS,
+            Timeouts {
+                connect: Duration::from_secs(10),
+                global: Duration::from_secs(600),
+            },
         );
         let b = p.request_body("sys", "ctx");
         assert_eq!(b["thinking"]["type"], "adaptive");

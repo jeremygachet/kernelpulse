@@ -1,5 +1,3 @@
-//! Owned by T11.
-//!
 //! Start with the session (safe installation, hash check).
 //!
 //! The collector registers itself to start with the user session. Registration refuses

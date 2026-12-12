@@ -1,5 +1,3 @@
-//! Owned by T31.
-//!
 //! Simple mode: the application view for non-expert users. A timeline, the list of the running
 //! applications (one row per application), the card of the selected one, and the feed of the
 //! alerts in plain language.

@@ -1,5 +1,3 @@
-//! Owned by T02b.
-//!
 //! French catalog, domain `safety`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

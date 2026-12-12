@@ -1,5 +1,3 @@
-//! Owned by T05.
-//!
 //! Restricting a file or directory to its owner (history database, data folder).
 
 use std::path::Path;

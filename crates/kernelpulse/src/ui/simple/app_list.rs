@@ -1,5 +1,3 @@
-//! Owned by T31.
-//!
 //! Simple mode: list of the running applications. The processes are grouped by program name (the
 //! same grouping as the "all instances" action), one row per application, heaviest first.
 

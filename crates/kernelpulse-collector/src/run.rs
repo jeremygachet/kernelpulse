@@ -1,5 +1,3 @@
-//! Owned by T04 (the loop); T13 adds the IPC server and T20 the notifications.
-//!
 //! The collector loop: sample, update the in-memory history, analyze, persist, publish the live
 //! state. One [`Collector::cycle`] is one iteration; [`run`] repeats it until asked to stop.
 //!

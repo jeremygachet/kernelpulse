@@ -651,7 +651,7 @@ fn simple_dark() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn cr29_timeline_is_not_loaded_before_the_first_real_sample() {
+fn timeline_is_not_loaded_before_the_first_real_sample() {
     use kernelpulse::ui::simple::SimpleUi;
     let db = common::temp_db_path();
     let mut simple = SimpleUi::new();
@@ -687,7 +687,7 @@ fn snapshot_with_lookalike() -> Snapshot {
 }
 
 #[test]
-fn cr30_group_with_different_executables_has_no_single_identity() {
+fn group_with_different_executables_has_no_single_identity() {
     let mixed = snapshot_with_lookalike();
     let rows = build_rows(&mixed.processes, &mixed.system);
     let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
@@ -705,7 +705,7 @@ fn cr30_group_with_different_executables_has_no_single_identity() {
 }
 
 #[test]
-fn cr30_mixed_group_is_not_shown_as_verified() {
+fn mixed_group_is_not_shown_as_verified() {
     let mut app = App::new_for_test(
         settings(Some(UiMode::Simple), Lang::En, ThemePref::Dark),
         snapshot_with_lookalike(),
@@ -793,7 +793,7 @@ fn gated_app(
 }
 
 #[test]
-fn cr31_identities_are_resolved_off_the_ui_thread() {
+fn identities_are_resolved_off_the_ui_thread() {
     let (app, called_on, released) = gated_app(vec![]);
     let mut harness = common::harness(app);
     harness.run();
@@ -816,7 +816,7 @@ fn cr31_identities_are_resolved_off_the_ui_thread() {
 }
 
 #[test]
-fn cr31_ignore_waits_for_the_resolved_identity() {
+fn ignore_waits_for_the_resolved_identity() {
     let anomalies = vec![anomaly(
         801,
         "firefox",

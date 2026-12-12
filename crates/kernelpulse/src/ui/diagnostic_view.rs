@@ -1,5 +1,3 @@
-//! Owned by T15.
-//!
 //! Diagnostic tab: hardware inventory, activity (CPU, memory, disks, network), which metrics are
 //! available, health of the collector and of the history database, state of the AI provider and
 //! a copyable report.

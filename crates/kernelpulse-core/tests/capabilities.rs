@@ -85,7 +85,14 @@ fn all_keys_are_listed_in_constants() {
 #[test]
 fn is_elevated_matches_euid_on_linux() {
     use kernelpulse_core::platform::user::is_elevated;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let root = unsafe { libc::geteuid() } == 0;
-    assert_eq!(is_elevated(), root);
+    // `unsafe` is only allowed under `platform/`: read the effective UID (second field of the
+    // `Uid:` line: real, effective, saved, filesystem) from procfs instead of calling geteuid.
+    let status = std::fs::read_to_string("/proc/self/status").expect("read /proc/self/status");
+    let euid: u32 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|fields| fields.split_whitespace().nth(1))
+        .and_then(|field| field.parse().ok())
+        .expect("Uid line of /proc/self/status");
+    assert_eq!(is_elevated(), euid == 0);
 }

@@ -1,5 +1,3 @@
-//! Owned by T02b.
-//!
 //! French catalogs, one file per domain.
 
 use super::Domains;

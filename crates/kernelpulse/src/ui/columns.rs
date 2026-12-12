@@ -1,5 +1,3 @@
-//! Owned by T21.
-//!
 //! Choice and persistence of the process table columns, and of the rest of the state the table
 //! remembers between launches (sort, tab, details panel width, grouping).
 

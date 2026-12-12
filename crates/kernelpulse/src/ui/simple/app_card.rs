@@ -1,5 +1,3 @@
-//! Owned by T31.
-//!
 //! Simple mode: one application card (signature badge, details, Close and Explain with AI).
 
 use eframe::egui::{self, RichText};

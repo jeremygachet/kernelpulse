@@ -1,5 +1,3 @@
-//! Owned by T14.
-//!
 //! Retention settings: presets, durations per kind of measure and per tier, size ceiling, size
 //! estimate, current size and manual purge. Shown as a section of the "Settings" tab.
 //!

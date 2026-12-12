@@ -1,5 +1,3 @@
-//! Owned by T04.
-//!
 //! Lowering the priority of the calling thread / process (CPU and I/O).
 //!
 //! The collector must never get in the way of the user: it runs at a low CPU priority and with

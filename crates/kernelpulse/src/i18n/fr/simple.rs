@@ -1,5 +1,3 @@
-//! Owned by T31.
-//!
 //! French catalog, domain `simple`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[

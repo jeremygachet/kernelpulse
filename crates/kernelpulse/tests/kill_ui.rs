@@ -146,7 +146,7 @@ fn delete_key_opens_confirmation() {
 }
 
 #[test]
-fn cr48_delete_and_f9_are_ignored_while_a_text_field_has_focus() {
+fn delete_and_f9_are_ignored_while_a_text_field_has_focus() {
     for key in [Key::Delete, Key::F9] {
         let (runner, _) = MockRunner::new(ProtectedList::empty());
         let mut app = app_with(runner, Lang::En);
@@ -275,7 +275,7 @@ fn cancel_sends_nothing() {
 }
 
 #[test]
-fn cr28_enter_on_the_focused_cancel_button_sends_nothing() {
+fn enter_on_the_focused_cancel_button_sends_nothing() {
     let (mut harness, calls) = harness_with_pending(
         ProtectedList::empty(),
         pending(801, "firefox", Action::Kill, Scope::Single),
@@ -297,7 +297,7 @@ fn cr28_enter_on_the_focused_cancel_button_sends_nothing() {
 }
 
 #[test]
-fn cr28_enter_without_focus_still_confirms() {
+fn enter_without_focus_still_confirms() {
     let (mut harness, calls) = harness_with_pending(
         ProtectedList::empty(),
         pending(801, "firefox", Action::Terminate, Scope::Single),

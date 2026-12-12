@@ -1,8 +1,6 @@
 //! `cargo xtask <command>`: local build tooling (there is no CI).
 //!
-//! Owned by T01: this dispatch is complete. Each command lives in its own module and is
-//! filled by its task (T02 `check` and `hooks`, T03 `bench`, T32 `release`), none of which
-//! edits this file.
+//! Each command lives in its own module; this file only dispatches to them.
 
 #![forbid(unsafe_code)]
 

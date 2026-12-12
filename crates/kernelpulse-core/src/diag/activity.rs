@@ -1,5 +1,3 @@
-//! Owned by T07; T30 added the user-inactivity helpers at the end of the file.
-//!
 //! System activity rates (network, disk, swap, context switches), derived from cumulative
 //! counters. Working from totals rather than from per-refresh deltas keeps the rates right when
 //! a refresh is skipped or delayed.

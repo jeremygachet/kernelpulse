@@ -1,5 +1,3 @@
-//! Owned by T02b.
-//!
 //! Translation catalogs and the `tr!` macro.
 //!
 //! The catalogs are static, sorted `(key, text)` tables compiled into the binary, one file per

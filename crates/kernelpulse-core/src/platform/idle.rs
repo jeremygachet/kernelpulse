@@ -1,5 +1,3 @@
-//! Owned by T30 (the file was declared by T01).
-//!
 //! Time since the last user input. Only Windows has a source in lot 1 (`GetLastInputInfo`);
 //! on Linux the idle detection needs a desktop-session service (D-Bus), which is left to a later
 //! lot, so the function reports "unknown" there.

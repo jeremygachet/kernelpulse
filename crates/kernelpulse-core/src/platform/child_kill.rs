@@ -1,11 +1,14 @@
-//! Owned by T09.
-//!
 //! Killing a child process together with its descendants (process group / Job Object).
 //!
 //! The real `claude` CLI runs under Node and spawns children of its own, so killing only the
 //! direct child leaves them running and holding the output pipes open. Call [`configure`] on the
 //! command before spawning, then [`attach`] right after, and [`TreeGuard::kill`] to stop the
 //! whole tree. [`kill_tree`] is the one-shot variant.
+//!
+//! On Linux, descendants that left the group (`setsid`, `setpgid`) are found through the parent
+//! links in `/proc` and killed too, as long as the leader is still alive to link them. A
+//! descendant already orphaned (its parent died earlier) can only be reached by a Job Object on
+//! Windows.
 //!
 //! A process group id is only safe to signal while it cannot have been recycled: that holds as
 //! long as the leader has not been reaped (a zombie keeps its PID) or the group still has
@@ -121,13 +124,69 @@ mod imp {
 
     pub fn kill(inner: &Inner) {
         if inner.pgid > 1 && !inner.reaped.load(Ordering::SeqCst) {
+            // Descendants that left the group (`setsid`, `setpgid`) are not reached by `killpg`:
+            // find them through the parent links first, while the leader still links them to
+            // the tree (once it dies they are re-parented to init), and freeze them so they
+            // cannot fork new ones before the kill.
+            let outside = freeze_descendants(inner.pgid);
             // SAFETY: `killpg` only sends a signal; the group id is the pid of a child we
             // spawned and, as `reaped` is not set, have not reaped yet (a zombie leader keeps
             // its pid reserved), and it is greater than 1 (never our own group).
             unsafe {
                 libc::killpg(inner.pgid, libc::SIGKILL);
             }
+            for pid in outside {
+                signal(pid, libc::SIGKILL);
+            }
         }
+    }
+
+    /// Sends `sig` to `pid`.
+    fn signal(pid: i32, sig: i32) {
+        if pid > 1 {
+            // SAFETY: `kill` only sends a signal; `pid` was read from the descendants of a
+            // process we spawned moments ago and is greater than 1 (never a group or init).
+            unsafe {
+                libc::kill(pid, sig);
+            }
+        }
+    }
+
+    /// Parent pid of every process, from `/proc/<pid>/stat` (empty where `/proc` is missing).
+    fn parent_links() -> Vec<(i32, i32)> {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|entry| {
+                let pid: i32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+                // The fields after the closing parenthesis of the command name: state, ppid.
+                let ppid = stat.rsplit(") ").next()?.split(' ').nth(1)?.parse().ok()?;
+                Some((pid, ppid))
+            })
+            .collect()
+    }
+
+    /// Stops (SIGSTOP) every descendant of `root` and returns them. Repeats until a pass finds
+    /// nothing new, so a process that forked meanwhile is caught too.
+    fn freeze_descendants(root: i32) -> Vec<i32> {
+        let mut frozen: Vec<i32> = Vec::new();
+        for _ in 0..8 {
+            let links = parent_links();
+            let mut found = false;
+            for (pid, ppid) in links {
+                if (ppid == root || frozen.contains(&ppid)) && !frozen.contains(&pid) {
+                    signal(pid, libc::SIGSTOP);
+                    frozen.push(pid);
+                    found = true;
+                }
+            }
+            if !found {
+                break;
+            }
+        }
+        frozen
     }
 
     /// Whether the child has exited, without reaping it (`waitid` with `WNOWAIT`).
@@ -249,7 +308,7 @@ mod imp {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::io::Read;
+    use std::io::{BufRead, Read};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -270,6 +329,13 @@ mod tests {
             Ok(stat) => !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'),
             Err(_) => false,
         }
+    }
+
+    /// Session id of the process (field 6 of `/proc/<pid>/stat`), if it exists.
+    fn session_of(pid: u32) -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // Fields after the closing parenthesis of the command name: state, ppid, pgrp, session.
+        stat.rsplit(") ").next()?.split(' ').nth(3)?.parse().ok()
     }
 
     fn stop(pid: u32) {
@@ -350,6 +416,57 @@ mod tests {
             survived,
             "the group of a reaped child must not be signalled"
         );
+    }
+
+    /// A shell that starts a `sleep` in its own session (`setsid`, so outside the shell's process
+    /// group) and keeps running: returns the shell and the PID of the `sleep`.
+    fn shell_with_session_leader_descendant() -> (Child, u32) {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!; wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        configure(&mut cmd);
+        let mut shell = cmd.spawn().expect("start sh");
+        let mut line = String::new();
+        std::io::BufReader::new(shell.stdout.as_mut().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read the PID");
+        let descendant: u32 = line.trim().parse().expect("PID of the descendant");
+        // The shell prints the PID before the `setsid` program has run: wait until the process
+        // really leads its own session.
+        wait_until("the descendant to lead its own session", || {
+            session_of(descendant) == Some(descendant)
+        });
+        (shell, descendant)
+    }
+
+    /// A descendant that left the process group through `setsid` is killed with the tree.
+    #[test]
+    fn descendant_in_its_own_session_is_killed() {
+        let (mut shell, descendant) = shell_with_session_leader_descendant();
+        assert!(alive(descendant));
+        kill_tree(&mut shell);
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            !alive(descendant)
+        });
+        stop(descendant);
+        assert!(gone, "a descendant in its own session must be killed too");
+    }
+
+    /// Same through the guard, the path the AI provider takes.
+    #[test]
+    fn guard_kill_reaches_a_descendant_in_its_own_session() {
+        let (mut shell, descendant) = shell_with_session_leader_descendant();
+        let guard = attach(&shell);
+        guard.kill();
+        shell.wait().expect("reap the shell");
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            !alive(descendant)
+        });
+        stop(descendant);
+        assert!(gone, "a descendant in its own session must be killed too");
     }
 
     /// While the child runs, `kill_tree` still stops the whole group.

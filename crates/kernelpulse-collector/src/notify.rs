@@ -1,5 +1,3 @@
-//! Owned by T20.
-//!
 //! Desktop notifications of critical anomalies and of collector startup warnings.
 //!
 //! The collector sends them, so they work with the interface closed. At most one notification

@@ -1,5 +1,3 @@
-//! Owned by T31.
-//!
 //! Simple mode: feed of the alerts, in plain language. An alert about a program nobody can vouch
 //! for (a new unsigned application, an impersonation) suggests having it scanned by the user's
 //! antivirus and never gives a verdict.

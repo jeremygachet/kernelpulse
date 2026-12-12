@@ -1,5 +1,3 @@
-//! Owned by T01 (declarations); each submodule has its own owner, see its header.
-//!
 //! The only module of the workspace that may contain `unsafe` code (the crate root allows it
 //! here and denies it everywhere else). Every `unsafe` block carries a `// SAFETY:` comment.
 
