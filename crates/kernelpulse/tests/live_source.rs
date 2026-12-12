@@ -193,6 +193,48 @@ fn cr63_refresh_interval_is_bounded() {
 }
 
 #[test]
+fn cr32_connecting_source_does_not_block_its_creator() {
+    let running = collector();
+    let started = Instant::now();
+    let mut source = LiveSource::connecting(genuine_link(&running.endpoint), 1000);
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "creating the source must not talk to the collector"
+    );
+    assert_eq!(source.mode(), SourceMode::Connecting);
+    // The thread that owns the source does the connection.
+    let view = latest_within(&mut source, Duration::from_secs(5)).expect("a live state");
+    assert_eq!(source.mode(), SourceMode::Collector);
+    assert!(!view.snapshot.processes.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn cr32_stuck_collector_does_not_block_the_creator() {
+    // Something accepts on the collector's socket but never says Hello.
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = endpoint_in(&dir);
+    let listener = std::os::unix::net::UnixListener::bind(endpoint.socket_path().unwrap()).unwrap();
+    let held = std::thread::spawn(move || {
+        let accepted = listener.accept();
+        std::thread::sleep(Duration::from_secs(5));
+        drop(accepted);
+    });
+    let started = Instant::now();
+    let mut source = LiveSource::connecting(genuine_link(&endpoint), 1000);
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "a stuck collector must not freeze the creator (took {:?})",
+        started.elapsed()
+    );
+    assert_eq!(source.mode(), SourceMode::Connecting);
+    // The owning thread gives up on it and samples by itself.
+    let _ = source.latest();
+    assert!(matches!(source.mode(), SourceMode::InProcess(_)));
+    drop(held);
+}
+
+#[test]
 fn in_process_source_produces_a_snapshot_without_persisting() {
     let mut source = LiveSource::connect(&absent_link(), 500);
     let view = latest_within(&mut source, Duration::from_secs(5)).expect("a sample");
