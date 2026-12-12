@@ -260,7 +260,7 @@ impl App {
         db_path: PathBuf,
         read_locale: &dyn Fn() -> Option<String>,
     ) -> Self {
-        let source = LiveSource::Fixed(LiveState::from_snapshot(snapshot.clone()));
+        let source = LiveSource::Fixed(Box::new(LiveState::from_snapshot(snapshot.clone())));
         Self::new_for_test_with_source_and_locale(settings, snapshot, db_path, source, read_locale)
     }
 
