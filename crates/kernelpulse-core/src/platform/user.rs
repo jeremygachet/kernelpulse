@@ -149,3 +149,33 @@ fn windows_sid_string() -> Option<String> {
         Some(sid)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SID: &str = "S-1-5-21-1-2-3-1001";
+
+    /// The SID alone names the user: the `USERNAME` variable is inherited, so it can be unset,
+    /// empty, differently cased or forged, and the GUI and the collector must still agree.
+    #[test]
+    fn the_sid_alone_names_the_windows_user() {
+        let sid = || Some(SID.to_string());
+        let expected = compose_user_key(sid(), Some("Alice".to_string()));
+        assert_eq!(expected, SID);
+        for name in [
+            None,
+            Some(String::new()),
+            Some("alice".to_string()),
+            Some("mallory".to_string()),
+        ] {
+            assert_eq!(compose_user_key(sid(), name), expected);
+        }
+    }
+
+    #[test]
+    fn the_name_is_only_a_fallback_when_the_sid_is_unavailable() {
+        assert_eq!(compose_user_key(None, Some("Alice".to_string())), "Alice");
+        assert_eq!(compose_user_key(None, None), "");
+    }
+}
