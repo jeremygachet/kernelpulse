@@ -156,3 +156,49 @@ fn no_shell_invocation() {
         .collect();
     assert_eq!(args, ["--version"]);
 }
+
+#[test]
+fn successful_run_keeps_output_when_a_descendant_holds_the_pipes() {
+    // CR24: the CLI exits 0 after its answer, a helper it started still holds stdout.
+    let (d, bin) = fake("linger");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    let start = Instant::now();
+    let r = p.analyze("sys", "ctx").expect("the answer must not be lost");
+    assert_eq!(r.text, "hello report");
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "waited for the pipe grace period: {:?}",
+        start.elapsed()
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !alive(&read(&d, "child.pid")),
+        "the lingering descendant survived"
+    );
+}
+
+#[test]
+fn oversized_output_is_a_size_error_not_a_timeout() {
+    // CR62: past the cap the pipe is still drained, so the child is not blocked until timeout.
+    let (_d, bin) = fake("flood");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(3));
+    let start = Instant::now();
+    let err = p.analyze("sys", "ctx").unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(
+        matches!(err.downcast_ref::<AiError>(), Some(AiError::Malformed(m)) if m.contains("too large")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn reported_model_is_the_most_used_one() {
+    // CR62: `modelUsage` keys are alphabetical, the first one is arbitrary.
+    let (_d, bin) = fake("multimodel");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    assert_eq!(p.analyze("sys", "ctx").unwrap().model, "claude-z-main");
+}

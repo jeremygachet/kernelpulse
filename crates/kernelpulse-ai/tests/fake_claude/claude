@@ -19,6 +19,24 @@ case "$MODE" in
     echo "boom: cannot read /home/alice/secret/config" >&2
     exit 3
     ;;
+  linger)
+    # Prints a complete answer and exits 0, but a descendant keeps the output pipes open.
+    cat > "$D/stdin"
+    sleep 60 &
+    echo "$!" > "$D/child.pid"
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"hello report","usage":{"input_tokens":3,"output_tokens":5},"modelUsage":{"claude-fake-1":{"inputTokens":3}}}'
+    exit 0
+    ;;
+  flood)
+    # More output than the provider accepts.
+    cat > /dev/null
+    head -c 5242880 /dev/zero | tr '\0' 'a'
+    exit 0
+    ;;
+  multimodel)
+    cat > /dev/null
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"hello report","usage":{"input_tokens":3,"output_tokens":5},"modelUsage":{"claude-a-small":{"inputTokens":1,"outputTokens":1},"claude-z-main":{"inputTokens":900,"outputTokens":400}}}'
+    ;;
   hang)
     # A grandchild in the same process group, then the shell is replaced by `sleep`.
     sleep 60 &
