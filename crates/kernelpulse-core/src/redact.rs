@@ -19,7 +19,7 @@ const SENSITIVE: &[&str] = &[
     "private",
 ];
 
-const MASK: &str = "<masqué>";
+const MASK: &str = "<masked>";
 
 fn is_sensitive_name(name: &str) -> bool {
     let n = name.trim_start_matches('-').to_ascii_lowercase();

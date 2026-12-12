@@ -101,7 +101,7 @@ impl ProcInfo {
 /// Global system metrics.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SystemStats {
-    /// Horodatage (secondes Unix, fractionnaire).
+    /// Timestamp (Unix seconds, fractional).
     pub ts: f64,
     pub cpu_total: f32,
     pub per_core: Vec<f32>,

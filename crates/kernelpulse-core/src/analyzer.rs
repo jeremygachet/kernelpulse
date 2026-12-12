@@ -539,7 +539,7 @@ impl Analyzer {
                     AnomalyKind::CrashLoop,
                     Severity::Warning,
                     format!(
-                        "{} terminaisons rapides (< 30 s) en {:.0} s",
+                        "{} quick exits (< 30 s) in {:.0} s",
                         q.len(),
                         t.crash_loop_window_secs
                     ),
