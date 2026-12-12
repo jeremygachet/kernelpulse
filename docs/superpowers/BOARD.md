@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-12
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 8 |
-| Prêt | 0 |
+| Backlog | 7 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 28 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 29 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 28 / 38**
+**Fusionné : 29 / 38**
 
 ## Statuts
 
@@ -96,14 +96,14 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 |---|---|---|---|---|---|---|---|---|---|
 | T19 | Liste blanche des anomalies (liée au binaire) | Sonnet medium | M | T02b, T28 | Fusionné | lot1-T19-allowlist | 5cbbb19..3e2dd71 | 2026-12-12 00:00 | |
 | T20 | Notifications bureau | Sonnet low | S | T04, T13, T11 | Fusionné | lot1-T20-notifications | a84e36c..1bdd4c3 | 2026-12-12 00:53 | |
-| T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | En revue (agent neuf) | lot1-T21-columns | 002d6ac..5546ea9 | 2026-12-12 02:01 | |
+| T21 | Colonnes configurables et état mémorisé | Sonnet medium | M | T17, T02b | Fusionné | lot1-T21-columns | 002d6ac..5546ea9 | 2026-12-12 02:04 | |
 | T30 | Ligne de temps interactive (M3) | Sonnet medium | M | T05, T07, T28, T02b | Fusionné | lot1-T30-timeline | 5cbbb19..cfc02d0 | 2026-12-11 23:57 | |
 
 ## Vague 3b
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | Backlog | — | — | — | |
+| T22b | Actions sur les processus depuis l'interface (terminer, tuer, arbre, groupe) | Sonnet high | M | T21, T18, T19 | Prêt | — | — | 2026-12-12 02:04 | |
 | T29 | Alerte « nouvelle application » (M4) | Sonnet medium | M | T04, T05, T19, T20, T28 | Fusionné | lot1-T29-new-app-alert | ee20a79..a004c54 | 2026-12-12 01:16 | |
 
 ## Vague 3c
@@ -269,3 +269,5 @@ Le plus récent en dernier.
 - 2026-12-12 01:48 — T21 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 01:48 — T21 : Prêt → En cours (agent)
 - 2026-12-12 02:01 — T21 : En cours (agent) → En revue (agent neuf)
+- 2026-12-12 02:04 — T21 : En revue (agent neuf) → Fusionné (fusion 68781fc)
+- 2026-12-12 02:04 — T22b : Backlog → Prêt (dépendances fusionnées)
