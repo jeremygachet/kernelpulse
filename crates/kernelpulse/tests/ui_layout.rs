@@ -101,7 +101,7 @@ fn history_tab_reads_injected_db() {
 }
 
 #[test]
-fn cr33_processes_tab_survives_a_very_narrow_window() {
+fn processes_tab_survives_a_very_narrow_window() {
     // A viewport narrower than the 900 px hint (tiling window managers ignore it) used to make
     // `f32::clamp(80.0, avail * 0.30)` panic once `avail * 0.30 < 80.0`.
     for width in [250.0, 120.0, 1.0] {

@@ -1,4 +1,5 @@
-//! Regression tests for the code-review findings on the GUI views (CR04, CR34..CR41).
+//! Behaviour tests of the GUI views (lazy database opening, settings reset, AI report labels,
+//! work kept off the UI thread, action enablement).
 
 mod common;
 
@@ -37,7 +38,7 @@ fn remove_db(path: &Path) {
 // CR04: the history tab reads the database read-only and does not cache a failed opening
 
 #[test]
-fn cr04_history_tab_does_not_create_the_database() {
+fn history_tab_does_not_create_the_database() {
     let db_path = common::temp_db_path();
     let mut app = common::test_app_with_db(db_path.clone());
     app.tab = Tab::History;
@@ -56,7 +57,7 @@ fn cr04_history_tab_does_not_create_the_database() {
 }
 
 #[test]
-fn cr04_history_tab_recovers_after_a_failed_opening() {
+fn history_tab_recovers_after_a_failed_opening() {
     // A directory where the database should be: the opening fails.
     let db_path = common::temp_db_path();
     std::fs::create_dir(&db_path).expect("directory in place of the database");
@@ -95,7 +96,7 @@ fn cr04_history_tab_recovers_after_a_failed_opening() {
 // CR34: Reset then Save keeps what the settings tab does not edit
 
 #[test]
-fn cr34_reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
+fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
     use kernelpulse_core::config::{IgnoreBinding, IgnoreRule, UiMode};
 
     let mut app = common::test_app(None);
@@ -237,7 +238,7 @@ fn prepare_and_send(h: &mut Harness<'static, App>, received: &Received) {
 // CR35: a report stays attributed to the process it was asked for
 
 #[test]
-fn cr35_report_keeps_the_label_of_the_process_it_was_asked_for() {
+fn report_keeps_the_label_of_the_process_it_was_asked_for() {
     let (app, received, release) = ai_app(801);
     let mut harness = common::harness(app);
     prepare_and_send(&mut harness, &received);
@@ -266,7 +267,7 @@ fn cr35_report_keeps_the_label_of_the_process_it_was_asked_for() {
 // CR40: what is sent is the question that is in the field
 
 #[test]
-fn cr40_send_never_uses_a_stale_question() {
+fn send_never_uses_a_stale_question() {
     use eframe::egui::accesskit::Role;
 
     let (app, received, release) = ai_app(801);
@@ -321,7 +322,7 @@ fn cr40_send_never_uses_a_stale_question() {
 // hold the collector lock while it touches the database
 
 #[test]
-fn cr37_prepare_does_not_create_the_database() {
+fn prepare_does_not_create_the_database() {
     let db_path = common::temp_db_path();
     let mut app = common::test_app_with_db(db_path.clone());
     app.tab = Tab::Ai;
@@ -349,7 +350,7 @@ fn cr37_prepare_does_not_create_the_database() {
 /// (the collector) must still be able to take the shared lock.
 #[cfg(target_os = "linux")]
 #[test]
-fn cr37_prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
+fn prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let dir = tempfile::tempdir().unwrap();
@@ -447,7 +448,7 @@ impl kernelpulse::ui::simple::IdentityProvider for SlowIdentity {
 }
 
 #[test]
-fn cr36_signature_check_runs_off_the_ui_thread_and_off_the_lock() {
+fn signature_check_runs_off_the_ui_thread_and_off_the_lock() {
     use kernelpulse_core::identity::Signature;
 
     let mut snapshot = common::fixture_snapshot();
@@ -544,7 +545,7 @@ fn terminate_is_enabled(app: App) -> bool {
 }
 
 #[test]
-fn cr41_terminate_is_enabled_for_the_flagged_process() {
+fn terminate_is_enabled_for_the_flagged_process() {
     // Control: same pid, same name, the process started before the anomaly.
     let app = problems_app_with(Anomaly {
         pid: 801,
@@ -558,7 +559,7 @@ fn cr41_terminate_is_enabled_for_the_flagged_process() {
 }
 
 #[test]
-fn cr41_terminate_is_disabled_when_the_pid_now_belongs_to_another_program() {
+fn terminate_is_disabled_when_the_pid_now_belongs_to_another_program() {
     // The anomaly was raised for "oldprogram" (pid 801), which exited; the pid is now firefox.
     let app = problems_app_with(Anomaly {
         pid: 801,
@@ -575,7 +576,7 @@ fn cr41_terminate_is_disabled_when_the_pid_now_belongs_to_another_program() {
 }
 
 #[test]
-fn cr41_terminate_is_disabled_when_the_process_started_after_the_anomaly() {
+fn terminate_is_disabled_when_the_process_started_after_the_anomaly() {
     // Same name, but the process with this pid started (fixture: 1_699_990_801) after the
     // anomaly was first seen: it is a new process that got the pid.
     let app = problems_app_with(Anomaly {
@@ -603,7 +604,7 @@ struct DiagWorld {
 }
 
 #[test]
-fn cr38_diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
+fn diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
     use kernelpulse::ui::diagnostic_view::{AiState, DbInfo, DiagnosticInput, DiagnosticUi, show};
     use kernelpulse::ui::live::SourceMode;
     use kernelpulse_core::diag::Inventory;
@@ -697,7 +698,7 @@ impl kernelpulse_core::ipc::MaintenanceRunner for GatedMaintenance {
 }
 
 #[test]
-fn cr39_manual_purge_does_not_block_the_frame() {
+fn manual_purge_does_not_block_the_frame() {
     let mut app = common::test_app(None);
     app.tab = Tab::Settings;
     let (release, gate) = channel();

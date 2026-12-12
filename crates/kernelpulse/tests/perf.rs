@@ -1,4 +1,4 @@
-//! Owned by T17: the interface costs next to nothing when nobody looks at it, and reads the
+//! The interface costs next to nothing when nobody looks at it, and reads the
 //! priority of a process only for the rows that are on screen.
 
 mod common;

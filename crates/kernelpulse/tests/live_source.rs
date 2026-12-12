@@ -184,7 +184,7 @@ fn gui_falls_back_when_no_collector() {
 }
 
 #[test]
-fn cr63_refresh_interval_is_bounded() {
+fn refresh_interval_is_bounded() {
     // `Instant + Duration` overflows (and panics on Windows) for an astronomical interval, and
     // a settings file can hold any number: the interval the sources add is always bounded.
     assert_eq!(refresh_interval(u64::MAX), Duration::from_secs(60));
@@ -193,7 +193,7 @@ fn cr63_refresh_interval_is_bounded() {
 }
 
 #[test]
-fn cr32_connecting_source_does_not_block_its_creator() {
+fn connecting_source_does_not_block_its_creator() {
     let running = collector();
     let started = Instant::now();
     let mut source = LiveSource::connecting(genuine_link(&running.endpoint), 1000);
@@ -210,7 +210,7 @@ fn cr32_connecting_source_does_not_block_its_creator() {
 
 #[cfg(unix)]
 #[test]
-fn cr32_stuck_collector_does_not_block_the_creator() {
+fn stuck_collector_does_not_block_the_creator() {
     // Something accepts on the collector's socket but never says Hello.
     let dir = tempfile::tempdir().unwrap();
     let endpoint = endpoint_in(&dir);

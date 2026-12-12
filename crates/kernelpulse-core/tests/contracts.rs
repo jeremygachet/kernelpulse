@@ -241,7 +241,7 @@ fn settings_legacy_model_fills_missing_claude_entry_only() {
 }
 
 #[test]
-fn cr63_refresh_ms_is_clamped_on_load() {
+fn refresh_ms_is_clamped_on_load() {
     // A hand-edited or damaged file must not make `Instant + Duration` overflow at every start.
     let huge: Settings =
         serde_json::from_str(r#"{"refresh_ms":18446744073709551615}"#).expect("settings");
