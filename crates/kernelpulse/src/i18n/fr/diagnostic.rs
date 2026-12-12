@@ -1,5 +1,179 @@
 //! Owned by T15.
 //!
-//! French catalog, domain `diagnostic`: (key, text) pairs.
+//! French catalog, domain `diagnostic`: (key, text) pairs sorted by key.
 
-pub const ENTRIES: &[(&str, &str)] = &[];
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("diagnostic.activity.title", "Activité"),
+    ("diagnostic.ai.check", "Vérifier"),
+    ("diagnostic.ai.checking", "Vérification..."),
+    ("diagnostic.ai.configured", "Configuré, pas encore vérifié"),
+    ("diagnostic.ai.not_configured", "Non configuré"),
+    ("diagnostic.ai.provider", "Fournisseur : {name}"),
+    ("diagnostic.ai.reachable", "Joignable ({detail})"),
+    ("diagnostic.ai.reading", "Lecture de la configuration..."),
+    ("diagnostic.ai.title", "Fournisseur d'IA"),
+    ("diagnostic.ai.unreachable", "Injoignable : {error}"),
+    (
+        "diagnostic.ai.worker_stopped",
+        "la vérification s'est arrêtée de façon inattendue",
+    ),
+    ("diagnostic.cap.available", "Disponible"),
+    ("diagnostic.cap.partial", "Limité"),
+    ("diagnostic.cap.unavailable", "Indisponible"),
+    ("diagnostic.capabilities.title", "Capacités"),
+    (
+        "diagnostic.collector.absent",
+        "Collecteur arrêté \u{2014} données en direct uniquement",
+    ),
+    (
+        "diagnostic.collector.consumption",
+        "Consommation du collecteur : CPU {cpu} %, mémoire {mem}",
+    ),
+    ("diagnostic.collector.delay", "Retard : {secs} s"),
+    (
+        "diagnostic.collector.fixed",
+        "Données figées (aucun collecteur)",
+    ),
+    (
+        "diagnostic.collector.last_sample",
+        "Dernier échantillon : il y a {age} s",
+    ),
+    (
+        "diagnostic.collector.refused",
+        "Collecteur refusé \u{2014} programme inattendu, l'interface mesure par elle-même",
+    ),
+    (
+        "diagnostic.collector.running",
+        "Collecteur actif (PID {pid})",
+    ),
+    (
+        "diagnostic.collector.store_error",
+        "Historique non écrit : {error}",
+    ),
+    ("diagnostic.collector.title", "Collecteur"),
+    ("diagnostic.copied", "Rapport copié"),
+    ("diagnostic.copy_report", "Copier le rapport de diagnostic"),
+    (
+        "diagnostic.cpu.breakdown",
+        "Temps CPU : utilisateur {user} %, système {system} %, attente E/S {iowait} %, interruptions {irq} %, volé {steal} %, inactif {idle} %",
+    ),
+    (
+        "diagnostic.cpu.breakdown_none",
+        "Répartition du temps CPU : non disponible sur ce système",
+    ),
+    ("diagnostic.cpu.core", "CPU {n}"),
+    ("diagnostic.db.last_purge", "Dernière purge : {when}"),
+    ("diagnostic.db.never", "jamais"),
+    (
+        "diagnostic.db.no_file",
+        "pas encore de fichier d'historique",
+    ),
+    ("diagnostic.db.size", "Taille : {size}"),
+    ("diagnostic.db.title", "Base d'historique"),
+    (
+        "diagnostic.disks.io",
+        "Débit des disques : lecture {read}, écriture {write}",
+    ),
+    (
+        "diagnostic.disks.usage",
+        "{mount} : {free} libres sur {total}",
+    ),
+    (
+        "diagnostic.inv.cores",
+        "{physical} cœurs physiques, {logical} CPU logiques",
+    ),
+    ("diagnostic.inv.cpu", "Processeur : {name}"),
+    (
+        "diagnostic.inv.disk",
+        "Disque : {name} ({mount}, {fs}, {size})",
+    ),
+    ("diagnostic.inv.freq", "Fréquence maximale : {mhz} MHz"),
+    ("diagnostic.inv.gpu", "Graphique : {name}"),
+    (
+        "diagnostic.inv.gpu_none",
+        "Graphique : aucune information disponible",
+    ),
+    (
+        "diagnostic.inv.gpu_vram",
+        "Graphique : {name} ({vram} de mémoire vidéo)",
+    ),
+    ("diagnostic.inv.host", "Ordinateur : {name}"),
+    ("diagnostic.inv.kernel", "Noyau : {name}"),
+    ("diagnostic.inv.memory", "Mémoire : {mem}, swap {swap}"),
+    ("diagnostic.inv.net", "Interface réseau : {name}"),
+    (
+        "diagnostic.inv.net_mac",
+        "Interface réseau : {name} ({mac})",
+    ),
+    ("diagnostic.inv.os", "Système : {name}"),
+    ("diagnostic.inventory.title", "Matériel"),
+    ("diagnostic.mem.available", "Disponible sans swap : {size}"),
+    ("diagnostic.mem.cache", "Cache et tampons : {size}"),
+    ("diagnostic.mem.swap", "Swap : {used} sur {total}"),
+    (
+        "diagnostic.mem.swap_io",
+        "Trafic de swap : entrant {sin}, sortant {sout}",
+    ),
+    (
+        "diagnostic.mem.used",
+        "Mémoire utilisée : {used} sur {total}",
+    ),
+    (
+        "diagnostic.metric.collector.history",
+        "Enregistrement de l'historique",
+    ),
+    (
+        "diagnostic.metric.cpu.breakdown",
+        "Répartition du temps CPU",
+    ),
+    ("diagnostic.metric.gpu.usage", "Utilisation du GPU"),
+    (
+        "diagnostic.metric.io.other_users",
+        "Activité disque des programmes des autres utilisateurs",
+    ),
+    (
+        "diagnostic.metric.sensors.temperature",
+        "Capteurs de température",
+    ),
+    ("diagnostic.metric.unknown", "Mesure {key}"),
+    ("diagnostic.net.rate", "{name} : reçu {rx}, envoyé {tx}"),
+    (
+        "diagnostic.reason.access_denied",
+        "Accès refusé par le système",
+    ),
+    (
+        "diagnostic.reason.collector_not_running",
+        "Le collecteur n'est pas lancé",
+    ),
+    (
+        "diagnostic.reason.needs_admin",
+        "Nécessite les droits d'administrateur",
+    ),
+    ("diagnostic.reason.no_gpu_detected", "Aucun GPU détecté"),
+    (
+        "diagnostic.reason.no_sensors_detected",
+        "Aucun capteur détecté",
+    ),
+    (
+        "diagnostic.reason.not_supported_on_os",
+        "Non pris en charge sur ce système d'exploitation",
+    ),
+    ("diagnostic.reason.unknown", "Raison {key}"),
+    (
+        "diagnostic.report.title",
+        "Rapport de diagnostic KernelPulse",
+    ),
+    ("diagnostic.title", "Diagnostic"),
+    (
+        "diagnostic.warning.autostart_exe_missing",
+        "Le programme de démarrage automatique est introuvable",
+    ),
+    (
+        "diagnostic.warning.autostart_hash_changed",
+        "Le programme de démarrage automatique a changé depuis l'installation",
+    ),
+    (
+        "diagnostic.warning.unknown",
+        "Avertissement inconnu ({key})",
+    ),
+];
