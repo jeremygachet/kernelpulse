@@ -10,15 +10,15 @@ Dernière mise à jour : 2026-12-12
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 5 |
-| Prêt | 0 |
+| Backlog | 3 |
+| Prêt | 2 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 32 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 33 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 32 / 38**
+**Fusionné : 33 / 38**
 
 ## Statuts
 
@@ -71,7 +71,7 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T06 | Préréglages et estimation de taille | Sonnet low | S | T01 | Fusionné | lot1-T06-presets | c97cdbf..6e837bf | 2026-12-11 21:50 | |
 | T10 | Clés dans le trousseau, choix du fournisseur | Sonnet medium | M | T08, T09, T05 | Fusionné | lot1-T10-keys | a11e740..be71b3f | 2026-12-11 22:46 | |
 | T11 | Démarrage avec la session (sûr) | Sonnet medium | M | T04 | Fusionné | lot1-T11-autostart | 240e7ae..5f046f3 | 2026-12-11 22:24 | |
-| T12 | Guide de compilation locale | Haiku low | S | T01 | En revue (agent neuf) | lot1-T12-build-guide | c97cdbf..4b2f388 | 2026-12-11 21:50 | |
+| T12 | Guide de compilation locale | Haiku low | S | T01 | Fusionné | lot1-T12-build-guide | 4b2f388..9b2dd75 | 2026-12-12 05:58 | |
 
 ## Vague 2
 
@@ -123,8 +123,8 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| T23 | Revue de sécurité | Sonnet high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T24 |
-| T24 | Revue globale de la branche | Sonnet high | M | toutes les tâches T01–T32 | Backlog | — | — | — | Parallèle à T23 |
+| T23 | Revue de sécurité | Sonnet high | M | toutes les tâches T01–T32 | Prêt | — | — | 2026-12-12 05:58 | Parallèle à T24 |
+| T24 | Revue globale de la branche | Sonnet high | M | toutes les tâches T01–T32 | Prêt | — | — | 2026-12-12 05:58 | Parallèle à T23 |
 
 ## Vague 4c
 
@@ -282,3 +282,6 @@ Le plus récent en dernier.
 - 2026-12-12 03:02 — T22 : En revue (agent neuf) → Fusionné (fusion 090f161)
 - 2026-12-12 03:07 — T31 : En cours (agent) → En revue (agent neuf)
 - 2026-12-12 03:15 — T31 : En revue (agent neuf) → Fusionné (fusion 21c2a9a)
+- 2026-12-12 05:58 — T12 : En revue (agent neuf) → Fusionné (fusion e7f63e3)
+- 2026-12-12 05:58 — T23 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-12 05:58 — T24 : Backlog → Prêt (dépendances fusionnées)
