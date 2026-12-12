@@ -3,11 +3,21 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use eframe::Storage as _;
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::columns::{ColumnConfig, ColumnId};
-use kernelpulse::ui::{SortKey, Tab};
+use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
+use kernelpulse::ui::process_table::group_programs;
+use kernelpulse::ui::{App, SortKey, Tab};
+use kernelpulse_core::actions::{
+    Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
+};
+use kernelpulse_core::config::Os;
+use kernelpulse_core::model::ProcInfo;
 
 /// In-memory stand-in for the storage eframe hands to the application.
 #[derive(Default)]
@@ -103,4 +113,161 @@ fn damaged_state_falls_back_to_defaults() {
     app.restore_state(&storage);
     assert_eq!(app.columns, ColumnConfig::default());
     assert_eq!(app.tab, Tab::Processes);
+}
+
+/// Three instances of one program, 10 % CPU and 20 MiB each.
+fn three_workers() -> Vec<ProcInfo> {
+    let template = common::fixture_snapshot().processes[0].clone();
+    (0..3)
+        .map(|i| ProcInfo {
+            pid: 5000 + i,
+            name: "worker".to_string(),
+            cpu: 10.0,
+            mem: 20 * 1024 * 1024,
+            ..template.clone()
+        })
+        .collect()
+}
+
+#[test]
+fn grouping_sums_cpu_and_mem() {
+    let groups = group_programs(&three_workers(), "");
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    assert_eq!(group.name, "worker");
+    assert_eq!(group.count, 3);
+    assert_eq!(group.members.len(), 3);
+    assert!((group.cpu - 30.0).abs() < 1e-3, "cpu {}", group.cpu);
+    assert_eq!(group.mem, 60 * 1024 * 1024);
+}
+
+fn grouped_harness(filter: &str) -> Harness<'static, App> {
+    let mut app = common::test_app(None);
+    app.group_by_program = true;
+    app.filter = filter.to_string();
+    let mut harness = common::harness(app);
+    harness.run();
+    harness
+}
+
+/// Clicks at the far right of the row whose name cell contains `text`: the labels of the cells
+/// take the clicks that land on them.
+fn click_row(harness: &mut Harness<'static, App>, text: &str, button: egui::PointerButton) {
+    let y = harness.get_by_label_contains(text).rect().center().y;
+    let pos = egui::pos2(common::WINDOW_SIZE.x - 40.0, y);
+    harness.hover_at(pos);
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+    }
+    harness.run();
+}
+
+#[test]
+fn group_expands_to_instances() {
+    let mut harness = grouped_harness("");
+    harness.get_by_label_contains("Web Content (2)");
+    assert!(
+        harness.query_by_label("822").is_none(),
+        "collapsed: no instance row"
+    );
+
+    click_row(
+        &mut harness,
+        "Web Content (2)",
+        egui::PointerButton::Primary,
+    );
+    harness.get_by_label("822");
+    harness.get_by_label("823");
+    assert!(
+        harness.state().selected.is_none(),
+        "a group is not selected"
+    );
+
+    click_row(
+        &mut harness,
+        "Web Content (2)",
+        egui::PointerButton::Primary,
+    );
+    assert!(harness.query_by_label("822").is_none(), "collapsed again");
+}
+
+#[test]
+fn filter_applies_to_groups() {
+    let snapshot = common::fixture_snapshot();
+    let groups = group_programs(&snapshot.processes, "web");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        (groups[0].name.as_str(), groups[0].count),
+        ("Web Content", 2)
+    );
+    assert!(group_programs(&snapshot.processes, "no-such-program").is_empty());
+
+    let harness = grouped_harness("rsyslogd");
+    harness.get_by_label_contains("rsyslogd (1)");
+    assert!(harness.query_by_label_contains("firefox").is_none());
+    assert!(harness.query_by_label_contains("Web Content").is_none());
+}
+
+/// Records every request instead of sending it.
+struct MockRunner {
+    calls: Arc<Mutex<Vec<ActionRequest>>>,
+}
+
+impl ActionRunner for MockRunner {
+    fn os(&self) -> Os {
+        Os::Linux
+    }
+
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan {
+        plan(scope, target, procs, &ProtectedList::empty(), 4_000_000_000)
+    }
+
+    fn run(&self, request: &ActionRequest, _procs: &[ProcInfo]) -> Result<TreeReport, ActionError> {
+        self.calls.lock().expect("calls").push(request.clone());
+        Ok(TreeReport {
+            sent: vec![request.target.pid],
+            failed: vec![],
+        })
+    }
+}
+
+#[test]
+fn group_row_menu_terminates_all_instances() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut app = common::test_app(None);
+    app.group_by_program = true;
+    app.set_action_runner(Box::new(MockRunner {
+        calls: calls.clone(),
+    }));
+    let mut harness = common::harness(app);
+    harness.run();
+
+    click_row(
+        &mut harness,
+        "Web Content (2)",
+        egui::PointerButton::Secondary,
+    );
+    harness
+        .get_by_label("Terminate all instances of Web Content")
+        .click();
+    harness.run();
+    harness.get_by_label("Terminate all instances of Web Content?");
+    assert!(calls.lock().expect("calls").is_empty(), "nothing sent yet");
+
+    harness
+        .get_by_role_and_label(Role::Button, "Terminate")
+        .click();
+    harness.run();
+
+    let calls = calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1, "one call for the whole group");
+    assert_eq!(calls[0].scope, Scope::Group);
+    assert_eq!(calls[0].action, Action::Terminate);
+    assert_eq!(calls[0].target.name, "Web Content");
 }
