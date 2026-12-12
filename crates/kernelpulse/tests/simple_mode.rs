@@ -724,3 +724,122 @@ fn cr30_mixed_group_is_not_shown_as_verified() {
     assert_eq!(harness.query_all_by_label_contains(PUBLISHER).count(), 0);
     harness.get_by_label_contains("different files");
 }
+
+/// A provider that records the thread it is called on and holds the answer back until released.
+struct Gated {
+    ui_thread: std::thread::ThreadId,
+    called_on: Arc<Mutex<Vec<std::thread::ThreadId>>>,
+    released: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl IdentityProvider for Gated {
+    fn identify(&self, exe: &Path, lang: Lang) -> AppIdentity {
+        let me = std::thread::current().id();
+        self.called_on.lock().expect("calls").push(me);
+        // On the UI thread never wait: the test then fails fast instead of hanging.
+        if me != self.ui_thread {
+            let start = std::time::Instant::now();
+            while !self.released.load(std::sync::atomic::Ordering::SeqCst)
+                && start.elapsed() < std::time::Duration::from_secs(10)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        Scripted {
+            signature: verified(),
+        }
+        .identify(exe, lang)
+    }
+}
+
+/// Runs frames until `done` holds, or fails after a while.
+fn run_until(
+    harness: &mut Harness<'static, App>,
+    what: &str,
+    done: impl Fn(&Harness<'_, App>) -> bool,
+) {
+    for _ in 0..500 {
+        harness.run();
+        if done(harness) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+fn gated_app(
+    anomalies: Vec<Anomaly>,
+) -> (
+    App,
+    Arc<Mutex<Vec<std::thread::ThreadId>>>,
+    Arc<std::sync::atomic::AtomicBool>,
+) {
+    let called_on = Arc::new(Mutex::new(Vec::new()));
+    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut app = App::new_for_test(
+        settings(Some(UiMode::Simple), Lang::En, ThemePref::Dark),
+        snapshot(),
+        common::temp_db_path(),
+    );
+    app.set_identity_provider(Box::new(Gated {
+        ui_thread: std::thread::current().id(),
+        called_on: called_on.clone(),
+        released: released.clone(),
+    }));
+    app.simple.identity_lookup_inline = false;
+    inject(&app, anomalies);
+    (app, called_on, released)
+}
+
+#[test]
+fn cr31_identities_are_resolved_off_the_ui_thread() {
+    let (app, called_on, released) = gated_app(vec![]);
+    let mut harness = common::harness(app);
+    harness.run();
+    let ui = std::thread::current().id();
+    assert!(
+        called_on.lock().expect("calls").iter().all(|t| *t != ui),
+        "the signature / package check ran on the UI thread"
+    );
+    assert_eq!(
+        harness.query_all_by_label_contains(PUBLISHER).count(),
+        0,
+        "the plain identity is shown until the lookup lands"
+    );
+    harness.get_by_label("3 processes");
+
+    released.store(true, std::sync::atomic::Ordering::SeqCst);
+    run_until(&mut harness, "the publisher to appear", |h| {
+        h.query_all_by_label_contains(PUBLISHER).count() > 0
+    });
+}
+
+#[test]
+fn cr31_ignore_waits_for_the_resolved_identity() {
+    let anomalies = vec![anomaly(
+        801,
+        "firefox",
+        AnomalyKind::MemoryHog,
+        Severity::Warning,
+    )];
+    let (app, _called_on, released) = gated_app(anomalies);
+    let mut harness = common::harness(app);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore in future")
+        .click();
+    harness.run();
+    assert!(
+        rules(harness.state()).is_empty(),
+        "no rule may be bound to an identity that is not known yet"
+    );
+
+    released.store(true, std::sync::atomic::Ordering::SeqCst);
+    run_until(&mut harness, "the ignore rule", |h| {
+        !rules(h.state()).is_empty()
+    });
+    let added = rules(harness.state());
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].binding, IgnoreBinding::Publisher(PUBLISHER.into()));
+}

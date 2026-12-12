@@ -91,6 +91,9 @@ pub struct SimpleUi {
     identities: HashMap<(String, Lang), (Instant, AppIdentity)>,
     /// Offset of the local time zone, for the clock labels of the timeline.
     pub utc_offset_secs: i32,
+    /// Identities are looked up on the calling thread instead of a worker (tests only: it makes
+    /// the first frame deterministic). The application always uses the worker.
+    pub identity_lookup_inline: bool,
 }
 
 impl SimpleUi {
@@ -103,6 +106,7 @@ impl SimpleUi {
             store: None,
             identities: HashMap::new(),
             utc_offset_secs: timeline::local_utc_offset_secs(),
+            identity_lookup_inline: false,
         }
     }
 
