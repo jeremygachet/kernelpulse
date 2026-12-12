@@ -468,6 +468,11 @@ impl FrameReader {
             if let Some(msg) = self.take_message()? {
                 return Ok(Some(msg));
             }
+            // A peer that keeps a frame alive with a trickle of bytes never makes a read time
+            // out: the limit is checked before every read, not only when one times out.
+            if self.stalled() {
+                return Err(IpcError::Timeout);
+            }
             let mut chunk = [0u8; 16 * 1024];
             match r.read(&mut chunk) {
                 Ok(0) => return Err(IpcError::Closed),
@@ -485,10 +490,7 @@ impl FrameReader {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
-                    if self
-                        .partial_since
-                        .is_some_and(|since| since.elapsed() > self.stall_limit)
-                    {
+                    if self.stalled() {
                         return Err(IpcError::Timeout);
                     }
                     return Ok(None);
@@ -496,6 +498,12 @@ impl FrameReader {
                 Err(e) => return Err(from_io(e)),
             }
         }
+    }
+
+    /// Whether the oldest unfinished frame has been arriving for longer than the stall limit.
+    fn stalled(&self) -> bool {
+        self.partial_since
+            .is_some_and(|since| since.elapsed() > self.stall_limit)
     }
 
     /// Decodes the first frame of the buffer if it is complete.
