@@ -277,6 +277,41 @@ mod tests {
     }
 
     #[test]
+    fn home_paths_inside_an_argument() {
+        // CR47: the user name is masked wherever the home directory appears in the text.
+        assert_eq!(
+            redact_home("--config=/home/alice/app.toml"),
+            "--config=/home/<user>/app.toml"
+        );
+        assert_eq!(redact_home("file:///home/alice/x"), "file:///home/<user>/x");
+        assert_eq!(redact_home("D:\\Users\\alice\\x"), "D:\\Users\\<user>\\x");
+        assert_eq!(redact_home("C:\\USERS\\alice\\x"), "C:\\USERS\\<user>\\x");
+        assert_eq!(
+            redact_home("-Dpath=C:\\Users\\alice"),
+            "-Dpath=C:\\Users\\<user>"
+        );
+        assert_eq!(
+            redact_home("/home/alice/x:/Users/bob/y"),
+            "/home/<user>/x:/Users/<user>/y"
+        );
+        assert_eq!(
+            redact_home("C:\\Users\\John Doe\\a.exe"),
+            "C:\\Users\\<user>\\a.exe"
+        );
+        // Not a home directory.
+        assert_eq!(redact_home("/homework/x"), "/homework/x");
+        assert_eq!(redact_home("/opt/users/x"), "/opt/users/x");
+    }
+
+    #[test]
+    fn home_redaction_is_idempotent() {
+        for s in ["/home/alice/x", "--a=/home/alice", "C:\\Users\\Bob\\x"] {
+            let once = redact_home(s);
+            assert_eq!(redact_home(&once), once);
+        }
+    }
+
+    #[test]
     fn redacts_non_ascii_home() {
         assert_eq!(redact_home("/home/élodie/x"), "/home/<user>/x");
         assert_eq!(
