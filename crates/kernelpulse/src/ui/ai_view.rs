@@ -457,17 +457,33 @@ fn provider_summary(settings: &Settings) -> String {
     }
 }
 
+/// Builds the dossier of `pid`. The history is read read-only (the collector is the only writer)
+/// and without the collector lock: the lock is taken once to read the name of the program, then
+/// again, after the database was read, to read the live data.
 fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
+    let name = {
+        let g = app.collector.shared.lock().ok()?;
+        g.snapshot
+            .processes
+            .iter()
+            .find(|p| p.pid == pid)?
+            .name
+            .clone()
+    };
+    let (past, starts) = if app.db_path.exists() {
+        match Store::open_read_only(&app.db_path) {
+            Ok(s) => (
+                s.anomalies_for(&name, 10).unwrap_or_default(),
+                s.start_count(&name, now_ts() - 86_400.0).ok(),
+            ),
+            Err(_) => (Vec::new(), None),
+        }
+    } else {
+        (Vec::new(), None)
+    };
     let g = app.collector.shared.lock().ok()?;
     let procs = &g.snapshot.processes;
     let p = procs.iter().find(|p| p.pid == pid)?;
-    let (past, starts) = match Store::open(&app.db_path) {
-        Ok(s) => (
-            s.anomalies_for(&p.name, 10).unwrap_or_default(),
-            s.start_count(&p.name, now_ts() - 86_400.0).ok(),
-        ),
-        Err(_) => (Vec::new(), None),
-    };
     Some(build(&ContextInput {
         proc_: p,
         parent: p.ppid.and_then(|pp| procs.iter().find(|x| x.pid == pp)),
