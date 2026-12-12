@@ -354,4 +354,120 @@ mod tests {
         );
         assert_eq!(redact_home("/home/élodie"), "/home/<user>");
     }
+
+    // ---- F06: multi-word arguments, headers, credentials, glued -p, Windows paths
+
+    fn assert_no_leak(input: &str, needles: &[&str]) {
+        let out = redact_for_storage(input);
+        for n in needles {
+            assert!(!out.contains(n), "{n:?} leaked: {input} -> {out}");
+        }
+        // The redaction must be stable when applied to its own output (migration re-runs it).
+        assert_eq!(redact_for_storage(&out), out, "not idempotent: {input}");
+    }
+
+    #[test]
+    fn masks_secret_inside_a_shell_c_argument() {
+        assert_no_leak(r#"sh -c "mysql --password hunter2""#, &["hunter2"]);
+        assert_no_leak(r#"bash -c 'curl --token=abc123 http://x'"#, &["abc123"]);
+        let args = v(&["sh", "-c", "mysql --password hunter2 -e 'select 1'"]);
+        let out = redact_args(&args).join(" ");
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(out.contains("mysql"), "{out}");
+    }
+
+    #[test]
+    fn keeps_a_multiword_argument_without_secret() {
+        let args = v(&["app", "--title", "hello big world", "C:\\Program Files\\x"]);
+        assert_eq!(redact_args(&args), args);
+    }
+
+    #[test]
+    fn masks_authorization_and_cookie_headers() {
+        assert_no_leak(
+            r#"curl -H "Authorization: Bearer abc123" https://x/y"#,
+            &["abc123"],
+        );
+        assert_no_leak(
+            r#"curl --header "Cookie: sid=abc123" https://x"#,
+            &["abc123"],
+        );
+        assert_no_leak(
+            r#"curl --header="X-Api-Token: abc123" https://x"#,
+            &["abc123"],
+        );
+        assert_no_leak(
+            r#"curl -H"Authorization: Bearer abc123" https://x"#,
+            &["abc123"],
+        );
+        let out = redact_args(&v(&["curl", "-H", "Accept: application/json"]));
+        assert_eq!(out, v(&["curl", "-H", "Accept: application/json"]));
+        let out = redact_args(&v(&["curl", "-H", "Authorization: Bearer abc123"]));
+        assert_eq!(out[2], format!("Authorization: {MASK}"));
+    }
+
+    #[test]
+    fn masks_the_password_of_user_colon_password() {
+        assert_no_leak("curl -u alice:s3cretpw https://x", &["s3cretpw"]);
+        assert_no_leak("curl --user alice:s3cretpw https://x", &["s3cretpw"]);
+        assert_no_leak("curl --user=alice:s3cretpw https://x", &["s3cretpw"]);
+        assert_no_leak("curl -ualice:s3cretpw https://x", &["s3cretpw"]);
+        let out = redact_args(&v(&["curl", "-u", "alice:s3cretpw"]));
+        assert_eq!(out[2], format!("alice:{MASK}"));
+        // No password part: nothing to hide.
+        assert_eq!(
+            redact_args(&v(&["ps", "-u", "root"])),
+            v(&["ps", "-u", "root"])
+        );
+    }
+
+    #[test]
+    fn masks_a_glued_dash_p_value() {
+        assert_no_leak("mysql -pS3cretPw -e 'select 1'", &["S3cretPw"]);
+        assert_no_leak("mysql -pPassword1 db", &["Password1"]);
+        assert_eq!(
+            redact_args(&v(&["mysql", "-pS3cretPw"])),
+            v(&["mysql", &format!("-p{MASK}")])
+        );
+        // Ports and well-known flags are not passwords.
+        let keep = v(&["nc", "-p8080", "-profile", "-print0", "-p"]);
+        assert_eq!(redact_args(&keep), keep);
+    }
+
+    #[test]
+    fn windows_path_ending_in_a_backslash_does_not_swallow_the_rest() {
+        let out = redact_for_storage(r#"app --dir "C:\foo\" --password hunter2"#);
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(out.contains("--dir"), "{out}");
+        let args = split_command_line(r#"app --dir "C:\foo\" --password hunter2"#);
+        assert_eq!(
+            args,
+            v(&["app", "--dir", "C:\\foo\\", "--password", "hunter2"])
+        );
+        // A genuinely escaped quote still works.
+        assert_eq!(
+            split_command_line(r#"say "he said \"hi\" ok" x"#),
+            v(&["say", "he said \"hi\" ok", "x"])
+        );
+    }
+
+    #[test]
+    fn open_quote_fails_closed() {
+        assert_no_leak(r#"app "notes: my secret value"#, &["my secret value"]);
+        assert_no_leak(r#"app --user O'Brien --password hunter2"#, &["hunter2"]);
+        assert_no_leak(r#"mysql -p"S3cretPw"#, &["S3cretPw"]);
+        // The tail of an unterminated quote is masked as a whole.
+        let out = redact_for_storage(r#"app --name "unterminated tail"#);
+        assert!(!out.contains("unterminated"), "{out}");
+        assert!(out.starts_with("app --name"), "{out}");
+    }
+
+    #[test]
+    fn whitespace_plus_sensitive_word_masks_the_whole_argument() {
+        let out = redact_args(&v(&["echo", "the password is hunter2"]));
+        assert_eq!(out, v(&["echo", MASK]));
+        // The program path (argument 0) may contain such words.
+        let exe = v(&["C:\\Program Files\\Key Manager\\km.exe", "--help"]);
+        assert_eq!(redact_args(&exe), exe);
+    }
 }
