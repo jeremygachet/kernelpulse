@@ -492,6 +492,56 @@ fn no_two_modals_at_once() {
 }
 
 #[test]
+fn purge_confirmation_never_stacks_with_the_tour() {
+    const CONFIRM_TEXT: &str = "cannot be undone";
+    // A purge confirmation already open when the tour starts is dismissed (nothing was
+    // confirmed), so that the card does not hide its buttons.
+    let mut app = app_in(Lang::En, ThemePref::Dark, UiMode::Advanced);
+    app.tab = Tab::Settings;
+    let mut h = common::harness(app);
+    frames(&mut h, 3, &[]);
+    h.get_by_label_contains("Purge now").click();
+    frames(&mut h, 3, &[]);
+    h.get_by_label_contains(CONFIRM_TEXT);
+    h.state_mut()
+        .start_tour(Tour::full(&TABLE, UiMode::Advanced), content);
+    frames(&mut h, 4, &[]);
+    assert!(
+        h.query_by_label_contains(CONFIRM_TEXT).is_none(),
+        "the purge confirmation stayed under the card"
+    );
+    card_rect(&h);
+
+    // On the Settings step the pointer works (the tour has no scrim) but the purge button must
+    // not open the confirmation.
+    for _ in 0..3 {
+        button(&h, "Next").click();
+        frames(&mut h, 3, &[]);
+    }
+    assert_eq!(h.state().tab, Tab::Settings);
+    assert!(
+        h.query_by_label_contains(CONFIRM_TEXT).is_none(),
+        "the dismissed confirmation came back on the Settings step"
+    );
+    h.get_by_label_contains("Purge now").click();
+    frames(&mut h, 4, &[]);
+    assert!(
+        h.query_by_label_contains(CONFIRM_TEXT).is_none(),
+        "the purge confirmation opened over the card"
+    );
+    assert!(h.state().tour.is_active());
+    card_rect(&h);
+
+    // Escape ends the tour only, and Enter is not taken by a dialog that is not there.
+    h.key_press(Key::Escape);
+    frames(&mut h, 3, &[]);
+    assert!(!h.state().tour.is_active());
+    h.get_by_label_contains("Purge now").click();
+    frames(&mut h, 3, &[]);
+    h.get_by_label_contains(CONFIRM_TEXT);
+}
+
+#[test]
 fn f1_during_tour_does_not_stack_modals() {
     let mut h = common::harness(tour_app());
     frames(&mut h, 4, &[]);
