@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText};
 
+use super::help::SettingsTopic;
 use super::{App, icons, local_time, theme, widgets};
 use crate::tr;
 use kernelpulse_core::config::{
@@ -286,8 +287,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_else(|| preset_of(&app.settings_draft.retention));
     let mut ask_purge = false;
 
-    ui.heading(tr!("retention.title"));
+    super::settings_view::heading_with_help(ui, tr!("retention.title"), SettingsTopic::Retention);
     ui.label(RichText::new(tr!("retention.intro")).weak());
+    super::settings_view::helper(ui, SettingsTopic::Retention);
 
     let draft = &mut app.settings_draft;
     let mut picked = None;
@@ -517,7 +519,13 @@ fn flush_section(app: &mut App, ui: &mut egui::Ui) {
     let t = theme::current(&ctx);
 
     ui.add_space(8.0);
-    let heading = ui.heading(tr!("retention.flush.title"));
+    // The permanent explanation of this section is `retention.flush.help` below; the "?" icon
+    // only opens the help page that points here.
+    let heading = super::settings_view::heading_with_help(
+        ui,
+        tr!("retention.flush.title"),
+        SettingsTopic::Flush,
+    );
     if std::mem::take(&mut app.retention_ui.scroll_to_flush) {
         heading.scroll_to_me(Some(egui::Align::TOP));
     }

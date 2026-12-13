@@ -85,7 +85,7 @@ fn ai_help_states_key_is_in_keyring_and_nothing_is_sent_without_click() {
         "trousseau",
         "jamais",
         "journaux",
-        "clic",
+        "cliquez",
         "masqu",
         "se tromper",
         "claude",
