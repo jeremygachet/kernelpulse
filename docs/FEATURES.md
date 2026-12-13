@@ -4,6 +4,8 @@ English | [Français](FEATURES.fr.md)
 
 *Status as of 6 December 2026 — commit `ac32076` (initialisation).*
 
+*Updated 13 December 2026: the follow-up **lot 1b** (batched writes, usage help, guided tour; [plan](superpowers/plans/2026-12-13-lot1b.md)) is specified below (H11, H16–H18, J9, section L). Every line it adds is ⬜: nothing is implemented yet. “Lot 1b” designates this follow-up lot, not the sub-lot “1b — Retention” of the roadmap.*
+
 This report lists the features planned for the process manager, states for each one its **current status**, the tool that inspired it, the **Linux / Windows support** and a suggested **priority**. It serves as the basis for deciding what comes next before writing new code.
 The comparative study of existing tools is in [ANALYSIS.md](ANALYSIS.md); the visual identity, theme and components are defined in the [design guide](DESIGN-GUIDE.md).
 
@@ -52,11 +54,11 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | E. History | 7 | 0 | 7 | Solid database; mainly missing the **background collection** and temporal replay |
 | F. Anomaly detection | 9 | 0 | 9 | 8 active rules; allowlist, notifications, security rules missing |
 | G. AI analysis | 5 | 1 | 12 | Claude API ready (not tested live); Gemini, Claude Code CLI, keychain, streaming, dialogue missing |
-| H. Interface | 4 | 1 | 10 | Including H15 ("not an antivirus" message) in lot 1 |
+| H. Interface | 4 | 1 | 13 | Including H15 ("not an antivirus" message) in lot 1; H11 and H16–H18 (help, guided tour, user guide) in lot 1b |
 | I. Platforms & distribution | 2 | 0 | 9 | Local Windows compilation never done; CI abandoned |
-| J. Retention and export | 0 | 1 | 7 | A single global duration today; centralised export in lot 2 |
+| J. Retention and export | 0 | 1 | 8 | A single global duration today; batched writes (J9) in lot 1b; centralised export in lot 2 |
 | K. System diagnostics | 0 | 4 | 4 | Per-core CPU, RAM, swap present; inventory, disk, network, self-check missing |
-| L. Performance | 0 | 0 | 9 | ≈ 7 % CPU and ≈ 125 MB today: far from the goal |
+| L. Performance | 0 | 0 | 9 | ≈ 7 % CPU and ≈ 125 MB today: far from the goal; Linux measurements of lot 1: 4 budgets out of 5 exceeded, writes ×12 |
 | N. Product security (red team review) | 0 | 0 | 11 | Prompt injection, impersonation, secrets at rest, autostart, fake collector… (lots 1 to 3) |
 | O. Publication and supply chain | 1 | 0 | 6 | Repository settings done by the owner; the rest in lot 1 (T32) |
 
@@ -69,6 +71,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 4. **Windows has never been compiled**: to be done locally on the Windows PC, without CI (section I).
 5. Detection will produce false positives (compilers, scripts) until there is an **allowlist** — tied to the binary (path + publisher or fingerprint), never to the name alone.
 6. **KernelPulse is not an antivirus** (directive 9): it helps understand the computer's activity, it does not replace the installed protection. A "red team" review (section N) added to lot 1 defences against prompt injection, system-name impersonation, secret leaks in the database, hijacking of automatic startup and the fake collector.
+7. **Lot 1b (follow-up)**: the Linux measurements of lot 1 exceed 4 budgets out of 5, the worst being disk writes (587 MB/day against 50). Lot 1b groups the writes in memory (J9), adds usage help (H11, H17), a guided tour (H16) and a user guide with `--help` (H18). The three other exceeded budgets (collector CPU, interface CPU and memory) are **not** part of it: decision pending (open point 11).
 
 ---
 
@@ -234,11 +237,14 @@ under Windows), never in clear text in the settings file. No AI call is made in 
 | H8 | Notification-area icon + mini gauges | ⬜ | P3 |
 | H9 | Bilingual FR / EN interface, one-click language switch | ⬜ | **P1** (lot 1) |
 | H10 | Terminal mode (TUI) sharing the same core, for SSH servers | ⬜ | P3 |
-| H11 | Built-in help (shortcuts, explanation of rules) | ⬜ | P3 |
+| H11 | **Built-in help** (lot 1b, U1): `?` icon next to complex elements (short tooltip on hover **and** keyboard focus, click opens the topic); **Help panel** (`F1` or Help menu) with pages Getting started · Reading the table · History · Problems · AI analysis · Settings · Keyboard shortcuts · Glossary · “KernelPulse is not an antivirus”, and a simple case-insensitive search; **single shortcut table** that drives the keyboard handling and feeds the shortcut sheet (they cannot drift apart); **Help menu**: Help panel (`F1`), Shortcuts, Replay the guided tour (H16), About, Open the documentation (constant https URL of the repository, no user data in it). Thresholds quoted in the help come from the code constants. Every help topic exists in French and English | ⬜ | **P1** (lot 1b: U1) |
 | H12 | Accessibility (font size, contrasts) | ⬜ contrasts tested and text size adjustable in lot 1 (1g, T00d); the rest later | P3 |
 | H13 | Logo and window icon ([design guide](DESIGN-GUIDE.md) §2) | ⬜ | P3 (lot 4) |
 | H14 | "Reduce animations" system option respected ([design guide](DESIGN-GUIDE.md) §9) | ⬜ | P3 (lot 4) |
 | H15 | **"KernelPulse is not an antivirus" message** (directive 9), FR and EN: single dialog at first launch (closable, reopenable from "About"), permanent line in the footer of simple mode and at the top of the Problems tab ("Diagnostic tool — not a replacement for an antivirus"), tooltip on the "Verified" badge ("Valid publisher signature: this does not guarantee the program is safe."), warning under each AI report, "scan it with your antivirus" suggestion on impersonation alerts and new unsigned application alerts; section at the top of the README | ⬜ | **P1** (lot 1: T02b, T16, T19, T31) |
+| H16 | **Guided tour at first launch** (lot 1b, G1–G3): offered, never imposed, and only **after** the “not an antivirus” notice has been closed (never two modal windows stacked): “Take the guided tour (2 min)” / “Later” / “Don't offer again”. Cards anchored on the real interface elements (2 px accent outline, title, 2–3 sentences, counter “3/8”, Previous / Next / Skip): **8 steps in advanced mode** (welcome with language and mode choice, live gauges, process table, closing a process safely, history and curves including data still in memory, problems and “Ignore in future”, AI analysis, retention and disk-write settings + where to find help), **6 in simple mode**. Keyboard (`Enter` / `→` next, `←` previous, `Esc` quits), focus returned on close, accessible names, contrast tokens of the design guide, light and dark. **Inert**: no process action, no AI call, no network; no image, font or animation added; zero cost while inactive (no anchor registered, no repaint requested). Remembered in the settings (`tutorial`: Pending / Declined / Done + tour version: a later “What's new” tour shows only the new steps); an existing installation is offered the tour once; replayable from Help → “Replay the guided tour”. Benchmarks start with the tour completed | ⬜ | **P1** (lot 1b: G1–G3) |
+| H17 | **Contextual help, empty states and errors with a way out** (lot 1b, U2–U4): `?` icons on the 12 column headers, on the fields of the detail panel, on **each anomaly type** (rule, real threshold read from the analyzer constants, what to do, meaning of “Ignore in future” = rule bound to the path and publisher or fingerprint) and on each block of the Diagnostic tab (including “limited without administrator rights”); **permanent** helper text under the complex settings (retention levels, disk writes, AI providers — where the key is stored, nothing sent without a click, what is sent —, collector, appearance); plain-language help in simple mode (impact levels Low / Medium / High and their thresholds, Verified / Unsigned badges, timeline); **every empty state offers an action** (e.g. no history yet because the collector is not running → start it / enable it at startup; “No problem detected” + reminder that this is not an antivirus); **every existing error message carries a “what to do” sentence** (database unavailable, collector unreachable, protocol version, AI errors, missing key, insufficient rights). Never a verdict (“safe”, “malicious”); help text is never built from process data | ⬜ | **P1** (lot 1b: U2–U4) |
+| H18 | **User guide and command line help** (lot 1b, U5): `docs/USER-GUIDE.md` and `.fr.md` (quick start, simple / advanced modes, reading the table, closing a process safely, history / retention / disk writes, problems and “Ignore”, AI analysis and privacy, shortcuts, FAQ, troubleshooting, “not an antivirus”), linked from the READMEs; `--help` and `--version` on both binaries (collector and interface), **bilingual according to the system language**, generated from **one option table per binary that also drives argument parsing** (an option cannot be forgotten in the help) | ⬜ | **P1** (lot 1b: U5) |
 
 ## I. Platforms, distribution, quality
 
@@ -295,6 +301,25 @@ Today: a single global duration (7 days), purge every hour, 30 processes per cri
 | J6 | Manual purge: erase everything, erase a period, erase / exclude a program | ⬜ | P2 |
 | J7 | Economical purge: deletions in small batches, preferably when the PC is little used, and progressive recovery of disk space (without blocking the database) | ⬜ lot 1: small batches + progressive recovery; "when the PC is little used" postponed to lot 2 (depends on idle detection) | **P1** |
 
+**Lot 1b — batched writes (directive 1).** Measured on Linux (T25, empty database), the collector writes **587 MB/day** against a budget of 50. The working hypothesis is the number of transactions (about 12,000 a day, one per write, each rewriting 4 KiB pages of the table and of every index in the WAL, then again at the checkpoint), not the volume of data; task W6 checks it by breaking the bytes down by source (buffer flushes, maintenance, executable inventory) before recalibrating anything. Sampling and aggregation cadences do not change: they feed an in-memory buffer instead of the disk.
+
+| # | Feature | Status | Priority |
+|---|---|---|---|
+| J9 | **Batched writes with a configurable delay**: every write (system row, aggregated process rows, events, anomalies) goes through a bounded in-memory buffer in the collector, flushed in **one single all-or-nothing transaction**, followed by a passive WAL checkpoint (never blocking). Delay `flush_interval_secs`: default 5 min, bounds 30 s to 60 min, presets **Real time** 30 s · **Balanced** 5 min (default) · **Disk saver** 15 min · **Custom**; change applied without restarting the collector. Section **“Disk writes”** of the Retention screen (advanced mode): permanent helper text stating the data-loss window, estimate of daily writes, status line (pending rows, next write time; icon + sentence, never colour alone), **“Write now”** button (W1–W6, U3). Extra history curves include the rows still pending (IPC, protocol version 1 → 2); the History lists (events, anomalies, top consumers), the simple-mode timeline and the AI context read the database and can lag by up to one write delay (the History view says so) | ⬜ | **P1** (lot 1b: W1–W6) |
+
+Flush triggers (the buffer is flushed as soon as one occurs):
+
+1. the configured delay has elapsed since the last flush;
+2. buffer cap reached (`flush_max_rows`, default 5,000 rows, or about 1 MiB);
+3. clean shutdown of the collector (SIGTERM / SIGINT; Windows: console handler + hidden window receiving the session-end messages);
+4. just before an explicitly requested maintenance (“Run maintenance now”) and before the first start-up maintenance (roll-ups see all the data); the periodic maintenance (every 10 min today) runs at **`max(10 min, write delay)`**, so it never forces a flush earlier than the delay the user chose;
+5. explicit “Write now” request from the interface (IPC);
+6. resumption after a time gap (sleep / suspend), detected before resuming.
+
+The executable inventory (`known_executables`, T29: few rows, read back at once to detect new applications) and the maintenance stay outside the buffer; W6 counts them. Failure policy: a failed write (disk full, locked database) keeps the buffer and retries at the next cycle (at most every 10 s); a permanently invalid row is isolated, dropped and counted so that it cannot block the whole batch; when the cap is reached the oldest rows are dropped, counted and reported through the existing status warning; the collector never blocks. Secrets are masked and command lines capped at 4 KiB **on entry into the buffer** (N4, N10). **Desktop notifications and the live alert feed do not depend on the database and stay immediate**: only persistence is delayed. **Maximum loss on a hard crash (power cut, `kill -9`) = one write delay** (5 min by default); it is stated in the interface, in this specification and in the user guide.
+
+Expected effect: about 290 transactions a day instead of about 12,000, hence an estimate of **under 30 MB/day, to be confirmed by task W6** (never presented as achieved before measurement). Added memory: about 350 rows for 5 minutes, under 100 KB.
+
 **Lot 2 — export to a centralised tool (directive 3).** Format to be chosen at the start of lot 2:
 
 | Option | Mode | Compatible tools | Remark |
@@ -334,6 +359,8 @@ to the user that collection is complete (or say what is missing and why).
 ≈ 125 MB of RAM**. This is too much for a monitoring tool: the goal is to divide these figures by
 5 to 10.
 
+**Linux measurements of lot 1** (T25, 10 min, empty database, interface open: [lot 1 Linux measurements](perf/2026-lot1-linux.md)): **4 budgets out of 5 exceeded** — collector CPU 1.85 % (budget 0.5), **disk writes 587 MB/day (budget 50, ×12)**, interface CPU 5.4 % (budget 2), interface memory 115 MB and rising by about 1.5 MB/min (budget 80, suspected leak); collector memory 12.9 MB within budget. **Lot 1b addresses only the disk-write budget** (J9, lever L5): task W6 measures it with `cargo xtask bench --target collector` at the three presets (30 s, 5 min, 15 min), for a duration covering **at least three flushes per preset** (for example 600 s, 1,800 s and 2,700 s; a 600 s window would hold no flush at 15 min), on a **populated database (about 30 days of data)**, not only an empty one (the favourable case), counting transactions per day and bytes written (database + WAL + maintenance). **If the budget is still not met at the default preset, work stops and is reported: no workaround.** The three other exceeded budgets are not part of lot 1b: decision pending (optimise or raise the budgets, open point 11).
+
 **Proposed budgets** (to be validated):
 
 | Component | Average CPU | RAM | Disk |
@@ -351,7 +378,7 @@ to the user that collection is complete (or say what is missing and why).
 | L2 | **Two cadences**: slow in the background (5 s), fast (1 s) only when the interface is visible; drawing stops when the window is reduced | Background CPU divided by 5 | **P1** |
 | L3 | **Selective collection**: read only the useful fields; fixed information (executable, command, user) read only once per process; priority (`nice`), currently read for every process on every cycle, will be read only at display | Fewer system calls per cycle | **P1** |
 | L4 | **Graphics rendering**: compare the OpenGL engine (lighter) with the current Vulkan engine; redraw only when new data arrives | Interface RAM goes down | **P1** |
-| L5 | **Batched writes** and aggregation (J2) to limit disk writes | SSD wear and minimal I/O | **P1** |
+| L5 | **Batched writes** and aggregation (J2) to limit disk writes — batching in memory with a configurable delay: lot 1b (J9) | SSD wear and minimal I/O | **P1** |
 | L6 | Costly functions **only on demand**: per-process network, open files, signatures, AI | No cost as long as they are not used | **P1** |
 | L7 | The collector starts itself at **low CPU and I/O priority** | Never disturbs the user's work | **P1** |
 | L8 | **Reproducible benchmark** before each version, on Windows and Linux: average CPU over 10 min, maximum RAM, MB written per day | Regressions detected early | **P1** |
@@ -399,7 +426,7 @@ the user from their own mistakes; they do not make KernelPulse an antivirus (dir
 
 ## Known limits of the current version
 
-- **Too greedy** for the lightness goal (≈ 7 % CPU, ≈ 125 MB) → section L.
+- **Too greedy** for the lightness goal (≈ 7 % CPU, ≈ 125 MB; Linux measurements of lot 1: 4 budgets out of 5 exceeded, disk writes ×12) → section L, J9.
 - **Patchy history**: nothing is recorded when the application is closed (→ E8).
 - **Coarse retention**: a single duration for everything, no aggregation or size cap (→ J).
 - **AI**: Claude only, key in an environment variable, never tested live (→ G).
@@ -428,6 +455,7 @@ the user from their own mistakes; they do not make KernelPulse an antivirus (dir
 | **1h — Product security (red team)** | N1–N7, N10 (line length), H15 ("not an antivirus" message); tests named in the "Red team" list of the plan | Make the tool itself hard to hijack, without giving a false sense of security |
 | **1i — Publication and supply chain** | O1–O3, O5–O7 (T32, T27, Windows gate of T26) | Publish verifiable versions, without unreviewed dependencies |
 | **1e — Advanced user comfort** | F10 (allowlist), F11 (notifications), B11 + H6 (columns, remembered state), B13 (grouping by program) | A pleasant tool day to day, without false alerts |
+| **1b (follow-up) — Writes, help, tour** | J9 (batched writes, configurable delay, “Write now”), H11 + H17 (help, empty states, errors with a way out), H16 (guided tour), H18 (user guide, `--help`); 15 tasks W1–W6, U1–U5, G1–G3, Z1 ([plan](superpowers/plans/2026-12-13-lot1b.md)). Distinct from sub-lot “1b — Retention” above. The other exceeded budgets are not included | Bring disk writes under budget; make the tool understandable from the first launch |
 | **2 — Export and inspection** | J8 (centralised export), E11, D3, D4, D6–D9, F12, C9, **E10 / N8 (ephemeral processes, off by default), N9 (tamper-evident history), N10 (event limit + load test), O1 (`cargo vet`)** | Retrieve data in a central tool; understand a suspicious process; resist tampering and flooding |
 | **3 — Advanced AI and history** | G7–G10, G9, E9, F13, **M13 hardened (N11)** | Diagnose without being an expert |
 | **4 — Expansion** | System-service collector, installation packages (I6), A8, A9, H8–H10, H13, H14 | Cover more uses |
@@ -444,3 +472,4 @@ the user from their own mistakes; they do not make KernelPulse an antivirus (dir
 8. **Detailed anomaly messages in both languages**: the core today produces a text (English after T00); making it translatable requires structured messages (key + parameters) and a change of the format stored in the database. Outside lot 1; to be decided before lot 3.
 9. **Eligibility for free code signing** (SignPath Foundation or equivalent) for Windows binaries: conditions to be checked with the foundation before lot 4 (O4).
 10. ~~Repository licence~~ — **decided**: Apache-2.0 (`LICENSE` and `NOTICE` files at the root). Distributed binaries must also include the licences of the dependencies and the OFL licence of the Inter font (T32).
+11. **Lot 1b — to be confirmed** (items (a)–(d) = open points 3, 4, 1 and 2 of the [lot 1b plan](superpowers/plans/2026-12-13-lot1b.md), in that order): (a) default write delay 5 min (“Balanced”) and presets 30 s / 5 min / 15 min (J9); (b) guided tour offered, not imposed, and offered once to an existing installation (H16); (c) the other three exceeded budgets (collector CPU, interface CPU and memory, probable leak): optimise (recommended, starting with the memory leak) or raise the budgets; (d) should the Windows validation (T26) wait for lot 1b (recommended: yes) — publication (T27) stays behind T26 and the owner's go-ahead.

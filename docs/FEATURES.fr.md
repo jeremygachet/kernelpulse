@@ -4,6 +4,8 @@
 
 *État au 6 décembre 2026 — commit `ac32076` (initialisation).*
 
+*Mis à jour le 13 décembre 2026 : le **lot 1b** de suite (écritures groupées, aides d'utilisation, visite guidée ; [plan](superpowers/plans/2026-12-13-lot1b.md)) est spécifié ci-dessous (H11, H16–H18, J9, section L). Toutes les lignes qu'il ajoute sont ⬜ : rien n'est encore implémenté. « Lot 1b » désigne ce lot de suite, pas le sous-lot « 1b — Rétention » de la feuille de route.*
+
 Ce rapport recense les fonctionnalités visées pour le gestionnaire de processus, indique pour
 chacune son **état actuel**, l'outil qui l'a inspirée, la **prise en charge Linux / Windows** et une
 **priorité** proposée. Il sert de base pour décider de la suite avant d'écrire de nouveau code.
@@ -54,11 +56,11 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | E. Historique | 7 | 0 | 7 | Base solide ; manque surtout la **collecte en arrière-plan** et la relecture temporelle |
 | F. Détection d'anomalies | 9 | 0 | 9 | 8 règles actives ; manquent liste blanche, notifications, règles de sécurité |
 | G. Analyse IA | 5 | 1 | 12 | Claude API prêt (non testé en réel) ; manquent Gemini, Claude Code CLI, trousseau, streaming, dialogue |
-| H. Interface | 4 | 1 | 10 | Dont H15 (message « pas un antivirus ») au lot 1 |
+| H. Interface | 4 | 1 | 13 | Dont H15 (message « pas un antivirus ») au lot 1 ; H11 et H16–H18 (aide, visite guidée, guide d'utilisation) au lot 1b |
 | I. Plateformes & distribution | 2 | 0 | 9 | Compilation locale Windows jamais faite ; CI abandonnée |
-| J. Rétention et export | 0 | 1 | 7 | Une seule durée globale aujourd'hui ; export centralisé au lot 2 |
+| J. Rétention et export | 0 | 1 | 8 | Une seule durée globale aujourd'hui ; écritures groupées (J9) au lot 1b ; export centralisé au lot 2 |
 | K. Diagnostic système | 0 | 4 | 4 | CPU par cœur, RAM, swap présents ; manquent inventaire, disque, réseau, auto-contrôle |
-| L. Performance | 0 | 0 | 9 | ≈ 7 % CPU et ≈ 125 Mo aujourd'hui : loin de l'objectif |
+| L. Performance | 0 | 0 | 9 | ≈ 7 % CPU et ≈ 125 Mo aujourd'hui : loin de l'objectif ; mesures Linux du lot 1 : 4 budgets sur 5 dépassés, écritures ×12 |
 | N. Sécurité du produit (revue red team) | 0 | 0 | 11 | Injection de prompt, usurpation, secrets au repos, autostart, faux collecteur… (lots 1 à 3) |
 | O. Publication et chaîne d'approvisionnement | 1 | 0 | 6 | Réglages du dépôt faits par le propriétaire ; le reste au lot 1 (T32) |
 
@@ -71,6 +73,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 4. **Windows n'a jamais été compilé** : à faire en local sur le PC Windows, sans CI (section I).
 5. La détection va produire des faux positifs (compilateurs, scripts) tant qu'il n'y a pas de **liste blanche** — liée au binaire (chemin + éditeur ou empreinte), jamais au nom seul.
 6. **KernelPulse n'est pas un antivirus** (directive 9) : il aide à comprendre l'activité de l'ordinateur, il ne remplace pas la protection installée. Une revue « red team » (section N) a ajouté au lot 1 des défenses contre l'injection de prompt, l'usurpation de noms système, les fuites de secrets dans la base, le détournement du démarrage automatique et le faux collecteur.
+7. **Lot 1b (de suite)** : les mesures Linux du lot 1 dépassent 4 budgets sur 5, le pire étant les écritures disque (587 Mo/jour pour un budget de 50). Le lot 1b groupe les écritures en mémoire (J9), ajoute des aides d'utilisation (H11, H17), une visite guidée (H16) et un guide d'utilisation avec `--help` (H18). Les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface) n'en font **pas** partie : décision en attente (point ouvert 11).
 
 ---
 
@@ -236,11 +239,14 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 | H8 | Icône dans la zone de notification + mini-jauges | ⬜ | P3 |
 | H9 | Interface bilingue FR / EN, changement de langue en un clic | ⬜ | **P1** (lot 1) |
 | H10 | Mode terminal (TUI) partageant le même cœur, pour les serveurs SSH | ⬜ | P3 |
-| H11 | Aide intégrée (raccourcis, explication des règles) | ⬜ | P3 |
+| H11 | **Aide intégrée** (lot 1b, U1) : icône `?` à côté des éléments complexes (infobulle courte au survol **et** au focus clavier, clic = ouvre la rubrique) ; **panneau Aide** (`F1` ou menu Aide) avec les pages Prise en main · Lire le tableau · Historique · Problèmes · Analyse IA · Réglages · Raccourcis clavier · Glossaire · « KernelPulse n'est pas un antivirus », et une recherche simple sans casse ; **table unique des raccourcis** qui pilote la gestion du clavier et alimente la feuille de raccourcis (impossible de les voir diverger) ; **menu Aide** : Panneau d'aide (`F1`), Raccourcis, Revoir la visite guidée (H16), À propos, Ouvrir la documentation (URL https constante du dépôt, aucune donnée de l'utilisateur dedans). Les seuils cités dans l'aide viennent des constantes du code. Chaque rubrique d'aide existe en français et en anglais | ⬜ | **P1** (lot 1b : U1) |
 | H12 | Accessibilité (taille de police, contrastes) | ⬜ contrastes testés et taille de texte réglable au lot 1 (1g, T00d) ; le reste plus tard | P3 |
 | H13 | Logo et icône de fenêtre ([charte](DESIGN-GUIDE.fr.md) §2) | ⬜ | P3 (lot 4) |
 | H14 | Option « réduire les animations » du système respectée ([charte](DESIGN-GUIDE.fr.md) §9) | ⬜ | P3 (lot 4) |
 | H15 | **Message « KernelPulse n'est pas un antivirus »** (directive 9), FR et EN : dialogue unique au premier lancement (fermable, rouvrable depuis « À propos »), ligne permanente en pied du mode simple et en tête de l'onglet Problèmes (« Outil de diagnostic — ne remplace pas un antivirus »), infobulle du badge « Vérifié » (« Signature valide de l'éditeur : cela ne garantit pas que le programme est sans danger. »), avertissement sous chaque rapport IA, suggestion « analysez-le avec votre antivirus » sur les alertes d'usurpation et de nouvelle application non signée ; section en tête du README | ⬜ | **P1** (lot 1 : T02b, T16, T19, T31) |
+| H16 | **Visite guidée au premier lancement** (lot 1b, G1–G3) : proposée, jamais imposée, et seulement **après** la fermeture de l'avis « pas un antivirus » (jamais deux fenêtres modales empilées) : « Faire la visite guidée (2 min) » / « Plus tard » / « Ne plus proposer ». Cartes ancrées sur les éléments réels de l'interface (contour accent de 2 px, titre, 2 à 3 phrases, compteur « 3/8 », Précédent / Suivant / Passer) : **8 étapes en mode avancé** (bienvenue avec choix de la langue et du mode, jauges en direct, tableau des processus, fermer un processus en sécurité, historique et courbes y compris les données encore en mémoire, problèmes et « Ignorer à l'avenir », analyse IA, réglages de rétention et d'écriture sur disque + où trouver l'aide), **6 en mode simple**. Clavier (`Entrée` / `→` suivant, `←` précédent, `Échap` quitte), focus rendu à la fermeture, noms accessibles, jetons de contraste de la charte, thèmes clair et sombre. **Inerte** : aucune action sur un processus, aucun appel IA, aucun réseau ; aucune image, police ni animation ajoutée ; coût nul tant qu'elle est inactive (aucune ancre enregistrée, aucun redessin demandé). Mémorisée dans les réglages (`tutorial` : Pending / Declined / Done + version de la visite : une visite « Nouveautés » ultérieure ne montre que les nouvelles étapes) ; une installation existante se voit proposer la visite une seule fois ; rejouable depuis Aide → « Revoir la visite guidée ». Les mesures de performance démarrent avec la visite terminée | ⬜ | **P1** (lot 1b : G1–G3) |
+| H17 | **Aides contextuelles, états vides et erreurs avec une issue** (lot 1b, U2–U4) : icônes `?` sur les 12 en-têtes de colonnes, sur les champs du panneau de détail, sur **chaque type d'anomalie** (règle, seuil réel lu dans les constantes de l'analyseur, que faire, sens de « Ignorer à l'avenir » = règle liée au chemin et à l'éditeur ou à l'empreinte) et sur chaque bloc de l'onglet Diagnostic (dont « limité sans droits d'administrateur ») ; texte d'aide **permanent** sous les réglages complexes (niveaux de rétention, écriture sur disque, fournisseurs IA — où est stockée la clé, rien n'est envoyé sans clic, ce qui est envoyé —, collecteur, apparence) ; aide en langage simple dans le mode simple (niveaux d'impact Faible / Moyen / Élevé et leurs seuils, badges Vérifié / Non signé, ligne de temps) ; **chaque état vide propose une action** (ex. pas encore d'historique car le collecteur n'est pas lancé → le démarrer / l'activer au démarrage ; « Aucun problème détecté » + rappel que ce n'est pas un antivirus) ; **chaque message d'erreur existant porte une phrase « que faire »** (base indisponible, collecteur injoignable, version du protocole, erreurs IA, clé absente, droits insuffisants). Jamais de verdict (« sûr », « malveillant ») ; le texte d'aide n'est jamais construit à partir de données de processus | ⬜ | **P1** (lot 1b : U2–U4) |
+| H18 | **Guide d'utilisation et aide en ligne de commande** (lot 1b, U5) : `docs/USER-GUIDE.md` et `.fr.md` (démarrage rapide, modes Simple / Avancé, lire le tableau, fermer un processus sans risque, historique / rétention / écriture sur disque, problèmes et « Ignorer », analyse IA et vie privée, raccourcis, FAQ, dépannage, « n'est pas un antivirus »), liés depuis les README ; `--help` et `--version` sur les deux binaires (collecteur et interface), **bilingues selon la langue du système**, produits à partir d'**une table d'options par binaire qui sert aussi à l'analyse des arguments** (impossible d'oublier une option dans l'aide) | ⬜ | **P1** (lot 1b : U5) |
 
 ## I. Plateformes, distribution, qualité
 
@@ -298,6 +304,25 @@ Aujourd'hui : une seule durée globale (7 jours), purge toutes les heures, 30 pr
 | J6 | Purge manuelle : tout effacer, effacer une période, effacer / exclure un programme | ⬜ | P2 |
 | J7 | Purge économe : suppressions par petits lots, de préférence quand le PC est peu sollicité, et récupération progressive de l'espace disque (sans bloquer la base) | ⬜ lot 1 : petits lots + récupération progressive ; « quand le PC est peu sollicité » reporté au lot 2 (dépend de la détection d'inactivité) | **P1** |
 
+**Lot 1b — écritures groupées (directive 1).** Mesuré sous Linux (T25, base vide), le collecteur écrit **587 Mo/jour** pour un budget de 50. L'hypothèse de travail est le nombre de transactions (environ 12 000 par jour, une par écriture, chacune réécrivant des pages de 4 Kio de la table et de chaque index dans le WAL, puis une seconde fois au checkpoint), pas le volume de données ; la tâche W6 la vérifie en ventilant les octets par source (vidages du tampon, maintenance, inventaire des exécutables) avant tout recalibrage. Les cadences d'échantillonnage et d'agrégation ne changent pas : elles alimentent un tampon en mémoire au lieu du disque.
+
+| # | Fonctionnalité | État | Priorité |
+|---|---|---|---|
+| J9 | **Écritures groupées à délai paramétrable** : toute écriture (ligne système, lignes de processus agrégées, événements, anomalies) passe par un tampon mémoire borné du collecteur, vidé en **une seule transaction, tout ou rien**, suivie d'un checkpoint WAL passif (jamais bloquant). Délai `flush_interval_secs` : 5 min par défaut, bornes 30 s à 60 min, préréglages **Temps réel** 30 s · **Équilibré** 5 min (défaut) · **Économe disque** 15 min · **Personnalisé** ; changement pris en compte sans redémarrer le collecteur. Section **« Écriture sur disque »** de l'écran Rétention (mode avancé) : texte d'aide permanent qui énonce la fenêtre de perte, estimation des écritures quotidiennes, ligne d'état (lignes en attente, heure de la prochaine écriture ; icône + phrase, jamais la couleur seule), bouton **« Écrire maintenant »** (W1–W6, U3). Les courbes d'historique sont prolongées par les lignes encore en attente (IPC, version de protocole 1 → 2) ; les listes de l'Historique (événements, anomalies, plus gros consommateurs), la ligne de temps du mode simple et le contexte de l'analyse IA lisent la base et peuvent avoir jusqu'à un délai d'écriture de retard (la vue Historique le dit) | ⬜ | **P1** (lot 1b : W1–W6) |
+
+Déclencheurs de vidage (le tampon est vidé dès que l'un survient) :
+
+1. le délai paramétré est écoulé depuis le dernier vidage ;
+2. plafond du tampon atteint (`flush_max_rows`, 5 000 lignes par défaut, ou environ 1 Mio) ;
+3. arrêt propre du collecteur (SIGTERM / SIGINT ; Windows : gestionnaire de console + fenêtre cachée recevant les messages de fin de session) ;
+4. juste avant une maintenance demandée explicitement (« Maintenance maintenant ») et avant la première maintenance du démarrage (les cumuls voient toutes les données) ; la maintenance périodique (toutes les 10 min aujourd'hui) est prise à **`max(10 min, délai d'écriture)`** : elle ne force donc jamais un vidage plus tôt que le délai choisi par l'utilisateur ;
+5. demande explicite « Écrire maintenant » depuis l'interface (IPC) ;
+6. reprise après un trou temporel (mise en veille), détecté avant de reprendre.
+
+L'inventaire des exécutables (`known_executables`, T29 : peu de lignes, relues aussitôt pour détecter les nouvelles applications) et la maintenance restent hors du tampon ; W6 les compte. Politique d'échec : une écriture en échec (disque plein, base verrouillée) conserve le tampon et recommence au cycle suivant (au plus toutes les 10 s) ; une ligne définitivement invalide est isolée, abandonnée et comptée, pour qu'elle ne bloque pas tout le lot ; quand le plafond est atteint, les lignes les plus anciennes sont abandonnées, comptées et signalées par l'avertissement d'état existant ; le collecteur ne bloque jamais. Les secrets sont masqués et les lignes de commande plafonnées à 4 Kio **dès l'entrée dans le tampon** (N4, N10). **Les notifications bureau et le fil d'alertes en direct ne dépendent pas de la base et restent immédiats** : seule la persistance est retardée. **Perte maximale en cas de plantage brutal (coupure de courant, `kill -9`) = un délai d'écriture** (5 min par défaut) ; elle est énoncée dans l'interface, dans cette spécification et dans le guide d'utilisation.
+
+Effet attendu : environ 290 transactions par jour au lieu d'environ 12 000, d'où une estimation **sous 30 Mo/jour, à confirmer par la tâche W6** (jamais présentée comme acquise avant mesure). Mémoire ajoutée : environ 350 lignes pour 5 minutes, moins de 100 Ko.
+
 **Lot 2 — export vers un outil centralisé (directive 3).** Format à choisir au lancement du lot 2 :
 
 | Option | Mode | Outils compatibles | Remarque |
@@ -337,6 +362,8 @@ Objectif : récupérer l'ensemble des processeurs, de la RAM et des activités d
 ≈ 125 Mo de RAM**. C'est trop pour un outil de surveillance : l'objectif est de diviser ces chiffres par
 5 à 10.
 
+**Mesures Linux du lot 1** (T25, 10 min, base vide, interface ouverte : [mesures Linux du lot 1](perf/2026-lot1-linux.fr.md)) : **4 budgets sur 5 dépassés** — CPU du collecteur 1,85 % (budget 0,5), **écritures disque 587 Mo/jour (budget 50, ×12)**, CPU de l'interface 5,4 % (budget 2), mémoire de l'interface 115 Mo en hausse d'environ 1,5 Mo/min (budget 80, fuite suspectée) ; mémoire du collecteur 12,9 Mo tenue. **Le lot 1b ne traite que le budget d'écriture disque** (J9, levier L5) : la tâche W6 le mesure avec `cargo xtask bench --target collector` aux trois préréglages (30 s, 5 min, 15 min), pendant une durée couvrant **au moins trois vidages par préréglage** (par exemple 600 s, 1 800 s et 2 700 s ; une fenêtre de 600 s ne contiendrait aucun vidage à 15 min), sur une **base peuplée (environ 30 jours de données)**, et pas seulement vide (cas favorable), en comptant transactions par jour et octets écrits (base + WAL + maintenance). **Si le budget n'est toujours pas tenu au préréglage par défaut, le travail s'arrête et il en est rendu compte : pas de contournement.** Les trois autres budgets dépassés ne font pas partie du lot 1b : décision en attente (optimiser ou relever les budgets, point ouvert 11).
+
 **Budgets proposés** (à valider) :
 
 | Composant | CPU moyen | RAM | Disque |
@@ -354,7 +381,7 @@ Objectif : récupérer l'ensemble des processeurs, de la RAM et des activités d
 | L2 | **Deux cadences** : lente en arrière-plan (5 s), rapide (1 s) seulement quand l'interface est visible ; arrêt du dessin quand la fenêtre est réduite | CPU en arrière-plan divisé par 5 | **P1** |
 | L3 | **Collecte sélective** : ne lire que les champs utiles ; informations fixes (exécutable, commande, utilisateur) lues une seule fois par processus ; la priorité (`nice`), lue aujourd'hui pour chaque processus à chaque cycle, ne sera lue qu'à l'affichage | Moins d'appels système par cycle | **P1** |
 | L4 | **Rendu graphique** : comparer le moteur OpenGL (plus léger) au moteur Vulkan actuel ; ne redessiner qu'à l'arrivée de nouvelles données | RAM de l'interface en baisse | **P1** |
-| L5 | **Écritures groupées** et agrégation (J2) pour limiter les écritures disque | Usure SSD et I/O minimales | **P1** |
+| L5 | **Écritures groupées** et agrégation (J2) pour limiter les écritures disque — groupement en mémoire à délai paramétrable : lot 1b (J9) | Usure SSD et I/O minimales | **P1** |
 | L6 | Fonctions coûteuses **uniquement à la demande** : réseau par processus, fichiers ouverts, signatures, IA | Aucun coût tant qu'on ne s'en sert pas | **P1** |
 | L7 | Le collecteur se lance lui-même en **priorité CPU et I/O basses** | Ne gêne jamais le travail de l'utilisateur | **P1** |
 | L8 | **Banc de mesure reproductible** avant chaque version, sur Windows et Linux : CPU moyen sur 10 min, RAM maximale, Mo écrits par jour | Régressions détectées tôt | **P1** |
@@ -402,7 +429,7 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 
 ## Limites connues de la version actuelle
 
-- **Trop gourmande** pour l'objectif de légèreté (≈ 7 % CPU, ≈ 125 Mo) → section L.
+- **Trop gourmande** pour l'objectif de légèreté (≈ 7 % CPU, ≈ 125 Mo ; mesures Linux du lot 1 : 4 budgets sur 5 dépassés, écritures disque ×12) → section L, J9.
 - **Historique discontinu** : rien n'est enregistré quand l'application est fermée (→ E8).
 - **Rétention grossière** : une seule durée pour tout, pas d'agrégation ni de plafond de taille (→ J).
 - **IA** : Claude seulement, clé en variable d'environnement, jamais testé en réel (→ G).
@@ -431,6 +458,7 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 | **1h — Sécurité du produit (red team)** | N1–N7, N10 (longueur des lignes), H15 (message « pas un antivirus ») ; tests nommés dans la liste « Red team » du plan | Rendre l'outil lui-même difficile à détourner, sans donner un faux sentiment de sécurité |
 | **1i — Publication et chaîne d'approvisionnement** | O1–O3, O5–O7 (T32, T27, porte Windows de T26) | Publier des versions vérifiables, sans dépendance non revue |
 | **1e — Confort utilisateur avancé** | F10 (liste blanche), F11 (notifications), B11 + H6 (colonnes, état mémorisé), B13 (regroupement par programme) | Outil agréable au quotidien, sans fausses alertes |
+| **1b (de suite) — Écritures, aide, visite** | J9 (écritures groupées, délai paramétrable, « Écrire maintenant »), H11 + H17 (aide, états vides, erreurs avec issue), H16 (visite guidée), H18 (guide d'utilisation, `--help`) ; 15 tâches W1–W6, U1–U5, G1–G3, Z1 ([plan](superpowers/plans/2026-12-13-lot1b.md)). À ne pas confondre avec le sous-lot « 1b — Rétention » ci-dessus. Les autres budgets dépassés n'y sont pas inclus | Ramener les écritures disque sous le budget ; rendre l'outil compréhensible dès le premier lancement |
 | **2 — Export et inspection** | J8 (export centralisé), E11, D3, D4, D6–D9, F12, C9, **E10 / N8 (processus éphémères, hors par défaut), N9 (historique infalsifiable), N10 (limite d'événements + test de charge), O1 (`cargo vet`)** | Récupérer les données dans un outil central ; comprendre un processus suspect ; résister à la falsification et à l'inondation |
 | **3 — IA et historique avancés** | G7–G10, G9, E9, F13, **M13 durci (N11)** | Diagnostiquer sans être expert |
 | **4 — Élargissement** | Collecteur en service système, paquets d'installation (I6), A8, A9, H8–H10, H13, H14 | Couvrir plus d'usages |
@@ -447,3 +475,4 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 8. **Messages détaillés d'anomalie bilingues** : le cœur produit aujourd'hui un texte (anglais après T00) ; le rendre traduisible exige des messages structurés (clé + paramètres) et un changement du format stocké en base. Hors lot 1 ; à trancher avant le lot 3.
 9. **Éligibilité à une signature de code gratuite** (SignPath Foundation ou équivalent) pour les binaires Windows : conditions à vérifier auprès de la fondation avant le lot 4 (O4).
 10. ~~Licence du dépôt~~ — **tranché** : Apache-2.0 (fichiers `LICENSE` et `NOTICE` à la racine). Les binaires distribués devront aussi inclure les licences des dépendances et la licence OFL de la police Inter (T32).
+11. **Lot 1b — à confirmer** (points (a)–(d) = points ouverts 3, 4, 1 et 2 du [plan du lot 1b](superpowers/plans/2026-12-13-lot1b.md), dans cet ordre) : (a) délai d'écriture par défaut 5 min (« Équilibré ») et préréglages 30 s / 5 min / 15 min (J9) ; (b) visite guidée proposée et non imposée, et proposée une seule fois à une installation existante (H16) ; (c) les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface, fuite probable) : optimiser (recommandé, en commençant par la fuite mémoire) ou relever les budgets ; (d) la validation Windows (T26) doit-elle attendre le lot 1b (recommandé : oui) — la publication (T27) reste derrière T26 et le feu vert du propriétaire.
