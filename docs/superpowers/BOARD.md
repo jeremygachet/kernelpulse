@@ -218,15 +218,15 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 2 |
-| Prêt | 0 |
+| Backlog | 1 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 5 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 6 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 5 / 8**
+**Fusionné : 6 / 8**
 
 ### Règles du lot 1c
 
@@ -258,13 +258,13 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Fusionné | lot1c-N5-notify-settings-int | 91fcc55..5942b16 | 2026-12-13 18:47 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
-| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | En revue (agent neuf) | lot1c-S1-simple-rows | 91fcc55..cb56390 | 2026-12-13 17:49 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
+| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | Fusionné | lot1c-S1-simple-rows-int | 91fcc55..ab33a3c | 2026-12-13 18:51 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
 
 ### Vague C5
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | Backlog | lot1c-N6-grouped-display | — | — | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
+| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | Prêt | lot1c-N6-grouped-display | — | 2026-12-13 18:51 | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
 
 ### Vague C6
 
@@ -509,3 +509,5 @@ Le plus récent en dernier.
 - 2026-12-13 18:08 — N5 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 18:47 — N5 : En revue (agent neuf) → Fusionné (fusion 009c425)
 - 2026-12-13 18:48 — W6 : En cours (agent) → Bloqué (budget d'écriture non tenu, arrêt selon le plan)
+- 2026-12-13 18:51 — S1 : En revue (agent neuf) → Fusionné (fusion c9157a1)
+- 2026-12-13 18:51 — N6 : Backlog → Prêt (dépendances fusionnées)
