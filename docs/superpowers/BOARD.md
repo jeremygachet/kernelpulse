@@ -145,12 +145,12 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Backlog | 2 |
 | Prêt | 0 |
 | En cours (agent) | 1 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 11 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 12 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 11 / 15**
+**Fusionné : 12 / 15**
 
 ### Règles du lot 1b
 
@@ -195,7 +195,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | En revue (agent neuf) | lot1b-G3-tour-content | daa2853..72cf4df | 2026-12-13 17:16 | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
+| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | Fusionné | lot1b-G3-tour-content | daa2853..72cf4df | 2026-12-13 17:27 | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
 
 ### Vague B5
 
@@ -218,8 +218,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 4 |
-| Prêt | 0 |
+| Backlog | 3 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 1 |
 | Fusionné | 3 |
@@ -258,7 +258,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Backlog | lot1c-N5-notify-settings | — | — | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
-| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | Backlog | lot1c-S1-simple-rows | — | — | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
+| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | Prêt | lot1c-S1-simple-rows | — | 2026-12-13 17:27 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
 
 ### Vague C5
 
@@ -499,3 +499,5 @@ Le plus récent en dernier.
 - 2026-12-13 16:46 — N4 : Prêt → En cours (agent)
 - 2026-12-13 17:14 — N4 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 17:16 — G3 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 17:27 — G3 : En revue (agent neuf) → Fusionné (fusion 9ab4010)
+- 2026-12-13 17:27 — S1 : Backlog → Prêt (dépendances fusionnées)
