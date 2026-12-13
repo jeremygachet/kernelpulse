@@ -1,0 +1,148 @@
+//! Noise replay bench, notification part: desktop notifications per hour (budgets B1, B3 of S7,
+//! B4). The analyzer part (episodes, rows per day) lives in
+//! `kernelpulse-core/tests/noise_replay.rs`; the generators are shared by `#[path]`.
+
+#[path = "../../kernelpulse-core/tests/support/noise.rs"]
+mod noise;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use anyhow::Result;
+use kernelpulse_collector::notify::{Notifications, Notifier};
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::lang::Lang;
+use noise::{CycleOutcome, Report, Scenario, replay};
+
+/// One desktop notification and the cycle time that was current when it was sent.
+#[derive(Debug, Clone)]
+struct Sent {
+    at: f64,
+}
+
+struct Recording {
+    clock: Rc<Cell<f64>>,
+    sent: Rc<RefCell<Vec<Sent>>>,
+}
+
+impl Notifier for Recording {
+    fn send(&self, _title: &str, _body: &str) -> Result<()> {
+        self.sent.borrow_mut().push(Sent {
+            at: self.clock.get(),
+        });
+        Ok(())
+    }
+}
+
+/// Feeds the anomalies of every cycle to the notification policy, one cycle at a time.
+fn notify_all(outcomes: &[CycleOutcome]) -> Vec<Sent> {
+    let clock = Rc::new(Cell::new(0.0));
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let mut n = Notifications::new(Box::new(Recording {
+        clock: clock.clone(),
+        sent: sent.clone(),
+    }));
+    for o in outcomes {
+        clock.set(o.ts);
+        n.on_anomalies(&o.fresh, o.ts, true, Lang::En);
+    }
+    sent.borrow().clone()
+}
+
+fn full_report(scenario: &Scenario) -> (Report, Vec<CycleOutcome>, Vec<Sent>) {
+    let outcomes = replay(scenario);
+    let sent = notify_all(&outcomes);
+    (Report::new(scenario, &outcomes, sent.len()), outcomes, sent)
+}
+
+#[test]
+fn scenario_generators_are_deterministic() {
+    assert_eq!(noise::all(), noise::all());
+}
+
+#[test]
+fn replay_reports_episodes_rows_and_notifications() {
+    let (r, outcomes, sent) = full_report(&noise::s7_impersonation());
+    assert_eq!(r.id, "S7");
+    assert_eq!(r.rows, r.episodes);
+    assert!(r.rows >= 2, "{r:?}");
+    assert_eq!(r.notifications, sent.len());
+    assert!(r.notifications >= 1, "an impersonation is notified: {r:?}");
+    assert_eq!(noise::count_severity(&outcomes, Severity::Critical), 2);
+    assert!(
+        (r.notifications_per_hour() - r.notifications as f64).abs() < 1e-9,
+        "S7 lasts one hour"
+    );
+}
+
+#[test]
+fn quiet_machine_produces_nothing() {
+    let (r, _, sent) = full_report(&noise::s8_quiet_machine());
+    assert_eq!((r.episodes, r.rows, r.notifications), (0, 0, 0));
+    assert!(sent.is_empty());
+}
+
+#[test]
+#[ignore = "red until N4"]
+fn b1_at_most_one_notification_per_hour_and_none_below_critical() {
+    // S7 is left out: impersonations are never held back (B3), so its two alerts are the point.
+    for scenario in noise::all().into_iter().filter(|s| s.id != "S7") {
+        let (r, outcomes, _) = full_report(&scenario);
+        assert!(
+            r.notifications_per_hour() <= 1.0 + 1e-9,
+            "{}: {:.1} notifications/h (budget 1)",
+            r.id,
+            r.notifications_per_hour()
+        );
+        // Anomalies of gravity Attention and Info never notify: the notified count cannot
+        // exceed the number of Critical anomalies.
+        let critical = noise::count_severity(&outcomes, Severity::Critical);
+        assert!(r.notifications <= critical, "{}: {r:?}", r.id);
+    }
+}
+
+#[test]
+#[ignore = "red until N4"]
+fn b3_s7_impersonation_is_notified_in_the_same_cycle_and_never_delayed() {
+    let (_, outcomes, sent) = full_report(&noise::s7_impersonation());
+    let cycles: Vec<f64> = outcomes
+        .iter()
+        .filter(|o| o.fresh.iter().any(|a| a.kind == AnomalyKind::Impersonation))
+        .map(|o| o.ts)
+        .collect();
+    assert_eq!(cycles.len(), 2);
+    for ts in cycles {
+        assert!(
+            sent.iter().any(|s| (s.at - ts).abs() < f64::EPSILON),
+            "no notification in the cycle {ts} of the impersonation: {sent:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "red until N4"]
+fn b4_global_cap_three_per_ten_minutes_then_one_digest() {
+    // Ten different programs go critical within one minute.
+    let kinds = [AnomalyKind::ForkBomb, AnomalyKind::SustainedCpu];
+    let outcomes: Vec<CycleOutcome> = (0..10)
+        .map(|i| {
+            let ts = noise::BASE + i as f64 * 6.0;
+            let a = Anomaly {
+                pid: 4_000 + i,
+                name: format!("burst-{i}"),
+                kind: kinds[i as usize % 2],
+                severity: Severity::Critical,
+                message: "synthetic".into(),
+                since: ts,
+            };
+            CycleOutcome { ts, fresh: vec![a] }
+        })
+        .collect();
+    let sent = notify_all(&outcomes);
+    assert!(!sent.is_empty());
+    assert!(
+        sent.len() <= 4,
+        "{} messages in 10 min (budget: 3 bubbles and one digest)",
+        sent.len()
+    );
+}
