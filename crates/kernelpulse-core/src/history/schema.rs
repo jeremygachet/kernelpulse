@@ -4,9 +4,14 @@
 //!   so a database that has tables and `user_version == 0` is a v1 database.
 //! * **v2**: adds the minute and hour roll-up tiers of the system and process measures and the
 //!   `meta` key/value table, and masks the command lines the prototype wrote in clear text.
+//! * **v3**: drops the `(name, ts)` index of `process_samples` (W7). Every write of the raw
+//!   process samples and every roll-up rewrote a leaf page of it per program, at random places:
+//!   most of the pages a write touched. Every query of the raw process tier is bounded by time,
+//!   and that tier holds a few hours: the time index serves them all, the per-program curve
+//!   included (it filters the name over the period).
 //!
-//! The raw tables keep their v1 definition, so a v2 database stays readable by the prototype
-//! queries.
+//! The raw tables keep their v1 columns, so a v3 database stays readable by the prototype
+//! queries (only slower for a per-program read).
 
 use anyhow::Result;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -14,7 +19,7 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use crate::redact::redact_for_storage;
 
 /// Version written to `PRAGMA user_version` once the migration is done.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Rows rewritten per statement batch when masking existing command lines.
 const REDACT_BATCH: usize = 5_000;
@@ -41,7 +46,6 @@ CREATE TABLE IF NOT EXISTS process_samples (
     write_bps REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_proc_ts ON process_samples(ts);
-CREATE INDEX IF NOT EXISTS idx_proc_name ON process_samples(name, ts);
 
 CREATE TABLE IF NOT EXISTS process_events (
     ts       REAL NOT NULL,
@@ -162,23 +166,34 @@ pub fn has_tables(conn: &Connection) -> Result<bool> {
 /// Brings the database to [`SCHEMA_VERSION`]; returns whether this call performed the migration.
 ///
 /// Runs inside `BEGIN IMMEDIATE` and re-reads `user_version` once the write lock is held, so
-/// that two processes opening the same v1 database migrate it once: the second one waits on the
-/// lock (see the busy timeout of the connection), then finds version 2 and does nothing.
-/// Everything is atomic: a failure leaves the database as it was.
+/// that two processes opening the same old database migrate it once: the second one waits on
+/// the lock (see the busy timeout of the connection), then finds the current version and does
+/// nothing. Everything is atomic: a failure leaves the database as it was. No row is copied:
+/// v2 to v3 only drops an index.
 pub fn migrate(conn: &mut Connection) -> Result<bool> {
     if user_version(conn)? >= SCHEMA_VERSION {
         return Ok(false);
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if user_version(&tx)? >= SCHEMA_VERSION {
+    let from = user_version(&tx)?;
+    if from >= SCHEMA_VERSION {
         return Ok(false);
     }
+    let existed = has_tables(&tx)?;
     create_tables(&tx)?;
-    let masked = redact_existing_command_lines(&tx)?;
+    let masked = if from < 2 {
+        redact_existing_command_lines(&tx)?
+    } else {
+        0
+    };
+    tx.execute_batch("DROP INDEX IF EXISTS idx_proc_name;")?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     if masked > 0 {
         log::info!("schema v2: masked secrets in {masked} stored command lines");
+    }
+    if existed {
+        log::info!("history schema migrated to v{SCHEMA_VERSION}");
     }
     Ok(true)
 }

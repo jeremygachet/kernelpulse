@@ -261,11 +261,12 @@ impl Store {
 
     /// Same as [`Store::open`], with the free-space probe injected (tests).
     ///
-    /// A v1 database (the prototype's, `user_version` 0) is migrated to v2 in one transaction,
-    /// then converted to `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole
-    /// file: it is blocking and may need up to twice the size of the database in free disk
-    /// space, so it runs only if `free_space(path)` reports at least that much. Otherwise it is
-    /// postponed (and logged) to a later opening.
+    /// An older database (the prototype's v1, `user_version` 0, or a v2) is migrated to the
+    /// current schema in one transaction. A v1 one is then converted to
+    /// `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole file: it is
+    /// blocking and may need up to twice the size of the database in free disk space, so it runs
+    /// only if `free_space(path)` reports at least that much. Otherwise it is postponed (and
+    /// logged) to a later opening.
     pub fn open_with_free_space(
         path: &Path,
         free_space: &dyn Fn(&Path) -> Option<u64>,
@@ -301,7 +302,8 @@ impl Store {
 
     /// Opens an existing database without write access. Fails if the file does not exist.
     ///
-    /// A database older than schema v2 is migrated first, through a short write opening. That
+    /// A database older than the current schema is migrated first, through a short write
+    /// opening (v2 to v3 drops one index: no row is copied). That
     /// opening never runs the one-off `VACUUM` of the incremental auto-vacuum conversion (a
     /// blocking pass over the whole file, unacceptable on the interface thread): the collector's
     /// own opening does it.

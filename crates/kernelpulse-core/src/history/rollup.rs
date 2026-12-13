@@ -89,8 +89,10 @@ ON CONFLICT(ts, name) DO UPDATE SET
 const PROCESS_COLUMNS: &str = "(ts, name, n, avg_cpu, max_cpu, avg_mem, max_mem, avg_read_bps, max_read_bps, avg_write_bps, max_write_bps, instances)";
 
 /// Process raw-to-minute roll-up. The statement has no lower time bound (older rows were
-/// already consumed), so the planner must be kept off `idx_proc_name`: it would scan every
-/// remaining raw row for each slice, which makes a long catch-up quadratic.
+/// already consumed): it must be driven by the time index, which reads only the rows of the
+/// slice. Schema v3 has no other index on the table; `INDEXED BY` keeps it so (an index on the
+/// name would scan every remaining raw row for each slice, which makes a long catch-up
+/// quadratic) and makes the statement fail rather than scan if the time index were missing.
 fn process_raw_to_minute_sql() -> String {
     format!(
         "WITH per_instant AS (
@@ -230,7 +232,7 @@ mod tests {
     }
 
     /// Every statement that reads or deletes raw process rows by time must be driven by the
-    /// time index, never by the (name, ts) index (a full scan of the remaining table per slice).
+    /// time index, never by an index on the name (a full scan of the remaining table per slice).
     #[test]
     fn process_raw_statements_use_the_time_index() {
         let conn = Connection::open_in_memory().expect("memory db");

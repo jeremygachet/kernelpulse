@@ -356,9 +356,9 @@ fn read_only_opening_migrates_a_v2_database() {
 // ------------------------------------------------------------- page budget
 
 /// Pages one five-minute batch may write on the populated database. Measured on this fixture:
-/// 137 to 140 pages with schema v2 (the (name, ts) index takes a random leaf page per program),
-/// 27 to 29 with schema v3; the bound leaves room for SQLite page splits without letting the
-/// index come back.
+/// 118 to 130 pages with schema v2 (the (name, ts) index takes a random leaf page per program),
+/// 23 to 27 with schema v3; the bound leaves room for page splits without letting the index
+/// come back.
 const BATCH_PAGE_BUDGET: i64 = 45;
 
 #[test]
