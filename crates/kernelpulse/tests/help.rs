@@ -651,8 +651,8 @@ fn help_menu_entries_open_their_targets() {
     h.get_by_label_contains("Replay the guided tour").click();
     h.run();
     assert!(
-        h.state().help.replay_tour_requested,
-        "the tour entry raises the request that G3 consumes"
+        h.state().tour.is_active(),
+        "the tour entry raises the request that the application turns into a tour"
     );
 }
 

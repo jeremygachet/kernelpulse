@@ -23,7 +23,10 @@ use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
-use kernelpulse_core::config::{IgnoreBinding, Os, Settings, ThemePref, UiMode};
+use kernelpulse::ui::tour::model::TOUR_VERSION;
+use kernelpulse_core::config::{
+    IgnoreBinding, Offer, Os, Settings, ThemePref, TutorialState, UiMode,
+};
 use kernelpulse_core::identity::{AppIdentity, LocalizedText, Signature};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{ProcInfo, Snapshot};
@@ -76,6 +79,11 @@ fn settings(mode: Option<UiMode>, lang: Lang, theme: ThemePref) -> Settings {
         language: Some(lang),
         theme,
         not_antivirus_notice_seen: true,
+        // Frozen as done: the tour offer card would appear in every test and every screenshot.
+        tutorial: TutorialState {
+            version_seen: TOUR_VERSION,
+            offer: Offer::Done,
+        },
         ..Settings::default()
     }
 }
