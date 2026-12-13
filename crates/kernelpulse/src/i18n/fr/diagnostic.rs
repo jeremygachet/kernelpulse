@@ -139,6 +139,48 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("diagnostic.metric.unknown", "Mesure {key}"),
     ("diagnostic.net.rate", "{name} : reçu {rx}, envoyé {tx}"),
+    ("diagnostic.notify.deferred", "Différées : {n}"),
+    (
+        "diagnostic.notify.empty",
+        "Pas encore de statistiques de notifications. Le collecteur les écrit une fois par heure : soit il ne tourne pas, soit il a démarré il y a moins d'une heure.",
+    ),
+    (
+        "diagnostic.notify.grouped",
+        "Regroupées dans un récapitulatif : {n}",
+    ),
+    (
+        "diagnostic.notify.period",
+        "Totaux depuis {since}, écrits à {updated} (une fois par heure).",
+    ),
+    (
+        "diagnostic.notify.reason.cooldown",
+        "trop tôt après la précédente de ce genre",
+    ),
+    (
+        "diagnostic.notify.reason.episode",
+        "déjà notifiée pour cet épisode",
+    ),
+    (
+        "diagnostic.notify.reason.grace_ended",
+        "épisode terminé avant la fin de la période de grâce du démarrage",
+    ),
+    (
+        "diagnostic.notify.reason.kind_muted",
+        "genre désactivé, ou niveau Silencieux",
+    ),
+    (
+        "diagnostic.notify.reason.severity",
+        "sous le niveau de notification",
+    ),
+    (
+        "diagnostic.notify.reason.snoozed",
+        "notifications suspendues",
+    ),
+    ("diagnostic.notify.reason.unknown", "autre raison ({key})"),
+    ("diagnostic.notify.reason_line", "{reason} : {n}"),
+    ("diagnostic.notify.sent", "Envoyées : {n}"),
+    ("diagnostic.notify.suppressed", "Supprimées : {n}"),
+    ("diagnostic.notify.title", "Notifications"),
     (
         "diagnostic.reason.access_denied",
         "Accès refusé par le système",

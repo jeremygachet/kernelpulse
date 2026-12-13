@@ -81,6 +81,20 @@ pub struct StoredAnomaly {
     pub message: String,
 }
 
+/// Past anomalies of one program and kind, counted (see [`Store::recent_anomalies_grouped`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupedAnomaly {
+    pub name: String,
+    /// Catalog key of the kind, as stored.
+    pub kind: String,
+    /// Catalog key of the worst severity of the group, as stored.
+    pub severity: String,
+    /// Number of stored rows (episodes) in the group.
+    pub count: u64,
+    pub first_ts: f64,
+    pub last_ts: f64,
+}
+
 pub fn default_db_path() -> PathBuf {
     crate::config::data_dir().join("history.sqlite3")
 }
@@ -692,6 +706,41 @@ impl Store {
                 kind: r.get(3)?,
                 severity: r.get(4)?,
                 message: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The anomalies of the period, one line per (name, kind), most recently detected first.
+    /// The `anomalies` table keeps no executable path, so the grouping is by name: a limit
+    /// the history accepts, unlike the live analyzer, whose episodes are keyed by path. The
+    /// history is written by batches, so the newest rows can be late by the write delay.
+    pub fn recent_anomalies_grouped(
+        &self,
+        since: f64,
+        limit: usize,
+    ) -> Result<Vec<GroupedAnomaly>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, kind, COUNT(*), MIN(ts), MAX(ts), MAX(CASE severity \
+                 WHEN 'problems.severity.critical' THEN 2 \
+                 WHEN 'problems.severity.warning' THEN 1 ELSE 0 END) \
+             FROM anomalies WHERE ts >= ?1 GROUP BY name, kind \
+             ORDER BY MAX(ts) DESC, name, kind LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![since, limit as i64], |r| {
+            let rank: i64 = r.get(5)?;
+            Ok(GroupedAnomaly {
+                name: r.get(0)?,
+                kind: r.get(1)?,
+                count: r.get::<_, i64>(2)? as u64,
+                first_ts: r.get(3)?,
+                last_ts: r.get(4)?,
+                severity: match rank {
+                    2 => "problems.severity.critical",
+                    1 => "problems.severity.warning",
+                    _ => "problems.severity.info",
+                }
+                .to_string(),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

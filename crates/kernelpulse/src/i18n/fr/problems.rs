@@ -20,6 +20,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "problems.detail.new_application_unsigned",
         "première fois que ce programme est vu sur cet ordinateur ; il ne porte aucune signature valide et aucun gestionnaire de paquets ne le fournit",
     ),
+    ("problems.episodes.many", "{n} épisodes"),
+    ("problems.episodes.one", "1 épisode"),
+    (
+        "problems.group.span",
+        "Première détection {first}, dernière détection {last}",
+    ),
     ("problems.ignore", "Ignorer…"),
     (
         "problems.ignore.all_kinds",
@@ -48,6 +54,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("problems.ignored.remove", "Ne plus ignorer"),
     ("problems.ignored.title", "Programmes ignorés"),
+    ("problems.info.hide", "Masquer les infos ({n})"),
+    ("problems.info.show", "Afficher les infos ({n})"),
     ("problems.kind.crash_loop", "Boucle de crash / redémarrage"),
     ("problems.kind.fork_bomb", "Explosion de processus enfants"),
     (
@@ -65,6 +73,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "problems.none_reminder",
         "Cela ne veut pas dire que votre ordinateur est sûr : KernelPulse n'est pas un antivirus. Gardez le vôtre activé.",
+    ),
+    (
+        "problems.none_serious",
+        "Aucune alerte d'attention ou critique. Les alertes d'information sont masquées.",
     ),
     (
         "problems.rules",

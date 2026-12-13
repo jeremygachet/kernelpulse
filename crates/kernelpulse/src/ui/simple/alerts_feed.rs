@@ -7,10 +7,12 @@ use std::path::PathBuf;
 use eframe::egui::{self, RichText};
 
 use super::super::help::{GeneralTopic, HelpTopic, help_icon};
-use super::super::problems_view::detail_text;
+use super::super::problems_view::{
+    detail_text, episodes_text, group_by_program_and_kind, info_chip, span_text,
+};
 use super::super::theme::{self, Level};
 use crate::tr;
-use kernelpulse_core::analyzer::{Anomaly, AnomalyKind};
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 
 /// An active anomaly with what the feed needs to know about its program.
 #[derive(Debug, Clone)]
@@ -40,12 +42,25 @@ pub fn needs_scan_hint(kind: AnomalyKind, verified: bool) -> bool {
     }
 }
 
-/// Draws the feed.
+/// Draws the feed: one card per program and kind of alert, with the number of episodes behind
+/// it. Information alerts are hidden by default, behind a chip that counts them.
 pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
     let t = theme::current(ui.ctx());
     let mut action = None;
     ui.heading(tr!("simple.alerts.title"));
-    if items.is_empty() {
+    let info_count = items
+        .iter()
+        .filter(|i| i.anomaly.severity == Severity::Info)
+        .count();
+    let show_info = info_chip(ui, "simple_show_info", info_count);
+    let groups = group_by_program_and_kind(
+        items
+            .iter()
+            .filter(|i| show_info || i.anomaly.severity != Severity::Info),
+        |i| (i.anomaly.name.as_str(), i.exe.as_deref(), i.anomaly.kind),
+        |i| &i.anomaly,
+    );
+    if groups.is_empty() {
         ui.label(
             RichText::new(format!(
                 "{} {}",
@@ -61,7 +76,7 @@ pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
         });
         return None;
     }
-    for item in items {
+    for (item, span) in groups {
         let a = &item.anomaly;
         egui::Frame::new()
             .fill(t.surface)
@@ -74,7 +89,15 @@ pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
                     theme::badge(ui, Level::from(a.severity), tr!(a.severity.label_key()));
                     ui.label(theme::semibold(&a.name));
                 });
-                ui.label(detail_text(a));
+                // The count is text, never only a colour or an icon.
+                ui.label(format!(
+                    "{} - {}",
+                    episodes_text(span.count),
+                    detail_text(a)
+                ));
+                if span.count > 1 {
+                    ui.label(RichText::new(span_text(&span)).weak());
+                }
                 if item.scan_hint {
                     ui.label(RichText::new(tr!("safety.scan_hint")).weak());
                 }

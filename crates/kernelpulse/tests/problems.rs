@@ -261,7 +261,13 @@ fn new_application_and_impersonation_details_are_localized() {
         imp.message = "core english message".into();
         let mut harness = problems_harness(app_with(lang, vec![info, imp]));
         // Information alerts are hidden until the chip is clicked.
-        harness.get_by_label_contains("(1)").click();
+        harness
+            .get_by_label_contains(if lang == Lang::En {
+                "info alerts (1)"
+            } else {
+                "infos (1)"
+            })
+            .click();
         harness.run();
         harness.get_by_label_contains(new_app);
         harness.get_by_label_contains(impersonation);
@@ -362,7 +368,7 @@ fn only_hidden_infos_shows_the_chip_not_no_problem() {
     );
     assert!(harness.query_by_label_contains("quietapp").is_none());
     // The reminder that nothing detected is not a clean bill of health stays.
-    harness.get_by_label_contains("not an antivirus");
+    harness.get_by_label_contains("Keep yours turned on");
 }
 
 #[test]

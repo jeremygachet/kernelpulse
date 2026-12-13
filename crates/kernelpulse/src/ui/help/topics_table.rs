@@ -41,6 +41,8 @@ pub enum TableTopic {
     DiagCollector,
     /// History database block of the Diagnostic tab.
     DiagDatabase,
+    /// Notifications block of the Diagnostic tab.
+    DiagNotifications,
     /// AI provider block of the Diagnostic tab.
     DiagAi,
 }
@@ -91,6 +93,7 @@ impl TableTopic {
         TableTopic::DiagCapabilities,
         TableTopic::DiagCollector,
         TableTopic::DiagDatabase,
+        TableTopic::DiagNotifications,
         TableTopic::DiagAi,
     ];
 
@@ -135,6 +138,7 @@ impl TableTopic {
             TableTopic::DiagCapabilities => keys!("diag.capabilities"),
             TableTopic::DiagCollector => keys!("diag.collector"),
             TableTopic::DiagDatabase => keys!("diag.database"),
+            TableTopic::DiagNotifications => keys!("diag.notifications"),
             TableTopic::DiagAi => keys!("diag.ai"),
         }
     }

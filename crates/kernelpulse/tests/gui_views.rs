@@ -502,7 +502,7 @@ fn signature_check_runs_off_the_ui_thread_and_off_the_lock() {
     let mut harness = common::harness(app);
     // Information alerts are hidden until the chip is clicked.
     harness.run();
-    harness.get_by_label_contains("(1)").click();
+    harness.get_by_label_contains("info alerts (1)").click();
 
     // The check is stuck: the frame must still be drawn, and the collector lock must be free.
     let started = std::time::Instant::now();

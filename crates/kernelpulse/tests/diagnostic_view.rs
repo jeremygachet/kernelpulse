@@ -486,7 +486,7 @@ fn input_with_stats(json: &str) -> DiagnosticInput {
 fn diagnostic_shows_notification_stats() {
     let mut h = harness(input_with_stats(STATS_JSON));
     h.run();
-    h.get_by_label("Notifications");
+    h.get_by_label_contains("Notifications");
     h.get_by_label_contains("Sent: 4");
     h.get_by_label_contains("Grouped into a summary: 7");
     h.get_by_label_contains("Deferred: 2");
@@ -505,7 +505,7 @@ fn diagnostic_shows_notification_stats() {
 fn diagnostic_empty_stats_state_is_explained() {
     let mut h = harness(input());
     h.run();
-    h.get_by_label("Notifications");
+    h.get_by_label_contains("Notifications");
     h.get_by_label_contains("No notification statistics yet");
     h.get_by_label_contains("once an hour");
     assert!(!has(&h, "Sent:"));
