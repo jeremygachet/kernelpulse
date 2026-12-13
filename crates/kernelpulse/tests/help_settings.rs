@@ -49,7 +49,7 @@ fn before_placeholder(s: &str) -> &str {
 
 #[test]
 fn every_settings_section_has_a_persistent_helper() {
-    assert_eq!(SettingsTopic::ALL.len(), 5, "five subjects are explained");
+    assert_eq!(SettingsTopic::ALL.len(), 6, "six subjects are explained");
     let mut h = common::harness(app_on(Tab::Settings, Lang::En));
     h.run();
     for &topic in SettingsTopic::ALL {

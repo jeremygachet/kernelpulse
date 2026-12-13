@@ -34,6 +34,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("help_settings.flush.title", "Writing to disk"),
     (
+        "help_settings.notifications.body",
+        "KernelPulse can show a desktop notification when it finds a problem, even with its window closed: the collector sends it.\n\nLevel: Silent only warns about suspicious program names (possible impersonation: a program that may not be what its name says) and security alerts at startup. Balanced adds critical problems, with a limit on the number of bubbles and one summary for the rest. Detailed also adds attention-level problems, with the same limit and summary.\n\nIn Advanced mode you can switch off one kind of problem. Suspicious program names cannot be switched off one by one.\n\nSnooze holds the notifications for an hour or until tomorrow. It never holds suspicious program names or security alerts at startup.\n\nThe general switch stops everything, impersonation and security alerts included: leave it on unless you really want no notification at all. The Problems tab always lists everything.\n\nA notification is a hint, not a verdict. KernelPulse is not an antivirus: scan a suspicious program with your antivirus.",
+    ),
+    (
+        "help_settings.notifications.helper",
+        "Choose how much KernelPulse interrupts you. Snoozing never holds suspicious program names or security alerts at startup; turning the general switch off stops them too.",
+    ),
+    ("help_settings.notifications.title", "Desktop notifications"),
+    (
         "help_settings.retention.body",
         "The history is kept at three levels of detail, and each level has its own duration.\n\nRaw samples are the finest, taken every few seconds, and are kept for the shortest time. The per minute averages are condensed from the raw ones and kept longer. The per hour averages are the most compact and kept longest. Older detail is condensed, then removed, which keeps the file small.\n\nThe size ceiling is a hard limit: when the file would exceed it, the oldest data is removed first, whatever the durations say.\n\nThe estimate shows the size the history should reach once full with your settings. It is an estimate, not a promise. A preset is a starting point; changing any value switches to Custom.",
     ),

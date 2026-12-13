@@ -244,3 +244,86 @@ fn values_inside_their_range_and_the_defaults_are_kept() {
     assert_eq!(s.persist_top_n, 50);
     assert_eq!(s.text_scale, 1.25);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Notification settings (N5)
+
+#[test]
+fn old_settings_with_only_the_notifications_bool_load() {
+    use kernelpulse_core::config::{NotificationPolicy, NotifyPreset};
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(&path, r#"{"notifications": false}"#).unwrap();
+    let s = Settings::load_from(&path);
+    assert!(!s.notifications, "the old boolean is the master switch");
+    assert_eq!(s.notification_policy, NotificationPolicy::default());
+    assert_eq!(s.notification_policy.preset, NotifyPreset::Balanced);
+    assert_eq!(s.notifications_snoozed_until, None);
+    assert!(
+        !dir.path().join("settings.json.bak").exists(),
+        "an old file is not a damaged one"
+    );
+}
+
+#[test]
+fn notification_policy_and_snooze_round_trip() {
+    use kernelpulse_core::analyzer::AnomalyKind;
+    use kernelpulse_core::config::{NotificationPolicy, NotifyPreset};
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    let s = Settings {
+        notification_policy: NotificationPolicy {
+            preset: NotifyPreset::Detailed,
+            muted_kinds: vec![AnomalyKind::MemoryLeak, AnomalyKind::Zombie],
+        },
+        notifications_snoozed_until: Some(1_700_003_600.0),
+        ..Settings::default()
+    };
+    s.save_to(&path).unwrap();
+    assert_eq!(Settings::load_from(&path), s);
+}
+
+#[test]
+fn a_damaged_notification_policy_falls_back_without_losing_other_fields() {
+    use kernelpulse_core::analyzer::AnomalyKind;
+    use kernelpulse_core::config::NotifyPreset;
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    // Unknown preset, a kind that is not a kind, a duplicate, and the impersonation kind: an
+    // impersonation alert can never be muted by the file.
+    std::fs::write(
+        &path,
+        r#"{"refresh_ms": 600, "notification_policy": {"preset": "loud",
+            "muted_kinds": ["Zombie", "nonsense", "Zombie", "Impersonation", 7]}}"#,
+    )
+    .unwrap();
+    let s = Settings::load_from(&path);
+    assert_eq!(s.refresh_ms, 600);
+    assert_eq!(s.notification_policy.preset, NotifyPreset::Balanced);
+    assert_eq!(s.notification_policy.muted_kinds, vec![AnomalyKind::Zombie]);
+    // A policy that is not even an object is dropped, the rest stays.
+    std::fs::write(&path, r#"{"refresh_ms": 650, "notification_policy": 3}"#).unwrap();
+    let s = Settings::load_from(&path);
+    assert_eq!(s.refresh_ms, 650);
+    assert_eq!(s.notification_policy, Default::default());
+}
+
+#[test]
+fn a_snooze_that_is_not_a_finite_number_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(
+        &path,
+        r#"{"notifications_snoozed_until": "tomorrow", "refresh_ms": 700}"#,
+    )
+    .unwrap();
+    let s = Settings::load_from(&path);
+    assert_eq!(s.notifications_snoozed_until, None);
+    assert_eq!(s.refresh_ms, 700);
+    let s = Settings {
+        notifications_snoozed_until: Some(f64::NAN),
+        ..Settings::default()
+    }
+    .clamped();
+    assert_eq!(s.notifications_snoozed_until, None);
+}

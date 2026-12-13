@@ -422,8 +422,10 @@ impl Collector {
     /// the policy of [`Notifications`]. The delays it keeps are read from the database before the
     /// first decision and written back when they change.
     fn notify(&mut self, fresh: &[Anomaly], now: f64) {
+        // The settings are read at every cycle: a reload (or a snooze) applies without a restart.
         let (enabled, lang) = {
             let s = read_lock(&self.ctx.settings);
+            self.notifications.apply_settings(&s, now);
             (s.notifications, s.language)
         };
         let lang = resolve_lang(lang);

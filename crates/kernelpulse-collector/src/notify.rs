@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use anyhow::Result;
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::config::{MAX_SNOOZE_SECS, NotifyPreset, Settings};
 use kernelpulse_core::history::gap_threshold;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::lang::{Lang, lang_from_locale};
@@ -70,6 +71,10 @@ pub struct NotifyPolicy {
     pub security_cap_per_hour: usize,
     /// Notifications are held until this time (Unix seconds), except the security alerts.
     pub snooze_until: Option<f64>,
+    /// Only impersonations notify (the Silent level).
+    pub impersonation_only: bool,
+    /// Kinds the user switched off. An impersonation is never held back by this list.
+    pub muted_kinds: Vec<AnomalyKind>,
 }
 
 impl Default for NotifyPolicy {
@@ -82,6 +87,8 @@ impl Default for NotifyPolicy {
             grace_secs: GRACE_SECS,
             security_cap_per_hour: 10,
             snooze_until: None,
+            impersonation_only: false,
+            muted_kinds: Vec::new(),
         }
     }
 }
@@ -121,8 +128,8 @@ pub struct NotifyStats {
     pub grouped: u64,
     /// Critical anomalies put aside during a grace period.
     pub deferred: u64,
-    /// Anomalies not notified, by reason: `severity`, `episode`, `cooldown`, `snoozed`,
-    /// `grace_ended`.
+    /// Anomalies not notified, by reason: `severity`, `kind_muted` (the Silent level or a kind
+    /// the user switched off), `episode`, `cooldown`, `snoozed`, `grace_ended`.
     suppressed: BTreeMap<&'static str, u64>,
 }
 
@@ -265,6 +272,28 @@ impl Notifications {
         &self.stats
     }
 
+    /// Takes the part of the policy that the settings own: the level, the muted kinds and the
+    /// snooze. Called at every cycle with the shared settings, so a reload applies at once.
+    /// The cap, the delays and the grace period are the product's and stay as they are.
+    pub fn apply_settings(&mut self, settings: &Settings, now: f64) {
+        let p = &mut self.policy;
+        let (min_severity, impersonation_only) = match settings.notification_policy.preset {
+            NotifyPreset::Silent => (Severity::Critical, true),
+            NotifyPreset::Balanced => (Severity::Critical, false),
+            NotifyPreset::Detailed => (Severity::Warning, false),
+        };
+        p.min_severity = min_severity;
+        p.impersonation_only = impersonation_only;
+        if p.muted_kinds != settings.notification_policy.muted_kinds {
+            p.muted_kinds
+                .clone_from(&settings.notification_policy.muted_kinds);
+        }
+        p.snooze_until = settings
+            .notifications_snoozed_until
+            .filter(|t| t.is_finite())
+            .map(|t| t.min(now + MAX_SNOOZE_SECS));
+    }
+
     /// Tells the policy the sampling interval, which sets how long a silence has to last to be
     /// a time gap (the same rule as the history's).
     pub fn set_expected_interval(&mut self, secs: f64) {
@@ -345,6 +374,10 @@ impl Notifications {
         }
         if a.kind == AnomalyKind::Impersonation {
             self.security_alert(a, now);
+            return;
+        }
+        if self.policy.impersonation_only || self.policy.muted_kinds.contains(&a.kind) {
+            self.stats.suppress("kind_muted");
             return;
         }
         let id = episode_id(a);
@@ -640,6 +673,17 @@ pub fn anomaly_text(a: &Anomaly, lang: Lang) -> (String, String) {
                 "{name} n'est peut-être pas ce qu'il prétend : analysez-le avec votre antivirus."
             ),
         ),
+        // An attention-level problem (the Detailed level): never called critical.
+        _ if a.severity < Severity::Critical => match lang {
+            Lang::En => (
+                "Problem detected".into(),
+                format!("{name} shows a problem: open KernelPulse to see it."),
+            ),
+            Lang::Fr => (
+                "Problème détecté".into(),
+                format!("{name} présente un problème : ouvrez KernelPulse pour le voir."),
+            ),
+        },
         (_, Lang::En) => (
             "Critical problem detected".into(),
             format!("{name} shows a critical problem: open KernelPulse to see it."),
@@ -1291,6 +1335,217 @@ mod tests {
             assert_plain_text(&body);
             assert!(!body.contains("'quote'"), "{body}");
         }
+    }
+
+    // ---- Settings: presets, per-kind toggles, snooze (N5) ----------------------------------
+
+    use kernelpulse_core::config::{NotificationPolicy, NotifyPreset, Settings};
+
+    fn settings_with(preset: NotifyPreset, muted: &[AnomalyKind], snooze: Option<f64>) -> Settings {
+        Settings {
+            notification_policy: NotificationPolicy {
+                preset,
+                muted_kinds: muted.to_vec(),
+            },
+            notifications_snoozed_until: snooze,
+            ..Settings::default()
+        }
+    }
+
+    fn apply(n: &mut Notifications, s: &Settings, now: f64) {
+        n.apply_settings(s, now);
+    }
+
+    fn warn_ep(name: &str, pid: u32) -> Anomaly {
+        Anomaly {
+            pid,
+            ..anomaly(name, AnomalyKind::MemoryHog, Severity::Warning)
+        }
+    }
+
+    #[test]
+    fn balanced_preset_matches_the_default_policy() {
+        let (mut n, _) = setup();
+        apply(&mut n, &Settings::default(), T0);
+        let p = n.policy();
+        let d = NotifyPolicy::default();
+        assert_eq!(p.min_severity, Severity::Critical);
+        assert_eq!(
+            (p.cap_count, p.cap_window_secs),
+            (d.cap_count, d.cap_window_secs)
+        );
+        assert!(!p.impersonation_only);
+        assert!(p.muted_kinds.is_empty());
+        assert_eq!(p.snooze_until, None);
+    }
+
+    #[test]
+    fn silent_preset_notifies_only_impersonation() {
+        let (mut n, sent) = setup();
+        apply(&mut n, &settings_with(NotifyPreset::Silent, &[], None), T0);
+        fire(&mut n, &[crit("a"), warn_ep("b", 7)], T0);
+        assert_eq!(count(&sent), 0, "{:?}", bodies(&sent));
+        fire(&mut n, &[impersonation(900, T0)], T0 + 1.0);
+        assert_eq!(count(&sent), 1);
+        assert!(bodies(&sent)[0].contains("antivirus"));
+    }
+
+    #[test]
+    fn detailed_preset_adds_warnings_but_keeps_the_rate_limit() {
+        let (mut n, sent) = setup();
+        apply(
+            &mut n,
+            &settings_with(NotifyPreset::Detailed, &[], None),
+            T0,
+        );
+        fire(&mut n, &[warn_ep("w0", 100)], T0);
+        assert_eq!(count(&sent), 1, "a warning notifies");
+        assert!(
+            sent.lock().unwrap()[0].0.contains("Problem detected"),
+            "a warning is not called critical: {:?}",
+            sent.lock().unwrap()[0]
+        );
+        for i in 1..6u32 {
+            fire(
+                &mut n,
+                &[warn_ep(&format!("w{i}"), 100 + i)],
+                T0 + f64::from(i),
+            );
+        }
+        assert_eq!(count(&sent), 3, "the cap of three bubbles still applies");
+        // Info stays out of the bubbles.
+        let info = Anomaly {
+            pid: 500,
+            ..anomaly("i", AnomalyKind::NewApplication, Severity::Info)
+        };
+        fire(&mut n, &[info], T0 + 10.0);
+        assert_eq!(count(&sent), 3);
+        for step in 0..30 {
+            fire(&mut n, &[], T0 + 11.0 + f64::from(step) * 5.0);
+        }
+        assert_eq!(
+            count(&sent),
+            4,
+            "one digest for the rest: {:?}",
+            bodies(&sent)
+        );
+    }
+
+    #[test]
+    fn per_kind_toggle_disables_a_kind() {
+        let (mut n, sent) = setup();
+        let s = settings_with(NotifyPreset::Balanced, &[AnomalyKind::ForkBomb], None);
+        apply(&mut n, &s, T0);
+        fire(&mut n, &[crit("a")], T0);
+        assert_eq!(count(&sent), 0);
+        assert_eq!(n.stats().suppressed("kind_muted"), 1);
+        // Another kind still notifies.
+        let other = anomaly("b", AnomalyKind::CrashLoop, Severity::Critical);
+        fire(&mut n, &[Anomaly { pid: 8, ..other }], T0 + 1.0);
+        assert_eq!(count(&sent), 1);
+        // An impersonation cannot be muted, even by a hand-edited list.
+        let evil = settings_with(NotifyPreset::Balanced, &[AnomalyKind::Impersonation], None);
+        apply(&mut n, &evil, T0 + 2.0);
+        fire(&mut n, &[impersonation(901, T0)], T0 + 3.0);
+        assert_eq!(count(&sent), 2);
+    }
+
+    #[test]
+    fn snooze_holds_notifications_until_the_deadline_then_expires() {
+        let (mut n, sent) = setup();
+        apply(
+            &mut n,
+            &settings_with(NotifyPreset::Balanced, &[], Some(T0 + 3600.0)),
+            T0,
+        );
+        fire(&mut n, &[crit_ep("a", 1, T0)], T0 + 10.0);
+        assert_eq!(count(&sent), 0);
+        assert_eq!(n.stats().suppressed("snoozed"), 1);
+        // The deadline passes (the cycles go on, so this is no time gap): the next anomaly is
+        // notified, and the setting was not rewritten.
+        for step in 1..=6 {
+            fire(&mut n, &[], T0 + 10.0 + f64::from(step) * 600.0);
+        }
+        assert_eq!(count(&sent), 0);
+        fire(&mut n, &[crit_ep("b", 2, T0 + 3700.0)], T0 + 3700.0);
+        assert_eq!(count(&sent), 1);
+    }
+
+    #[test]
+    fn snooze_expires() {
+        let (mut n, sent) = setup();
+        let s = settings_with(NotifyPreset::Balanced, &[], Some(T0 + 60.0));
+        apply(&mut n, &s, T0);
+        assert!(n.policy().snooze_until.is_some());
+        fire(&mut n, &[crit_ep("a", 1, T0)], T0 + 59.0);
+        assert_eq!(count(&sent), 0);
+        fire(&mut n, &[crit_ep("b", 2, T0 + 61.0)], T0 + 61.0);
+        assert_eq!(count(&sent), 1);
+    }
+
+    #[test]
+    fn a_far_snooze_is_capped() {
+        let (mut n, _) = setup();
+        apply(
+            &mut n,
+            &settings_with(NotifyPreset::Balanced, &[], Some(1e15)),
+            T0,
+        );
+        let until = n.policy().snooze_until.expect("a snooze");
+        assert!(
+            until <= T0 + MAX_SNOOZE_SECS,
+            "a hand-edited year 9999 is not forever"
+        );
+    }
+
+    #[test]
+    fn snooze_does_not_block_impersonation_or_startup_security() {
+        let (mut n, sent) = setup();
+        apply(
+            &mut n,
+            &settings_with(NotifyPreset::Balanced, &[], Some(T0 + 3600.0)),
+            T0,
+        );
+        fire(&mut n, &[impersonation(900, T0)], T0 + 1.0);
+        assert_eq!(count(&sent), 1);
+        n.on_startup(&["autostart_hash_changed".to_string()], true, Lang::En);
+        assert_eq!(count(&sent), 2);
+    }
+
+    #[test]
+    fn settings_reload_applies_without_restart() {
+        let (mut n, sent) = setup();
+        apply(&mut n, &Settings::default(), T0);
+        fire(&mut n, &[warn_ep("w0", 100)], T0);
+        assert_eq!(count(&sent), 0, "balanced ignores warnings");
+        // The collector re-reads the shared settings every cycle: the same object, no restart.
+        apply(
+            &mut n,
+            &settings_with(NotifyPreset::Detailed, &[], None),
+            T0 + 5.0,
+        );
+        fire(&mut n, &[warn_ep("w1", 101)], T0 + 5.0);
+        assert_eq!(count(&sent), 1);
+        apply(
+            &mut n,
+            &settings_with(NotifyPreset::Silent, &[], None),
+            T0 + 10.0,
+        );
+        fire(
+            &mut n,
+            &[warn_ep("w2", 102), crit_ep("c", 103, T0)],
+            T0 + 10.0,
+        );
+        assert_eq!(count(&sent), 1);
+        // The master switch still wins over everything, impersonation included.
+        n.on_anomalies(
+            &[impersonation(904, T0)],
+            &all_active,
+            T0 + 20.0,
+            false,
+            Lang::En,
+        );
+        assert_eq!(count(&sent), 1);
     }
 
     #[test]
