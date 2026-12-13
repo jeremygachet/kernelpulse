@@ -34,6 +34,19 @@ const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
 
+/// CPU / memory curve of a program: `?1` start of the period, `?2` bucket width, `?3` name.
+const PROGRAM_CURVE_SQL: &str = "WITH u(ts, cpu, mem, w) AS (
+         SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
+         WHERE ts >= ?1 AND name = ?3 GROUP BY ts
+         UNION ALL
+         SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
+         UNION ALL
+         SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
+     )
+     SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+            SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+     FROM u GROUP BY b ORDER BY b";
+
 /// Reports the free disk space (bytes) where a path lives, `None` when unknown.
 type FreeSpaceProbe<'a> = dyn Fn(&Path) -> Option<u64> + 'a;
 
@@ -543,19 +556,7 @@ impl Store {
     ) -> Result<Vec<(f64, f64, f64)>> {
         let until = crate::model::now_ts();
         let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let mut stmt = self.conn.prepare(
-            "WITH u(ts, cpu, mem, w) AS (
-                 SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
-                 WHERE ts >= ?1 AND name = ?3 GROUP BY ts
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
-             )
-             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
-                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
-             FROM u GROUP BY b ORDER BY b",
-        )?;
+        let mut stmt = self.conn.prepare(PROGRAM_CURVE_SQL)?;
         let rows = stmt.query_map(params![since, width, name], |r| {
             Ok((r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
@@ -964,6 +965,37 @@ mod tests {
             severity,
             message: "synthetic".into(),
             since: ts,
+        }
+    }
+
+    /// Plan of `sql` with three parameters bound, one line per step.
+    fn query_plan(store: &Store, sql: &str) -> Vec<String> {
+        let mut stmt = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params![0.0, 60.0, "firefox"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// W7: the per-program curve reads the raw samples of the period through the time index,
+    /// the only index of `process_samples` (schema v3): never a full scan of the table.
+    #[test]
+    fn per_process_curve_query_uses_an_index() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = query_plan(&store, PROGRAM_CURVE_SQL);
+        let raw: Vec<&String> = plan
+            .iter()
+            .filter(|l| l.contains("process_samples"))
+            .collect();
+        assert!(!raw.is_empty(), "{plan:?}");
+        for line in raw {
+            assert!(
+                line.starts_with("SEARCH process_samples USING INDEX idx_proc_ts (ts>?)"),
+                "the raw tier must be searched by time, plan: {plan:?}"
+            );
         }
     }
 
