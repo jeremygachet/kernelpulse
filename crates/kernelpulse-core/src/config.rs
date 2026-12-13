@@ -187,9 +187,10 @@ pub const MAX_FLUSH_INTERVAL_SECS: u32 = 3_600;
 /// hand: 0 must not drop everything and 4 billion must not lift the ceiling (memory budget).
 pub const MIN_FLUSH_MAX_ROWS: u32 = 500;
 pub const MAX_FLUSH_MAX_ROWS: u32 = 50_000;
-/// Defaults of the two write settings.
+/// Defaults of the two write settings. The row cap holds the 15 min preset at twice the rate
+/// W6 measured (3.96 rows/s: 2 x 900 s x 3.96 = 7 120 rows, under 80 % of 9 000).
 pub const DEFAULT_FLUSH_INTERVAL_SECS: u32 = 300;
-pub const DEFAULT_FLUSH_MAX_ROWS: u32 = 5_000;
+pub const DEFAULT_FLUSH_MAX_ROWS: u32 = 9_000;
 
 /// Write delay presets offered by the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

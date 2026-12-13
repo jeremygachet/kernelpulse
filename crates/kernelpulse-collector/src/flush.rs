@@ -33,8 +33,12 @@ use kernelpulse_core::ipc::{FlushReport, PendingInfo, WriteControl};
 use kernelpulse_core::model::SystemStats;
 use kernelpulse_core::redact::redact_for_storage;
 
-/// Byte cap of the write buffer (approximate size in memory).
-pub const MAX_BUFFER_BYTES: usize = 1 << 20;
+/// Byte cap of the write buffer (approximate size in memory). Sized so that at the 15 min
+/// preset the write comes from the delay, not from the cap, at twice the rate W6 measured on a
+/// busy machine (2.65 kB/s, mostly process events with long command lines): 2 x 900 s x 2.65 kB/s
+/// = 4.8 MB, under 80 % of 6 MiB. That is also the most the buffer holds (about 0.8 MB at the
+/// 5 min default and that rate); a quiet machine holds far less.
+pub const MAX_BUFFER_BYTES: usize = 6 << 20;
 /// A failed write is tried again at most this often (s), by the collector's own triggers.
 pub const RETRY_EVERY_SECS: f64 = 10.0;
 /// Longest wait of a "Write now" request asked over IPC: the loop serves it at its next cycle.
