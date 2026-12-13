@@ -126,6 +126,39 @@ pub fn estimate_db_bytes(
     (system + process + events) as u64
 }
 
+/// Factor applied to the useful bytes to account for the indexes of the tables (provisional;
+/// recalibrated by the write measurement, W6).
+const INDEX_FACTOR: f64 = 2.0;
+/// Database pages one write of the buffer touches on average, apart from the rows themselves
+/// (b-tree path, free list, schema counters; provisional, W6).
+const PAGES_PER_FLUSH: f64 = 6.0;
+/// SQLite page size (bytes).
+const PAGE_BYTES: f64 = 4096.0;
+/// Each touched page goes to the journal and then to the file.
+const WRITE_AMPLIFICATION: f64 = 2.0;
+
+/// Rough bytes written to disk per day by the collector: the useful bytes (rows times the
+/// index factor), plus the pages touched by each write of the buffer, journal included. The
+/// longer the delay between two writes, the fewer writes per day: the result never increases
+/// when `flush_secs` grows. The constants are provisional, to be recalibrated by the measurement
+/// on a populated database (W6); the model does not depend on the tiers yet, hence the unused
+/// policy.
+pub fn estimate_write_bytes_per_day(
+    _policy: &RetentionPolicy,
+    flush_secs: u32,
+    system_interval_s: f64,
+    process_interval_s: f64,
+    top_n: usize,
+) -> u64 {
+    const DAY_S: f64 = 86_400.0;
+    let system = DAY_S / system_interval_s.max(1.0) * SYSTEM_ROW_BYTES;
+    let process = DAY_S / process_interval_s.max(1.0) * top_n as f64 * PROCESS_ROW_BYTES;
+    let events = 2.0 * EVENTS_PER_DAY * EVENT_ROW_BYTES;
+    let useful = (system + process + events) * INDEX_FACTOR;
+    let flushes = DAY_S / f64::from(flush_secs.max(1));
+    (useful + flushes * PAGES_PER_FLUSH * PAGE_BYTES * WRITE_AMPLIFICATION) as u64
+}
+
 impl Default for RetentionPolicy {
     fn default() -> Self {
         Self::preset(Preset::Standard)

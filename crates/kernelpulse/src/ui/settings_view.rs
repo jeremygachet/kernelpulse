@@ -6,7 +6,7 @@ use super::ai_view::{AiUi, KeyState, Notice, error_text, provider_name};
 use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
 use super::{App, icons};
 use crate::tr;
-use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings, ThemePref};
+use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings, ThemePref, UiMode};
 use kernelpulse_core::lang::Lang;
 
 const MIB: f64 = 1024.0 * 1024.0;
@@ -316,6 +316,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.add(egui::Slider::new(&mut d.persist_top_n, 5..=200))
                     });
                 });
+
+            if app.ui_mode() == UiMode::Advanced && ui.link(tr!("retention.flush.link")).clicked() {
+                app.retention_ui.show_flush_section();
+            }
 
             ui.add_space(8.0);
             super::retention_view::show(app, ui);

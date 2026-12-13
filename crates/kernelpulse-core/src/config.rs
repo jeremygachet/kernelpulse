@@ -180,6 +180,51 @@ pub const MIN_PERSIST_TOP_N: usize = 5;
 pub const MAX_PERSIST_TOP_N: usize = 200;
 pub const MIN_TEXT_SCALE: f32 = 0.9;
 pub const MAX_TEXT_SCALE: f32 = 1.5;
+/// Delay between two writes of the buffered measures to the history (s): 30 s to 1 h.
+pub const MIN_FLUSH_INTERVAL_SECS: u32 = 30;
+pub const MAX_FLUSH_INTERVAL_SECS: u32 = 3_600;
+/// Ceiling of the write buffer (rows). Not shown in the interface, but the file can be edited by
+/// hand: 0 must not drop everything and 4 billion must not lift the ceiling (memory budget).
+pub const MIN_FLUSH_MAX_ROWS: u32 = 500;
+pub const MAX_FLUSH_MAX_ROWS: u32 = 50_000;
+/// Defaults of the two write settings.
+pub const DEFAULT_FLUSH_INTERVAL_SECS: u32 = 300;
+pub const DEFAULT_FLUSH_MAX_ROWS: u32 = 5_000;
+
+/// Write delay presets offered by the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlushPreset {
+    /// 30 s.
+    Realtime,
+    /// 5 min (the default).
+    Balanced,
+    /// 15 min.
+    DiskSaver,
+    /// Any other value chosen by the user.
+    Custom,
+}
+
+impl FlushPreset {
+    /// The preset whose delay is `secs`; `Custom` when it is none of them.
+    pub fn of(secs: u32) -> Self {
+        match secs {
+            30 => Self::Realtime,
+            DEFAULT_FLUSH_INTERVAL_SECS => Self::Balanced,
+            900 => Self::DiskSaver,
+            _ => Self::Custom,
+        }
+    }
+
+    /// Delay of the preset (s); `None` for `Custom`, which has no value of its own.
+    pub fn secs(self) -> Option<u32> {
+        match self {
+            Self::Realtime => Some(30),
+            Self::Balanced => Some(DEFAULT_FLUSH_INTERVAL_SECS),
+            Self::DiskSaver => Some(900),
+            Self::Custom => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
@@ -215,6 +260,10 @@ pub struct Settings {
     pub text_scale: f32,
     /// The "KernelPulse is not an antivirus" first-launch notice was shown.
     pub not_antivirus_notice_seen: bool,
+    /// Delay between two writes of the buffered measures to the history (s), 30 to 3 600.
+    pub flush_interval_secs: u32,
+    /// Ceiling of the write buffer (rows), 500 to 50 000. Advanced: not shown in the interface.
+    pub flush_max_rows: u32,
 }
 
 impl Default for Settings {
@@ -238,6 +287,8 @@ impl Default for Settings {
             theme: ThemePref::System,
             text_scale: 1.0,
             not_antivirus_notice_seen: false,
+            flush_interval_secs: DEFAULT_FLUSH_INTERVAL_SECS,
+            flush_max_rows: DEFAULT_FLUSH_MAX_ROWS,
         }
     }
 }
@@ -274,6 +325,12 @@ impl Settings {
             persist_top_n: self
                 .persist_top_n
                 .clamp(MIN_PERSIST_TOP_N, MAX_PERSIST_TOP_N),
+            flush_interval_secs: self
+                .flush_interval_secs
+                .clamp(MIN_FLUSH_INTERVAL_SECS, MAX_FLUSH_INTERVAL_SECS),
+            flush_max_rows: self
+                .flush_max_rows
+                .clamp(MIN_FLUSH_MAX_ROWS, MAX_FLUSH_MAX_ROWS),
             text_scale: if self.text_scale.is_finite() {
                 self.text_scale.clamp(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
             } else {
@@ -308,6 +365,8 @@ struct SettingsWire {
     theme: Option<ThemePref>,
     text_scale: Option<f32>,
     not_antivirus_notice_seen: Option<bool>,
+    flush_interval_secs: Option<u32>,
+    flush_max_rows: Option<u32>,
     /// Version 1 field: copied into `ai_models[ClaudeApi]` when that entry is missing.
     #[serde(default)]
     ai_model: Option<String>,
@@ -359,6 +418,8 @@ impl Settings {
             not_antivirus_notice_seen: w
                 .not_antivirus_notice_seen
                 .unwrap_or(d.not_antivirus_notice_seen),
+            flush_interval_secs: w.flush_interval_secs.unwrap_or(d.flush_interval_secs),
+            flush_max_rows: w.flush_max_rows.unwrap_or(d.flush_max_rows),
         }
     }
 }
@@ -367,8 +428,18 @@ pub fn project_dirs() -> Option<directories::ProjectDirs> {
     directories::ProjectDirs::from("org", "kernelpulse", "kernelpulse")
 }
 
+/// `settings.json` of the current user. `KERNELPULSE_CONFIG_DIR` moves the folder (tests and
+/// measurements with throw-away settings), like for `autostart.json`.
 pub fn config_path() -> Option<PathBuf> {
-    project_dirs().map(|d| d.config_dir().join("settings.json"))
+    config_path_with(&|k| std::env::var(k).ok())
+}
+
+/// Like [`config_path`], with the environment injected (no `set_var` anywhere).
+pub fn config_path_with(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    match env("KERNELPULSE_CONFIG_DIR") {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir).join("settings.json")),
+        _ => project_dirs().map(|d| d.config_dir().join("settings.json")),
+    }
 }
 
 pub fn data_dir() -> PathBuf {
