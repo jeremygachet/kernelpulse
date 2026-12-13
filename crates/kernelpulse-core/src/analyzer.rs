@@ -650,7 +650,25 @@ impl Analyzer {
             !q.is_empty()
         });
         for ((name, exe), q) in &self.short_exits {
-            if q.len() < t.crash_loop_count {
+            // Exits whose executable could not be read (zombie, gone during the enumeration)
+            // may belong to any program of that name: they count for the ones whose path is
+            // known, and for a program of its own only when no path is known at all.
+            let unknown = match exe {
+                Some(_) => self
+                    .short_exits
+                    .get(&(name.clone(), None))
+                    .map_or(0, VecDeque::len),
+                None if self
+                    .short_exits
+                    .keys()
+                    .any(|(n, e)| n == name && e.is_some()) =>
+                {
+                    continue;
+                }
+                None => 0,
+            };
+            let exits = q.len() + unknown;
+            if exits < t.crash_loop_count {
                 continue;
             }
             // The program's most recent process, if any (otherwise 0).
@@ -674,8 +692,7 @@ impl Analyzer {
                 severity: Severity::Warning,
                 message: format!(
                     "{} quick exits (< 30 s) in {:.0} s",
-                    q.len(),
-                    t.crash_loop_window_secs
+                    exits, t.crash_loop_window_secs
                 ),
                 exe: exe.clone().or_else(|| latest.and_then(|s| s.exe.clone())),
                 start_time: latest.map_or(0, |s| s.start_time),
@@ -703,7 +720,7 @@ impl Analyzer {
             }
         }
         self.remember_exes(h);
-        self.settle(now);
+        self.settle(h, now);
         fresh
     }
 
@@ -724,11 +741,9 @@ impl Analyzer {
                 self.next_unique += 1;
                 EpisodeKey::Unique(self.next_unique)
             } else if a.pid == 0 {
-                EpisodeKey::Program {
-                    name: a.name.clone(),
-                    exe: None,
-                    kind: a.kind,
-                }
+                // No process, so no path: the name alone cannot tell two binaries apart (R17).
+                self.next_unique += 1;
+                EpisodeKey::Unique(self.next_unique)
             } else {
                 EpisodeKey::Process {
                     pid: a.pid,
@@ -749,7 +764,7 @@ impl Analyzer {
             };
             kept.extend(self.record(now, d, true));
         }
-        self.settle(now);
+        self.settle(h, now);
         kept
     }
 
@@ -805,8 +820,20 @@ impl Analyzer {
 
     /// Ends the episodes held long enough, keeps the number of episodes bounded and rebuilds
     /// `active` (held anomalies included, flagged for [`Analyzer::is_held`]).
-    fn settle(&mut self, now: f64) {
-        self.episodes.retain(|_, e| {
+    fn settle(&mut self, h: &History, now: f64) {
+        self.episodes.retain(|k, e| {
+            // The PID of a gone process, taken again by another one: the old anomaly is no
+            // longer about that PID and must not be shown on the newcomer.
+            if let EpisodeKey::Process {
+                pid, start_time, ..
+            } = k
+                && *start_time != 0
+                && h.procs
+                    .get(pid)
+                    .is_some_and(|s| s.start_time != *start_time)
+            {
+                return false;
+            }
             // A clock that stepped back must not keep an episode alive for ever.
             e.last_detected = e.last_detected.min(now);
             now - e.last_detected < EPISODE_HOLD_SECS
