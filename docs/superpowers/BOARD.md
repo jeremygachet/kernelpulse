@@ -144,10 +144,10 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 2 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
+| En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 12 |
-| Bloqué | 0 |
+| Bloqué | 1 |
 | Abandonné | 0 |
 
 **Fusionné : 12 / 15**
@@ -201,7 +201,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | En cours (agent) | lot1b-W6-write-measurements | — | 2026-12-13 16:45 | Base peuplée ; au moins trois vidages par préréglage ; ventilation par source ; met à jour la ligne de performance des README ; cas d'arrêt : budget d'écriture non tenu au préréglage par défaut → arrêt et rapport à Jeremy, pas de contournement |
+| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | Bloqué | lot1b-W6-write-measurements | — | 2026-12-13 18:48 | Budget écriture < 50 Mo/j non tenu sur base peuplée (961 Mo/j à 5 min) : décision Jeremy |
 | U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
 
 ### Vague B6
@@ -508,3 +508,4 @@ Le plus récent en dernier.
 - 2026-12-13 17:49 — S1 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 18:08 — N5 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 18:47 — N5 : En revue (agent neuf) → Fusionné (fusion 009c425)
+- 2026-12-13 18:48 — W6 : En cours (agent) → Bloqué (budget d'écriture non tenu, arrêt selon le plan)
