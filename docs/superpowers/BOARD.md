@@ -143,8 +143,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Statut | Nombre |
 |---|---|
 | Backlog | 8 |
-| Prêt | 3 |
-| En cours (agent) | 0 |
+| Prêt | 2 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 1 |
 | Fusionné | 3 |
 | Bloqué | 0 |
@@ -179,7 +179,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | Backlog | lot1b-W4-collector-flush | — | — | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
-| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Prêt | lot1b-U2-help-advanced | — | 2026-12-13 13:25 | Seuils d'aide lus dans les constantes de l'analyseur |
+| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | En cours (agent) | lot1b-U2-help-advanced | — | 2026-12-13 13:25 | Seuils d'aide lus dans les constantes de l'analyseur |
 | U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Prêt | lot1b-U3-help-settings | — | 2026-12-13 13:25 | `retention_view.rs` et `settings_view.rs` après W3 |
 | U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | Backlog | lot1b-U4-help-simple | — | — | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
 | G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | Prêt | lot1b-G1-tour-model | — | 2026-12-13 13:25 | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
@@ -460,3 +460,4 @@ Le plus récent en dernier.
 - 2026-12-13 13:25 — G1 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:25 — N2 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 13:25 — W2 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 13:25 — U2 : Prêt → En cours (agent)
