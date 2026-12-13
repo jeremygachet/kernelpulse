@@ -82,13 +82,11 @@ fn quiet_machine_produces_nothing() {
 }
 
 #[test]
-#[ignore = "red until N2"]
 fn b2_s1_shell_loop_stays_within_budget() {
     assert_b2(&noise::s1_shell_loop());
 }
 
 #[test]
-#[ignore = "red until N2"]
 fn b2_s3_worker_pool_stays_within_budget() {
     assert_b2(&noise::s3_worker_pool());
 }
