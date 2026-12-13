@@ -199,6 +199,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("help_table.diag.inventory.title", "Diagnostic: hardware"),
     (
+        "help_table.diag.notifications.body",
+        "What KernelPulse did with its desktop notifications since the collector started: how many were sent, how many problems were grouped into a summary, how many critical ones were deferred during the start-up grace period, and how many were suppressed, with the reason.\n\nThe collector writes these totals once an hour, so the figures can be up to an hour old; with no collector running, there are none yet.\n\nThe anomaly history is also written by the collector in batches: a recent anomaly can show up late, by up to the write delay set in the settings. Past anomalies are grouped by program name there, because the history keeps no file path.",
+    ),
+    (
+        "help_table.diag.notifications.title",
+        "Diagnostic: notifications",
+    ),
+    (
         "help_table.ignore.body",
         "Ignoring a program tells KernelPulse to stop reporting a kind of anomaly for it, or every kind except name impersonation.\n\nThe rule is bound to the path of the program file and to its publisher when it is signed, or to its fingerprint (the SHA-256 of the file) when it is not. It is never bound to the name alone: another file with the same name, or the same file replaced by a different one, is reported again.\n\nYou can remove a rule at any time from the list of ignored programs.",
     ),

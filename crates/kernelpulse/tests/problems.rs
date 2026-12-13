@@ -259,7 +259,16 @@ fn new_application_and_impersonation_details_are_localized() {
         info.message = "core english message".into();
         let mut imp = anomaly(802, "svchost.exe", AnomalyKind::Impersonation);
         imp.message = "core english message".into();
-        let harness = problems_harness(app_with(lang, vec![info, imp]));
+        let mut harness = problems_harness(app_with(lang, vec![info, imp]));
+        // Information alerts are hidden until the chip is clicked.
+        harness
+            .get_by_label_contains(if lang == Lang::En {
+                "info alerts (1)"
+            } else {
+                "infos (1)"
+            })
+            .click();
+        harness.run();
         harness.get_by_label_contains(new_app);
         harness.get_by_label_contains(impersonation);
         assert!(
@@ -268,4 +277,138 @@ fn new_application_and_impersonation_details_are_localized() {
                 .is_none()
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// N6: one line per (program, kind), information alerts hidden by default, tab counter
+
+fn at(mut a: Anomaly, severity: kernelpulse_core::analyzer::Severity) -> Anomaly {
+    a.severity = severity;
+    a
+}
+
+#[test]
+fn problems_list_groups_by_program_and_kind_with_a_count() {
+    use kernelpulse_core::analyzer::Severity;
+    for (lang, three, one) in [
+        (Lang::En, "3 episodes", "1 episode"),
+        (Lang::Fr, "3 épisodes", "1 épisode"),
+    ] {
+        let mut anomalies = Vec::new();
+        for (i, pid) in [9001u32, 9002, 9003].into_iter().enumerate() {
+            let mut a = at(
+                anomaly(pid, "ffmpeg", AnomalyKind::MemoryHog),
+                Severity::Warning,
+            );
+            a.since = common::FIXTURE_TS - 600.0 + 100.0 * i as f64;
+            anomalies.push(a);
+        }
+        // Same program, another kind: its own line.
+        anomalies.push(at(
+            anomaly(9001, "ffmpeg", AnomalyKind::Zombie),
+            Severity::Warning,
+        ));
+        let harness = problems_harness(app_with(lang, anomalies));
+        assert_eq!(
+            harness.query_all_by_label_contains("ffmpeg").count(),
+            2,
+            "one line per (program, kind), not one per episode"
+        );
+        harness.get_by_label_contains(three);
+        harness.get_by_label_contains(one);
+    }
+}
+
+#[test]
+fn info_alerts_hidden_by_default_and_chip_shows_the_count() {
+    use kernelpulse_core::analyzer::Severity;
+    for (lang, show, hide) in [
+        (Lang::En, "Show info alerts (2)", "Hide info alerts (2)"),
+        (Lang::Fr, "Afficher les infos (2)", "Masquer les infos (2)"),
+    ] {
+        let anomalies = vec![
+            at(
+                anomaly(801, "firefox", AnomalyKind::MemoryHog),
+                Severity::Warning,
+            ),
+            at(
+                anomaly(802, "quietapp", AnomalyKind::Zombie),
+                Severity::Info,
+            ),
+            at(
+                anomaly(803, "otherapp", AnomalyKind::NewApplication),
+                Severity::Info,
+            ),
+        ];
+        let mut harness = problems_harness(app_with(lang, anomalies));
+        harness.get_by_label_contains("firefox");
+        assert!(harness.query_by_label_contains("quietapp").is_none());
+        assert!(harness.query_by_label_contains("otherapp").is_none());
+        harness.get_by_label_contains(show).click();
+        harness.run();
+        harness.get_by_label_contains("quietapp");
+        harness.get_by_label_contains("otherapp");
+        harness.get_by_label_contains(hide);
+    }
+}
+
+#[test]
+fn only_hidden_infos_shows_the_chip_not_no_problem() {
+    use kernelpulse_core::analyzer::Severity;
+    let anomalies = vec![at(
+        anomaly(802, "quietapp", AnomalyKind::Zombie),
+        Severity::Info,
+    )];
+    let harness = problems_harness(app_with(Lang::En, anomalies));
+    harness.get_by_label_contains("Show info alerts (1)");
+    assert!(
+        harness
+            .query_by_label_contains("No problem detected")
+            .is_none()
+    );
+    assert!(harness.query_by_label_contains("quietapp").is_none());
+    // The reminder that nothing detected is not a clean bill of health stays.
+    harness.get_by_label_contains("Keep yours turned on");
+}
+
+#[test]
+fn tab_counter_counts_active_warning_and_critical_episodes() {
+    use kernelpulse_core::analyzer::Severity;
+    let anomalies = vec![
+        at(anomaly(801, "a", AnomalyKind::MemoryHog), Severity::Warning),
+        at(
+            anomaly(802, "b", AnomalyKind::SustainedCpu),
+            Severity::Critical,
+        ),
+        at(anomaly(803, "c", AnomalyKind::Zombie), Severity::Info),
+        at(
+            anomaly(804, "d", AnomalyKind::NewApplication),
+            Severity::Info,
+        ),
+    ];
+    let harness = problems_harness(app_with(Lang::En, anomalies));
+    harness.get_by_label_contains("Problems (2)");
+    // Only information alerts: no counter.
+    let only_info = vec![at(anomaly(803, "c", AnomalyKind::Zombie), Severity::Info)];
+    let harness = problems_harness(app_with(Lang::En, only_info));
+    assert!(harness.query_by_label_contains("Problems (").is_none());
+}
+
+#[test]
+fn grouping_is_never_colour_only() {
+    use kernelpulse_core::analyzer::Severity;
+    let anomalies = vec![
+        at(
+            anomaly(9001, "ffmpeg", AnomalyKind::MemoryHog),
+            Severity::Warning,
+        ),
+        at(
+            anomaly(9002, "ffmpeg", AnomalyKind::MemoryHog),
+            Severity::Critical,
+        ),
+    ];
+    let harness = problems_harness(app_with(Lang::En, anomalies));
+    // The count and the severity are words, readable without the colour.
+    harness.get_by_label_contains("2 episodes");
+    harness.get_by_label_contains("Critical");
 }

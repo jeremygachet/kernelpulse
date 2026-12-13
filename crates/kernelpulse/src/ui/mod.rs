@@ -763,14 +763,7 @@ impl App {
             .collector
             .shared
             .lock()
-            .map(|g| {
-                let a = &g.analyzer.active;
-                (
-                    a.len(),
-                    a.iter()
-                        .any(|x| x.severity == kernelpulse_core::analyzer::Severity::Critical),
-                )
-            })
+            .map(|g| problems_view::counted_problems(&g.analyzer.active))
             .unwrap_or((0, false));
         let t = theme::current(ui.ctx());
         egui::Panel::top("tabs").show(ui, |ui| {

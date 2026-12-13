@@ -199,6 +199,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("help_table.diag.inventory.title", "Diagnostic : matériel"),
     (
+        "help_table.diag.notifications.body",
+        "Ce que KernelPulse a fait de ses notifications de bureau depuis le démarrage du collecteur : combien ont été envoyées, combien de problèmes ont été regroupés dans un récapitulatif, combien d'alertes critiques ont été différées pendant la période de grâce du démarrage, et combien ont été supprimées, avec la raison.\n\nLe collecteur écrit ces totaux une fois par heure : les chiffres peuvent avoir jusqu'à une heure de retard ; sans collecteur en marche, il n'y en a pas encore.\n\nL'historique des anomalies est aussi écrit par le collecteur par lots : une anomalie récente peut apparaître en retard, jusqu'au délai d'écriture réglé dans les paramètres. Les anomalies passées y sont regroupées par nom de programme, car l'historique ne garde pas de chemin de fichier.",
+    ),
+    (
+        "help_table.diag.notifications.title",
+        "Diagnostic : notifications",
+    ),
+    (
         "help_table.ignore.body",
         "Ignorer un programme demande à KernelPulse de ne plus signaler un type d'anomalie pour lui, ou tous les types sauf l'usurpation de nom.\n\nLa règle est liée au chemin du fichier du programme et à son éditeur s'il est signé, ou à son empreinte (le SHA-256 du fichier) sinon. Elle n'est jamais liée au nom seul : un autre fichier du même nom, ou le même fichier remplacé par un autre, est de nouveau signalé.\n\nVous pouvez retirer une règle à tout moment dans la liste des programmes ignorés.",
     ),
