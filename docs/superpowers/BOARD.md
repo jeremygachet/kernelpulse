@@ -143,8 +143,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Statut | Nombre |
 |---|---|
 | Backlog | 2 |
-| Prêt | 1 |
-| En cours (agent) | 1 |
+| Prêt | 0 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 11 |
 | Bloqué | 0 |
@@ -201,7 +201,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | Prêt | lot1b-W6-write-measurements | — | 2026-12-13 16:45 | Base peuplée ; au moins trois vidages par préréglage ; ventilation par source ; met à jour la ligne de performance des README ; cas d'arrêt : budget d'écriture non tenu au préréglage par défaut → arrêt et rapport à Jeremy, pas de contournement |
+| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | En cours (agent) | lot1b-W6-write-measurements | — | 2026-12-13 16:45 | Base peuplée ; au moins trois vidages par préréglage ; ventilation par source ; met à jour la ligne de performance des README ; cas d'arrêt : budget d'écriture non tenu au préréglage par défaut → arrêt et rapport à Jeremy, pas de contournement |
 | U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
 
 ### Vague B6
@@ -495,3 +495,4 @@ Le plus récent en dernier.
 - 2026-12-13 16:45 — W6 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 16:45 — N4 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 16:45 — G3 : Prêt → En cours (agent)
+- 2026-12-13 16:45 — W6 : Prêt → En cours (agent)
