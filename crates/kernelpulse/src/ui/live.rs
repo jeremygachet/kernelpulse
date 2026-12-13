@@ -2,8 +2,9 @@
 //!
 //! The interface shows what the collector samples: it connects to it over local IPC, checks that
 //! the program behind the socket is the real collector, and subscribes to its live state. When
-//! there is no collector (or the one found is refused), it samples the system itself for the
-//! display only: that mode never writes the history, and a banner says so.
+//! there is no collector (or the one found is refused, or speaks another protocol version), it
+//! samples the system itself for the display only: that mode never writes the history, and a
+//! banner says so.
 //!
 //! A thread owns the [`LiveSource`] and feeds the shared state the screens read: the in-memory
 //! [`History`] (graphs), the active anomalies and the collector status.
@@ -15,7 +16,9 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
 use kernelpulse_core::config::{MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
-use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
+use kernelpulse_core::ipc::client::{
+    IpcClient, PeerPolicy, is_replaced_collector, is_version_mismatch,
+};
 use kernelpulse_core::ipc::transport::{Endpoint, IpcError};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState, Request, Response};
 use kernelpulse_core::model::{ProcEvent, Snapshot};
@@ -27,7 +30,8 @@ const SLICE: Duration = Duration::from_millis(250);
 const STATUS_EVERY: Duration = Duration::from_secs(5);
 /// While no collector is connected, a connection is tried again this often.
 const RETRY_ABSENT: Duration = Duration::from_secs(10);
-/// A refused collector is looked at again less often: checking it may hash its executable.
+/// A refused collector, or one of another version, is looked at again less often: checking it
+/// may hash its executable.
 const RETRY_REJECTED: Duration = Duration::from_secs(60);
 /// Pause of the loop of an own sampling while the window is hidden.
 const HIDDEN_NAP: Duration = Duration::from_secs(1);
@@ -39,6 +43,11 @@ pub enum FallbackReason {
     NoCollector,
     /// Something answers, but it is not the collector (R6): never treated as absent in silence.
     PeerRejected,
+    /// The collector speaks another version of the protocol (typically the one that kept
+    /// running after an update): it records the history, but this interface cannot talk to it.
+    /// Also the collector whose file an update replaced while it runs: it is sent nothing, since
+    /// it cannot be checked, but it is the old version, not a foreign program.
+    VersionMismatch,
 }
 
 /// Where the data shown comes from.
@@ -129,9 +138,19 @@ impl LiveSource {
     fn try_collector(link: &LiveLink, refresh_ms: u64) -> Result<Self, FallbackReason> {
         let mut client = match IpcClient::connect(&link.endpoint, &link.policy) {
             Ok(client) => client,
+            // Checked before any other refusal: the collector left running after an update in
+            // place is not a foreign program, it only has to be restarted.
+            Err(e) if is_replaced_collector(&e) => {
+                log::warn!("the collector running was replaced by an update: {e}");
+                return Err(FallbackReason::VersionMismatch);
+            }
             Err(IpcError::UntrustedPeer { reason }) => {
                 log::warn!("the program behind the collector socket is refused: {reason}");
                 return Err(FallbackReason::PeerRejected);
+            }
+            Err(e) if is_version_mismatch(&e) => {
+                log::warn!("the collector running is of another version: {e}");
+                return Err(FallbackReason::VersionMismatch);
             }
             Err(e) => {
                 log::debug!("no collector: {e}");
@@ -323,7 +342,8 @@ pub fn refresh_interval(refresh_ms: u64) -> Duration {
 fn retry_delay(reason: FallbackReason) -> Duration {
     match reason {
         FallbackReason::NoCollector => RETRY_ABSENT,
-        FallbackReason::PeerRejected => RETRY_REJECTED,
+        // Checking the program behind the socket again may hash its executable.
+        FallbackReason::PeerRejected | FallbackReason::VersionMismatch => RETRY_REJECTED,
     }
 }
 

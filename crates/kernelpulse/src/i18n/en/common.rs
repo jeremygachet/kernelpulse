@@ -9,6 +9,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.banner.collector_rejected",
         "Collector refused: unexpected program. Local mode without history. Another program answers where the collector should: close it, or reinstall KernelPulse from its official page, then restart KernelPulse.",
     ),
+    (
+        "common.banner.version_mismatch",
+        "The collector running is from another version of KernelPulse: local mode, history curves from the database only.",
+    ),
     ("common.confirm.affected", "Processes affected: {n}"),
     ("common.confirm.cancel", "Cancel"),
     (
@@ -68,6 +72,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.menu.terminate_tree",
         "Terminate process and its children",
+    ),
+    (
+        "common.next.collector_version",
+        "Restart the collector so that both are of the same version: close your session and open it again, or stop kernelpulse-collector and start it again.",
+    ),
+    (
+        "common.next.disk_full",
+        "Free some disk space: the measurements wait in memory and are written as soon as there is room again.",
+    ),
+    (
+        "common.next.flush_failed",
+        "The measurements stay in memory and the collector tries again by itself. If it keeps failing, check that the history folder can be written to.",
     ),
     ("common.pause", "Pause"),
     ("common.pause_tooltip", "Freeze the display (htop: Z)"),

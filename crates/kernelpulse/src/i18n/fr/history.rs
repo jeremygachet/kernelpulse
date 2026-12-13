@@ -17,11 +17,25 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("history.col.severity", "Gravité"),
     ("history.col.type", "Type"),
     ("history.database", "Base : {path}"),
+    (
+        "history.db_only",
+        "Courbes issues de la base seule : les mesures que le collecteur n'a pas encore écrites n'y figurent pas.",
+    ),
+    (
+        "history.empty.command",
+        "Le collecteur l'enregistre. S'il n'est pas lancé, démarrez-le avec votre session : copiez cette commande et exécutez-la dans un terminal :",
+    ),
+    ("history.empty.copy", "Copier la commande"),
+    ("history.empty.title", "Pas encore d'historique."),
     ("history.event.end", "fin"),
     ("history.event.start", "début"),
     (
         "history.open_error",
         "Impossible d'ouvrir l'historique : {error}",
+    ),
+    (
+        "history.pending_note",
+        "Les {n} dernières minutes ne sont pas encore écrites dans la base : les courbes les montrent, les listes ci-dessous non.",
     ),
     ("history.period.day", "24 h"),
     ("history.period.hour", "1 h"),
@@ -38,4 +52,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("history.sub.events", "Démarrages / arrêts ({n})"),
     ("history.system_plot", "Système (axe horizontal en minutes)"),
     ("history.title", "Historique"),
+    (
+        "history.write_failing",
+        "Les mesures ne peuvent pas être écrites : {error}. {next}",
+    ),
 ];

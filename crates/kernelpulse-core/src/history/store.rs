@@ -13,11 +13,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
-use rusqlite::{Connection, ErrorCode, OpenFlags, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, params, params_from_iter};
 
+use super::buffer::PendingRow;
 use super::schema;
 use crate::analyzer::Anomaly;
-use crate::ipc::MaintenanceReport;
+use crate::ipc::{MAX_PENDING_ROWS, MaintenanceReport};
 use crate::model::{ProcEvent, Snapshot};
 use crate::platform::fs_perms::{is_writable_by_others, restrict_to_owner};
 use crate::redact::redact_for_storage;
@@ -547,6 +548,122 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// [`Store::system_curve`] extended with the rows still waiting in the collector's write
+    /// buffer: they are one more source of the weighted mean (weight 1, like a raw sample),
+    /// except those whose timestamp is already in `system_samples` (written between the moment
+    /// they were received and this read), which are counted once, from the database. Rows that
+    /// are not system rows are ignored. Reads only.
+    pub fn system_curve_with_pending(
+        &self,
+        since: f64,
+        until: f64,
+        buckets: usize,
+        pending: &[PendingRow],
+    ) -> Result<Vec<(f64, f64, f64)>> {
+        let points = newest(
+            pending
+                .iter()
+                .filter_map(|row| match row {
+                    PendingRow::System(s) => {
+                        Some((s.ts, f64::from(s.cpu_total), s.mem_used as f64))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        );
+        if points.is_empty() {
+            return self.system_curve(since, until, buckets);
+        }
+        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
+        let sql = format!(
+            "WITH p(ts, cpu, mem) AS ({}),
+             u(ts, cpu, mem, w) AS (
+                 SELECT ts, cpu, mem_used, 1 FROM system_samples WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_minute WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_hour WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, cpu, mem, 1 FROM p WHERE ts >= ?1 AND ts <= ?3
+                     AND NOT EXISTS (SELECT 1 FROM system_samples s WHERE s.ts = p.ts)
+             )
+             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+             FROM u GROUP BY b ORDER BY b",
+            values_clause(points.len(), 4)
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let values = [since, width, until]
+            .into_iter()
+            .chain(points.iter().flat_map(|&(t, c, m)| [t, c, m]));
+        let rows = stmt.query_map(params_from_iter(values), |r| {
+            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// [`Store::program_curve`] extended with the per-process windows still waiting in the
+    /// collector's write buffer (the instances of the program added, as in the database), except
+    /// the windows whose timestamp is already in `process_samples`. Reads only.
+    pub fn program_curve_with_pending(
+        &self,
+        name: &str,
+        since: f64,
+        buckets: usize,
+        pending: &[PendingRow],
+    ) -> Result<Vec<(f64, f64, f64)>> {
+        let points = newest(
+            pending
+                .iter()
+                .filter_map(|row| match row {
+                    PendingRow::Processes { ts, rows } => {
+                        let mine = rows.iter().filter(|r| r.name == name);
+                        let (n, cpu, mem) = mine.fold((0, 0.0, 0.0), |(n, c, m), r| {
+                            (n + 1, c + f64::from(r.cpu), m + r.mem as f64)
+                        });
+                        (n > 0).then_some((*ts, cpu, mem))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        );
+        if points.is_empty() {
+            return self.program_curve(name, since, buckets);
+        }
+        let until = crate::model::now_ts();
+        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
+        let sql = format!(
+            "WITH p(ts, cpu, mem) AS ({}),
+             u(ts, cpu, mem, w) AS (
+                 SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
+                 WHERE ts >= ?1 AND name = ?3 GROUP BY ts
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
+                 UNION ALL
+                 SELECT ts, cpu, mem, 1 FROM p WHERE ts >= ?1
+                     AND NOT EXISTS (SELECT 1 FROM process_samples s WHERE s.ts = p.ts)
+             )
+             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+             FROM u GROUP BY b ORDER BY b",
+            values_clause(points.len(), 4)
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut values: Vec<rusqlite::types::Value> =
+            vec![since.into(), width.into(), name.to_string().into()];
+        values.extend(
+            points
+                .iter()
+                .flat_map(|&(t, c, m)| [t.into(), c.into(), m.into()]),
+        );
+        let rows = stmt.query_map(params_from_iter(values), |r| {
+            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn recent_events(&self, since: f64, limit: usize) -> Result<Vec<StoredEvent>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts, pid, name, kind, lifetime FROM process_events WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
@@ -606,6 +723,27 @@ impl Store {
             |r| r.get(0),
         )?)
     }
+}
+
+/// The newest [`MAX_PENDING_ROWS`] points at most (the most a collector sends at once): the
+/// number of bound parameters of a curve query stays far below SQLite's limit.
+fn newest(mut points: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
+    let excess = points.len().saturating_sub(MAX_PENDING_ROWS);
+    points.drain(..excess);
+    points
+}
+
+/// `VALUES (?first, ?first+1, ?first+2), ...` for `n` rows of three values.
+fn values_clause(n: usize, first: usize) -> String {
+    let mut sql = String::from("VALUES ");
+    for i in 0..n {
+        let p = first + 3 * i;
+        if i > 0 {
+            sql.push_str(", ");
+        }
+        sql.push_str(&format!("(?{}, ?{}, ?{})", p, p + 1, p + 2));
+    }
+    sql
 }
 
 /// Separate write paths of the collector (added by T04).

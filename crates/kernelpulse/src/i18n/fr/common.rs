@@ -9,6 +9,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.banner.collector_rejected",
         "Collecteur refusé : programme inattendu. Mode local sans historique. Un autre programme répond à la place du collecteur : fermez-le, ou réinstallez KernelPulse depuis sa page officielle, puis relancez KernelPulse.",
     ),
+    (
+        "common.banner.version_mismatch",
+        "Le collecteur en cours d'exécution est d'une autre version de KernelPulse : mode local, courbes d'historique issues de la base seule.",
+    ),
     ("common.confirm.affected", "Processus concernés : {n}"),
     ("common.confirm.cancel", "Annuler"),
     (
@@ -71,6 +75,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.menu.terminate_tree",
         "Terminer le processus et ses enfants",
+    ),
+    (
+        "common.next.collector_version",
+        "Redémarrez le collecteur pour que les deux soient de la même version : fermez votre session puis rouvrez-la, ou arrêtez kernelpulse-collector puis relancez-le.",
+    ),
+    (
+        "common.next.disk_full",
+        "Libérez de l'espace disque : les mesures attendent en mémoire et sont écrites dès qu'il y a de nouveau de la place.",
+    ),
+    (
+        "common.next.flush_failed",
+        "Les mesures restent en mémoire et le collecteur réessaie de lui-même. Si l'échec persiste, vérifiez que le dossier de l'historique est accessible en écriture.",
     ),
     ("common.pause", "Pause"),
     ("common.pause_tooltip", "Geler l'affichage (htop : Z)"),
