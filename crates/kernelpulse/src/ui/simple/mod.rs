@@ -18,6 +18,7 @@ use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
 use super::live::SourceMode;
 use super::theme::Level;
 use super::timeline::{self, TimelineData, TimelineEnv, TimelineState};
+use super::tour::{steps, tour_anchor_rect};
 use super::{App, PendingAction, Tab};
 use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
@@ -397,7 +398,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app_card::show(ui, row, &identity, lang).map(|a| (a, row.clone()));
                     ui.separator();
                 }
-                feed_action = alerts_feed::show(ui, &alerts);
+                let feed = ui.scope(|ui| alerts_feed::show(ui, &alerts));
+                tour_anchor_rect(ui, steps::ANCHOR_ALERTS, feed.response.rect);
+                feed_action = feed.inner;
             });
         });
 
@@ -417,20 +420,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             now,
             top_app: &top_app,
         };
-        ui.horizontal(|ui| {
+        let timeline_title = ui.horizontal(|ui| {
             ui.strong(tr!("timeline.simple_title"));
             help_icon(ui, HelpTopic::Simple(SimpleTopic::Timeline));
         });
+        tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
         let no_history = simple.data.curves.iter().all(Vec::is_empty);
         if no_history && !matches!(mode, SourceMode::Collector) {
             empty_history(ui);
         }
         timeline::show(ui, &mut simple.timeline, &simple.data, &env);
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        let apps_title = ui.horizontal(|ui| {
             ui.heading(tr!("simple.apps.title"));
             help_icon(ui, HelpTopic::Simple(SimpleTopic::Impact));
         });
+        tour_anchor_rect(ui, steps::ANCHOR_APPS, apps_title.response.rect);
         if rows.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(tr!("help_simple.empty.apps"));

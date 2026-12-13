@@ -19,6 +19,7 @@ use eframe::egui::{self, RichText};
 use super::help::SettingsTopic;
 use super::help::next_step::{ErrorKind, with_next_step};
 use super::theme::{self, Level};
+use super::tour::{steps, tour_anchor};
 use super::widgets::markdown;
 use super::{App, icons};
 use crate::tr;
@@ -571,6 +572,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             };
             ui.label(RichText::new(format!("{} {hint}", Level::Warn.icon())).color(t.warn));
         }
+        tour_anchor(ui, steps::ANCHOR_AI);
         ui.separator();
 
         let Some(pid) = app.ai.target else {

@@ -18,12 +18,12 @@ use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::simple::IdentityProvider;
 use kernelpulse::ui::simple::app_list::{Impact, build_rows};
 use kernelpulse::ui::theme::Level;
+use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
-use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse_core::config::{
     IgnoreBinding, Offer, Os, Settings, ThemePref, TutorialState, UiMode,
 };

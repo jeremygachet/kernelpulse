@@ -238,7 +238,4 @@ fn bench_profile_uses_a_throwaway_config_dir_and_never_the_real_settings() {
             dir.display().to_string()
         );
     }
-    // The signature the existing callers use did not change.
-    let _: fn(&std::path::Path, &[String], u64, u64) -> anyhow::Result<Vec<BenchSample>> =
-        sample_command;
 }

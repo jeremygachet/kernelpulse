@@ -15,11 +15,10 @@ use eframe::egui::{Id, Key, LayerId, Order, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use kernelpulse::i18n;
-use kernelpulse::ui::App;
-use kernelpulse::ui::Tab;
 use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::tour::model::{TOUR_VERSION, Tour};
 use kernelpulse::ui::tour::steps::{self, Anchor};
+use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::actions::{
     ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
@@ -30,6 +29,10 @@ use kernelpulse_core::model::ProcInfo;
 /// Every snapshot builds its own wgpu device; rendering them one at a time keeps the Vulkan
 /// loader stable (same reason as in `ui_snapshots.rs`).
 static RENDER_LOCK: Mutex<()> = Mutex::new(());
+
+fn menu_label() -> String {
+    format!("{} Help", kernelpulse::ui::icons::QUESTION)
+}
 
 const OFFER_START_EN: &str = "Take the guided tour (2 min)";
 const OFFER_LATER_EN: &str = "Later";
@@ -236,7 +239,7 @@ fn replay_from_help_menu() {
     let mut h = common::harness(app_with(common::test_settings(None)));
     frames(&mut h, 4);
     assert!(!h.state().tour.is_active());
-    h.get_by_label_contains("Help").click();
+    h.get_by_label(&menu_label()).click();
     frames(&mut h, 3);
     h.get_by_label_contains("Replay the guided tour").click();
     frames(&mut h, 5);
@@ -258,7 +261,7 @@ fn replay_from_help_menu() {
     press(&h, "Finish");
     frames(&mut h, 4);
     assert!(!h.state().tour.is_active());
-    h.get_by_label_contains("Help").click();
+    h.get_by_label(&menu_label()).click();
     frames(&mut h, 3);
     h.get_by_label_contains("Replay the guided tour").click();
     frames(&mut h, 5);
@@ -389,12 +392,38 @@ fn mode_switch_during_tour_swaps_steps() {
 // Anchors
 // ---------------------------------------------------------------------------------------------
 
-/// Whether the overlay drew its outline in the last frame: it does so only for an anchor the
-/// views recorded and that can be seen.
-fn outline_drawn(h: &Harness<'static, App>) -> bool {
-    let layer = LayerId::new(Order::Foreground, Id::unique("kernelpulse.tour.outline"));
-    h.ctx
-        .graphics(|g| g.get(layer).is_some_and(|list| !list.is_empty()))
+/// The application, wrapped so that the test can look at what the overlay painted before the
+/// frame ends (the paint lists are taken away at the end of a frame).
+struct Probe {
+    app: App,
+    outline_drawn: bool,
+}
+
+impl eframe::App for Probe {
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
+        eframe::App::ui(&mut self.app, ui, frame);
+        // The overlay draws its outline only around an anchor that the views recorded and that
+        // can be seen.
+        let layer = LayerId::new(Order::Foreground, Id::unique("kernelpulse.tour.outline"));
+        self.outline_drawn = ui
+            .ctx()
+            .graphics(|g| g.get(layer).is_some_and(|list| !list.is_empty()));
+    }
+}
+
+fn probe_harness(app: App) -> Harness<'static, Probe> {
+    let (pref, scale) = {
+        let s = app.settings.read().expect("settings lock");
+        (s.theme, s.text_scale)
+    };
+    Harness::builder()
+        .with_size(common::WINDOW_SIZE)
+        .with_render_cursor(false)
+        .with_context_setup(move |ctx| kernelpulse::ui::init_context(ctx, pref, scale))
+        .build_eframe(|_cc| Probe {
+            app,
+            outline_drawn: false,
+        })
 }
 
 #[test]
@@ -421,14 +450,18 @@ fn every_step_has_an_anchor_or_a_declared_centered_fallback() {
             settings.ui_mode = Some(mode);
             let mut app = app_with(settings);
             app.start_guided_tour();
-            let mut h = common::harness(app);
-            frames(&mut h, 3);
+            let mut h = probe_harness(app);
             for _ in 0..i {
-                h.state_mut().tour.next();
-                frames(&mut h, 3);
+                for _ in 0..3 {
+                    h.step();
+                }
+                h.state_mut().app.tour.next();
             }
-            frames(&mut h, 4);
-            let drawn = outline_drawn(&h);
+            for _ in 0..5 {
+                h.step();
+            }
+            assert_eq!(h.state().app.tour.tour().map(Tour::index), Some(i));
+            let drawn = h.state().outline_drawn;
             match entry.anchor {
                 Anchor::At(id) => {
                     assert!(

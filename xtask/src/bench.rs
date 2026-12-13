@@ -223,9 +223,22 @@ fn tree_totals(sys: &System, root: Pid) -> (f32, u64, u64) {
 
 /// Launches `program` and samples it every `interval_ms` for `secs` seconds (fewer samples if
 /// it exits earlier). The process is killed at the end.
+#[allow(dead_code)] // the benchmark itself passes an environment; `xtask/tests/bench.rs` calls this
 pub fn sample_command(
     program: &Path,
     args: &[String],
+    secs: u64,
+    interval_ms: u64,
+) -> Result<Vec<BenchSample>> {
+    sample_command_with_env(program, args, &[], secs, interval_ms)
+}
+
+/// Like [`sample_command`], and the child also receives `env` (name, value) on top of the
+/// environment it inherits. The environment of this process is never modified.
+pub fn sample_command_with_env(
+    program: &Path,
+    args: &[String],
+    env: &[(String, String)],
     secs: u64,
     interval_ms: u64,
 ) -> Result<Vec<BenchSample>> {
@@ -238,6 +251,7 @@ pub fn sample_command(
     }
     let mut child = Command::new(program)
         .args(args)
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -284,6 +298,43 @@ pub fn sample_command(
         bail!("the target exited before the first sample");
     }
     Ok(samples)
+}
+
+/// Content of the `settings.json` of a measurement profile: the guided tour is done (its offer
+/// card would add a window, and its drawing, to what is measured) and so is the "not an
+/// antivirus" notice. Everything else takes its default.
+pub fn bench_profile_settings_json() -> String {
+    serde_json::json!({
+        // Beyond any tour version: not even a "what's new" tour.
+        "tutorial": { "version_seen": u32::MAX, "offer": "done" },
+        "not_antivirus_notice_seen": true,
+    })
+    .to_string()
+}
+
+/// Creates a throw-away configuration folder under `parent` holding the measurement profile and
+/// returns it. The user's real `settings.json` is neither read nor written by a measurement:
+/// the child gets this folder through `KERNELPULSE_CONFIG_DIR`.
+pub fn prepare_bench_profile(parent: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("cannot create {}", parent.display()))?;
+    // `create_dir` fails when the folder exists: two profiles never share one.
+    let mut counter = 0u32;
+    let dir = loop {
+        let candidate = parent.join(format!("profile-{}-{counter}", std::process::id()));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => break candidate,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && counter < 1000 => {
+                counter += 1;
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("cannot create {}", candidate.display()));
+            }
+        }
+    };
+    std::fs::write(dir.join("settings.json"), bench_profile_settings_json())
+        .with_context(|| format!("cannot write the profile in {}", dir.display()))?;
+    Ok(dir)
 }
 
 struct Options {
@@ -448,11 +499,21 @@ pub fn run(args: &[String]) -> Result<()> {
         "benchmarking {label} for {} s (every {} ms)",
         o.secs, o.interval_ms
     );
-    let samples = sample_command(&program, &launch_args, o.secs, o.interval_ms)?;
+    // A throw-away configuration folder: the measurement starts with the tour done and never
+    // touches the real settings. (`KERNELPULSE_DATA_DIR` would only move the data.)
+    let bench_dir = target_directory().join("bench");
+    let profile = prepare_bench_profile(&bench_dir)?;
+    let env = [(
+        "KERNELPULSE_CONFIG_DIR".to_string(),
+        profile.display().to_string(),
+    )];
+    let sampled = sample_command_with_env(&program, &launch_args, &env, o.secs, o.interval_ms);
+    let _ = std::fs::remove_dir_all(&profile);
+    let samples = sampled?;
     let report = summarize(&samples, elapsed_secs(&samples));
     let died = exited_early(samples.len(), o.secs, o.interval_ms);
 
-    let dir = target_directory().join("bench");
+    let dir = bench_dir;
     std::fs::create_dir_all(&dir)?;
     let date = jiff::ZonedDateTime::now().strftime("%Y-%m-%d");
     let path = dir.join(format!("{label}-{date}.json"));

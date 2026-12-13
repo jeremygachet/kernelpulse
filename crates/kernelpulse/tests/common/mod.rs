@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eframe::egui::{self, Vec2};
 use egui_kittest::Harness;
-use kernelpulse::ui::{self, App};
 use kernelpulse::ui::tour::model::TOUR_VERSION;
+use kernelpulse::ui::{self, App};
 use kernelpulse_core::config::{Offer, Settings, ThemePref, TutorialState, UiMode};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};

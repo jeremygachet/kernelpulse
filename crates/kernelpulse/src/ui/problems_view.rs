@@ -13,6 +13,7 @@ use super::confirm::destructive_button;
 use super::help::{GeneralTopic, HelpTopic, TableTopic, help_icon};
 use super::simple::IdentityProvider;
 use super::theme::{self, Level};
+use super::tour::{steps, tour_anchor};
 use super::widgets::fmt_duration;
 use super::{App, PendingAction, Tab};
 use crate::tr;
@@ -292,6 +293,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         ui.heading(tr!("problems.title"));
         ui.label(RichText::new(tr!("problems.rules")).weak());
         ui.label(RichText::new(tr!("safety.footer")).weak());
+        tour_anchor(ui, steps::ANCHOR_PROBLEMS);
         ui.separator();
         if rows.is_empty() {
             ui.label(
