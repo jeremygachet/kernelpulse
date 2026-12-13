@@ -434,18 +434,19 @@ impl Notifications {
         self.episodes.insert(id, (worst, now));
     }
 
-    /// Sends the digests that are due. Not during a grace period: what waits there waits.
+    /// Sends the digests that are due. The security digest is exempt from the grace period;
+    /// the general one is not: what waits there waits.
     fn flush_digests(&mut self, now: f64, in_grace: bool) {
+        let window = self.policy.cap_window_secs;
+        if let Some(count) = self.security_digest.take_due(now, window) {
+            let (title, body) = security_digest_text(count, self.lang);
+            self.deliver(&title, &body);
+        }
         if in_grace {
             return;
         }
-        let window = self.policy.cap_window_secs;
         if let Some(count) = self.digest.take_due(now, window) {
             let (title, body) = digest_text(count, self.lang);
-            self.deliver(&title, &body);
-        }
-        if let Some(count) = self.security_digest.take_due(now, window) {
-            let (title, body) = security_digest_text(count, self.lang);
             self.deliver(&title, &body);
         }
     }
@@ -1138,6 +1139,24 @@ mod tests {
         // An hour later the cap is free again.
         fire(&mut n, &[impersonation(500, T0 + 4000.0)], T0 + 4000.0);
         assert_eq!(count(&sent), 12);
+    }
+
+    #[test]
+    fn security_digest_is_sent_during_grace() {
+        let (mut n, sent) = setup();
+        // The collector started at 0: its grace period lasts until 300 s.
+        for i in 0..12u32 {
+            fire(&mut n, &[impersonation(100 + i, 1.0)], 1.0 + f64::from(i));
+        }
+        assert_eq!(count(&sent), 10, "ten individual alerts first");
+        // Still in grace, the burst is over: the security digest does not wait for the end.
+        for step in 0..6 {
+            fire(&mut n, &[], 20.0 + f64::from(step) * 15.0);
+        }
+        let texts = bodies(&sent);
+        assert_eq!(texts.len(), 11, "{texts:?}");
+        assert!(texts[10].contains('2'), "{texts:?}");
+        assert!(texts[10].to_lowercase().contains("antivirus"), "{texts:?}");
     }
 
     #[test]
