@@ -142,15 +142,15 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 2 |
-| Prêt | 0 |
+| Backlog | 3 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 12 |
-| Bloqué | 1 |
+| Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 12 / 15**
+**Fusionné : 12 / 16**
 
 ### Règles du lot 1b
 
@@ -201,7 +201,8 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | Bloqué | lot1b-W6-write-measurements | — | 2026-12-13 18:48 | Budget écriture < 50 Mo/j non tenu sur base peuplée (961 Mo/j à 5 min) : décision Jeremy |
+| W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | Prêt | lot1b-W7-write-schema | — | 2026-12-13 19:40 | Ajoutée après le blocage de W6 (décision Jeremy « Applique les 2 ») ; relecteur Opus medium ; migration v3 |
+| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | Backlog | lot1b-W6-write-measurements | — | 2026-12-13 19:40 | Relancée après W7 : nouvelle mesure (avant 961 Mo/j à 5 min), puis révision du budget < 50 Mo/j (décision Jeremy) |
 | U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
 
 ### Vague B6
@@ -285,7 +286,7 @@ Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans u
 5. Commiter chaque transition sur `lot1` (`chore(board): Txx <nouveau statut>`) ; ne pousser `lot1` qu'avec la fusion (commit `chore(board): Txx fusionnée` juste après la fusion `--no-ff`). Jamais `master`.
 6. Bloqué exige une raison dans Note ; il se lève (retour à Prêt ou En cours) une fois la cause résolue, avec une ligne de Journal. Tout passage à Abandonné ou Bloqué est inscrit au Journal. Ne jamais supprimer de ligne (utiliser Abandonné).
 
-Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 15 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 15). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
+Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 16 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 16). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
 
 Lot 1c : même procédure ; la synthèse du lot 1c se recompte à part (« Fusionné : n / 8 ») ; contrôle des nombres avec `grep -c '^| [NS][0-9] | .* | <Statut> |' BOARD.md` (les 7 statuts, total 8).
 
@@ -509,6 +510,7 @@ Le plus récent en dernier.
 - 2026-12-13 18:08 — N5 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 18:47 — N5 : En revue (agent neuf) → Fusionné (fusion 009c425)
 - 2026-12-13 18:48 — W6 : En cours (agent) → Bloqué (budget d'écriture non tenu, arrêt selon le plan)
+- 2026-12-13 19:40 — décision Jeremy « Applique les 2 » : W7 ajoutée (révision du schéma d'écriture, Prêt) ; W6 : Bloqué → Backlog (relancée après W7, puis révision du budget < 50 Mo/j) ; lot 1b : 16 tâches
 - 2026-12-13 18:51 — S1 : En revue (agent neuf) → Fusionné (fusion c9157a1)
 - 2026-12-13 18:51 — N6 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 18:51 — N6 : Prêt → En cours (agent)
