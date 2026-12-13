@@ -279,7 +279,11 @@ impl SimpleUi {
         match &self.rows {
             Some((k, rows)) if *k == key => rows.clone(),
             _ => {
-                let rows = build_rows(&snapshot.processes, &snapshot.system);
+                let rows = build_rows(
+                    &snapshot.processes,
+                    &snapshot.system,
+                    super::confirm::own_pid(),
+                );
                 self.rows_builds += 1;
                 self.rows = Some((key, rows.clone()));
                 rows

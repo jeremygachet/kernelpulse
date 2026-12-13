@@ -493,6 +493,20 @@ impl<'a> ChildIndex<'a> {
         out
     }
 
+    /// [`ChildIndex::group_tree`] without KernelPulse's own processes (the interface, the
+    /// collector): what the confirmation, the send and the row counts all agree on.
+    pub fn group_tree_foreign(
+        &self,
+        name: &str,
+        procs: &[ProcInfo],
+        os: Os,
+        own_pid: Pid,
+    ) -> Vec<ProcTarget> {
+        let mut members = self.group_tree(name, procs);
+        members.retain(|m| !is_own_process(m, os, own_pid));
+        members
+    }
+
     /// The union of every process called `name` and all their descendants, each process once,
     /// descendants before the process they descend from. KernelPulse's own processes are not
     /// left out here (see [`plan`]).
@@ -524,11 +538,7 @@ fn is_own_process(m: &ProcTarget, os: Os, own_pid: Pid) -> bool {
 /// What `Scope::GroupTree` reaches for the program called `name`, without KernelPulse's own
 /// processes. The single definition behind the confirmation window and the send.
 fn group_tree_plan(name: &str, procs: &[ProcInfo], list: &ProtectedList, own_pid: Pid) -> Plan {
-    let members = ChildIndex::new(procs)
-        .group_tree(name, procs)
-        .into_iter()
-        .filter(|m| !is_own_process(m, list.os, own_pid))
-        .collect();
+    let members = ChildIndex::new(procs).group_tree_foreign(name, procs, list.os, own_pid);
     plan_members(members, name.to_string(), procs, list, own_pid)
 }
 

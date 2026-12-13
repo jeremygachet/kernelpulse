@@ -12,6 +12,7 @@ use super::super::widgets::fmt_num;
 use super::app_card;
 use crate::tr;
 use kernelpulse_core::actions::ChildIndex;
+use kernelpulse_core::config::Os;
 use kernelpulse_core::identity::AppIdentity;
 use kernelpulse_core::model::{Pid, ProcInfo, SystemStats};
 
@@ -96,7 +97,10 @@ pub struct AppRow {
 }
 
 /// The applications behind `procs`, the ones that weigh most first.
-pub fn build_rows(procs: &[ProcInfo], system: &SystemStats) -> Vec<AppRow> {
+///
+/// `own_pid` is the interface's own PID: it and the collector are left out of the counts, as in
+/// the confirmation, so a row and its confirmation never show two different numbers.
+pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec<AppRow> {
     let cores = system.per_core.len().max(1) as f32;
     // The parent -> children map is built once for the whole list, not once per program.
     let index = ChildIndex::new(procs);
@@ -119,7 +123,9 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats) -> Vec<AppRow> {
             exes.sort_unstable();
             exes.dedup();
             let mixed_exe = exes.len() > 1;
-            let total = index.group_tree(name, procs).len();
+            let total = index
+                .group_tree_foreign(name, procs, Os::current(), own_pid)
+                .len();
             AppRow {
                 name: name.to_string(),
                 instances: members.len(),

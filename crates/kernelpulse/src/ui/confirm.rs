@@ -36,6 +36,11 @@ pub trait ActionRunner {
     fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError>;
 }
 
+/// The PID of the interface itself (left out of every count and every stop).
+pub fn own_pid() -> u32 {
+    std::process::id()
+}
+
 /// The real runner: the verified calls of the core, with the protected list of the system.
 pub struct SystemActions {
     list: ProtectedList,
