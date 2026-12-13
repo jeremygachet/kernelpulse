@@ -191,6 +191,9 @@ pub const MAX_FLUSH_MAX_ROWS: u32 = 50_000;
 /// W6 measured (3.96 rows/s: 2 x 900 s x 3.96 = 7 120 rows, under 80 % of 9 000).
 pub const DEFAULT_FLUSH_INTERVAL_SECS: u32 = 300;
 pub const DEFAULT_FLUSH_MAX_ROWS: u32 = 9_000;
+/// Default row cap before W7. The cap is not shown in the interface, so a settings file that
+/// holds this value got it from the default, saved with the rest: it follows the new default.
+const FORMER_DEFAULT_FLUSH_MAX_ROWS: u32 = 5_000;
 
 /// Write delay presets offered by the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -590,7 +593,10 @@ impl Settings {
                 .not_antivirus_notice_seen
                 .unwrap_or(d.not_antivirus_notice_seen),
             flush_interval_secs: w.flush_interval_secs.unwrap_or(d.flush_interval_secs),
-            flush_max_rows: w.flush_max_rows.unwrap_or(d.flush_max_rows),
+            flush_max_rows: w
+                .flush_max_rows
+                .filter(|&rows| rows != FORMER_DEFAULT_FLUSH_MAX_ROWS)
+                .unwrap_or(d.flush_max_rows),
             tutorial: w.tutorial.unwrap_or(d.tutorial),
         }
     }

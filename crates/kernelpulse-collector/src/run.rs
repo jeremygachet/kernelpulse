@@ -581,7 +581,10 @@ impl Collector {
     /// A periodic one is due half a cycle (`interval`, s) early per write of its period: each
     /// write may fire up to half a cycle before its own interval is over, so after an hour of
     /// 5 min writes the write that should carry the maintenance can be that much early;
-    /// otherwise it would push the maintenance to the next write.
+    /// otherwise it would push the maintenance to the next write. Writes are never closer than
+    /// one cycle, and the allowance never exceeds half the time between two writes: past that,
+    /// the next write is the nearer one (a slow cycle with the 30 s preset would otherwise run
+    /// the maintenance at every write).
     fn maintain(&mut self, ts: f64, interval: f64, requested: bool, write_point: bool) {
         // A request is taken even when there is nothing to run it on, so that the interface
         // that asked is told instead of waiting.
@@ -599,8 +602,10 @@ impl Collector {
         let flush_every = self.flusher.interval_secs();
         let every = maintenance_every_secs(flush_every);
         let periodic = if self.maintenance_started {
-            let writes = (every / flush_every).round().max(1.0);
-            write_point && ts >= due_at - writes * interval / 2.0
+            let write_every = flush_every.max(interval);
+            let writes = (every / write_every).round().max(1.0);
+            let early = (writes * interval / 2.0).min(write_every / 2.0);
+            write_point && ts >= due_at - early
         } else {
             ts >= due_at
         };
