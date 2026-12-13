@@ -33,6 +33,9 @@ pub struct ProcSeries {
     /// Path of the executable, when the system reports it (it can be unreadable for a process
     /// of another user). Refreshed on every collection.
     pub exe: Option<String>,
+    /// Parent process, when the system reports one. Refreshed on every collection (a process
+    /// can be reparented).
+    pub ppid: Option<Pid>,
     pub start_time: u64,
     pub first_seen: f64,
     pub last_seen: f64,
@@ -191,6 +194,7 @@ impl History {
                     pid: p.pid,
                     name: p.name.clone(),
                     exe: None,
+                    ppid: p.ppid,
                     start_time: p.start_time,
                     first_seen: ts,
                     last_seen: ts,
@@ -202,6 +206,7 @@ impl History {
             if p.exe.is_some() {
                 series.exe.clone_from(&p.exe);
             }
+            series.ppid = p.ppid;
             series.last_seen = ts;
             series.samples.push_back(sample);
         }
@@ -365,5 +370,22 @@ mod tests {
         }
         assert!(h.series(10).unwrap().samples.len() <= 6);
         assert!(h.system.len() <= 6);
+    }
+
+    #[test]
+    fn series_tracks_the_parent_and_refreshes_it() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![proc(10, 1)]));
+        assert_eq!(h.series(10).unwrap().ppid, Some(1));
+        // Reparented: the series follows.
+        let mut moved = proc(10, 1);
+        moved.ppid = Some(7);
+        h.push(&snap(1.0, vec![moved]));
+        assert_eq!(h.series(10).unwrap().ppid, Some(7));
+        // A process with no known parent has none.
+        let mut orphan = proc(11, 2);
+        orphan.ppid = None;
+        h.push(&snap(2.0, vec![orphan]));
+        assert_eq!(h.series(11).unwrap().ppid, None);
     }
 }

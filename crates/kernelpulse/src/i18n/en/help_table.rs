@@ -3,7 +3,7 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "help_table.anomaly.crash_loop.body",
-        "Reported when the same program ends quickly and starts again {crash_count} times within {crash_secs} s. These are the default values; they can be changed in the settings.\n\nWhat to do: the program fails as soon as it starts, or something keeps restarting it. Look for an update, check its own logs, and stop what restarts it if it is not needed.",
+        "Reported when the same program ends quickly and starts again {crash_count} times within {crash_secs} s. These are the default values; they can be changed in the settings.\n\nThe severity depends on who starts the program. When a shell or a build tool starts it again and again (a script, a build), it is a repeated command rather than a program that keeps failing: it is listed as Info and never notified, unless the program sits in a temporary or download folder, where it stays a Warning. When a service manager restarts it, or when the parent is unknown or an ordinary application (a browser starting its helpers), it is a Warning. A built-in list of short-lived system tools, recognised by their system path only, is never reported.\n\nWhat to do: the program fails as soon as it starts, or something keeps restarting it. Look for an update, check its own logs, and stop what restarts it if it is not needed.",
     ),
     (
         "help_table.anomaly.crash_loop.title",

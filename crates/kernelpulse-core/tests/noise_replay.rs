@@ -81,19 +81,16 @@ fn b2_s3_worker_pool_stays_within_budget() {
 }
 
 #[test]
-#[ignore = "red until N3"]
 fn b2_s2_compile_burst_stays_within_budget() {
     assert_b2(&noise::s2_compile_burst());
 }
 
 #[test]
-#[ignore = "red until N3"]
 fn b2_s4_browser_helpers_stay_within_budget() {
     assert_b2(&noise::s4_browser_helpers());
 }
 
 #[test]
-#[ignore = "red until N3"]
 fn b2_combined_s1_to_s4_stays_within_budget() {
     let reports: Vec<Report> = [
         noise::s1_shell_loop(),
@@ -111,7 +108,6 @@ fn b2_combined_s1_to_s4_stays_within_budget() {
 }
 
 #[test]
-#[ignore = "red until N3"]
 fn b3_s6_crash_loop_is_reported_once_within_120s() {
     let s = noise::s6_crash_loop();
     let loops: Vec<_> = replay(&s)
