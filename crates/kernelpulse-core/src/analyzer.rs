@@ -531,24 +531,25 @@ struct ProcMeta {
     parent_name: Option<String>,
 }
 
-/// Quick exits of one program started by one parent.
+/// Quick exits of one program started by one kind of parent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ExitKey {
     name: String,
     exe: Option<String>,
-    /// Parent process. `None` when the executable is unknown too: those exits may belong to any
-    /// parent and are shared by the programs of that name.
-    parent: Option<Pid>,
+    /// Role of the parent, not its PID: a loop restarted by a fresh wrapper every attempt
+    /// (`sh -c ...`) has a new parent PID each time and must still add up. `None` when the
+    /// executable is unknown too: those exits may belong to any parent and are shared by the
+    /// programs of that name.
+    parent: Option<ParentKind>,
 }
 
 #[derive(Debug, Default)]
 struct QuickExits {
-    parent_name: Option<String>,
     times: VecDeque<f64>,
 }
 
 /// Role of the process that starts a program, as far as crash loops are concerned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ParentKind {
     /// A command shell or a build tool: it runs the same command again and again on purpose.
     CommandRepeater,
@@ -671,9 +672,16 @@ pub fn crash_loop_severity(
     parent_pid: Option<Pid>,
     parent_name: Option<&str>,
 ) -> Severity {
-    let repeated = parent_kind(parent_pid, parent_name) == ParentKind::CommandRepeater;
+    severity_for_parent(os, exe, parent_kind(parent_pid, parent_name))
+}
+
+fn severity_for_parent(os: Os, exe: Option<&str>, parent: ParentKind) -> Severity {
     match exe {
-        Some(exe) if repeated && !is_temporary_or_user_writable(os, exe) => Severity::Info,
+        Some(exe)
+            if parent == ParentKind::CommandRepeater && !is_temporary_or_user_writable(os, exe) =>
+        {
+            Severity::Info
+        }
         _ => Severity::Warning,
     }
 }
@@ -1072,9 +1080,10 @@ impl Analyzer {
             let meta = self.proc_cache.get(&e.pid).filter(|m| m.name == e.name);
             let exe = meta.and_then(|m| program_exe(self.os, m.exe.as_deref()));
             // Without a readable executable the parent does not tell the program apart either.
-            let (parent, parent_name) = match (&exe, meta) {
-                (Some(_), Some(m)) => (m.ppid, m.parent_name.clone()),
-                _ => (None, None),
+            let parent = match (&exe, meta) {
+                (Some(_), Some(m)) => Some(parent_kind(m.ppid, m.parent_name.as_deref())),
+                (Some(_), None) => Some(ParentKind::Unknown),
+                _ => None,
             };
             let quick = self
                 .short_exits
@@ -1084,7 +1093,6 @@ impl Analyzer {
                     parent,
                 })
                 .or_default();
-            quick.parent_name = parent_name;
             quick.times.push_back(e.ts);
         }
         let cutoff = now - t.crash_loop_window_secs;
@@ -1130,11 +1138,10 @@ impl Analyzer {
             {
                 continue;
             }
-            let severity = crash_loop_severity(
+            let severity = severity_for_parent(
                 self.os,
                 key.exe.as_deref(),
-                key.parent,
-                q.parent_name.as_deref(),
+                key.parent.unwrap_or(ParentKind::Unknown),
             );
             let worst = loops
                 .entry((key.name.clone(), key.exe.clone()))
