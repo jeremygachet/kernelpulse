@@ -219,8 +219,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Statut | Nombre |
 |---|---|
 | Backlog | 5 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 2 |
 | Bloqué | 0 |
@@ -250,7 +250,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | Prêt | lot1c-N3-rule-precision | — | 2026-12-13 13:54 | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
+| N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | En cours (agent) | lot1c-N3-rule-precision | — | 2026-12-13 13:55 | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
 | N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | Backlog | lot1c-N4-notify-policy | — | — | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
 
 ### Vague C4
@@ -468,3 +468,4 @@ Le plus récent en dernier.
 - 2026-12-13 13:54 — N2 : En revue (agent neuf) → Fusionné (fusion b65e3fa)
 - 2026-12-13 13:54 — N3 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:55 — W4 : Prêt → En cours (agent)
+- 2026-12-13 13:55 — N3 : Prêt → En cours (agent)
