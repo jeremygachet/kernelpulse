@@ -218,15 +218,15 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 7 |
-| Prêt | 0 |
+| Backlog | 6 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 1 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 0 / 8**
+**Fusionné : 1 / 8**
 
 ### Règles du lot 1c
 
@@ -238,13 +238,13 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N1 | Banc de rejeu du bruit (scénarios synthétiques, budgets B1–B4) | Sonnet medium | S | — | En revue (agent neuf) | lot1c-N1-noise-replay | 41d3637..59a5b33 | 2026-12-13 12:44 | Fichiers : `core/tests/noise_replay.rs`, `core/tests/support/noise.rs` ; budgets écrits `#[ignore = "red until N2/N3/N4"]`, retirés par leur tâche propriétaire ; démarre en parallèle du lot 1b |
+| N1 | Banc de rejeu du bruit (scénarios synthétiques, budgets B1–B4) | Sonnet medium | S | — | Fusionné | lot1c-N1-noise-replay | 41d3637..4d31ea8 | 2026-12-13 12:56 | Fichiers : `core/tests/noise_replay.rs`, `core/tests/support/noise.rs` ; budgets écrits `#[ignore = "red until N2/N3/N4"]`, retirés par leur tâche propriétaire ; démarre en parallèle du lot 1b |
 
 ### Vague C2
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | Backlog | lot1c-N2-episodes | — | — | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
+| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | Prêt | lot1c-N2-episodes | — | 2026-12-13 12:56 | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
 
 ### Vague C3
 
@@ -445,3 +445,5 @@ Le plus récent en dernier.
 - 2026-12-13 12:16 — N1 : Prêt → En cours (agent)
 - 2026-12-13 12:43 — W1 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 12:44 — N1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 12:56 — N1 : En revue (agent neuf) → Fusionné (fusion 2c312d5)
+- 2026-12-13 12:56 — N2 : Backlog → Prêt (dépendances fusionnées)
