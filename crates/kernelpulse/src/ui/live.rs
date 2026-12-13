@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
 use kernelpulse_core::config::{MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
-use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy, is_version_mismatch};
+use kernelpulse_core::ipc::client::{
+    IpcClient, PeerPolicy, is_replaced_collector, is_version_mismatch,
+};
 use kernelpulse_core::ipc::transport::{Endpoint, IpcError};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState, Request, Response};
 use kernelpulse_core::model::{ProcEvent, Snapshot};
@@ -43,6 +45,8 @@ pub enum FallbackReason {
     PeerRejected,
     /// The collector speaks another version of the protocol (typically the one that kept
     /// running after an update): it records the history, but this interface cannot talk to it.
+    /// Also the collector whose file an update replaced while it runs: it is sent nothing, since
+    /// it cannot be checked, but it is the old version, not a foreign program.
     VersionMismatch,
 }
 
@@ -134,6 +138,12 @@ impl LiveSource {
     fn try_collector(link: &LiveLink, refresh_ms: u64) -> Result<Self, FallbackReason> {
         let mut client = match IpcClient::connect(&link.endpoint, &link.policy) {
             Ok(client) => client,
+            // Checked before any other refusal: the collector left running after an update in
+            // place is not a foreign program, it only has to be restarted.
+            Err(e) if is_replaced_collector(&e) => {
+                log::warn!("the collector running was replaced by an update: {e}");
+                return Err(FallbackReason::VersionMismatch);
+            }
             Err(IpcError::UntrustedPeer { reason }) => {
                 log::warn!("the program behind the collector socket is refused: {reason}");
                 return Err(FallbackReason::PeerRejected);

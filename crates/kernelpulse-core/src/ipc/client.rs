@@ -212,16 +212,26 @@ fn verify_peer(
     let exe = inspector
         .exe_path(pid)
         .ok_or_else(|| untrusted(format!("the program of process {pid} cannot be determined")))?;
-    let entry = policy
-        .expected
-        .iter()
-        .find(|e| same_path(&e.exe, &exe))
-        .ok_or_else(|| {
-            untrusted(format!(
-                "process {pid} runs {}, which is not an expected collector",
+    let Some(entry) = policy.expected.iter().find(|e| same_path(&e.exe, &exe)) else {
+        // An expected collector whose file was replaced while it runs (an update in place) is
+        // most likely the previous version: it cannot be checked, so it is still sent nothing,
+        // but the error says what happened.
+        if let Some(installed) = replaced_file(&exe)
+            && policy
+                .expected
+                .iter()
+                .any(|e| same_path(&e.exe, &installed))
+        {
+            return Err(untrusted(format!(
+                "{REPLACED_COLLECTOR}: process {pid} runs {}, restart the collector",
                 exe.display()
-            ))
-        })?;
+            )));
+        }
+        return Err(untrusted(format!(
+            "process {pid} runs {}, which is not an expected collector",
+            exe.display()
+        )));
+    };
     if let Some(expected) = &entry.sha256 {
         let actual = inspector
             .sha256_of(&exe)
@@ -249,6 +259,22 @@ pub fn is_version_mismatch(error: &IpcError) -> bool {
 
 /// Start of the error of a collector that greets back with another protocol version.
 const COLLECTOR_SPEAKS: &str = "the collector speaks protocol";
+
+/// True when `error` says that the program behind the socket is an expected collector whose
+/// file was replaced while it runs, typically the previous version still running after an
+/// update. Nothing was sent to it.
+pub fn is_replaced_collector(error: &IpcError) -> bool {
+    matches!(error, IpcError::UntrustedPeer { reason } if reason.starts_with(REPLACED_COLLECTOR))
+}
+
+/// Start of the refusal of an expected collector whose file was replaced while it runs.
+const REPLACED_COLLECTOR: &str = "the collector was replaced while it runs";
+
+/// Linux names the program of a process whose executable was removed or replaced
+/// "<path> (deleted)": the installed path, when `exe` reads so.
+fn replaced_file(exe: &Path) -> Option<PathBuf> {
+    exe.to_str()?.strip_suffix(" (deleted)").map(PathBuf::from)
+}
 
 /// A connection to the collector, greeted and authenticated.
 #[derive(Debug)]
