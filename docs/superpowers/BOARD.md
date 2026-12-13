@@ -144,8 +144,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 7 |
 | Prêt | 0 |
-| En cours (agent) | 4 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 3 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 4 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -182,7 +182,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | En cours (agent) | lot1b-U2-help-advanced | — | 2026-12-13 13:25 | Seuils d'aide lus dans les constantes de l'analyseur |
 | U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | En cours (agent) | lot1b-U3-help-settings | — | 2026-12-13 13:26 | `retention_view.rs` et `settings_view.rs` après W3 |
 | U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | Backlog | lot1b-U4-help-simple | — | — | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
-| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | En cours (agent) | lot1b-G1-tour-model | — | 2026-12-13 13:26 | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
+| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | En revue (agent neuf) | lot1b-G1-tour-model | 33fbd9a..2f0252d | 2026-12-13 13:58 | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
 
 ### Vague B3
 
@@ -469,3 +469,4 @@ Le plus récent en dernier.
 - 2026-12-13 13:54 — N3 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:55 — W4 : Prêt → En cours (agent)
 - 2026-12-13 13:55 — N3 : Prêt → En cours (agent)
+- 2026-12-13 13:58 — G1 : En cours (agent) → En revue (agent neuf)
