@@ -112,3 +112,48 @@ pub trait MaintenanceRunner: Send + Sync {
     /// interface writes only when no collector runs, and reads the settings itself).
     fn reload_settings(&self) -> anyhow::Result<()>;
 }
+
+#[cfg(test)]
+mod write_control_tests {
+    use super::*;
+
+    #[test]
+    fn pending_info_and_flush_report_roundtrip_postcard() {
+        let info = PendingInfo {
+            rows: 312,
+            bytes: 31_200,
+            since_ts: 1_700_000_000.5,
+            next_flush_ts: 1_700_000_120.25,
+            dropped_total: 40,
+            last_error: Some("disk full".to_string()),
+        };
+        let bytes = postcard::to_stdvec(&info).expect("encode");
+        assert_eq!(
+            postcard::from_bytes::<PendingInfo>(&bytes).expect("decode"),
+            info
+        );
+
+        let none = PendingInfo::default();
+        let bytes = postcard::to_stdvec(&none).expect("encode");
+        assert_eq!(
+            postcard::from_bytes::<PendingInfo>(&bytes).expect("decode"),
+            none
+        );
+
+        let report = FlushReport {
+            rows_written: 312,
+            at_ts: 1_700_000_030.0,
+        };
+        let bytes = postcard::to_stdvec(&report).expect("encode");
+        assert_eq!(
+            postcard::from_bytes::<FlushReport>(&bytes).expect("decode"),
+            report
+        );
+    }
+
+    #[test]
+    fn no_write_control_reports_unavailable() {
+        assert!(NoWriteControl.pending().is_err());
+        assert!(NoWriteControl.flush_now().is_err());
+    }
+}
