@@ -142,15 +142,15 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 8 |
-| Prêt | 3 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
-| Fusionné | 3 |
+| Backlog | 6 |
+| Prêt | 0 |
+| En cours (agent) | 2 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 6 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 3 / 15**
+**Fusionné : 6 / 15**
 
 ### Règles du lot 1b
 
@@ -170,7 +170,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | W1 | Tampon d'écriture `WriteBuffer` (pur, sans E/S) | Sonnet medium | S | — | Fusionné | lot1b-W1-write-buffer | 41d3637..308198f | 2026-12-13 13:04 | Tests inline ; fichiers : `core/history/buffer.rs`, une ligne dans `core/history/mod.rs` ; renvoie `BufferStatus` (`PendingInfo` est construit par W4, car produit par W3) ; plafond en lignes internes, seuil de vidage à 80 % |
-| W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | En cours (agent) | lot1b-W2-write-batch | — | 2026-12-13 13:05 | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
+| W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | Fusionné | lot1b-W2-write-batch | 998d8b5..bcbaae5 | 2026-12-13 13:46 | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
 | W3 | Réglages du délai d'écriture + section d'interface « Écriture sur disque » | Sonnet medium | M | — | Fusionné | lot1b-W3-flush-settings | 41d3637..cdf162e | 2026-12-13 13:00 | Défaut 300 s, bornes 30 à 3 600 ; trait `WriteControl` (porté par `RetentionUi` : `ui/mod.rs` non touché) ; `config.rs` (dont `KERNELPULSE_CONFIG_DIR`), `retention.rs`, `ipc/mod.rs`, vues Rétention et Réglages |
 | U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | Fusionné | lot1b-U1-help-foundation | 41d3637..15185a6 | 2026-12-13 13:25 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
 
@@ -178,11 +178,11 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | Backlog | lot1b-W4-collector-flush | — | — | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
-| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Prêt | lot1b-U2-help-advanced | — | 2026-12-13 13:25 | Seuils d'aide lus dans les constantes de l'analyseur |
-| U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Prêt | lot1b-U3-help-settings | — | 2026-12-13 13:25 | `retention_view.rs` et `settings_view.rs` après W3 |
-| U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | Backlog | lot1b-U4-help-simple | — | — | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
-| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | Prêt | lot1b-G1-tour-model | — | 2026-12-13 13:25 | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
+| W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | En cours (agent) | lot1b-W4-collector-flush | — | 2026-12-13 13:55 | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
+| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Fusionné | lot1b-U2-help-advanced | 33fbd9a..7f6f5ff | 2026-12-13 14:09 | Seuils d'aide lus dans les constantes de l'analyseur |
+| U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Fusionné | lot1b-U3-help-settings | 33fbd9a..c0668c0 | 2026-12-13 14:03 | `retention_view.rs` et `settings_view.rs` après W3 |
+| U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | En cours (agent) | lot1b-U4-help-simple | — | 2026-12-13 14:10 | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
+| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | En revue (agent neuf) | lot1b-G1-tour-model | 33fbd9a..2f0252d | 2026-12-13 13:58 | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
 
 ### Vague B3
 
@@ -218,15 +218,15 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 6 |
+| Backlog | 5 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 1 |
-| Fusionné | 1 |
+| Fusionné | 2 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 1 / 8**
+**Fusionné : 2 / 8**
 
 ### Règles du lot 1c
 
@@ -244,13 +244,13 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | En revue (agent neuf) | lot1c-N2-episodes | e7222f0..09fdd3f | 2026-12-13 13:25 | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
+| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | Fusionné | lot1c-N2-episodes | e7222f0..a5cfc5f | 2026-12-13 13:54 | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
 
 ### Vague C3
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | Backlog | lot1c-N3-rule-precision | — | — | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
+| N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | En revue (agent neuf) | lot1c-N3-rule-precision | 8a5f8bd..8d6eb12 | 2026-12-13 14:31 | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
 | N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | Backlog | lot1c-N4-notify-policy | — | — | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
 
 ### Vague C4
@@ -459,3 +459,21 @@ Le plus récent en dernier.
 - 2026-12-13 13:25 — U3 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:25 — G1 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:25 — N2 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 13:25 — W2 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 13:25 — U2 : Prêt → En cours (agent)
+- 2026-12-13 13:26 — U3 : Prêt → En cours (agent)
+- 2026-12-13 13:26 — G1 : Prêt → En cours (agent)
+- 2026-12-13 13:46 — W2 : En revue (agent neuf) → Fusionné (fusion c26653b)
+- 2026-12-13 13:46 — W4 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 13:54 — N2 : En revue (agent neuf) → Fusionné (fusion b65e3fa)
+- 2026-12-13 13:54 — N3 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 13:55 — W4 : Prêt → En cours (agent)
+- 2026-12-13 13:55 — N3 : Prêt → En cours (agent)
+- 2026-12-13 13:58 — G1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 13:58 — U3 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 14:03 — U3 : En revue (agent neuf) → Fusionné (fusion a56e6d9)
+- 2026-12-13 14:04 — U2 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 14:09 — U2 : En revue (agent neuf) → Fusionné (fusion 8a5f8bd)
+- 2026-12-13 14:09 — U4 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 14:10 — U4 : Prêt → En cours (agent)
+- 2026-12-13 14:31 — N3 : En cours (agent) → En revue (agent neuf)

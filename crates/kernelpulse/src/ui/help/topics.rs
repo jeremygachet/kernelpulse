@@ -140,7 +140,7 @@ impl HelpTopic {
     pub fn body(self) -> String {
         let text = i18n::tr_key(self.keys().body);
         match self {
-            HelpTopic::General(GeneralTopic::Problems) => {
+            HelpTopic::General(GeneralTopic::Problems) | HelpTopic::Table(_) => {
                 i18n::format_template(text, &threshold_args(&Thresholds::default()))
             }
             _ => text.to_string(),

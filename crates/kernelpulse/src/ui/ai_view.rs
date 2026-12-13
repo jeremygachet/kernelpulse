@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, RichText};
 
+use super::help::SettingsTopic;
 use super::theme::{self, Level};
 use super::widgets::markdown;
 use super::{App, icons};
@@ -556,8 +557,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.heading(tr!("ai.title"));
+        super::settings_view::heading_with_help(ui, tr!("ai.title"), SettingsTopic::Ai);
         ui.label(RichText::new(tr!("ai.intro", provider = provider_summary(&settings))).weak());
+        super::settings_view::helper(ui, SettingsTopic::Ai);
         if ready == Some(false) {
             let hint = if kind == ProviderKind::ClaudeCodeCli {
                 tr!("ai.no_cli")

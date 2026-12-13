@@ -62,17 +62,6 @@ fn replay_reports_episodes_and_rows() {
     assert!((r.rows_per_day() - r.rows as f64 * 24.0).abs() < 1e-9);
 }
 
-/// Temporary characterization test: N2 removes it in its `feat:` commit.
-#[test]
-fn baseline_shell_loop_reproduces_the_flood() {
-    let r = report_of(&noise::s1_shell_loop());
-    assert!(
-        r.episodes_per_hour() >= 100.0,
-        "S1 gives {:.0} new anomalies/h",
-        r.episodes_per_hour()
-    );
-}
-
 #[test]
 fn quiet_machine_produces_nothing() {
     let s = noise::s8_quiet_machine();
@@ -82,13 +71,11 @@ fn quiet_machine_produces_nothing() {
 }
 
 #[test]
-#[ignore = "red until N2"]
 fn b2_s1_shell_loop_stays_within_budget() {
     assert_b2(&noise::s1_shell_loop());
 }
 
 #[test]
-#[ignore = "red until N2"]
 fn b2_s3_worker_pool_stays_within_budget() {
     assert_b2(&noise::s3_worker_pool());
 }

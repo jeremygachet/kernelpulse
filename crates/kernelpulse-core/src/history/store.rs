@@ -40,6 +40,9 @@ pub struct Store {
     pub(super) conn: Connection,
     /// File of the database; `None` for an in-memory one.
     path: Option<PathBuf>,
+    /// Test instrumentation (commit counter, checkpoint failure injection).
+    #[cfg(feature = "test-util")]
+    probe: persist::TestProbe,
 }
 
 /// Aggregated consumption of a program over a period.
@@ -265,10 +268,7 @@ impl Store {
         if let Some(free_space) = free_space {
             convert_to_incremental_vacuum(&conn, path, free_space);
         }
-        Ok(Self {
-            conn,
-            path: Some(path.to_path_buf()),
-        })
+        Ok(Self::new(conn, Some(path.to_path_buf())))
     }
 
     /// Opens an existing database without write access. Fails if the file does not exist.
@@ -288,10 +288,20 @@ impl Store {
         }
         let conn = open()?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        Ok(Self {
+        Ok(Self::new(conn, Some(path.to_path_buf())))
+    }
+
+    fn new(conn: Connection, path: Option<PathBuf>) -> Self {
+        #[cfg(feature = "test-util")]
+        let mut conn = conn;
+        #[cfg(feature = "test-util")]
+        let probe = persist::TestProbe::install(&mut conn);
+        Self {
             conn,
-            path: Some(path.to_path_buf()),
-        })
+            path,
+            #[cfg(feature = "test-util")]
+            probe,
+        }
     }
 
     /// In-memory database, for tests (also exposed to other crates by the `test-util` feature).
@@ -300,7 +310,7 @@ impl Store {
         let conn = Connection::open_in_memory()?;
         schema::create_tables(&conn)?;
         conn.pragma_update(None, "user_version", schema::SCHEMA_VERSION)?;
-        Ok(Self { conn, path: None })
+        Ok(Self::new(conn, None))
     }
 
     /// Records a sample: the system + the `top_n` most resource-hungry processes
@@ -309,8 +319,15 @@ impl Store {
         let s = &snap.system;
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO system_samples (ts, cpu, mem_used, mem_total, swap_used, load1) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![s.ts, s.cpu_total, s.mem_used as i64, s.mem_total as i64, s.swap_used as i64, s.load[0]],
+            persist::INSERT_SYSTEM,
+            params![
+                s.ts,
+                s.cpu_total,
+                s.mem_used as i64,
+                s.mem_total as i64,
+                s.swap_used as i64,
+                s.load[0]
+            ],
         )?;
 
         let mut by_cpu: Vec<_> = snap.processes.iter().collect();
@@ -319,9 +336,7 @@ impl Store {
         by_mem.sort_by_key(|p| std::cmp::Reverse(p.mem));
         let mut selected = std::collections::HashSet::new();
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO process_samples (ts, pid, name, cpu, mem, read_bps, write_bps) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )?;
+            let mut stmt = tx.prepare_cached(persist::INSERT_PROCESS)?;
             for p in by_cpu.iter().take(top_n).chain(by_mem.iter().take(top_n)) {
                 if !selected.insert(p.pid) {
                     continue;
@@ -348,9 +363,7 @@ impl Store {
         }
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
+            let mut stmt = tx.prepare_cached(persist::INSERT_EVENT)?;
             for e in events {
                 stmt.execute(params![
                     e.ts,
@@ -372,9 +385,7 @@ impl Store {
         }
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO anomalies (ts, pid, name, kind, severity, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
+            let mut stmt = tx.prepare_cached(persist::INSERT_ANOMALY)?;
             for a in anomalies {
                 stmt.execute(params![
                     a.since,

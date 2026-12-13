@@ -9,6 +9,7 @@ use egui_extras::{Column, TableBuilder};
 
 use super::columns::ColumnId;
 use super::confirm::destructive_button;
+use super::help::{HelpTopic, TableTopic, help_icon};
 use super::live::Shared;
 use super::theme::{self, Level};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
@@ -392,8 +393,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                 let label = tr!(id.label_key());
                 let key = id.sort_key();
                 h.col(|ui| {
+                    // One icon per header, never one per row: the rows cost nothing more.
+                    let topic = HelpTopic::Table(TableTopic::Column(*id));
                     let Some(key) = key else {
                         ui.strong(label);
+                        help_icon(ui, topic);
                         return;
                     };
                     let arrow = if app.sort == key {
@@ -421,6 +425,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                                 !matches!(key, SortKey::Pid | SortKey::Name | SortKey::User);
                         }
                     }
+                    help_icon(ui, topic);
                 });
             }
         })

@@ -1,3 +1,48 @@
 //! French catalog, domain `help_settings`: (key, text) pairs sorted by key.
 
-pub const ENTRIES: &[(&str, &str)] = &[];
+pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "help_settings.ai.body",
+        "KernelPulse peut demander à une IA d'expliquer un processus. Choisissez un fournisseur : l'API Claude ou l'API Gemini (chacune demande une clé d'API), ou Claude Code, qui utilise l'outil en ligne de commande installé sur votre ordinateur.\n\nLa clé d'API est conservée dans le trousseau de votre système. Elle n'est jamais écrite dans un fichier sur le disque et n'apparaît jamais dans les journaux. Une variable d'environnement n'est utilisée que si aucune clé n'est enregistrée.\n\nRien n'est envoyé tant que vous ne cliquez pas sur « Envoyer pour analyse ». Avant cela, vous préparez un dossier et pouvez le lire : c'est le contexte masqué, avec les secrets des lignes de commande et les noms d'utilisateur cachés, et c'est exactement ce qui est envoyé.\n\nL'IA peut se tromper. Considérez sa réponse comme un avis à vérifier, jamais comme un verdict, et ne désactivez jamais une protection à cause d'elle. KernelPulse n'est pas un antivirus.",
+    ),
+    (
+        "help_settings.ai.helper",
+        "Rien n'est envoyé tant que vous n'avez pas cliqué. Seul le dossier masqué, affiché d'abord, quitte votre ordinateur, et la clé d'API reste dans le trousseau du système. Une IA peut se tromper.",
+    ),
+    ("help_settings.ai.title", "Fournisseur d'IA et clé"),
+    (
+        "help_settings.appearance.body",
+        "Langue : Automatique suit votre système ; l'anglais et le français s'appliquent tout de suite, sans redémarrage.\n\nThème : Système suit le réglage clair ou sombre de votre ordinateur ; Clair et Sombre en imposent un.\n\nTaille du texte : agrandit ou réduit tous les textes de l'application. Augmentez-la si l'interface est difficile à lire, puis enregistrez.",
+    ),
+    (
+        "help_settings.appearance.helper",
+        "La langue, le thème et la taille du texte changent l'aspect de KernelPulse, jamais ce qu'il mesure.",
+    ),
+    ("help_settings.appearance.title", "Aspect et langue"),
+    (
+        "help_settings.collector.body",
+        "Le collecteur est le petit programme d'arrière-plan qui mesure votre ordinateur. Il démarre avec votre session : l'historique continue donc de s'enrichir même quand la fenêtre est fermée.\n\nRafraîchissement : la fréquence de mise à jour de la vue en direct. Fenêtre en mémoire : le nombre de secondes de graphes en direct conservées. Écriture de l'historique : la fréquence à laquelle une mesure est enregistrée pour l'onglet Historique. Processus enregistrés par échantillon : le nombre de processus les plus actifs enregistrés à chaque fois.\n\nDes intervalles plus courts et davantage de processus donnent plus de détail mais consomment plus de processeur et d'espace disque. Les valeurs par défaut sont choisies pour rester léger.",
+    ),
+    (
+        "help_settings.collector.helper",
+        "La fréquence à laquelle KernelPulse observe votre ordinateur et ce qu'il garde. Le collecteur démarre avec votre session ; des intervalles plus courts coûtent plus de processeur et de disque.",
+    ),
+    (
+        "help_settings.collector.title",
+        "Collecteur et échantillonnage",
+    ),
+    (
+        "help_settings.flush.body",
+        "Le délai d'écriture se règle dans la section « Écriture sur disque » de cet onglet (mode Avancé). Cette section explique le délai, ce qu'un plantage peut coûter, et propose un bouton Écrire maintenant. Un lien sous les réglages de collecte y mène directement.",
+    ),
+    ("help_settings.flush.title", "Écrire sur le disque"),
+    (
+        "help_settings.retention.body",
+        "L'historique est conservé à trois niveaux de détail, et chaque niveau a sa propre durée.\n\nLes échantillons bruts sont les plus fins, pris toutes les quelques secondes, et sont gardés le moins longtemps. Les moyennes par minute sont condensées à partir des bruts et gardées plus longtemps. Les moyennes par heure sont les plus compactes et gardées le plus longtemps. Le détail ancien est condensé puis supprimé, ce qui garde le fichier petit.\n\nLe plafond de taille est une limite stricte : quand le fichier la dépasserait, les données les plus anciennes sont supprimées en premier, quelles que soient les durées.\n\nL'estimation indique la taille que l'historique devrait atteindre une fois plein avec vos réglages. C'est une estimation, pas une promesse. Un préréglage est un point de départ ; modifier une valeur bascule en Personnalisé.",
+    ),
+    (
+        "help_settings.retention.helper",
+        "Combien de temps chaque niveau de détail (brut, par minute, par heure) est conservé, et le plafond de taille. L'estimation indique ce que pèsera l'historique.",
+    ),
+    ("help_settings.retention.title", "Conserver l'historique"),
+];
