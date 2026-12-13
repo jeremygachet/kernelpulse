@@ -14,6 +14,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 
 use super::ai_view::{error_text, provider_name};
+use super::help::next_step::{ErrorKind, next_step, with_next_step};
 use super::help::{HelpTopic, TableTopic, help_icon};
 use super::{icons, theme, widgets};
 use crate::i18n;
@@ -461,11 +462,17 @@ fn collector_headline(input: &DiagnosticInput) -> (theme::Level, String) {
         }
         SourceMode::InProcess(FallbackReason::NoCollector) => (
             theme::Level::Warn,
-            tr!("diagnostic.collector.absent").to_string(),
+            with_next_step(
+                tr!("diagnostic.collector.absent"),
+                ErrorKind::CollectorAbsent,
+            ),
         ),
         SourceMode::InProcess(FallbackReason::PeerRejected) => (
             theme::Level::Crit,
-            tr!("diagnostic.collector.refused").to_string(),
+            with_next_step(
+                tr!("diagnostic.collector.refused"),
+                ErrorKind::CollectorRejected,
+            ),
         ),
         SourceMode::Connecting => (
             theme::Level::Info,
@@ -501,7 +508,10 @@ fn collector_lines(input: &DiagnosticInput) -> Vec<String> {
         ),
     ];
     if let Some(e) = &s.store_error {
-        lines.push(tr!("diagnostic.collector.store_error", error = e));
+        lines.push(with_next_step(
+            &tr!("diagnostic.collector.store_error", error = e),
+            ErrorKind::HistoryUnavailable,
+        ));
     }
     lines
 }
@@ -636,6 +646,10 @@ fn capabilities_section(ui: &mut egui::Ui, caps: &[Capability]) {
                 ui.end_row();
             }
         });
+    // A partial diagnostic says what to do about it.
+    if caps.iter().any(|c| c.status != CapStatus::Available) {
+        ui.label(RichText::new(next_step(ErrorKind::DiagnosticPartial)).weak());
+    }
 }
 
 fn collector_section(ui: &mut egui::Ui, input: &DiagnosticInput) {

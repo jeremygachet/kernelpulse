@@ -12,7 +12,7 @@ use eframe::egui::{self, Id, Response};
 use super::{App, icons, theme};
 use crate::tr;
 
-mod next_step;
+pub mod next_step;
 mod panel;
 pub mod shortcuts;
 mod topics;

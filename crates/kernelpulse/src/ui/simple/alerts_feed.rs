@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
 
+use super::super::help::{GeneralTopic, HelpTopic, help_icon};
 use super::super::problems_view::detail_text;
 use super::super::theme::{self, Level};
 use crate::tr;
@@ -53,6 +54,11 @@ pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
             ))
             .color(t.ok),
         );
+        // Nothing to report is not a clean bill of health.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr!("help_simple.empty.alerts_reminder")).weak());
+            help_icon(ui, HelpTopic::General(GeneralTopic::NotAntivirus));
+        });
         return None;
     }
     for item in items {

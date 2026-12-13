@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 
 use super::super::confirm::destructive_button;
+use super::super::help::{HelpTopic, SimpleTopic, help_icon};
 use super::super::theme::{self, Level};
 use super::super::widgets::fmt_bytes;
 use super::super::{app_icon, icons};
@@ -61,6 +62,7 @@ pub fn show(
         verified_badge(ui, &identity.signature);
         theme::badge(ui, row.impact.level(), tr!(row.impact.label_key()));
         ui.label(instances_text(row.instances));
+        help_icon(ui, HelpTopic::Simple(SimpleTopic::Badges));
     });
     if let Some(description) = &identity.description {
         ui.label(description.get(lang));

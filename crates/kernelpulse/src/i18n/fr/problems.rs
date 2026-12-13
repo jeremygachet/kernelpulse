@@ -27,7 +27,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "problems.ignore.failed",
-        "Impossible d'ignorer ce programme : {error}",
+        "Impossible d'ignorer ce programme : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
     ),
     (
         "problems.ignore.no_path",
@@ -61,7 +61,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("problems.kind.stuck_io", "Bloqué en I/O"),
     ("problems.kind.sustained_cpu", "CPU soutenu"),
     ("problems.kind.zombie", "Zombie"),
-    ("problems.none", "Aucune anomalie active."),
+    ("problems.none", "Aucun problème détecté."),
+    (
+        "problems.none_reminder",
+        "Cela ne veut pas dire que votre ordinateur est sûr : KernelPulse n'est pas un antivirus. Gardez le vôtre activé.",
+    ),
     (
         "problems.rules",
         "Règles : CPU soutenu, mémoire excessive, fuite mémoire (régression linéaire), zombie, blocage I/O, tempête d'I/O, boucle de crash, explosion d'enfants. Seuils réglables dans Paramètres.",

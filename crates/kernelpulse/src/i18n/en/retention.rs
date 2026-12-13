@@ -74,7 +74,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("retention.preset.standard", "Standard"),
     ("retention.process", "Per-process measures"),
     ("retention.purge", "Purge now"),
-    ("retention.purge_failed", "Purge failed: {error}"),
+    (
+        "retention.purge_failed",
+        "Purge failed: {error} Check that the history file is not in use by another program and that the disk is not full, then try again.",
+    ),
     (
         "retention.purge_hint",
         "Applies the saved durations and the size ceiling right away.",
@@ -86,7 +89,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("retention.purging", "Purge in progress…"),
     (
         "retention.reload_failed",
-        "Settings saved, but the history writer could not be told: {error}",
+        "Settings saved, but the history writer could not be told: {error} Restart the collector so it picks up the new settings.",
     ),
     ("retention.system", "System measures"),
     ("retention.tier.hour", "Per hour (kept)"),

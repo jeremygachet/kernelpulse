@@ -14,7 +14,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.ai_key_delete", "Supprimer"),
     (
         "settings.ai_key_delete_failed",
-        "Impossible de supprimer la clé : {error}",
+        "Impossible de supprimer la clé : {error} Vérifiez que le trousseau de votre système est déverrouillé et disponible, puis réessayez. En attendant, vous pouvez donner la clé par une variable d'environnement.",
     ),
     ("settings.ai_key_deleted", "Clé supprimée du trousseau"),
     (
@@ -30,7 +30,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.ai_key_save", "Enregistrer dans le trousseau"),
     (
         "settings.ai_key_save_failed",
-        "Impossible d'enregistrer la clé : {error}",
+        "Impossible d'enregistrer la clé : {error} Vérifiez que le trousseau de votre système est déverrouillé et disponible, puis réessayez. En attendant, vous pouvez donner la clé par une variable d'environnement.",
     ),
     ("settings.ai_key_saved", "Clé enregistrée dans le trousseau"),
     (
@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.save", "Appliquer et enregistrer"),
     (
         "settings.save_failed",
-        "Enregistrement impossible : {error}",
+        "Enregistrement impossible : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
     ),
     ("settings.saved", "Paramètres enregistrés"),
     ("settings.stuck", "Zombie / bloqué I/O après (s)"),

@@ -6,6 +6,7 @@
 
 use eframe::egui::{self, Key, RichText};
 
+use super::help::next_step::{ErrorKind, with_next_step};
 use super::{App, theme};
 use crate::tr;
 use kernelpulse_core::actions::{
@@ -118,11 +119,13 @@ impl ActionRunner for DisabledActions {
 }
 
 /// Plain-language text of an action error, in the language of the interface.
+/// The message is followed by the sentence that says what to do.
 pub fn error_text(error: &ActionError) -> String {
-    match error {
+    let message = match error {
         ActionError::Failed(detail) => tr!("common.error.failed", detail = detail),
         other => tr!(other.message_key()).to_string(),
-    }
+    };
+    with_next_step(&message, ErrorKind::from_action(error))
 }
 
 /// A button for an action that cannot be undone: crit text and outline (the guide keeps a crit

@@ -10,7 +10,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::confirm::destructive_button;
-use super::help::{HelpTopic, TableTopic, help_icon};
+use super::help::{GeneralTopic, HelpTopic, TableTopic, help_icon};
 use super::simple::IdentityProvider;
 use super::theme::{self, Level};
 use super::widgets::fmt_duration;
@@ -299,6 +299,11 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                     .color(t.ok)
                     .size(16.0),
             );
+            // Nothing detected is not a clean bill of health: say so, and point to the page.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr!("problems.none_reminder")).weak());
+                help_icon(ui, HelpTopic::General(GeneralTopic::NotAntivirus));
+            });
             return;
         }
         TableBuilder::new(ui)

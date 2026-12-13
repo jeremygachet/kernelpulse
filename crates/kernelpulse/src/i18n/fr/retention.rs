@@ -83,7 +83,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("retention.preset.standard", "Standard"),
     ("retention.process", "Mesures par processus"),
     ("retention.purge", "Purger maintenant"),
-    ("retention.purge_failed", "Échec de la purge : {error}"),
+    (
+        "retention.purge_failed",
+        "Échec de la purge : {error} Vérifiez que le fichier d'historique n'est pas utilisé par un autre programme et que le disque n'est pas plein, puis réessayez.",
+    ),
     (
         "retention.purge_hint",
         "Applique tout de suite les durées enregistrées et le plafond de taille.",
@@ -95,7 +98,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("retention.purging", "Purge en cours…"),
     (
         "retention.reload_failed",
-        "Paramètres enregistrés, mais le processus qui écrit l'historique n'a pas pu être prévenu : {error}",
+        "Paramètres enregistrés, mais le processus qui écrit l'historique n'a pas pu être prévenu : {error} Relancez le collecteur pour qu'il prenne en compte les nouveaux réglages.",
     ),
     ("retention.system", "Mesures du système"),
     ("retention.tier.hour", "Par heure (conservé)"),

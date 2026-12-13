@@ -3,11 +3,11 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.banner.collector_absent",
-        "Collecteur absent : historique non enregistré.",
+        "Collecteur absent : historique non enregistré. Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
     ),
     (
         "common.banner.collector_rejected",
-        "Collecteur refusé : programme inattendu. Mode local sans historique.",
+        "Collecteur refusé : programme inattendu. Mode local sans historique. Un autre programme répond à la place du collecteur : fermez-le, ou réinstallez KernelPulse depuis sa page officielle, puis relancez KernelPulse.",
     ),
     ("common.confirm.affected", "Processus concernés : {n}"),
     ("common.confirm.cancel", "Annuler"),
@@ -48,7 +48,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.history_unavailable",
-        "Historique indisponible : {error}",
+        "Historique indisponible : {error}. Libérez de l'espace disque et vérifiez que le dossier de l'historique est accessible en écriture, puis relancez KernelPulse. La vue en direct continue de fonctionner.",
     ),
     ("common.key.delete", "Suppr"),
     ("common.key.kill", "Tuer"),
@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.result.partial",
-        "{failed} processus sur {total} n'ont pas pu être atteints : {error}",
+        "{failed} processus sur {total} n'ont pas pu être atteints : {error} Patientez un instant puis réessayez sur les programmes restants : certains se sont peut-être fermés ou appartiennent à un autre utilisateur.",
     ),
     (
         "common.result.sent_many",
