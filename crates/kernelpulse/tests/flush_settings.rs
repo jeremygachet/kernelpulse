@@ -227,10 +227,10 @@ fn write_settings_file(json: &str) -> Settings {
 fn old_settings_file_without_flush_keys_loads_with_defaults() {
     let s = write_settings_file(r#"{"refresh_ms": 1000, "persist_top_n": 40}"#);
     assert_eq!(s.flush_interval_secs, 300);
-    assert_eq!(s.flush_max_rows, 5_000);
+    assert_eq!(s.flush_max_rows, 9_000);
     assert_eq!(s.persist_top_n, 40, "the other fields are kept");
     assert_eq!(Settings::default().flush_interval_secs, 300);
-    assert_eq!(Settings::default().flush_max_rows, 5_000);
+    assert_eq!(Settings::default().flush_max_rows, 9_000);
 }
 
 #[test]
