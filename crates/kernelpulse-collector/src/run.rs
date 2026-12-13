@@ -107,10 +107,12 @@ const FIRST_SAMPLE_DELAY: Duration = Duration::from_millis(500);
 /// The loop sleeps in slices so that it notices a shutdown or a new cadence quickly.
 const SLEEP_SLICE: Duration = Duration::from_millis(250);
 /// First maintenance this long after the start (not during the startup burst), then periodically,
-/// right after a write, every `max(MAINTENANCE_EVERY_SECS, flush_interval_secs)`: a periodic
-/// maintenance never forces a write of its own.
+/// right after a write, every [`maintenance_every_secs`]: a periodic maintenance never forces a
+/// write of its own.
 const FIRST_MAINTENANCE_DELAY_SECS: f64 = 60.0;
-const MAINTENANCE_EVERY_SECS: f64 = 600.0;
+/// The roll-ups and the purge work by the minute and the hour, and the views read every tier,
+/// so running them more often only spreads the same writes over more transactions.
+const MAINTENANCE_EVERY_SECS: f64 = 3_600.0;
 /// A database that could not be opened is tried again this often.
 const STORE_RETRY_SECS: f64 = 60.0;
 
@@ -573,9 +575,13 @@ impl Collector {
     }
 
     /// Runs the maintenance when asked for, or when due at a write point (the first one 60 s
-    /// after the start, then every `max(600 s, flush_interval_secs)`). A periodic one is due
-    /// half a cycle (`interval`, s) early, like the write it follows: otherwise a write a few
-    /// milliseconds short of the due time would push the maintenance to the next write.
+    /// after the start, then every [`maintenance_every_secs`]). The periodic one writes only
+    /// what changed ([`Store::periodic_maintenance`]); the one asked for is the full one.
+    ///
+    /// A periodic one is due half a cycle (`interval`, s) early per write of its period: each
+    /// write may fire up to half a cycle before its own interval is over, so after an hour of
+    /// 5 min writes the write that should carry the maintenance can be that much early;
+    /// otherwise it would push the maintenance to the next write.
     fn maintain(&mut self, ts: f64, interval: f64, requested: bool, write_point: bool) {
         // A request is taken even when there is nothing to run it on, so that the interface
         // that asked is told instead of waiting.
@@ -590,8 +596,11 @@ impl Collector {
         let due_at = *self
             .next_maintenance
             .get_or_insert(ts + FIRST_MAINTENANCE_DELAY_SECS);
+        let flush_every = self.flusher.interval_secs();
+        let every = maintenance_every_secs(flush_every);
         let periodic = if self.maintenance_started {
-            write_point && ts >= due_at - interval / 2.0
+            let writes = (every / flush_every).round().max(1.0);
+            write_point && ts >= due_at - writes * interval / 2.0
         } else {
             ts >= due_at
         };
@@ -599,13 +608,16 @@ impl Collector {
             return;
         }
         self.maintenance_started = true;
-        let every = MAINTENANCE_EVERY_SECS.max(self.flusher.interval_secs());
         self.next_maintenance = Some(ts + every);
         let policy = read_lock(&self.ctx.settings).retention.clone();
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        let outcome = store.maintenance(ts, &policy);
+        let outcome = if requested {
+            store.maintenance(ts, &policy)
+        } else {
+            store.periodic_maintenance(ts, &policy)
+        };
         match &outcome {
             Ok(report) => {
                 self.last_maintenance_ts = Some(ts);
@@ -743,6 +755,11 @@ pub fn run_with(
     }
     collector.finish();
     Ok(())
+}
+
+/// Time between two periodic maintenances: one hour, or the write interval when it is longer.
+fn maintenance_every_secs(flush_interval_secs: f64) -> f64 {
+    MAINTENANCE_EVERY_SECS.max(flush_interval_secs)
 }
 
 /// Takes one sample, writes it to the default database and returns (`--once`).

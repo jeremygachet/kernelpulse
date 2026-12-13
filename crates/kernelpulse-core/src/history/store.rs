@@ -33,6 +33,9 @@ const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 /// `PRAGMA auto_vacuum` value of the incremental mode.
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
+/// Free pages (4 MiB) the periodic maintenance keeps for the next inserts, or a tenth of the
+/// file when that is more (see [`Store::periodic_maintenance`]).
+const FREE_PAGES_KEPT: u32 = 1_024;
 
 /// CPU / memory curve of a program: `?1` start of the period, `?2` bucket width, `?3` name.
 const PROGRAM_CURVE_SQL: &str = "WITH u(ts, cpu, mem, w) AS (
@@ -431,24 +434,69 @@ impl Store {
         Ok(())
     }
 
-    /// Periodic maintenance of the database, called by the collector every 10 minutes and by
-    /// `DirectMaintenance`: roll-ups, purge of what is expired, size ceiling, then a bounded
-    /// recovery of the free pages. The time of the run is stored in `meta`
-    /// (see [`Store::last_maintenance_ts`]).
+    /// Maintenance asked for ("Maintenance now", and `DirectMaintenance` when no collector
+    /// runs): roll-ups, purge of what is expired, size ceiling, then a bounded recovery of the
+    /// free pages. The time of the run is stored in `meta` (see [`Store::last_maintenance_ts`]).
     pub fn maintenance(&mut self, now: f64, policy: &RetentionPolicy) -> Result<MaintenanceReport> {
+        let purged = self.expire(now, policy)?;
+        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        self.record_maintenance(now)?;
+        Ok(MaintenanceReport {
+            purged_rows: purged,
+            size_bytes: self.size_bytes()?,
+        })
+    }
+
+    /// The collector's hourly maintenance: the same steps, but it writes only what has to be.
+    /// The free pages a purge leaves are kept for the next inserts (giving them back to the
+    /// file system moves the pages at the end of the file into the holes, hundreds of pages
+    /// every run); only a reserve over [`FREE_PAGES_KEPT`] pages or a tenth of the file, or a
+    /// file over its size ceiling, is given back. A run that changed nothing does not record
+    /// its time either: an idle run writes nothing.
+    pub fn periodic_maintenance(
+        &mut self,
+        now: f64,
+        policy: &RetentionPolicy,
+    ) -> Result<MaintenanceReport> {
+        let before = self.conn.total_changes();
+        let purged = self.expire(now, policy)?;
+        let (free, pages): (i64, i64) = self.conn.query_row(
+            "SELECT freelist_count, page_count FROM pragma_freelist_count(), pragma_page_count()",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let kept = (pages / 10).max(i64::from(FREE_PAGES_KEPT));
+        let over_ceiling = self.size_bytes()? > u64::from(policy.max_db_mb) * 1024 * 1024;
+        let excess = if over_ceiling { free } else { free - kept };
+        let reclaimed = excess > 0;
+        if reclaimed {
+            let max_pages = excess.min(i64::from(super::purge::VACUUM_PAGES_PER_RUN));
+            self.reclaim_free_pages(max_pages as u32)?;
+        }
+        if reclaimed || self.conn.total_changes() != before {
+            self.record_maintenance(now)?;
+        }
+        Ok(MaintenanceReport {
+            purged_rows: purged,
+            size_bytes: self.size_bytes()?,
+        })
+    }
+
+    /// Roll-ups, purge and size ceiling; returns the number of rows deleted.
+    fn expire(&mut self, now: f64, policy: &RetentionPolicy) -> Result<u64> {
         self.rollup(now, policy)?;
         let purged = self.purge(now, policy)?;
         let capped = self.enforce_size_cap(u64::from(policy.max_db_mb) * 1024 * 1024)?;
-        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        Ok((purged + capped) as u64)
+    }
+
+    fn record_maintenance(&self, now: f64) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![META_LAST_MAINTENANCE, now.to_string()],
         )?;
-        Ok(MaintenanceReport {
-            purged_rows: (purged + capped) as u64,
-            size_bytes: self.size_bytes()?,
-        })
+        Ok(())
     }
 
     /// Time (epoch seconds) of the last complete maintenance run, if any.
