@@ -219,8 +219,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Statut | Nombre |
 |---|---|
 | Backlog | 2 |
-| Prêt | 1 |
-| En cours (agent) | 1 |
+| Prêt | 0 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 4 |
 | Bloqué | 0 |
@@ -257,7 +257,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Prêt | lot1c-N5-notify-settings | — | 2026-12-13 17:37 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
+| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | En cours (agent) | lot1c-N5-notify-settings | — | 2026-12-13 17:37 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
 | S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | En cours (agent) | lot1c-S1-simple-rows | — | 2026-12-13 17:28 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
 
 ### Vague C5
@@ -504,3 +504,4 @@ Le plus récent en dernier.
 - 2026-12-13 17:28 — S1 : Prêt → En cours (agent)
 - 2026-12-13 17:37 — N4 : En revue (agent neuf) → Fusionné (fusion 5a67d60)
 - 2026-12-13 17:37 — N5 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 17:37 — N5 : Prêt → En cours (agent)
