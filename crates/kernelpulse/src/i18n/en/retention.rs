@@ -20,6 +20,48 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Above the size ceiling: the oldest data will be removed first.",
     ),
     ("retention.events", "Events (days)"),
+    ("retention.flush.copy_path", "Copy folder path"),
+    ("retention.flush.estimate", "Estimated writes: ~{size}/day"),
+    (
+        "retention.flush.failed",
+        "Writing to disk failed: {error}. Retrying automatically. You can also press Write now, or free up disk space. {dropped} measurements dropped.",
+    ),
+    (
+        "retention.flush.help",
+        "Measurements are kept in memory, then written to disk all at once every {delay}. The longer the delay, the less the disk works. After a crash, up to {delay} of history can be lost.",
+    ),
+    (
+        "retention.flush.intro",
+        "How often the history is written to disk.",
+    ),
+    (
+        "retention.flush.link",
+        "Adjust how often data is written to disk",
+    ),
+    ("retention.flush.minutes", "Write delay (minutes)"),
+    (
+        "retention.flush.no_collector",
+        "The collector is not running: nothing is recorded",
+    ),
+    ("retention.flush.nothing", "Nothing to write"),
+    ("retention.flush.path_copied", "Path copied"),
+    (
+        "retention.flush.pending",
+        "{count} measurements pending, next write around {time}",
+    ),
+    ("retention.flush.preset.balanced", "Balanced"),
+    ("retention.flush.preset.custom", "Custom"),
+    ("retention.flush.preset.realtime", "Real time"),
+    ("retention.flush.preset.saver", "Disk saver"),
+    ("retention.flush.title", "Disk writes"),
+    ("retention.flush.unit.min", " min"),
+    ("retention.flush.write_error", "Write failed: {error}"),
+    ("retention.flush.write_now", "Write now"),
+    ("retention.flush.writing", "Writing…"),
+    (
+        "retention.flush.written",
+        "Written at {time} ({count} measurements)",
+    ),
     (
         "retention.intro",
         "How long the history is kept. Short durations keep the file small and the tool light.",

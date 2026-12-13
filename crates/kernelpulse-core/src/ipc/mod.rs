@@ -113,6 +113,55 @@ pub trait MaintenanceRunner: Send + Sync {
     fn reload_settings(&self) -> anyhow::Result<()>;
 }
 
+/// What waits in the write buffer of the collector. Counts are unsigned, timestamps are Unix
+/// seconds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PendingInfo {
+    /// Rows waiting to be written.
+    pub rows: u64,
+    /// Their approximate size in memory (bytes).
+    pub bytes: u64,
+    /// When the oldest waiting row was recorded.
+    pub since_ts: f64,
+    /// When the next write is planned.
+    pub next_flush_ts: f64,
+    /// Rows abandoned since the collector started because the buffer was full.
+    pub dropped_total: u64,
+    /// Why the last write failed, while it keeps failing.
+    pub last_error: Option<String>,
+}
+
+/// Outcome of a write asked for with [`WriteControl::flush_now`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct FlushReport {
+    pub rows_written: u64,
+    pub at_ts: f64,
+}
+
+/// Looks at and drives the write buffer of the collector on behalf of the interface, which never
+/// writes the history itself while a collector runs. Both calls may block (they talk to the
+/// collector): the interface runs them on a worker thread.
+pub trait WriteControl: Send + Sync {
+    /// What is waiting to be written.
+    fn pending(&self) -> anyhow::Result<PendingInfo>;
+    /// Write the buffer now.
+    fn flush_now(&self) -> anyhow::Result<FlushReport>;
+}
+
+/// The control used while no collector is reachable: every call fails with "unavailable".
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoWriteControl;
+
+impl WriteControl for NoWriteControl {
+    fn pending(&self) -> anyhow::Result<PendingInfo> {
+        anyhow::bail!("the collector is not available")
+    }
+
+    fn flush_now(&self) -> anyhow::Result<FlushReport> {
+        anyhow::bail!("the collector is not available")
+    }
+}
+
 #[cfg(test)]
 mod write_control_tests {
     use super::*;

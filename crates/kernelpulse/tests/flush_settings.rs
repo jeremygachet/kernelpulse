@@ -515,7 +515,7 @@ fn flush_failed_message_states_what_to_do() {
         "Écriture sur disque",
     );
     harness.get_by_label_contains("Nouvel essai automatique");
-    harness.get_by_label_contains("Écrire maintenant");
+    harness.get_by_label_contains("Vous pouvez aussi utiliser Écrire maintenant");
     harness.get_by_label_contains("libérez de l'espace disque");
 }
 
