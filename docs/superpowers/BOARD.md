@@ -218,15 +218,15 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 3 |
+| Backlog | 2 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 3 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 2 |
+| Fusionné | 4 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 3 / 8**
+**Fusionné : 4 / 8**
 
 ### Règles du lot 1c
 
@@ -251,14 +251,14 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | Fusionné | lot1c-N3-rule-precision | 8a5f8bd..76f5094 | 2026-12-13 14:48 | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
-| N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | En revue (agent neuf) | lot1c-N4-notify-policy | daa2853..62d2725 | 2026-12-13 17:14 | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
+| N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | Fusionné | lot1c-N4-notify-policy-fix1 | daa2853..c62d84b | 2026-12-13 17:37 | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
 
 ### Vague C4
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Backlog | lot1c-N5-notify-settings | — | — | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
-| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | En cours (agent) | lot1c-S1-simple-rows | — | 2026-12-13 17:28 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
+| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | En revue (agent neuf) | lot1c-N5-notify-settings | 91fcc55..73bf5e6 | 2026-12-13 18:08 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
+| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | En revue (agent neuf) | lot1c-S1-simple-rows | 91fcc55..cb56390 | 2026-12-13 17:49 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
 
 ### Vague C5
 
@@ -502,3 +502,8 @@ Le plus récent en dernier.
 - 2026-12-13 17:27 — G3 : En revue (agent neuf) → Fusionné (fusion 9ab4010)
 - 2026-12-13 17:27 — S1 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 17:28 — S1 : Prêt → En cours (agent)
+- 2026-12-13 17:37 — N4 : En revue (agent neuf) → Fusionné (fusion 5a67d60)
+- 2026-12-13 17:37 — N5 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 17:37 — N5 : Prêt → En cours (agent)
+- 2026-12-13 17:49 — S1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 18:08 — N5 : En cours (agent) → En revue (agent neuf)
