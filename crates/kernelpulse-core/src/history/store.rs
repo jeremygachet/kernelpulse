@@ -752,6 +752,7 @@ pub mod persist;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyzer::AnomalyKind;
     use crate::model::{ProcInfo, ProcState, SystemStats};
     use crate::retention::Tiers;
 
@@ -899,5 +900,63 @@ mod tests {
         prepare_location_in(&foreign.join("history.sqlite3"), &own).unwrap();
         assert_eq!(mode_of(&foreign), 0o775);
         assert_eq!(mode_of(&foreign.join("history.sqlite3")), 0o600);
+    }
+
+    fn stored_anomaly(
+        name: &str,
+        kind: AnomalyKind,
+        severity: crate::analyzer::Severity,
+        ts: f64,
+    ) -> Anomaly {
+        Anomaly {
+            pid: 100,
+            name: name.into(),
+            kind,
+            severity,
+            message: "synthetic".into(),
+            since: ts,
+        }
+    }
+
+    /// N6: the grouped history has one line per (name, kind); the counts add up to the rows.
+    #[test]
+    fn grouped_query_matches_the_row_counts() {
+        use crate::analyzer::Severity;
+        let mut store = Store::open_in_memory().unwrap();
+        store
+            .record_anomalies(&[
+                stored_anomaly("alpha", AnomalyKind::MemoryHog, Severity::Info, 1000.0),
+                stored_anomaly("alpha", AnomalyKind::MemoryHog, Severity::Critical, 1300.0),
+                stored_anomaly("alpha", AnomalyKind::MemoryHog, Severity::Warning, 1200.0),
+                stored_anomaly("alpha", AnomalyKind::Zombie, Severity::Info, 1100.0),
+                stored_anomaly("beta", AnomalyKind::MemoryHog, Severity::Warning, 1400.0),
+                stored_anomaly("old", AnomalyKind::MemoryHog, Severity::Warning, 10.0),
+            ])
+            .unwrap();
+        let rows = store.recent_anomalies(500.0, 100).unwrap();
+        let groups = store.recent_anomalies_grouped(500.0, 100).unwrap();
+        assert_eq!(groups.len(), 3, "{groups:?}");
+        assert_eq!(
+            groups.iter().map(|g| g.count as usize).sum::<usize>(),
+            rows.len(),
+            "every row of the period is in exactly one group"
+        );
+        // Most recent group first.
+        assert_eq!(groups[0].name, "beta");
+        let alpha = groups
+            .iter()
+            .find(|g| g.name == "alpha" && g.kind == AnomalyKind::MemoryHog.label_key())
+            .unwrap();
+        assert_eq!(alpha.count, 3);
+        assert_eq!(alpha.first_ts, 1000.0);
+        assert_eq!(alpha.last_ts, 1300.0);
+        assert_eq!(
+            alpha.severity,
+            Severity::Critical.label_key(),
+            "the worst one"
+        );
+        // The limit applies to groups, not to rows.
+        let limited = store.recent_anomalies_grouped(500.0, 2).unwrap();
+        assert_eq!(limited.len(), 2);
     }
 }

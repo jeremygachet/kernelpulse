@@ -14,7 +14,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use kernelpulse::i18n;
 use kernelpulse::ui::diagnostic_view::{
-    AiState, DbInfo, DiagnosticInput, DiagnosticUi, ProviderBuilder, build_report, show,
+    AiState, DbInfo, DiagnosticInput, DiagnosticUi, NotifyInfo, ProviderBuilder, build_report, show,
 };
 use kernelpulse::ui::live::{FallbackReason, SourceMode};
 use kernelpulse_ai::keys::{MemoryStore, SecretStore};
@@ -107,6 +107,7 @@ fn input() -> DiagnosticInput {
             size_bytes: Some(3 * 1024 * 1024),
             last_maintenance_ts: Some(common::FIXTURE_TS),
         },
+        notify: NotifyInfo::default(),
         now: NOW,
     }
 }
@@ -468,4 +469,47 @@ fn copy_report_contains_inventory() {
         })
         .expect("the report was copied");
     assert!(copied.contains("Test CPU 9000"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// N6: notifications block
+
+const STATS_JSON: &str = r#"{"v":1,"since":1699990000.0,"updated":1700000000.0,"sent":4,"grouped":7,"deferred":2,"suppressed":{"cooldown":5,"severity":120,"episode":3,"brand_new_reason":1}}"#;
+
+fn input_with_stats(json: &str) -> DiagnosticInput {
+    let mut input = input();
+    input.notify = NotifyInfo::parse(json).expect("valid statistics");
+    input
+}
+
+#[test]
+fn diagnostic_shows_notification_stats() {
+    let mut h = harness(input_with_stats(STATS_JSON));
+    h.run();
+    h.get_by_label("Notifications");
+    h.get_by_label_contains("Sent: 4");
+    h.get_by_label_contains("Grouped into a summary: 7");
+    h.get_by_label_contains("Deferred: 2");
+    h.get_by_label_contains("Suppressed: 129");
+    h.get_by_label_contains("120");
+    h.get_by_label_contains("once an hour");
+    // A reason this version does not know is not a raw key alone.
+    assert!(has(&h, "brand_new_reason"));
+    assert!(!has(&h, "diagnostic.notify"));
+    // The report carries the same figures.
+    let report = build_report(&h.state().input, &AiState::Unknown);
+    assert!(report.contains("Sent: 4"), "{report}");
+}
+
+#[test]
+fn diagnostic_empty_stats_state_is_explained() {
+    let mut h = harness(input());
+    h.run();
+    h.get_by_label("Notifications");
+    h.get_by_label_contains("No notification statistics yet");
+    h.get_by_label_contains("once an hour");
+    assert!(!has(&h, "Sent:"));
+    // Garbage in the database is the same as nothing, never a crash.
+    assert!(NotifyInfo::parse("not json").is_none());
+    assert!(NotifyInfo::parse(&"x".repeat(200_000)).is_none());
 }

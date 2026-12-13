@@ -500,6 +500,9 @@ fn signature_check_runs_off_the_ui_thread_and_off_the_lock() {
     app.tab = Tab::Problems;
     let shared = app.collector.shared.clone();
     let mut harness = common::harness(app);
+    // Information alerts are hidden until the chip is clicked.
+    harness.run();
+    harness.get_by_label_contains("(1)").click();
 
     // The check is stuck: the frame must still be drawn, and the collector lock must be free.
     let started = std::time::Instant::now();
@@ -635,6 +638,7 @@ fn diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
             source: SourceMode::Fixed,
             status: None,
             db: DbInfo::default(),
+            notify: Default::default(),
             now: common::FIXTURE_TS,
         },
         settings: common::test_settings(None),

@@ -442,6 +442,37 @@ fn ignore_in_feed_adds_whitelist_rule() {
 }
 
 #[test]
+fn feed_groups_repeated_alerts() {
+    let app = default_app(verified());
+    inject(
+        &app,
+        vec![
+            anomaly(801, "firefox", AnomalyKind::MemoryHog, Severity::Warning),
+            anomaly(802, "firefox", AnomalyKind::MemoryHog, Severity::Warning),
+            anomaly(803, "firefox", AnomalyKind::MemoryHog, Severity::Warning),
+            anomaly(802, "firefox", AnomalyKind::Zombie, Severity::Warning),
+            anomaly(803, "quietapp", AnomalyKind::Zombie, Severity::Info),
+        ],
+    );
+    let mut harness = run(app);
+    // One card per (program, kind): two cards for firefox, with the count of the first.
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, "Ignore in future")
+            .count(),
+        2
+    );
+    harness.get_by_label_contains("3 episodes");
+    // The information alert is hidden behind a chip that says how many there are.
+    assert!(harness.query_by_label_contains("quietapp").is_none());
+    harness
+        .get_by_label_contains("Show info alerts (1)")
+        .click();
+    harness.run();
+    harness.get_by_label_contains("quietapp");
+}
+
+#[test]
 fn feed_without_alert_says_so() {
     let harness = run(default_app(verified()));
     harness.get_by_label_contains("Nothing needs your attention");
