@@ -119,7 +119,8 @@ fn help_catalogs_have_same_keys_en_fr() {
 #[test]
 fn help_texts_have_no_process_data() {
     // Placeholders of the help texts: only the analyzer thresholds, never process data.
-    const ALLOWED: [&str; 12] = [
+    const ALLOWED: [&str; 13] = [
+        "topic",
         "cpu_pct",
         "cpu_secs",
         "mem_warn",
@@ -177,7 +178,7 @@ fn help_texts_have_no_process_data() {
         for banned in [
             "ProcInfo",
             "Snapshot",
-            ".processes",
+            "snapshot",
             ".cmd",
             "reqwest",
             "TcpStream",
@@ -339,7 +340,11 @@ fn help_panel_lists_the_nine_pages() {
         "Glossary",
         "KernelPulse is not an antivirus",
     ] {
-        h.get_by_role_and_label(Role::Button, title);
+        // Some titles are also names of tabs: at least one button carries each of them.
+        assert!(
+            h.query_all_by_role_and_label(Role::Button, title).count() >= 1,
+            "no page button {title:?}"
+        );
     }
     assert_eq!(GeneralTopic::ALL.len(), 9);
 }
@@ -684,9 +689,9 @@ fn no_open_url_without_explicit_click() {
     settle(&mut h, &mut seen);
     h.get_by_label(&menu_label()).click();
     settle(&mut h, &mut seen);
-    h.get_by_label_contains("Help panel").click();
-    settle(&mut h, &mut seen);
     h.get_by_label_contains("Replay the guided tour").hover();
+    settle(&mut h, &mut seen);
+    h.get_by_label_contains("Help panel").click();
     settle(&mut h, &mut seen);
     assert!(
         open_urls(&seen).is_empty(),

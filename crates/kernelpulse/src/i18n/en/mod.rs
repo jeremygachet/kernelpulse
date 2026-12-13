@@ -5,6 +5,10 @@ use super::Domains;
 pub mod ai;
 pub mod common;
 pub mod diagnostic;
+pub mod help;
+pub mod help_settings;
+pub mod help_simple;
+pub mod help_table;
 pub mod history;
 pub mod problems;
 pub mod process;
@@ -13,12 +17,17 @@ pub mod safety;
 pub mod settings;
 pub mod simple;
 pub mod timeline;
+pub mod tour;
 
 /// Every domain of this language: `(domain name, entries sorted by key)`.
 pub const DOMAINS: Domains = &[
     ("ai", ai::ENTRIES),
     ("common", common::ENTRIES),
     ("diagnostic", diagnostic::ENTRIES),
+    ("help", help::ENTRIES),
+    ("help_settings", help_settings::ENTRIES),
+    ("help_simple", help_simple::ENTRIES),
+    ("help_table", help_table::ENTRIES),
     ("history", history::ENTRIES),
     ("problems", problems::ENTRIES),
     ("process", process::ENTRIES),
@@ -27,4 +36,5 @@ pub const DOMAINS: Domains = &[
     ("settings", settings::ENTRIES),
     ("simple", simple::ENTRIES),
     ("timeline", timeline::ENTRIES),
+    ("tour", tour::ENTRIES),
 ];

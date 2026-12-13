@@ -7,6 +7,7 @@ pub mod columns;
 pub mod confirm;
 pub mod details_panel;
 pub mod diagnostic_view;
+pub mod help;
 mod history_view;
 pub mod icons;
 pub mod live;
@@ -19,6 +20,7 @@ mod settings_view;
 pub mod simple;
 pub mod theme;
 pub mod timeline;
+pub mod tour;
 pub mod widgets;
 
 use std::path::PathBuf;
@@ -26,7 +28,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{self, RichText};
 
 use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::config::{Settings, ThemePref, UiMode};
@@ -211,6 +213,8 @@ pub struct App {
     notice_open: bool,
     /// The About window is open.
     about_open: bool,
+    /// State of the Help panel and the Help menu.
+    pub help: help::HelpUi,
 }
 
 impl App {
@@ -351,6 +355,7 @@ impl App {
             identity_provider: Arc::new(simple::PlainIdentity),
             notice_open: !notice_seen,
             about_open: false,
+            help: help::HelpUi::default(),
         }
     }
 
@@ -514,41 +519,76 @@ impl App {
         self.status = Some((msg.into(), error, Instant::now()));
     }
 
+    /// Runs the shortcuts of [`help::shortcuts::ALL`] that were pressed and are active.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        // The shortcuts are those of the table of processes: the simple mode has none.
-        if self.ui_mode() == UiMode::Simple {
+        let mut fired = [false; help::shortcuts::ALL.len()];
+        ctx.input(|i| {
+            for (slot, s) in fired.iter_mut().zip(help::shortcuts::ALL) {
+                *slot = s.pressed(i);
+            }
+        });
+        if !fired.contains(&true) {
             return;
         }
-        ctx.input(|i| {
-            if i.key_pressed(Key::F3) || (i.modifiers.command && i.key_pressed(Key::F)) {
+        // A text field that has the focus owns the keys that edit text.
+        let typing = ctx.egui_wants_keyboard_input();
+        for (s, _) in help::shortcuts::ALL
+            .iter()
+            .zip(fired)
+            .filter(|(_, fired)| *fired)
+        {
+            if self.shortcut_scope_active(s.scope) && !(typing && s.blocked_while_typing) {
+                self.run_shortcut(s.action);
+            }
+        }
+    }
+
+    fn shortcut_scope_active(&self, scope: help::shortcuts::ShortcutScope) -> bool {
+        use help::shortcuts::ShortcutScope;
+        let advanced = self.ui_mode() == UiMode::Advanced;
+        match scope {
+            ShortcutScope::Always => true,
+            ShortcutScope::Advanced => advanced,
+            ShortcutScope::Processes => advanced && self.tab == Tab::Processes,
+            ShortcutScope::HelpOpen => self.help.open,
+            // The tour gives its keys their behaviour; there is none to run here.
+            ShortcutScope::TourActive => false,
+        }
+    }
+
+    fn run_shortcut(&mut self, action: help::shortcuts::ShortcutAction) {
+        use help::shortcuts::ShortcutAction;
+        match action {
+            ShortcutAction::OpenHelp => self.help.open = true,
+            ShortcutAction::CloseHelp => self.help.open = false,
+            ShortcutAction::FocusSearch => {
                 self.tab = Tab::Processes;
                 self.focus_filter = true;
             }
-            if i.key_pressed(Key::F5) {
-                self.tree = !self.tree;
-            }
-            if i.key_pressed(Key::F6) {
-                self.sort_desc = !self.sort_desc;
-            }
-        });
-        let (f9, del) = ctx.input(|i| (i.key_pressed(Key::F9), i.key_pressed(Key::Delete)));
-        // Delete edits the text of a field that has the focus: it is not a shortcut then.
-        if (f9 || del)
-            && !ctx.egui_wants_keyboard_input()
-            && self.pending.is_none()
-            && self.tab == Tab::Processes
-            && let Some(pid) = self.selected
-        {
-            let process = self
-                .collector
-                .shared
-                .lock()
-                .ok()
-                .and_then(|g| g.snapshot.processes.iter().find(|p| p.pid == pid).cloned());
-            if let Some(p) = process {
-                let action = if f9 { Action::Kill } else { Action::Terminate };
-                self.pending = Some(PendingAction::from_proc(&p, action, Scope::Single));
-            }
+            ShortcutAction::ToggleTree => self.tree = !self.tree,
+            ShortcutAction::ReverseSort => self.sort_desc = !self.sort_desc,
+            ShortcutAction::Terminate => self.request_action(Action::Terminate),
+            ShortcutAction::Kill => self.request_action(Action::Kill),
+            ShortcutAction::TourNext | ShortcutAction::TourPrevious | ShortcutAction::TourSkip => {}
+        }
+    }
+
+    /// Asks for the confirmation of `action` on the selected process.
+    fn request_action(&mut self, action: Action) {
+        if self.pending.is_some() {
+            return;
+        }
+        let Some(pid) = self.selected else {
+            return;
+        };
+        let process = self
+            .collector
+            .shared
+            .lock()
+            .ok()
+            .and_then(|g| g.snapshot.processes.iter().find(|p| p.pid == pid).cloned());
+        if let Some(p) = process {
+            self.pending = Some(PendingAction::from_proc(&p, action, Scope::Single));
         }
     }
 
@@ -672,6 +712,7 @@ impl App {
                     if theme::icon_button(ui, icons::INFO, tr!("simple.about.button")).clicked() {
                         self.about_open = !self.about_open;
                     }
+                    help::menu(self, ui);
                 });
             });
         });
@@ -719,20 +760,14 @@ impl App {
         let t = theme::current(ui.ctx());
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (k, v) in [
-                    ("F3", tr!("common.key.search")),
-                    ("F5", tr!("common.key.tree")),
-                    ("F6", tr!("common.key.reverse_sort")),
-                    (tr!("common.key.delete"), tr!("common.key.terminate")),
-                    ("F9", tr!("common.key.kill")),
-                ] {
+                for shortcut in help::shortcuts::ALL.iter().filter(|s| s.in_status_bar) {
                     ui.label(
-                        RichText::new(k)
+                        RichText::new(shortcut.key_text())
                             .monospace()
                             .strong()
                             .background_color(t.surface_alt),
                     );
-                    ui.label(v);
+                    ui.label(tr!(shortcut.label));
                 }
                 ui.separator();
                 self.status_messages(ui, &t);
@@ -767,6 +802,7 @@ impl eframe::App for App {
         confirm::show(self, &ctx);
         about::show_notice(self, &ctx);
         about::show_about(self, &ctx);
+        help::show(self, &ctx);
         match (mode, self.tab) {
             (_, Tab::Ai) => ai_view::show(self, ui),
             (_, Tab::Settings) => settings_view::show(self, ui),

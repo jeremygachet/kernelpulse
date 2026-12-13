@@ -1,0 +1,91 @@
+//! French catalog, domain `help`: (key, text) pairs sorted by key.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    ("help.icon.tooltip", "Aide : {topic}"),
+    ("help.key.enter", "Entrée"),
+    ("help.key.escape", "Échap"),
+    ("help.key.left", "Flèche gauche"),
+    ("help.key.right", "Flèche droite"),
+    ("help.menu.about", "À propos de KernelPulse"),
+    ("help.menu.docs", "Ouvrir la documentation (web)"),
+    (
+        "help.menu.docs_hint",
+        "Ouvre la page du projet dans votre navigateur web",
+    ),
+    ("help.menu.panel", "Panneau d'aide"),
+    ("help.menu.shortcuts", "Raccourcis clavier"),
+    ("help.menu.title", "Aide"),
+    ("help.menu.tour", "Revoir la visite guidée"),
+    (
+        "help.page.ai.body",
+        "L'onglet Analyse IA peut expliquer un problème en termes simples. Rien n'est envoyé nulle part tant que vous n'avez pas cliqué sur le bouton d'analyse, et les secrets présents dans les lignes de commande sont d'abord masqués.\n\nUne analyse peut se tromper : ne désactivez jamais une protection et n'arrêtez jamais un programme système sur la seule foi de cette analyse. L'IA n'agit jamais d'elle-même.",
+    ),
+    ("help.page.ai.title", "Analyse IA"),
+    (
+        "help.page.getting_started.body",
+        "KernelPulse montre ce que fait votre ordinateur, programme par programme.\n\nL'onglet Processus liste tout ce qui tourne en ce moment : cliquez sur une ligne pour voir ses détails. L'onglet Problèmes liste ce qui paraît inhabituel, Historique montre le passé, l'analyse IA peut expliquer un cas quand vous le demandez, et Réglages regroupe les options.\n\nRien ne change sur votre ordinateur tant que vous ne confirmez pas vous-même une action. Cherchez les icônes ? à côté d'un contrôle pour une courte explication, appuyez sur F1 pour ouvrir cette aide à tout moment, et utilisez le menu Aide pour les raccourcis clavier.",
+    ),
+    ("help.page.getting_started.title", "Prise en main"),
+    (
+        "help.page.glossary.body",
+        "Processus : un programme, ou une partie de programme, en cours d'exécution.\n\nCPU : le processeur. Un processus en utilise une part, affichée en pourcentage d'un cœur.\n\nMémoire (RAM) : la mémoire de travail rapide de l'ordinateur. Un processus qui en occupe trop ralentit tout le reste.\n\nZombie : un processus terminé mais pas encore récupéré par son parent. Il n'utilise presque rien et disparaît quand son parent réagit.\n\nAttente disque : un processus qui attend le disque et ne peut pas être interrompu un instant.\n\nArbre : la vue qui montre chaque processus sous celui qui l'a lancé.\n\nCollecteur : le petit programme d'arrière-plan qui enregistre l'historique, même fenêtre fermée.\n\nVérifié : le programme porte une signature valide de son éditeur. Cela dit qui l'a publié, pas qu'il est sans danger.",
+    ),
+    ("help.page.glossary.title", "Glossaire"),
+    (
+        "help.page.history.body",
+        "L'onglet Historique trace les courbes de CPU, de mémoire, de disque et de réseau sur la période choisie, et liste les événements enregistrés : un programme qui a démarré ou s'est arrêté, ou une alerte.\n\nL'historique est conservé le nombre de jours réglé dans les Réglages, puis supprimé automatiquement. Une écriture récente peut être perdue si l'ordinateur plante : au plus les toutes dernières secondes sont en jeu.",
+    ),
+    ("help.page.history.title", "Historique"),
+    (
+        "help.page.not_antivirus.body",
+        "KernelPulse n'est pas un antivirus. Il observe l'activité de votre ordinateur et vous aide à la comprendre, mais il ne détecte pas, ne bloque pas et ne supprime pas les logiciels malveillants. Gardez votre antivirus activé.\n\nAucun écran de KernelPulse ne vous dit qu'un programme est sûr ou malveillant. Quand quelque chose vous paraît suspect, analysez-le avec votre antivirus.",
+    ),
+    (
+        "help.page.not_antivirus.title",
+        "KernelPulse n'est pas un antivirus",
+    ),
+    (
+        "help.page.problems.body",
+        "KernelPulse signale un programme qui se comporte de façon inhabituelle. Par défaut, il signale un processus qui utilise plus de {cpu_pct} % d'un cœur pendant {cpu_secs} s ; qui occupe {mem_warn} % de la mémoire (avertissement) ou {mem_crit} % (critique) ; dont la mémoire croît de plus de {leak_mib} Mio par minute sur {leak_mins} minutes (fuite possible) ; qui lit ou écrit plus de {io_mib} Mio par seconde pendant {io_secs} s ; qui reste bloqué en attente ou à l'état de zombie pendant {stuck_secs} s ; qui redémarre {crash_count} fois en {crash_secs} s ; ou qui a plus de {children} processus enfants.\n\nCe sont des indices, pas des verdicts : une alerte ne signifie pas qu'un programme est nuisible, et l'absence d'alerte ne signifie pas qu'il ne l'est pas. En cas de doute sur un programme, analysez-le avec votre antivirus.",
+    ),
+    ("help.page.problems.title", "Problèmes"),
+    (
+        "help.page.reading_table.body",
+        "Chaque ligne est un processus, c'est-à-dire un programme (ou une partie de programme) en cours d'exécution.\n\nLe CPU est la part d'un cœur de processeur utilisée par le processus : 100 % correspond à un cœur entier, donc un programme très actif peut dépasser 100 % sur un ordinateur à plusieurs cœurs. La mémoire est la RAM que le processus occupe en ce moment. L'état indique s'il s'exécute, dort, attend le disque, est arrêté, ou est un zombie (terminé, mais pas encore récupéré par son parent).\n\nCliquez sur un en-tête de colonne pour trier, appuyez sur F3 pour chercher par nom, sur F5 pour passer de la liste à l'arbre des processus parents et enfants, et sur F6 pour inverser l'ordre du tri.",
+    ),
+    ("help.page.reading_table.title", "Lire le tableau"),
+    (
+        "help.page.settings.body",
+        "Les Réglages regroupent la langue, le thème et la taille du texte, la fréquence de rafraîchissement, la durée de conservation de l'historique, le fournisseur d'IA et le mode d'interface (Simple ou Avancé).\n\nLa langue et le mode se changent aussi à tout moment depuis la barre du haut.",
+    ),
+    ("help.page.settings.title", "Réglages"),
+    (
+        "help.page.shortcuts.body",
+        "La liste ci-dessous est celle que l'application utilise réellement.",
+    ),
+    ("help.page.shortcuts.title", "Raccourcis clavier"),
+    ("help.pages.heading", "Pages"),
+    ("help.panel.title", "Aide"),
+    ("help.scope.advanced", "Mode avancé"),
+    ("help.scope.always", "Partout"),
+    ("help.scope.help", "Quand l'aide est ouverte"),
+    ("help.scope.processes", "Onglet Processus"),
+    ("help.scope.tour", "Pendant la visite guidée"),
+    ("help.search.hint", "Rechercher dans l'aide"),
+    ("help.search.label", "Rechercher dans l'aide"),
+    (
+        "help.search.none",
+        "Aucune page ne correspond à votre recherche.",
+    ),
+    ("help.sheet.action", "Action"),
+    ("help.sheet.key", "Touche"),
+    ("help.sheet.scope", "Où"),
+    ("help.shortcut.close_help", "Fermer l'aide"),
+    ("help.shortcut.help", "Aide"),
+    ("help.shortcut.tour_next", "Étape suivante de la visite"),
+    (
+        "help.shortcut.tour_previous",
+        "Étape précédente de la visite",
+    ),
+    ("help.shortcut.tour_skip", "Quitter la visite"),
+];
