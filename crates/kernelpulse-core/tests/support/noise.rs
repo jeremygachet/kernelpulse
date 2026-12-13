@@ -235,7 +235,7 @@ pub fn s2_compile_burst() -> Scenario {
                 procs.push(proc(pid + k as u32, 500, name, &exe, ts));
             }
             let tool = format!("build-script-{i:04}");
-            let tool_exe = format!("/home/user/project/target/debug/build/{tool}/{tool}");
+            let tool_exe = format!("/home/user/project/target/debug/deps/{tool}");
             let tool_pid = pid + 4;
             procs.push(proc(tool_pid, 500, &tool, &tool_exe, ts));
             external.push(Anomaly::new_application(

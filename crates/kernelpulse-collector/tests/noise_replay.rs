@@ -18,6 +18,7 @@ use noise::{CycleOutcome, Report, Scenario, replay};
 #[derive(Debug, Clone)]
 struct Sent {
     at: f64,
+    body: String,
 }
 
 struct Recording {
@@ -26,9 +27,10 @@ struct Recording {
 }
 
 impl Notifier for Recording {
-    fn send(&self, _title: &str, _body: &str) -> Result<()> {
+    fn send(&self, _title: &str, body: &str) -> Result<()> {
         self.sent.borrow_mut().push(Sent {
             at: self.clock.get(),
+            body: body.to_string(),
         });
         Ok(())
     }
@@ -139,10 +141,26 @@ fn b4_global_cap_three_per_ten_minutes_then_one_digest() {
         })
         .collect();
     let sent = notify_all(&outcomes);
-    assert!(!sent.is_empty());
-    assert!(
-        sent.len() <= 4,
-        "{} messages in 10 min (budget: 3 bubbles and one digest)",
+    assert_eq!(
+        sent.len(),
+        4,
+        "expected 3 bubbles then exactly one digest, got {} messages",
         sent.len()
     );
+    // The digest is the last message, sent after the cap was hit, and it counts the 7
+    // programs that did not get a bubble (fixed sentence plus a number).
+    let digest = &sent[3];
+    assert!(
+        digest.body.contains('7'),
+        "digest must count the 7 remaining problems: {:?}",
+        digest.body
+    );
+    assert!(digest.at >= sent[2].at, "digest comes after the bubbles");
+    for bubble in &sent[..3] {
+        assert!(
+            bubble.body.contains("burst-"),
+            "individual bubble names its program: {:?}",
+            bubble.body
+        );
+    }
 }
