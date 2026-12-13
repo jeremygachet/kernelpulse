@@ -418,16 +418,37 @@ impl Collector {
         self.analyzer.admit(&self.history, cfg, found)
     }
 
-    /// Desktop notifications: the startup warnings (once) and the new critical anomalies.
+    /// Desktop notifications: the startup warnings (once) and the new critical anomalies, under
+    /// the policy of [`Notifications`]. The delays it keeps are read from the database before the
+    /// first decision and written back when they change.
     fn notify(&mut self, fresh: &[Anomaly], now: f64) {
         let (enabled, lang) = {
             let s = read_lock(&self.ctx.settings);
             (s.notifications, s.language)
         };
         let lang = resolve_lang(lang);
+        let interval = f64::from(clamp_interval_ms(self.ctx.cadence.load(Ordering::Relaxed)));
+        self.notifications.set_expected_interval(interval / 1000.0);
+        if let Some(store) = &self.store {
+            self.notifications.load_from(store, now);
+        }
         self.notifications
             .on_startup(&self.ctx.startup_warnings, enabled, lang);
-        self.notifications.on_anomalies(fresh, now, enabled, lang);
+        // An anomaly put aside during a grace period is notified only if its episode is still
+        // detected (listed and not merely held) when the grace period ends.
+        let analyzer = &self.analyzer;
+        let still_active = |a: &Anomaly| {
+            !analyzer.is_held(a)
+                && analyzer
+                    .active
+                    .iter()
+                    .any(|x| x.pid == a.pid && x.kind == a.kind && x.since == a.since)
+        };
+        self.notifications
+            .on_anomalies(fresh, &still_active, now, enabled, lang);
+        if let Some(store) = &self.store {
+            self.notifications.save_to(store, now);
+        }
     }
 
     /// Puts the rows of the cycle in the write buffer: events and anomalies at once, system
