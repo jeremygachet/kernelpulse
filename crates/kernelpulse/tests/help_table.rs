@@ -179,6 +179,7 @@ fn diagnostic_blocks_have_help() {
         TableTopic::DiagCapabilities,
         TableTopic::DiagCollector,
         TableTopic::DiagDatabase,
+        TableTopic::DiagNotifications,
         TableTopic::DiagAi,
     ];
     for block in blocks {
@@ -296,4 +297,21 @@ fn help_icons_are_not_added_to_process_rows() {
     h.state_mut().group_by_program = true;
     h.run();
     assert_eq!(help_icon_count(&h), ColumnId::ALL.len());
+}
+
+/// N6: the notifications block has its help, which says when the figures are written and that
+/// the anomaly history can lag behind.
+#[test]
+fn diagnostic_notifications_block_has_help() {
+    assert!(TableTopic::ALL.contains(&TableTopic::DiagNotifications));
+    assert_has_text(TableTopic::DiagNotifications);
+    let keys = HelpTopic::Table(TableTopic::DiagNotifications).keys();
+    let en = text(Lang::En, keys.body).to_lowercase();
+    for word in ["hour", "collector", "delay", "name"] {
+        assert!(en.contains(word), "English help lacks {word:?}: {en}");
+    }
+    let fr = text(Lang::Fr, keys.body).to_lowercase();
+    for word in ["heure", "collecteur", "délai", "nom"] {
+        assert!(fr.contains(word), "French help lacks {word:?}: {fr}");
+    }
 }

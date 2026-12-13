@@ -18,10 +18,15 @@ impl Notifier for Counting {
     }
 }
 
+fn all_active(_: &Anomaly) -> bool {
+    true
+}
+
 #[test]
 fn new_application_sends_no_notification() {
     let calls = Rc::new(Cell::new(0));
-    let mut n = Notifications::new(Box::new(Counting(calls.clone())));
+    // Started long ago: only the impersonation is checked against the grace period below.
+    let mut n = Notifications::with_start(Box::new(Counting(calls.clone())), -1_000.0);
     let packaged = Signature::Packaged {
         manager: "dpkg".into(),
     };
@@ -29,10 +34,10 @@ fn new_application_sends_no_notification() {
     let warning = Anomaly::new_application(8, "delta", &Signature::Unsigned, 1.0);
     assert_eq!(info.severity, Severity::Info);
     assert_eq!(warning.severity, Severity::Warning);
-    n.on_anomalies(&[info, warning], 1.0, true, Lang::En);
+    n.on_anomalies(&[info, warning], &all_active, 1.0, true, Lang::En);
     assert_eq!(calls.get(), 0);
 
     let impersonation = Anomaly::impersonation(9, "svchost.exe", "svchost.exe", 1.0);
-    n.on_anomalies(&[impersonation], 2.0, true, Lang::En);
+    n.on_anomalies(&[impersonation], &all_active, 2.0, true, Lang::En);
     assert_eq!(calls.get(), 1);
 }

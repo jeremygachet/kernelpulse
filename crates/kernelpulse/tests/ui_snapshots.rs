@@ -66,6 +66,30 @@ fn inject_anomalies(app: &App) {
     }
 }
 
+/// Three episodes of one program and kind, a second kind, and an information alert (hidden).
+fn inject_grouped_anomalies(app: &App) {
+    let mut shared = app.collector.shared.lock().expect("shared state");
+    for (i, (pid, kind, severity)) in [
+        (9001, AnomalyKind::MemoryHog, Severity::Warning),
+        (9002, AnomalyKind::MemoryHog, Severity::Critical),
+        (9003, AnomalyKind::MemoryHog, Severity::Warning),
+        (9001, AnomalyKind::SustainedCpu, Severity::Warning),
+        (9004, AnomalyKind::Zombie, Severity::Info),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        shared.analyzer.active.push(Anomaly {
+            pid,
+            name: "worker".to_string(),
+            kind,
+            severity,
+            message: "synthetic anomaly".to_string(),
+            since: common::FIXTURE_TS - 900.0 + 120.0 * i as f64,
+        });
+    }
+}
+
 fn check(
     name: &str,
     theme: ThemePref,
@@ -168,6 +192,13 @@ screen!(
     |app| inject_anomalies(app),
     &[],
     &[]
+);
+screen!(
+    problems_grouped,
+    Tab::Problems,
+    |app| inject_grouped_anomalies(app),
+    &["First detected"],
+    &["Première détection"]
 );
 screen!(history, Tab::History, |_| {}, &["Database:"], &["Base :"]);
 screen!(ai, Tab::Ai, |app| app.ai.target = Some(801), &[], &[]);

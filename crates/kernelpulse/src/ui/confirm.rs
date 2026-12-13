@@ -11,7 +11,7 @@ use super::{App, theme};
 use crate::tr;
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Protection, Scope, TreeReport, plan,
-    send_checked, send_group_checked, send_tree_checked,
+    send_checked, send_group_checked, send_group_tree_checked, send_tree_checked,
 };
 use kernelpulse_core::config::Os;
 use kernelpulse_core::model::ProcInfo;
@@ -34,6 +34,11 @@ pub trait ActionRunner {
     fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan;
     /// Sends the action.
     fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError>;
+}
+
+/// The PID of the interface itself (left out of every count and every stop).
+pub fn own_pid() -> u32 {
+    std::process::id()
 }
 
 /// The real runner: the verified calls of the core, with the protected list of the system.
@@ -77,6 +82,14 @@ impl ActionRunner for SystemActions {
                 }),
             Scope::Tree => send_tree_checked(
                 target,
+                request.action,
+                procs,
+                &self.list,
+                self.own_pid,
+                typed,
+            ),
+            Scope::GroupTree => send_group_tree_checked(
+                &target.name,
                 request.action,
                 procs,
                 &self.list,
@@ -184,6 +197,32 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             verb = verb,
             name = &target.name
         ),
+        Scope::GroupTree => {
+            // The same count as the row: the members of the plan (instances and descendants).
+            let subprocesses = planned
+                .members
+                .iter()
+                .filter(|m| m.name != target.name)
+                .count();
+            match subprocesses {
+                0 => tr!(
+                    "common.confirm.title_group",
+                    verb = verb,
+                    name = &target.name
+                ),
+                1 => tr!(
+                    "common.confirm.title_group_tree_one",
+                    verb = verb,
+                    name = &target.name
+                ),
+                n => tr!(
+                    "common.confirm.title_group_tree",
+                    verb = verb,
+                    name = &target.name,
+                    n = n
+                ),
+            }
+        }
     };
     let tokens = theme::current(ctx);
 
@@ -197,6 +236,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.label(tr!("common.confirm.affected", n = planned.members.len()));
+            if scope == Scope::GroupTree {
+                ui.label(tr!("common.confirm.unsaved"));
+            }
             if windows_note {
                 ui.label(RichText::new(tr!("common.confirm.windows_note")).weak());
             }

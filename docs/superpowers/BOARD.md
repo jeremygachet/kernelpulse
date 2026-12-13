@@ -144,13 +144,13 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 2 |
 | Prêt | 1 |
-| En cours (agent) | 1 |
+| En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 11 |
+| Fusionné | 13 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 11 / 15**
+**Fusionné : 13 / 16**
 
 ### Règles du lot 1b
 
@@ -195,13 +195,14 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | En cours (agent) | lot1b-G3-tour-content | — | 2026-12-13 16:45 | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
+| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | Fusionné | lot1b-G3-tour-content | daa2853..72cf4df | 2026-12-13 17:27 | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
 
 ### Vague B5
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | Prêt | lot1b-W6-write-measurements | — | 2026-12-13 16:45 | Base peuplée ; au moins trois vidages par préréglage ; ventilation par source ; met à jour la ligne de performance des README ; cas d'arrêt : budget d'écriture non tenu au préréglage par défaut → arrêt et rapport à Jeremy, pas de contournement |
+| W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | Fusionné | lot1b-W7-write-schema | efc45cc..ad57a57 | 2026-12-13 22:21 | fusion 264b3da |
+| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | Prêt | lot1b-W6-write-measurements | — | 2026-12-13 22:21 | Relancée après W7 : nouvelle mesure (avant 961 Mo/j à 5 min), puis révision du budget < 50 Mo/j (décision Jeremy) |
 | U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
 
 ### Vague B6
@@ -218,15 +219,15 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 4 |
-| Prêt | 1 |
+| Backlog | 1 |
+| Prêt | 0 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 3 |
+| Fusionné | 7 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 3 / 8**
+**Fusionné : 7 / 8**
 
 ### Règles du lot 1c
 
@@ -251,20 +252,20 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | Fusionné | lot1c-N3-rule-precision | 8a5f8bd..76f5094 | 2026-12-13 14:48 | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
-| N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | Prêt | lot1c-N4-notify-policy | — | 2026-12-13 16:45 | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
+| N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | Fusionné | lot1c-N4-notify-policy-fix1 | daa2853..c62d84b | 2026-12-13 17:37 | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
 
 ### Vague C4
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Backlog | lot1c-N5-notify-settings | — | — | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
-| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | Backlog | lot1c-S1-simple-rows | — | — | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
+| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Fusionné | lot1c-N5-notify-settings-int | 91fcc55..5942b16 | 2026-12-13 18:47 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
+| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | Fusionné | lot1c-S1-simple-rows-int | 91fcc55..ab33a3c | 2026-12-13 18:51 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
 
 ### Vague C5
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | Backlog | lot1c-N6-grouped-display | — | — | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
+| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | Fusionné | lot1c-N6-grouped-display | f719cff..be5151f | 2026-12-13 19:15 | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
 
 ### Vague C6
 
@@ -285,7 +286,7 @@ Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans u
 5. Commiter chaque transition sur `lot1` (`chore(board): Txx <nouveau statut>`) ; ne pousser `lot1` qu'avec la fusion (commit `chore(board): Txx fusionnée` juste après la fusion `--no-ff`). Jamais `master`.
 6. Bloqué exige une raison dans Note ; il se lève (retour à Prêt ou En cours) une fois la cause résolue, avec une ligne de Journal. Tout passage à Abandonné ou Bloqué est inscrit au Journal. Ne jamais supprimer de ligne (utiliser Abandonné).
 
-Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 15 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 15). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
+Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 16 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 16). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
 
 Lot 1c : même procédure ; la synthèse du lot 1c se recompte à part (« Fusionné : n / 8 ») ; contrôle des nombres avec `grep -c '^| [NS][0-9] | .* | <Statut> |' BOARD.md` (les 7 statuts, total 8).
 
@@ -495,3 +496,27 @@ Le plus récent en dernier.
 - 2026-12-13 16:45 — W6 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 16:45 — N4 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 16:45 — G3 : Prêt → En cours (agent)
+- 2026-12-13 16:45 — W6 : Prêt → En cours (agent)
+- 2026-12-13 16:46 — N4 : Prêt → En cours (agent)
+- 2026-12-13 17:14 — N4 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 17:16 — G3 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 17:27 — G3 : En revue (agent neuf) → Fusionné (fusion 9ab4010)
+- 2026-12-13 17:27 — S1 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 17:28 — S1 : Prêt → En cours (agent)
+- 2026-12-13 17:37 — N4 : En revue (agent neuf) → Fusionné (fusion 5a67d60)
+- 2026-12-13 17:37 — N5 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 17:37 — N5 : Prêt → En cours (agent)
+- 2026-12-13 17:49 — S1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 18:08 — N5 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 18:47 — N5 : En revue (agent neuf) → Fusionné (fusion 009c425)
+- 2026-12-13 18:48 — W6 : En cours (agent) → Bloqué (budget d'écriture non tenu, arrêt selon le plan)
+- 2026-12-13 19:40 — décision Jeremy « Applique les 2 » : W7 ajoutée (révision du schéma d'écriture, Prêt) ; W6 : Bloqué → Backlog (relancée après W7, puis révision du budget < 50 Mo/j) ; lot 1b : 16 tâches
+- 2026-12-13 18:51 — S1 : En revue (agent neuf) → Fusionné (fusion c9157a1)
+- 2026-12-13 18:51 — N6 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 18:51 — N6 : Prêt → En cours (agent)
+- 2026-12-13 19:10 — N6 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 19:15 — N6 : En revue (agent neuf) → Fusionné (fusion 404dd37)
+- 2026-12-13 21:13 — W7 : Prêt → En cours (agent)
+- 2026-12-13 22:01 — W7 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 22:21 — W7 : En revue (agent neuf) → Fusionné
+- 2026-12-13 22:21 — W6 : Backlog → Prêt (dépendances fusionnées)

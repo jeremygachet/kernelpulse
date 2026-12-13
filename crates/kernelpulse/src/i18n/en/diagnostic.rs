@@ -127,6 +127,42 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("diagnostic.metric.unknown", "Metric {key}"),
     ("diagnostic.net.rate", "{name}: received {rx}, sent {tx}"),
+    ("diagnostic.notify.deferred", "Deferred: {n}"),
+    (
+        "diagnostic.notify.empty",
+        "No notification statistics yet. The collector writes them once an hour: it is either not running, or it started less than an hour ago.",
+    ),
+    ("diagnostic.notify.grouped", "Grouped into a summary: {n}"),
+    (
+        "diagnostic.notify.period",
+        "Totals since {since}, written at {updated} (once an hour).",
+    ),
+    (
+        "diagnostic.notify.reason.cooldown",
+        "too soon after the previous one of this kind",
+    ),
+    (
+        "diagnostic.notify.reason.episode",
+        "already notified for this episode",
+    ),
+    (
+        "diagnostic.notify.reason.grace_ended",
+        "episode over before the end of the start-up grace period",
+    ),
+    (
+        "diagnostic.notify.reason.kind_muted",
+        "kind switched off, or Silent level",
+    ),
+    (
+        "diagnostic.notify.reason.severity",
+        "below the notification level",
+    ),
+    ("diagnostic.notify.reason.snoozed", "notifications paused"),
+    ("diagnostic.notify.reason.unknown", "other reason ({key})"),
+    ("diagnostic.notify.reason_line", "{reason}: {n}"),
+    ("diagnostic.notify.sent", "Sent: {n}"),
+    ("diagnostic.notify.suppressed", "Suppressed: {n}"),
+    ("diagnostic.notify.title", "Notifications"),
     (
         "diagnostic.reason.access_denied",
         "Access denied by the system",

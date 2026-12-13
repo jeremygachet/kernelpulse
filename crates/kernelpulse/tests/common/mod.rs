@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eframe::egui::{self, Vec2};
 use egui_kittest::Harness;
+use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse::ui::{self, App};
-use kernelpulse_core::config::{Settings, ThemePref, UiMode};
+use kernelpulse_core::config::{Offer, Settings, ThemePref, TutorialState, UiMode};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
 
@@ -382,7 +383,7 @@ pub fn temp_db_path() -> PathBuf {
 }
 
 /// Settings used by every GUI test: defaults, with the theme, the language (English), the
-/// interface mode (advanced) and the first-launch notice frozen so that no test depends on the
+/// interface mode (advanced), the first-launch notice and the tour offer frozen so that no test depends on the
 /// machine it runs on, nor on the first-launch flow (which has its own tests).
 pub fn test_settings(theme: Option<ThemePref>) -> Settings {
     Settings {
@@ -390,6 +391,12 @@ pub fn test_settings(theme: Option<ThemePref>) -> Settings {
         language: Some(Lang::En),
         not_antivirus_notice_seen: true,
         ui_mode: Some(UiMode::Advanced),
+        // The tour is frozen as done: its offer card would appear in every test and in every
+        // reference screenshot (the first-launch flow has its own tests, in `tour_flow.rs`).
+        tutorial: TutorialState {
+            version_seen: TOUR_VERSION,
+            offer: Offer::Done,
+        },
         ..Settings::default()
     }
 }

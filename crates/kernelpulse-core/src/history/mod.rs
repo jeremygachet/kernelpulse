@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod buffer;
 pub mod known_exe;
+pub mod meta;
 pub mod purge;
 pub mod rollup;
 pub mod schema;

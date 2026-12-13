@@ -187,9 +187,13 @@ pub const MAX_FLUSH_INTERVAL_SECS: u32 = 3_600;
 /// hand: 0 must not drop everything and 4 billion must not lift the ceiling (memory budget).
 pub const MIN_FLUSH_MAX_ROWS: u32 = 500;
 pub const MAX_FLUSH_MAX_ROWS: u32 = 50_000;
-/// Defaults of the two write settings.
+/// Defaults of the two write settings. The row cap holds the 15 min preset at twice the rate
+/// W6 measured (3.96 rows/s: 2 x 900 s x 3.96 = 7 120 rows, under 80 % of 9 000).
 pub const DEFAULT_FLUSH_INTERVAL_SECS: u32 = 300;
-pub const DEFAULT_FLUSH_MAX_ROWS: u32 = 5_000;
+pub const DEFAULT_FLUSH_MAX_ROWS: u32 = 9_000;
+/// Default row cap before W7. The cap is not shown in the interface, so a settings file that
+/// holds this value got it from the default, saved with the rest: it follows the new default.
+const FORMER_DEFAULT_FLUSH_MAX_ROWS: u32 = 5_000;
 
 /// Write delay presets offered by the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +293,97 @@ impl TutorialState {
     }
 }
 
+/// Longest snooze the collector honours (s): a hand-edited far-away deadline must not silence
+/// the notifications for good.
+pub const MAX_SNOOZE_SECS: f64 = 7.0 * 24.0 * 3600.0;
+
+/// How much the desktop notifications say. The general switch (`Settings::notifications`)
+/// stays the master: when it is off nothing is shown, whatever the level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyPreset {
+    /// Only suspicious program names (impersonation) and the startup security alerts.
+    Silent,
+    /// Critical problems only, with the cap and the summary (the default).
+    #[default]
+    Balanced,
+    /// Adds the attention-level problems; the cap and the summary stay.
+    Detailed,
+}
+
+impl NotifyPreset {
+    /// Every level, in display order.
+    pub const ALL: &'static [NotifyPreset] = &[Self::Silent, Self::Balanced, Self::Detailed];
+}
+
+impl<'de> Deserialize<'de> for NotifyPreset {
+    /// Tolerant: anything but a known name is the default level.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("silent") => Self::Silent,
+            Some("detailed") => Self::Detailed,
+            _ => Self::Balanced,
+        })
+    }
+}
+
+/// What deserves a desktop notification: a level and the kinds the user switched off.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct NotificationPolicy {
+    pub preset: NotifyPreset,
+    /// Kinds that never notify. [`AnomalyKind::Impersonation`] is never in the list: a
+    /// security alert cannot be switched off one by one (only the master switch stops it).
+    pub muted_kinds: Vec<AnomalyKind>,
+}
+
+impl NotificationPolicy {
+    pub fn is_muted(&self, kind: AnomalyKind) -> bool {
+        self.muted_kinds.contains(&kind)
+    }
+
+    /// Mutes or unmutes `kind`. Impersonation cannot be muted.
+    pub fn set_muted(&mut self, kind: AnomalyKind, muted: bool) {
+        if kind == AnomalyKind::Impersonation {
+            return;
+        }
+        let at = self.muted_kinds.iter().position(|k| *k == kind);
+        match (muted, at) {
+            (true, None) => self.muted_kinds.push(kind),
+            (false, Some(i)) => {
+                self.muted_kinds.remove(i);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for NotificationPolicy {
+    /// Tolerant: an unknown level is the default, an unreadable, repeated or impersonation
+    /// entry of the list is dropped. A value that is not an object is an error (the file
+    /// loader then drops the key).
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            preset: NotifyPreset,
+            #[serde(default)]
+            muted_kinds: Vec<serde_json::Value>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let mut policy = Self {
+            preset: wire.preset,
+            muted_kinds: Vec::new(),
+        };
+        for value in wire.muted_kinds {
+            if let Ok(kind) = serde_json::from_value::<AnomalyKind>(value) {
+                policy.set_muted(kind, true);
+            }
+        }
+        Ok(policy)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
     /// Refresh interval of the interface while it is visible (ms).
@@ -312,8 +407,13 @@ pub struct Settings {
     /// Model per provider. Always has an entry for [`ProviderKind::ClaudeApi`].
     pub ai_models: HashMap<ProviderKind, String>,
     pub ignore: Vec<IgnoreRule>,
-    /// Desktop notifications of critical anomalies.
+    /// General switch of the desktop notifications. When it is off, the impersonation and
+    /// startup security alerts stop too (the interface warns about it).
     pub notifications: bool,
+    /// Level and per-kind switches of the notifications.
+    pub notification_policy: NotificationPolicy,
+    /// Notifications are held until this time (Unix seconds); security alerts are not.
+    pub notifications_snoozed_until: Option<f64>,
     /// `None` = follow the system language.
     pub language: Option<Lang>,
     /// `None` = first launch, the mode has not been chosen yet.
@@ -347,6 +447,8 @@ impl Default for Settings {
             ai_models: HashMap::from([(ProviderKind::ClaudeApi, DEFAULT_CLAUDE_MODEL.to_string())]),
             ignore: Vec::new(),
             notifications: true,
+            notification_policy: NotificationPolicy::default(),
+            notifications_snoozed_until: None,
             language: None,
             ui_mode: None,
             theme: ThemePref::System,
@@ -397,6 +499,7 @@ impl Settings {
             flush_max_rows: self
                 .flush_max_rows
                 .clamp(MIN_FLUSH_MAX_ROWS, MAX_FLUSH_MAX_ROWS),
+            notifications_snoozed_until: self.notifications_snoozed_until.filter(|t| t.is_finite()),
             text_scale: if self.text_scale.is_finite() {
                 self.text_scale.clamp(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
             } else {
@@ -426,6 +529,8 @@ struct SettingsWire {
     ai_models: Option<HashMap<ProviderKind, String>>,
     ignore: Option<Vec<IgnoreRule>>,
     notifications: Option<bool>,
+    notification_policy: Option<NotificationPolicy>,
+    notifications_snoozed_until: Option<f64>,
     language: Option<Lang>,
     ui_mode: Option<UiMode>,
     theme: Option<ThemePref>,
@@ -478,6 +583,8 @@ impl Settings {
             ai_models,
             ignore: w.ignore.unwrap_or(d.ignore),
             notifications: w.notifications.unwrap_or(d.notifications),
+            notification_policy: w.notification_policy.unwrap_or(d.notification_policy),
+            notifications_snoozed_until: w.notifications_snoozed_until,
             language: w.language.or(d.language),
             ui_mode: w.ui_mode.or(d.ui_mode),
             theme: w.theme.unwrap_or(d.theme),
@@ -486,7 +593,10 @@ impl Settings {
                 .not_antivirus_notice_seen
                 .unwrap_or(d.not_antivirus_notice_seen),
             flush_interval_secs: w.flush_interval_secs.unwrap_or(d.flush_interval_secs),
-            flush_max_rows: w.flush_max_rows.unwrap_or(d.flush_max_rows),
+            flush_max_rows: w
+                .flush_max_rows
+                .filter(|&rows| rows != FORMER_DEFAULT_FLUSH_MAX_ROWS)
+                .unwrap_or(d.flush_max_rows),
             tutorial: w.tutorial.unwrap_or(d.tutorial),
         }
     }

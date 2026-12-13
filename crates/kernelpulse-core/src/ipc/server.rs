@@ -656,50 +656,99 @@ fn encoded_size(row: &PendingRow) -> usize {
 
 const NO_WRITE_BUFFER: &str = "the write buffer of the collector is not available";
 
-/// Copies the waiting rows from `since_ts` on, oldest first, while they fit in
+/// Rows the curves of the History view read (the system and per-process samples): they go
+/// first into the bounded answer, the events and anomalies (read from the database by the
+/// interface) only in the room left.
+fn is_curve_row(row: &PendingRow) -> bool {
+    matches!(row, PendingRow::System(_) | PendingRow::Processes { .. })
+}
+
+/// Copies the waiting rows from `since_ts` on, in buffer order (oldest first), within
 /// [`MAX_PENDING_ROWS`] internal rows and [`MAX_PENDING_BYTES`] encoded bytes; the second value
-/// is true when some were left out. The buffer is held only for the copy. Command lines are
-/// masked again afterwards (the buffer already holds them masked: masking twice changes
-/// nothing, and a row that reached the buffer unmasked still leaves masked).
+/// is true when some were left out.
+///
+/// The curve rows ([`is_curve_row`]) have the first claim on the bound, oldest first: a long
+/// write delay on a busy machine fills the buffer with events far past the bound, and they must
+/// not push the newest samples out of the curves. The events and anomalies fill the room they
+/// leave, oldest first. One visit of the buffer, held only for the copy, which keeps at most the
+/// bound of each kind. Command lines are masked again afterwards (the buffer already holds them
+/// masked: masking twice changes nothing, and a row that reached the buffer unmasked still
+/// leaves masked).
 fn waiting_rows(buffer: &dyn PendingSource, since_ts: f64) -> (Vec<PendingRow>, bool) {
-    let mut rows = Vec::new();
     // No row is asked for (only the counts): the buffer is not even held.
     if since_ts.is_nan() || since_ts == f64::INFINITY {
-        return (rows, false);
+        return (Vec::new(), false);
     }
+    // (position in the buffer, encoded size, row) of each kind, each within the bound.
+    let mut curves: Vec<(usize, usize, PendingRow)> = Vec::new();
+    let mut others: Vec<(usize, usize, PendingRow)> = Vec::new();
+    let (mut curve_count, mut curve_bytes) = (0usize, 0usize);
+    let (mut other_count, mut other_bytes) = (0usize, 0usize);
+    let mut curves_full = false;
     let mut truncated = false;
-    let (mut count, mut bytes) = (0usize, 0usize);
+    let mut position = 0usize;
     buffer.visit_rows(&mut |row| {
+        position += 1;
         if row.ts() < since_ts {
             return true;
         }
         let size = encoded_size(row);
-        if count + row.row_count() > MAX_PENDING_ROWS
+        let (count, bytes, list) = if is_curve_row(row) {
+            // Once one does not fit, the later ones are left out too: the curve stays whole.
+            if curves_full {
+                truncated = true;
+                return true;
+            }
+            (&mut curve_count, &mut curve_bytes, &mut curves)
+        } else {
+            (&mut other_count, &mut other_bytes, &mut others)
+        };
+        if *count + row.row_count() > MAX_PENDING_ROWS
             || bytes.saturating_add(size) > MAX_PENDING_BYTES
         {
             truncated = true;
-            return false;
+            curves_full |= is_curve_row(row);
+            return true;
         }
-        count += row.row_count();
-        bytes += size;
-        rows.push(row.clone());
+        *count += row.row_count();
+        *bytes += size;
+        list.push((position, size, row.clone()));
         true
     });
-    let mut bytes = 0usize;
-    let mut kept = rows.len();
-    for (i, row) in rows.iter_mut().enumerate() {
-        if let PendingRow::Event(e) = row {
-            e.cmd = redact_for_storage(&e.cmd);
-        }
-        // A mask can be longer than the secret it replaces: the byte cap is checked again.
-        bytes = bytes.saturating_add(encoded_size(row));
-        if bytes > MAX_PENDING_BYTES {
+    // The events and anomalies in the room the curve rows leave, oldest first.
+    let (mut count, mut bytes) = (curve_count, curve_bytes);
+    let mut kept = others.len();
+    for (i, (_, size, row)) in others.iter().enumerate() {
+        if count + row.row_count() > MAX_PENDING_ROWS || bytes + size > MAX_PENDING_BYTES {
             kept = i;
             break;
         }
+        count += row.row_count();
+        bytes += size;
     }
-    if kept < rows.len() {
-        rows.truncate(kept);
+    if kept < others.len() {
+        others.truncate(kept);
+        truncated = true;
+    }
+    let mut merged = curves;
+    merged.append(&mut others);
+    merged.sort_by_key(|(position, _, _)| *position);
+    let mut rows: Vec<PendingRow> = merged.into_iter().map(|(_, _, row)| row).collect();
+    let mut bytes = 0usize;
+    for row in &mut rows {
+        if let PendingRow::Event(e) = row {
+            e.cmd = redact_for_storage(&e.cmd);
+        }
+        bytes = bytes.saturating_add(encoded_size(row));
+    }
+    // A mask can be longer than the secret it replaces: the byte cap is checked again, and the
+    // newest events and anomalies go first.
+    while bytes > MAX_PENDING_BYTES {
+        let at = rows
+            .iter()
+            .rposition(|r| !is_curve_row(r))
+            .unwrap_or(rows.len() - 1);
+        bytes -= encoded_size(&rows.remove(at));
         truncated = true;
     }
     (rows, truncated)

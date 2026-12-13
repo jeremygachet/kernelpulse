@@ -4,11 +4,16 @@ use eframe::egui::{self, RichText};
 
 use super::ai_view::{AiUi, KeyState, Notice, error_text, provider_name};
 use super::help::{HelpTopic, SettingsTopic, help_icon};
+use super::local_time::format_local;
 use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
 use super::{App, icons};
 use crate::tr;
-use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings, ThemePref, UiMode};
+use kernelpulse_core::analyzer::AnomalyKind;
+use kernelpulse_core::config::{
+    DEFAULT_CLAUDE_MODEL, NotifyPreset, ProviderKind, Settings, ThemePref, UiMode,
+};
 use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::now_ts;
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -62,6 +67,8 @@ fn reset_edited_fields(draft: &Settings) -> Settings {
         ui_mode: draft.ui_mode,
         not_antivirus_notice_seen: draft.not_antivirus_notice_seen,
         notifications: draft.notifications,
+        notification_policy: draft.notification_policy.clone(),
+        notifications_snoozed_until: draft.notifications_snoozed_until,
         background_interval_ms: draft.background_interval_ms,
         tutorial: draft.tutorial,
         ..Settings::default()
@@ -88,6 +95,142 @@ fn notice_line(ui: &mut egui::Ui, notice: &Notice) {
         ),
     };
     ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
+}
+
+/// The start of the next local day (Unix seconds): "until tomorrow". A day lasts 23 to 25 hours
+/// around a clock change, which the calendar handles; 24 hours from now if it cannot.
+fn tomorrow_ts(now: f64) -> f64 {
+    let next_midnight = jiff::Timestamp::from_second(now as i64)
+        .ok()
+        .and_then(|t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .tomorrow()
+                .ok()?
+                .start_of_day()
+                .ok()
+        })
+        .map(|z| z.timestamp().as_second() as f64);
+    next_midnight.unwrap_or(now + 24.0 * 3600.0)
+}
+
+/// Sets or clears the snooze at once: it is a pause, not a preference, so it does not wait for
+/// "Apply and save" (nor does it save the other edits of the draft). The live settings and the
+/// file get the new deadline and the collector is told to re-read them.
+fn commit_snooze(app: &mut App, until: Option<f64>) {
+    app.settings_draft.notifications_snoozed_until = until;
+    let live = {
+        let Ok(mut w) = app.settings.write() else {
+            return;
+        };
+        w.notifications_snoozed_until = until;
+        w.clone()
+    };
+    if app.persist_settings
+        && let Err(e) = live.save()
+    {
+        app.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
+        return;
+    }
+    if let Err(e) = app.maintenance.reload_settings() {
+        app.notify(
+            tr!("retention.reload_failed", error = format!("{e:#}")),
+            true,
+        );
+    }
+}
+
+/// The notifications section: the general switch (with its warning), the level, the kinds
+/// (advanced mode) and the snooze.
+fn notify_section(app: &mut App, ui: &mut egui::Ui) {
+    let t = theme::current(ui.ctx());
+    heading_with_help(ui, tr!("settings.notify"), SettingsTopic::Notifications);
+    helper(ui, SettingsTopic::Notifications);
+    let advanced = app.ui_mode() == UiMode::Advanced;
+    let d = &mut app.settings_draft;
+    ui.checkbox(&mut d.notifications, tr!("settings.notify_master"));
+    if !d.notifications {
+        // The security alerts stop with the general switch: said in words and with an icon.
+        ui.label(
+            RichText::new(format!(
+                "{} {}",
+                Level::Warn.icon(),
+                tr!("settings.notify_off_warning")
+            ))
+            .color(t.warn),
+        );
+    }
+    let mut snooze: Option<Option<f64>> = None;
+    ui.add_enabled_ui(d.notifications, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("settings.notify_preset"));
+            for (preset, key) in [
+                (NotifyPreset::Silent, "settings.notify_preset.silent"),
+                (NotifyPreset::Balanced, "settings.notify_preset.balanced"),
+                (NotifyPreset::Detailed, "settings.notify_preset.detailed"),
+            ] {
+                ui.selectable_value(
+                    &mut d.notification_policy.preset,
+                    preset,
+                    crate::i18n::tr_key(key),
+                );
+            }
+        });
+        let desc = match d.notification_policy.preset {
+            NotifyPreset::Silent => "settings.notify_preset.silent.desc",
+            NotifyPreset::Balanced => "settings.notify_preset.balanced.desc",
+            NotifyPreset::Detailed => "settings.notify_preset.detailed.desc",
+        };
+        ui.label(RichText::new(crate::i18n::tr_key(desc)).weak());
+        if advanced {
+            ui.add_space(4.0);
+            ui.label(tr!("settings.notify_kinds"));
+            ui.horizontal_wrapped(|ui| {
+                // An impersonation has no switch, and a new application is only Info: it
+                // never notifies, whatever the level.
+                for &kind in AnomalyKind::ALL {
+                    if matches!(
+                        kind,
+                        AnomalyKind::Impersonation | AnomalyKind::NewApplication
+                    ) {
+                        continue;
+                    }
+                    let mut on = !d.notification_policy.is_muted(kind);
+                    if ui
+                        .checkbox(&mut on, crate::i18n::tr_key(kind.label_key()))
+                        .changed()
+                    {
+                        d.notification_policy.set_muted(kind, !on);
+                    }
+                }
+            });
+            ui.label(RichText::new(tr!("settings.notify_kinds_note")).weak());
+        }
+        ui.add_space(4.0);
+        let now = now_ts();
+        let active = d.notifications_snoozed_until.filter(|until| *until > now);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("settings.notify_snooze"));
+            if ui.button(tr!("settings.notify_snooze_1h")).clicked() {
+                snooze = Some(Some(now + 3600.0));
+            }
+            if ui.button(tr!("settings.notify_snooze_tomorrow")).clicked() {
+                snooze = Some(Some(tomorrow_ts(now)));
+            }
+            if let Some(until) = active {
+                ui.label(tr!(
+                    "settings.notify_snoozed_until",
+                    time = format_local(until, "%Y-%m-%d %H:%M")
+                ));
+                if ui.button(tr!("settings.notify_resume")).clicked() {
+                    snooze = Some(None);
+                }
+            }
+        });
+        ui.label(RichText::new(tr!("settings.notify_snooze_note")).weak());
+    });
+    if let Some(until) = snooze {
+        commit_snooze(app, until);
+    }
 }
 
 /// The AI section: provider, model, API key (kept in the OS keyring, never in the settings),
@@ -406,6 +549,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.add(egui::Slider::new(&mut t.max_children, 10..=5000).logarithmic(true))
                     });
                 });
+
+            ui.add_space(8.0);
+            notify_section(app, ui);
 
             ui.add_space(8.0);
             ai_section(ui, &mut app.settings_draft, &mut app.ai, lang);

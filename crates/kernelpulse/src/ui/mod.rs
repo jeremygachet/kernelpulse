@@ -243,6 +243,12 @@ pub struct App {
     pub tour: tour::TourUi,
     /// The tab that was shown when the tour started: restored when it ends.
     tour_origin_tab: Tab,
+    /// The running tour is the real one: it follows the interface mode (its steps are swapped
+    /// when the mode changes), and `tour_mode` is the mode its steps were chosen for.
+    tour_follows_mode: bool,
+    tour_mode: UiMode,
+    /// "Later" was chosen on the offer card: not offered again until the next start.
+    tour_offer_later: bool,
 }
 
 impl App {
@@ -388,6 +394,9 @@ impl App {
             help: help::HelpUi::default(),
             tour: tour::TourUi::default(),
             tour_origin_tab: Tab::Processes,
+            tour_follows_mode: false,
+            tour_mode: UiMode::Simple,
+            tour_offer_later: false,
         }
     }
 
@@ -451,6 +460,23 @@ impl App {
     /// Starts a guided tour. The Help panel and the About window close (the tour never stacks on
     /// another window) and the current tab is remembered: it comes back when the tour ends.
     pub fn start_tour(&mut self, tour: crate::ui::tour::model::Tour, content: tour::ContentFn) {
+        self.tour_follows_mode = false;
+        self.launch_tour(tour, content);
+    }
+
+    /// Starts the real guided tour for the current interface mode (from the offer card or the
+    /// Help menu). If the mode changes while it runs, its steps follow.
+    pub fn start_guided_tour(&mut self) {
+        let mode = self.ui_mode();
+        self.launch_tour(
+            crate::ui::tour::model::Tour::full(tour::steps::steps(), mode),
+            tour::steps::content,
+        );
+        self.tour_follows_mode = self.tour.is_active();
+        self.tour_mode = mode;
+    }
+
+    fn launch_tour(&mut self, tour: crate::ui::tour::model::Tour, content: tour::ContentFn) {
         if tour.is_empty() {
             return;
         }
@@ -479,10 +505,45 @@ impl App {
     /// Ends the tour and puts the interface back as it was: the tab shown before the tour, and
     /// the remembered state of the tutorial (finished or skipped).
     fn end_tour(&mut self, ctx: &egui::Context, finished: bool) {
+        self.tour_follows_mode = false;
         let mut state = self.settings.read().map(|s| s.tutorial).unwrap_or_default();
         self.tour.end(ctx, finished, &mut state);
         self.update_settings(|s| s.tutorial = state);
         self.tab = self.tour_origin_tab;
+    }
+
+    /// The offer card is due: the notice is gone, nothing else is open, no tour runs, and the
+    /// tour has not been answered (nor put off for this session).
+    fn tour_offer_due(&self) -> bool {
+        !self.notice_open
+            && !self.tour_offer_later
+            && !self.tour.is_active()
+            && !self.about_open
+            && !self.help.open
+            && self.pending.is_none()
+            && self
+                .settings
+                .read()
+                .is_ok_and(|s| s.tutorial.should_offer())
+    }
+
+    /// The first-launch offer, shown only after the "not an antivirus" notice has been closed:
+    /// never two windows at once, never imposed.
+    fn show_tour_offer(&mut self, ctx: &egui::Context) {
+        if !self.tour_offer_due() {
+            return;
+        }
+        use tour::steps::OfferChoice;
+        match tour::steps::show_offer(ctx) {
+            Some(OfferChoice::Start) => self.start_guided_tour(),
+            Some(OfferChoice::Later) => self.tour_offer_later = true,
+            Some(OfferChoice::Never) => {
+                self.update_settings(|s| {
+                    s.tutorial.offer = kernelpulse_core::config::Offer::Declined
+                });
+            }
+            None => {}
+        }
     }
 
     fn run_tour_command(&mut self, ctx: &egui::Context, command: tour::TourCommand) {
@@ -702,14 +763,7 @@ impl App {
             .collector
             .shared
             .lock()
-            .map(|g| {
-                let a = &g.analyzer.active;
-                (
-                    a.len(),
-                    a.iter()
-                        .any(|x| x.severity == kernelpulse_core::analyzer::Severity::Critical),
-                )
-            })
+            .map(|g| problems_view::counted_problems(&g.analyzer.active))
             .unwrap_or((0, false));
         let t = theme::current(ui.ctx());
         egui::Panel::top("tabs").show(ui, |ui| {
@@ -772,6 +826,7 @@ impl App {
                     {
                         self.collector.paused.store(!paused, Ordering::Relaxed);
                     }
+                    let right_of_selectors = ui.min_rect().min.x;
                     // Right to left: "EN" is drawn first, so the selector reads "FR | EN".
                     let current = self.current_lang();
                     let mut pick = None;
@@ -814,10 +869,30 @@ impl App {
                     if let Some(m) = pick_mode {
                         self.set_ui_mode(m);
                     }
+                    // The language and mode selectors, for the welcome step of the tour.
+                    let selectors = ui.min_rect();
+                    tour::tour_anchor_rect(
+                        ui,
+                        tour::steps::ANCHOR_WELCOME,
+                        egui::Rect::from_x_y_ranges(
+                            selectors.min.x..=right_of_selectors,
+                            selectors.y_range(),
+                        ),
+                    );
                     if theme::icon_button(ui, icons::INFO, tr!("simple.about.button")).clicked() {
                         self.about_open = !self.about_open;
                     }
+                    let left_of_info = ui.min_rect().min.x;
                     help::menu(self, ui);
+                    let menu_rect = ui.min_rect();
+                    tour::tour_anchor_rect(
+                        ui,
+                        tour::steps::ANCHOR_HELP,
+                        egui::Rect::from_x_y_ranges(
+                            menu_rect.min.x..=left_of_info,
+                            menu_rect.y_range(),
+                        ),
+                    );
                 });
             });
         });
@@ -895,6 +970,16 @@ impl eframe::App for App {
         i18n::set_lang(self.current_lang());
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
+        // "Replay the guided tour" of the Help menu, and a mode switch during the real tour.
+        if std::mem::take(&mut self.help.replay_tour_requested) {
+            self.start_guided_tour();
+        }
+        let mode = self.ui_mode();
+        if self.tour_follows_mode && self.tour.is_active() && mode != self.tour_mode {
+            // The interface mode changed during the real tour: its steps are those of the new
+            // mode, from the welcome step (a position in the old list means nothing in the new).
+            self.start_guided_tour();
+        }
         // Tell the views whether a tour runs (they record their anchors), and show the screen of
         // a step that just came up.
         if let Some(screen) = self.tour.begin_frame(&ctx) {
@@ -902,7 +987,6 @@ impl eframe::App for App {
         }
         self.sync_maintenance();
         retention_view::poll(self);
-        let mode = self.ui_mode();
         self.top_bar(ui, mode);
         self.source_banner(ui);
         match mode {
@@ -918,6 +1002,7 @@ impl eframe::App for App {
         }
         confirm::show(self, &ctx);
         about::show_notice(self, &ctx);
+        self.show_tour_offer(&ctx);
         about::show_about(self, &ctx);
         help::show(self, &ctx);
         match (mode, self.tab) {

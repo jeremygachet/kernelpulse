@@ -69,6 +69,83 @@ pub fn read_db_info(path: &Path) -> DbInfo {
     }
 }
 
+/// Most bytes of the stored statistics that are parsed (a larger value is not ours).
+const MAX_NOTIFY_STATS_BYTES: usize = 64 * 1024;
+
+/// What the notification policy did, as the collector wrote it to the database (`notify_stats`
+/// in `meta`, refreshed once an hour). Totals since `since`, not a sliding window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotifyStats {
+    /// When the counters started (Unix seconds).
+    pub since: f64,
+    /// When they were written (Unix seconds).
+    pub updated: f64,
+    /// Messages shown, digests included.
+    pub sent: u64,
+    /// Problems that went to a summary instead of a message of their own.
+    pub grouped: u64,
+    /// Critical anomalies put aside during a grace period.
+    pub deferred: u64,
+    /// Anomalies not notified, by reason, in a stable order.
+    pub suppressed: Vec<(String, u64)>,
+}
+
+/// The notification statistics, when the collector has written some.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotifyInfo {
+    pub stats: Option<NotifyStats>,
+}
+
+impl NotifyInfo {
+    /// Reads the JSON the collector stores. Anything that is too large, not JSON or not the
+    /// expected shape is treated as absent, never as an error.
+    pub fn parse(json: &str) -> Option<Self> {
+        if json.len() > MAX_NOTIFY_STATS_BYTES {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let count = |key: &str| v.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let time = |key: &str| {
+            v.get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0)
+        };
+        let mut suppressed: Vec<(String, u64)> = v
+            .get("suppressed")
+            .and_then(serde_json::Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, n)| Some((k.clone(), n.as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        suppressed.sort();
+        Some(Self {
+            stats: Some(NotifyStats {
+                since: time("since"),
+                updated: time("updated"),
+                sent: count("sent"),
+                grouped: count("grouped"),
+                deferred: count("deferred"),
+                suppressed,
+            }),
+        })
+    }
+}
+
+/// Reads the notification statistics of the database at `path`, read only. Does a bit of disk
+/// work: call it now and then, not on every frame.
+pub fn read_notify_info(path: &Path) -> NotifyInfo {
+    if !path.exists() {
+        return NotifyInfo::default();
+    }
+    Store::open_read_only(path)
+        .ok()
+        .and_then(|store| store.meta_get("notify_stats").ok().flatten())
+        .and_then(|json| NotifyInfo::parse(&json))
+        .unwrap_or_default()
+}
+
 /// Everything the screen shows, gathered by the caller.
 #[derive(Debug, Clone)]
 pub struct DiagnosticInput {
@@ -79,6 +156,8 @@ pub struct DiagnosticInput {
     /// Health reported by the collector, when one is connected.
     pub status: Option<CollectorStatus>,
     pub db: DbInfo,
+    /// What the notification policy did, as the collector wrote it.
+    pub notify: NotifyInfo,
     /// Current time (Unix seconds), injected so that the ages shown are deterministic.
     pub now: f64,
 }
@@ -538,6 +617,44 @@ fn db_lines(db: &DbInfo) -> Vec<String> {
     ]
 }
 
+/// Lines of the notifications block: the counters, then the suppressed ones by reason, or the
+/// explanation of why there is nothing yet.
+fn notify_lines(info: &NotifyInfo) -> Vec<String> {
+    let Some(s) = &info.stats else {
+        return vec![tr!("diagnostic.notify.empty").to_string()];
+    };
+    let total: u64 = s.suppressed.iter().map(|(_, n)| n).sum();
+    let mut lines = vec![
+        tr!("diagnostic.notify.sent", n = s.sent),
+        tr!("diagnostic.notify.grouped", n = s.grouped),
+        tr!("diagnostic.notify.deferred", n = s.deferred),
+        tr!("diagnostic.notify.suppressed", n = total),
+    ];
+    for (reason, n) in &s.suppressed {
+        lines.push(format!(
+            "    - {}",
+            tr!(
+                "diagnostic.notify.reason_line",
+                reason = translate_key(
+                    "diagnostic.notify.reason",
+                    reason,
+                    "diagnostic.notify.reason.unknown"
+                ),
+                n = n
+            )
+        ));
+    }
+    lines.push(
+        tr!(
+            "diagnostic.notify.period",
+            since = fmt_when(s.since),
+            updated = fmt_when(s.updated)
+        )
+        .to_string(),
+    );
+    lines
+}
+
 /// State of the AI provider as a sentence.
 fn ai_text(state: &AiState) -> String {
     match state {
@@ -588,6 +705,7 @@ pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
     }
     section("diagnostic.collector.title", collector);
     section("diagnostic.db.title", db_lines(&input.db));
+    section("diagnostic.notify.title", notify_lines(&input.notify));
     section("diagnostic.ai.title", vec![ai_text(ai)]);
     out.join("\n")
 }
@@ -770,6 +888,14 @@ pub fn show(
                 TableTopic::DiagDatabase,
             );
             lines(ui, &db_lines(&input.db));
+
+            section(
+                ui,
+                icons::BELL,
+                tr!("diagnostic.notify.title"),
+                TableTopic::DiagNotifications,
+            );
+            lines(ui, &notify_lines(&input.notify));
 
             section(
                 ui,

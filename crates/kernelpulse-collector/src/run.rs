@@ -107,10 +107,12 @@ const FIRST_SAMPLE_DELAY: Duration = Duration::from_millis(500);
 /// The loop sleeps in slices so that it notices a shutdown or a new cadence quickly.
 const SLEEP_SLICE: Duration = Duration::from_millis(250);
 /// First maintenance this long after the start (not during the startup burst), then periodically,
-/// right after a write, every `max(MAINTENANCE_EVERY_SECS, flush_interval_secs)`: a periodic
-/// maintenance never forces a write of its own.
+/// right after a write, every [`maintenance_every_secs`]: a periodic maintenance never forces a
+/// write of its own.
 const FIRST_MAINTENANCE_DELAY_SECS: f64 = 60.0;
-const MAINTENANCE_EVERY_SECS: f64 = 600.0;
+/// The roll-ups and the purge work by the minute and the hour, and the views read every tier,
+/// so running them more often only spreads the same writes over more transactions.
+const MAINTENANCE_EVERY_SECS: f64 = 3_600.0;
 /// A database that could not be opened is tried again this often.
 const STORE_RETRY_SECS: f64 = 60.0;
 
@@ -418,16 +420,39 @@ impl Collector {
         self.analyzer.admit(&self.history, cfg, found)
     }
 
-    /// Desktop notifications: the startup warnings (once) and the new critical anomalies.
+    /// Desktop notifications: the startup warnings (once) and the new critical anomalies, under
+    /// the policy of [`Notifications`]. The delays it keeps are read from the database before the
+    /// first decision and written back when they change.
     fn notify(&mut self, fresh: &[Anomaly], now: f64) {
+        // The settings are read at every cycle: a reload (or a snooze) applies without a restart.
         let (enabled, lang) = {
             let s = read_lock(&self.ctx.settings);
+            self.notifications.apply_settings(&s, now);
             (s.notifications, s.language)
         };
         let lang = resolve_lang(lang);
+        let interval = f64::from(clamp_interval_ms(self.ctx.cadence.load(Ordering::Relaxed)));
+        self.notifications.set_expected_interval(interval / 1000.0);
+        if let Some(store) = &self.store {
+            self.notifications.load_from(store, now);
+        }
         self.notifications
             .on_startup(&self.ctx.startup_warnings, enabled, lang);
-        self.notifications.on_anomalies(fresh, now, enabled, lang);
+        // An anomaly put aside during a grace period is notified only if its episode is still
+        // detected (listed and not merely held) when the grace period ends.
+        let analyzer = &self.analyzer;
+        let still_active = |a: &Anomaly| {
+            !analyzer.is_held(a)
+                && analyzer
+                    .active
+                    .iter()
+                    .any(|x| x.pid == a.pid && x.kind == a.kind && x.since == a.since)
+        };
+        self.notifications
+            .on_anomalies(fresh, &still_active, now, enabled, lang);
+        if let Some(store) = &self.store {
+            self.notifications.save_to(store, now);
+        }
     }
 
     /// Puts the rows of the cycle in the write buffer: events and anomalies at once, system
@@ -495,8 +520,15 @@ impl Collector {
         self.flusher.push([PendingRow::Processes { ts, rows }]);
     }
 
-    /// Writes the buffer; the size of the database is read again after a write.
+    /// Writes the buffer, after the hashes of executables computed since the last write (their
+    /// own transaction: a failure keeps them for the next write and does not hold the buffer
+    /// back). The size of the database is read again after a write.
     fn flush(&mut self, ts: f64, reason: FlushReason) -> FlushStep {
+        if let Some(store) = &self.store
+            && let Err(e) = self.exe_watcher.write_hashes(store)
+        {
+            log::warn!("cannot write the hashes of executables, kept for the next write: {e:#}");
+        }
         let step = self.flusher.flush(self.store.as_mut(), ts, reason);
         if matches!(step, FlushStep::Done { .. })
             && let Some(bytes) = self.store.as_ref().and_then(|s| s.size_bytes().ok())
@@ -543,9 +575,16 @@ impl Collector {
     }
 
     /// Runs the maintenance when asked for, or when due at a write point (the first one 60 s
-    /// after the start, then every `max(600 s, flush_interval_secs)`). A periodic one is due
-    /// half a cycle (`interval`, s) early, like the write it follows: otherwise a write a few
-    /// milliseconds short of the due time would push the maintenance to the next write.
+    /// after the start, then every [`maintenance_every_secs`]). The periodic one writes only
+    /// what changed ([`Store::periodic_maintenance`]); the one asked for is the full one.
+    ///
+    /// A periodic one is due half a cycle (`interval`, s) early per write of its period: each
+    /// write may fire up to half a cycle before its own interval is over, so after an hour of
+    /// 5 min writes the write that should carry the maintenance can be that much early;
+    /// otherwise it would push the maintenance to the next write. Writes are never closer than
+    /// one cycle, and the allowance never exceeds half the time between two writes: past that,
+    /// the next write is the nearer one (a slow cycle with the 30 s preset would otherwise run
+    /// the maintenance at every write).
     fn maintain(&mut self, ts: f64, interval: f64, requested: bool, write_point: bool) {
         // A request is taken even when there is nothing to run it on, so that the interface
         // that asked is told instead of waiting.
@@ -560,8 +599,13 @@ impl Collector {
         let due_at = *self
             .next_maintenance
             .get_or_insert(ts + FIRST_MAINTENANCE_DELAY_SECS);
+        let flush_every = self.flusher.interval_secs();
+        let every = maintenance_every_secs(flush_every);
         let periodic = if self.maintenance_started {
-            write_point && ts >= due_at - interval / 2.0
+            let write_every = flush_every.max(interval);
+            let writes = (every / write_every).round().max(1.0);
+            let early = (writes * interval / 2.0).min(write_every / 2.0);
+            write_point && ts >= due_at - early
         } else {
             ts >= due_at
         };
@@ -569,13 +613,16 @@ impl Collector {
             return;
         }
         self.maintenance_started = true;
-        let every = MAINTENANCE_EVERY_SECS.max(self.flusher.interval_secs());
         self.next_maintenance = Some(ts + every);
         let policy = read_lock(&self.ctx.settings).retention.clone();
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        let outcome = store.maintenance(ts, &policy);
+        let outcome = if requested {
+            store.maintenance(ts, &policy)
+        } else {
+            store.periodic_maintenance(ts, &policy)
+        };
         match &outcome {
             Ok(report) => {
                 self.last_maintenance_ts = Some(ts);
@@ -715,6 +762,11 @@ pub fn run_with(
     Ok(())
 }
 
+/// Time between two periodic maintenances: one hour, or the write interval when it is longer.
+fn maintenance_every_secs(flush_interval_secs: f64) -> f64 {
+    MAINTENANCE_EVERY_SECS.max(flush_interval_secs)
+}
+
 /// Takes one sample, writes it to the default database and returns (`--once`).
 pub fn run_once(settings: Settings) -> Result<()> {
     let ctx = RunContext::new(settings, Vec::new());
@@ -728,4 +780,154 @@ pub fn run_once(settings: Settings) -> Result<()> {
         bail!("the sample could not be stored: {e}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use kernelpulse_core::config::Os;
+    use kernelpulse_core::history::known_exe::ExeProbe;
+    use kernelpulse_core::identity::{AppIdentity, Signature};
+    use kernelpulse_core::model::{ProcInfo, ProcState, SystemStats};
+
+    use super::*;
+    use crate::notify::Notifier;
+
+    /// One program, sampled every 5 s.
+    struct OneProgram {
+        ts: f64,
+        exe: String,
+    }
+
+    impl SnapshotSource for OneProgram {
+        fn sample(&mut self) -> Snapshot {
+            self.ts += 5.0;
+            Snapshot {
+                system: SystemStats {
+                    ts: self.ts,
+                    mem_total: 8 << 30,
+                    ..SystemStats::default()
+                },
+                processes: vec![ProcInfo {
+                    pid: 4_242,
+                    ppid: None,
+                    name: "tool".into(),
+                    exe: Some(self.exe.clone()),
+                    cmd: Vec::new(),
+                    user: None,
+                    state: ProcState::Sleeping,
+                    cpu: 0.0,
+                    mem: 1 << 20,
+                    vmem: 0,
+                    threads: None,
+                    read_bps: 0.0,
+                    write_bps: 0.0,
+                    start_time: 1,
+                    run_time: 0,
+                    nice: None,
+                }],
+            }
+        }
+    }
+
+    struct FixedHash;
+
+    impl ExeProbe for FixedHash {
+        fn identify(&self, exe: &Path) -> AppIdentity {
+            AppIdentity {
+                display_name: exe.display().to_string(),
+                publisher: None,
+                signature: Signature::Packaged {
+                    manager: "dpkg".into(),
+                },
+                description: None,
+                icon_key: None,
+                package: None,
+                impersonation: None,
+            }
+        }
+
+        fn sha256(&self, _exe: &Path) -> Result<String> {
+            Ok("cafe".into())
+        }
+    }
+
+    struct Silent;
+
+    impl Notifier for Silent {
+        fn send(&self, _title: &str, _body: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// W7: the periodic maintenance runs every hour, or at each write when they are rarer.
+    #[test]
+    fn maintenance_cadence_is_hourly_or_flush_interval() {
+        for (flush, every) in [
+            (30.0, 3_600.0),
+            (300.0, 3_600.0),
+            (900.0, 3_600.0),
+            (3_600.0, 3_600.0),
+            (7_200.0, 7_200.0),
+        ] {
+            assert_eq!(
+                maintenance_every_secs(flush),
+                every,
+                "flush every {flush} s"
+            );
+        }
+    }
+
+    /// W7: a computed hash is not written on its own; it goes with the next write of the
+    /// buffer (here the one the first maintenance forces, 60 s after the start).
+    #[test]
+    fn hashes_are_written_with_the_next_buffer_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("tool");
+        std::fs::write(&exe, b"tool").unwrap();
+        let db = dir.path().join("history.sqlite3");
+        let source = OneProgram {
+            ts: 1_700_000_000.0,
+            exe: exe.to_string_lossy().into_owned(),
+        };
+        let mut collector = Collector::new(
+            RunContext::new(Settings::default(), Vec::new()),
+            db.clone(),
+            source,
+        );
+        collector.exe_watcher = ExeWatcher::new(Arc::new(FixedHash), Os::Linux);
+        collector.set_notifier(Box::new(Silent));
+        let unhashed = || {
+            Store::open_read_only(&db)
+                .unwrap()
+                .pending_hashes(10)
+                .unwrap()
+                .len()
+        };
+        // The first cycle sees the program and starts its hash; the hash is collected at the
+        // same instant, however long the worker takes (bounded wait, no time passes for the
+        // collector).
+        collector.cycle();
+        assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
+        let now = 1_700_000_005.0;
+        for _ in 0..2_000 {
+            let store = collector.store.as_ref().unwrap();
+            collector.exe_watcher.hash_step(store, now).unwrap();
+            if !collector.exe_watcher.hashing_in_flight() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // 40 s of cycles: no write of the buffer is due yet.
+        for _ in 0..7 {
+            collector.cycle();
+        }
+        assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
+        assert!(!collector.exe_watcher.hashing_in_flight());
+        assert_eq!(unhashed(), 1, "the hash waits for the next write");
+        // The first maintenance writes the buffer, and the hash with it.
+        for _ in 0..6 {
+            collector.cycle();
+        }
+        assert_eq!(unhashed(), 0);
+    }
 }
