@@ -488,6 +488,129 @@ fn new_client_against_old_collector_shows_version_banner() {
     harness.get_by_label_contains("Curves from the database only");
 }
 
+/// Environment variable that turns [`replaced_collector_helper_process`] into a collector stand-in:
+/// the folder of its socket.
+const HELPER_SOCKET_DIR: &str = "KERNELPULSE_TEST_REPLACED_COLLECTOR_DIR";
+
+/// Not a test on its own: run as a separate process by
+/// `collector_replaced_while_running_shows_version_banner`, it listens on the socket like the
+/// collector, writes `ready` once it does, then `received` with the number of bytes the
+/// interface sent it. Without the variable it returns at once.
+#[test]
+fn replaced_collector_helper_process() {
+    let Some(dir) = std::env::var_os(HELPER_SOCKET_DIR) else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let listener = transport::bind(&private_endpoint(&dir)).unwrap();
+    std::fs::write(dir.join("ready"), "").unwrap();
+    let mut stream = transport::accept(&listener).unwrap();
+    stream
+        .set_recv_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut received = 0usize;
+    let mut buf = [0u8; 256];
+    while let Ok(n) = std::io::Read::read(&mut stream, &mut buf) {
+        if n == 0 {
+            break;
+        }
+        received += n;
+    }
+    std::fs::write(dir.join("received"), received.to_string()).unwrap();
+}
+
+/// Kills the helper process when the test ends, whatever happens.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn wait_for_file(path: &Path, limit: Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    path.exists()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn collector_replaced_while_running_shows_version_banner() {
+    // The usual case of R13: an update replaced the collector's file while the old collector
+    // kept running. Linux then reads "<path> (deleted)" as its program. The interface sends it
+    // nothing (R6), but says what happened and what to do, instead of "unexpected program".
+    let this_test = std::env::current_exe().unwrap();
+    // The program is installed next to the test binary (a hard link: same file system, no copy).
+    let install = tempfile::tempdir_in(this_test.parent().unwrap()).unwrap();
+    let collector = install.path().join("kernelpulse-collector");
+    std::fs::hard_link(&this_test, &collector).unwrap();
+    let socket_dir = tempfile::tempdir().unwrap();
+    let helper = KillOnDrop(
+        std::process::Command::new(&collector)
+            .args([
+                "--exact",
+                "replaced_collector_helper_process",
+                "--test-threads=1",
+                "--quiet",
+            ])
+            .env(HELPER_SOCKET_DIR, socket_dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    assert!(
+        wait_for_file(&socket_dir.path().join("ready"), Duration::from_secs(30)),
+        "the stand-in collector did not start"
+    );
+    // The update replaces the file of the running collector.
+    std::fs::remove_file(&collector).unwrap();
+    let running = std::fs::read_link(format!("/proc/{}/exe", helper.0.id())).unwrap();
+    assert!(
+        running.to_string_lossy().ends_with(" (deleted)"),
+        "{}",
+        running.display()
+    );
+
+    let link = LiveLink {
+        endpoint: private_endpoint(socket_dir.path()),
+        policy: PeerPolicy::path_only([&collector]),
+    };
+    let source = LiveSource::connect(&link, 1000);
+    assert_eq!(
+        source.mode(),
+        SourceMode::InProcess(FallbackReason::VersionMismatch),
+        "a collector replaced while it runs is the old version, not a foreign program"
+    );
+    let received = socket_dir.path().join("received");
+    assert!(wait_for_file(&received, Duration::from_secs(10)));
+    assert_eq!(
+        std::fs::read_to_string(&received).unwrap(),
+        "0",
+        "nothing is sent to a program that cannot be checked"
+    );
+    drop(helper);
+
+    let (_db_dir, db) = recent_database();
+    let mut settings = common::test_settings(None);
+    settings.ui_mode = Some(UiMode::Advanced);
+    let mut app = App::new_for_test_with_source(settings, common::fixture_snapshot(), db, source);
+    app.tab = Tab::History;
+    let mut harness = common::harness(app);
+    harness.run();
+    i18n::set_lang(Lang::En);
+    harness.get_by_label_contains("another version of KernelPulse");
+    harness.get_by_label_contains(&next_step(ErrorKind::CollectorVersion));
+    assert!(!has_label(&harness, "unexpected program"));
+}
+
 #[test]
 fn new_errors_have_a_next_step() {
     for kind in [

@@ -4,7 +4,7 @@
 //! The collector side is a fake buffer (`FakeBuffer`): the real one is covered end to end by
 //! `kernelpulse-collector/tests/ipc.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -15,7 +15,10 @@ use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::buffer::PendingRow;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
-use kernelpulse_core::ipc::client::{IpcClient, IpcWriteControl, PeerPolicy, is_version_mismatch};
+use kernelpulse_core::ipc::client::{
+    IpcClient, IpcWriteControl, PeerInspector, PeerPolicy, SystemInspector, is_replaced_collector,
+    is_version_mismatch,
+};
 use kernelpulse_core::ipc::server::{IpcServer, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::transport::{
     self, Endpoint, FrameReader, IpcError, connect_stream, read_frame, write_frame,
@@ -601,6 +604,67 @@ fn protocol_mismatch_is_reported_not_fatal() {
     });
     let err = IpcClient::connect(&busy.endpoint, &genuine()).expect_err("refused");
     assert!(!is_version_mismatch(&err), "{err:?}");
+}
+
+/// Asks the system who the server is, but reports `exe` as its program: Linux reads
+/// "<path> (deleted)" for a process whose executable was replaced while it runs.
+struct RunsFrom(PathBuf);
+
+impl PeerInspector for RunsFrom {
+    fn server_pid(&self, stream: &transport::Stream) -> Option<u32> {
+        SystemInspector.server_pid(stream)
+    }
+
+    fn exe_path(&self, _pid: u32) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+
+    fn sha256_of(&self, _exe: &Path) -> std::io::Result<String> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "a replaced program cannot be hashed",
+        ))
+    }
+}
+
+#[test]
+fn replaced_collector_is_recognised_without_sending_anything() {
+    // After an update in place, the collector that kept running reads "<expected> (deleted)":
+    // the interface must say "restart the collector", not "unexpected program", and still send
+    // it nothing (R6).
+    let rig = rig(vec![system_row(T0, 1.0, 2)]);
+    let installed = std::env::current_exe().unwrap();
+    let mut replaced = installed.clone().into_os_string();
+    replaced.push(" (deleted)");
+    let err = IpcClient::connect_with(&rig.endpoint, &genuine(), &RunsFrom(replaced.into()))
+        .expect_err("a replaced program is not trusted");
+    assert!(matches!(err, IpcError::UntrustedPeer { .. }), "got {err:?}");
+    assert!(is_replaced_collector(&err), "{err:?}");
+    assert!(!is_version_mismatch(&err), "{err:?}");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.server.bytes_received(), 0);
+    assert_eq!(rig.buffer.requests(), 0);
+
+    // A replaced program that was never expected stays a foreign program.
+    let err = IpcClient::connect_with(
+        &rig.endpoint,
+        &genuine(),
+        &RunsFrom(PathBuf::from("/definitely/not/the/collector (deleted)")),
+    )
+    .expect_err("refused");
+    assert!(!is_replaced_collector(&err), "{err:?}");
+    // And so does a foreign program, or the expected one under another name.
+    let err = IpcClient::connect(&rig.endpoint, &foreign()).expect_err("refused");
+    assert!(!is_replaced_collector(&err), "{err:?}");
+    let mut renamed = installed.into_os_string();
+    renamed.push(".old");
+    let err = IpcClient::connect_with(&rig.endpoint, &genuine(), &RunsFrom(renamed.into()))
+        .expect_err("refused");
+    assert!(!is_replaced_collector(&err), "{err:?}");
+    // Other errors are not a replacement either.
+    assert!(!is_replaced_collector(&IpcError::Timeout));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.server.bytes_received(), 0);
 }
 
 // ------------------------------------------------------------------------------- curves
