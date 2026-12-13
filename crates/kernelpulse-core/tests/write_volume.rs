@@ -21,6 +21,7 @@ use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::{CheckpointOutcome, ProcessRow};
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::model::{ProcEvent, ProcEventKind, ProcInfo, ProcState, SystemStats};
+use kernelpulse_core::retention::RetentionPolicy;
 use rusqlite::{Connection, params};
 
 /// A round "now", far from zero, aligned on a day boundary.
@@ -621,4 +622,161 @@ fn modified_binary_alert_does_not_wait_for_a_failed_hash_write() {
         exes.stored_hashes(),
         vec![Some("tool 0 version two, longer".to_string())]
     );
+}
+
+// --------------------------------------------------------------- maintenance
+
+fn free_pages(path: &Path) -> (i64, i64) {
+    raw(path)
+        .query_row(
+            "SELECT freelist_count, page_count FROM pragma_freelist_count(), pragma_page_count()",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+/// Leaves `rows` events' worth of free pages in the file (inserted, then deleted).
+fn leave_free_pages(path: &Path, rows: usize) {
+    let mut c = raw(path);
+    let tx = c.transaction().unwrap();
+    {
+        let mut insert = tx
+            .prepare("INSERT INTO process_events VALUES (?1, 1, 'scratch', 'start', 0.0, ?2)")
+            .unwrap();
+        for i in 0..rows {
+            insert
+                .execute(params![NOW - 3_600.0 + i as f64 * 1e-3, "y".repeat(400)])
+                .unwrap();
+        }
+    }
+    tx.execute("DELETE FROM process_events WHERE name = 'scratch'", [])
+        .unwrap();
+    tx.commit().unwrap();
+    reset_wal(path);
+}
+
+#[test]
+fn idle_maintenance_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    let mut store = Store::open(&path).unwrap();
+    // Recent data only: nothing to roll up nor to purge for hours.
+    let mut rng = Rng(7);
+    store.write_batch(&five_minutes(&mut rng, NOW)).unwrap();
+    store
+        .maintenance(NOW + 300.0, &RetentionPolicy::default())
+        .unwrap();
+    // A few free pages, as any purge leaves: kept for the next inserts.
+    leave_free_pages(&path, 300);
+    let (free, _) = free_pages(&path);
+    assert!(free > 10, "the fixture leaves free pages ({free})");
+
+    store
+        .periodic_maintenance(NOW + HOUR, &RetentionPolicy::default())
+        .unwrap();
+    assert_eq!(wal_frames(&path), 0, "an idle maintenance writes nothing");
+    assert_eq!(free_pages(&path).0, free, "the free pages wait for reuse");
+}
+
+/// Pages written by the hourly maintenance of a populated database, after one hour of writes.
+/// Measured: 241 to 254 when every run gives the free pages of the purge back to the file system
+/// (the pages at the end of the file move into the holes) and records its time; 172 to 181 when
+/// they are kept for the next inserts. The rest is the roll-up itself (an hour of raw rows
+/// deleted, their minute rows inserted).
+const MAINTENANCE_PAGE_BUDGET: u64 = 200;
+
+#[test]
+fn hourly_maintenance_on_populated_db_stays_under_page_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    drop(Store::open(&path).unwrap());
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    populate(&path, &mut rng);
+    let policy = RetentionPolicy::default();
+    let mut store = Store::open(&path).unwrap();
+    store.maintenance(NOW, &policy).unwrap();
+    let mut pages = Vec::new();
+    for h in 0..4 {
+        let start = NOW + HOUR * f64::from(h);
+        for i in 0..12 {
+            store
+                .write_batch(&five_minutes(&mut rng, start + 300.0 * f64::from(i)))
+                .unwrap();
+        }
+        reset_wal(&path);
+        store.periodic_maintenance(start + HOUR, &policy).unwrap();
+        pages.push(wal_frames(&path));
+    }
+    assert!(
+        pages.iter().all(|&p| p > 0 && p <= MAINTENANCE_PAGE_BUDGET),
+        "pages written per hourly maintenance: {pages:?}, budget {MAINTENANCE_PAGE_BUDGET}"
+    );
+}
+
+#[test]
+fn large_purge_still_gives_the_space_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    let mut store = Store::open(&path).unwrap();
+    // 60 days old: expired under every preset.
+    let old: Vec<PendingRow> = (0..20_000)
+        .map(|i| {
+            PendingRow::Event(ProcEvent {
+                ts: NOW - 60.0 * DAY + f64::from(i),
+                pid: 1,
+                name: "old".into(),
+                kind: ProcEventKind::Started,
+                lifetime: 0.0,
+                cmd: format!("/usr/bin/old {}", "z".repeat(400)),
+            })
+        })
+        .collect();
+    store.write_batch(&Batch { rows: old }).unwrap();
+    reset_wal(&path);
+    let (_, before) = free_pages(&path);
+
+    for run in 0..4 {
+        store
+            .periodic_maintenance(NOW + HOUR * f64::from(run), &RetentionPolicy::default())
+            .unwrap();
+    }
+    let (free, after) = free_pages(&path);
+    assert!(
+        after * 2 < before,
+        "the purge gives the space back: {before} pages, then {after}"
+    );
+    assert!(
+        free <= (after / 10).max(1_024),
+        "a reserve of free pages at most: {free} of {after}"
+    );
+}
+
+#[test]
+fn periodic_maintenance_that_does_something_records_its_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    let mut store = Store::open(&path).unwrap();
+    store
+        .record_events(&[ProcEvent {
+            ts: NOW - 60.0 * DAY,
+            pid: 1,
+            name: "old".into(),
+            kind: ProcEventKind::Started,
+            lifetime: 0.0,
+            cmd: String::new(),
+        }])
+        .unwrap();
+    let report = store
+        .periodic_maintenance(NOW, &RetentionPolicy::default())
+        .unwrap();
+    assert_eq!(report.purged_rows, 1);
+    assert_eq!(store.last_maintenance_ts().unwrap(), Some(NOW));
+    // Idle afterwards: the time of the last run that did something stays.
+    reset_wal(&path);
+    store
+        .periodic_maintenance(NOW + HOUR, &RetentionPolicy::default())
+        .unwrap();
+    assert_eq!(wal_frames(&path), 0);
+    assert_eq!(store.last_maintenance_ts().unwrap(), Some(NOW));
 }

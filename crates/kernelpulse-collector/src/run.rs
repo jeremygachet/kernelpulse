@@ -837,6 +837,24 @@ mod tests {
         }
     }
 
+    /// W7: the periodic maintenance runs every hour, or at each write when they are rarer.
+    #[test]
+    fn maintenance_cadence_is_hourly_or_flush_interval() {
+        for (flush, every) in [
+            (30.0, 3_600.0),
+            (300.0, 3_600.0),
+            (900.0, 3_600.0),
+            (3_600.0, 3_600.0),
+            (7_200.0, 7_200.0),
+        ] {
+            assert_eq!(
+                maintenance_every_secs(flush),
+                every,
+                "flush every {flush} s"
+            );
+        }
+    }
+
     /// W7: a computed hash is not written on its own; it goes with the next write of the
     /// buffer (here the one the first maintenance forces, 60 s after the start).
     #[test]
