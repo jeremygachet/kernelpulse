@@ -15,6 +15,8 @@ pub enum SettingsTopic {
     Retention,
     /// Writing to disk: points to the "Disk writes" section, never copies it.
     Flush,
+    /// Desktop notifications: level, kinds, snooze, general switch.
+    Notifications,
     /// AI providers, the key in the keyring, what is sent and when.
     Ai,
 }
@@ -26,6 +28,7 @@ impl SettingsTopic {
         SettingsTopic::Collector,
         SettingsTopic::Retention,
         SettingsTopic::Flush,
+        SettingsTopic::Notifications,
         SettingsTopic::Ai,
     ];
 
@@ -48,6 +51,10 @@ impl SettingsTopic {
                 title: "help_settings.flush.title",
                 body: "help_settings.flush.body",
             },
+            SettingsTopic::Notifications => TopicKeys {
+                title: "help_settings.notifications.title",
+                body: "help_settings.notifications.body",
+            },
             SettingsTopic::Ai => TopicKeys {
                 title: "help_settings.ai.title",
                 body: "help_settings.ai.body",
@@ -63,6 +70,7 @@ impl SettingsTopic {
             SettingsTopic::Collector => "help_settings.collector.helper",
             SettingsTopic::Retention => "help_settings.retention.helper",
             SettingsTopic::Flush => "retention.flush.help",
+            SettingsTopic::Notifications => "help_settings.notifications.helper",
             SettingsTopic::Ai => "help_settings.ai.helper",
         }
     }

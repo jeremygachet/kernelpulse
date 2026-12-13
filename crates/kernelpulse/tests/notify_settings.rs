@@ -72,14 +72,14 @@ fn equilibre_preset_is_the_default() {
     assert_eq!(s.notifications_snoozed_until, None);
     // And the screen offers the three levels, the balanced one being the one in the draft.
     let mut h = open(app_with(settings(Lang::En, UiMode::Simple)), Lang::En);
-    for label in ["Silent", "Balanced", "Detailed"] {
+    for label in ["Silent level", "Balanced level", "Detailed level"] {
         h.get_by_label(label);
     }
     assert_eq!(draft(&h).notification_policy.preset, NotifyPreset::Balanced);
-    h.get_by_label("Silent").click();
+    h.get_by_label("Silent level").click();
     h.run();
     assert_eq!(draft(&h).notification_policy.preset, NotifyPreset::Silent);
-    h.get_by_label("Detailed").click();
+    h.get_by_label("Detailed level").click();
     h.run();
     assert_eq!(draft(&h).notification_policy.preset, NotifyPreset::Detailed);
 }
@@ -168,7 +168,7 @@ fn old_settings_with_only_the_notifications_bool_load() {
     let mut s = Settings::load_from(&path);
     s.ui_mode = Some(UiMode::Simple);
     s.not_antivirus_notice_seen = true;
-    let mut h = open(app_with(s), Lang::En);
+    let h = open(app_with(s), Lang::En);
     h.get_by_role_and_label(Role::CheckBox, "Show desktop notifications");
     assert_eq!(draft(&h).notification_policy.preset, NotifyPreset::Balanced);
 }
@@ -216,9 +216,15 @@ fn helper_text_is_permanent_fr_en() {
             "{lang:?}: the helper is not shown under its section"
         );
         // The preset descriptions and the snooze note are permanent too.
-        for key in ["settings.notify_snooze_note", "settings.notify_preset.balanced.desc"] {
+        for key in [
+            "settings.notify_snooze_note",
+            "settings.notify_preset.balanced.desc",
+        ] {
             let t = text(lang, key);
-            assert!(h.query_all_by_label_contains(t).count() >= 1, "{lang:?}: {key}");
+            assert!(
+                h.query_all_by_label_contains(t).count() >= 1,
+                "{lang:?}: {key}"
+            );
         }
     }
     assert_ne!(
@@ -240,7 +246,11 @@ fn notification_section_has_help_topics() {
         // The help says the master switch also stops the security alerts, and that the snooze
         // does not hold them.
         assert!(
-            body.contains(if lang == Lang::Fr { "usurpation" } else { "impersonation" }),
+            body.contains(if lang == Lang::Fr {
+                "usurpation"
+            } else {
+                "impersonation"
+            }),
             "{lang:?}: {body}"
         );
         assert!(
@@ -276,7 +286,10 @@ fn defaults_button_keeps_the_notification_settings() {
     h.get_by_label("Default values").click();
     h.run();
     let d = draft(&h);
-    assert_eq!((d.notification_policy, d.notifications_snoozed_until), expected);
+    assert_eq!(
+        (d.notification_policy, d.notifications_snoozed_until),
+        expected
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

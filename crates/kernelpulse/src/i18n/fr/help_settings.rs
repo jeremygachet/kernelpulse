@@ -37,6 +37,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("help_settings.flush.title", "Écrire sur le disque"),
     (
+        "help_settings.notifications.body",
+        "KernelPulse peut afficher une notification de bureau quand il trouve un problème, même fenêtre fermée : c'est le collecteur qui l'envoie.\n\nNiveau : Silencieux n'avertit que des noms de programme suspects (usurpation possible : un programme qui n'est peut-être pas ce que son nom prétend) et des alertes de sécurité au démarrage. Équilibré ajoute les problèmes critiques, avec une limite du nombre de bulles et un seul récapitulatif pour le reste. Détaillé ajoute aussi les problèmes de niveau attention, avec la même limite et le même récapitulatif.\n\nEn mode Avancé, vous pouvez désactiver un type de problème. Les noms de programme suspects ne peuvent pas être désactivés un par un.\n\nLa suspension retient les notifications pendant une heure ou jusqu'à demain. Elle ne retient jamais les noms de programme suspects ni les alertes de sécurité au démarrage.\n\nL'interrupteur général arrête tout, alertes d'usurpation et de sécurité comprises : laissez-le activé sauf si vous ne voulez vraiment aucune notification. L'onglet Problèmes liste toujours tout.\n\nUne notification est un indice, pas un verdict. KernelPulse n'est pas un antivirus : faites analyser un programme suspect par votre antivirus.",
+    ),
+    (
+        "help_settings.notifications.helper",
+        "Choisissez à quel point KernelPulse vous interrompt. La suspension ne retient jamais les noms de programme suspects ni les alertes de sécurité au démarrage ; couper l'interrupteur général les arrête aussi.",
+    ),
+    (
+        "help_settings.notifications.title",
+        "Notifications de bureau",
+    ),
+    (
         "help_settings.retention.body",
         "L'historique est conservé à trois niveaux de détail, et chaque niveau a sa propre durée.\n\nLes échantillons bruts sont les plus fins, pris toutes les quelques secondes, et sont gardés le moins longtemps. Les moyennes par minute sont condensées à partir des bruts et gardées plus longtemps. Les moyennes par heure sont les plus compactes et gardées le plus longtemps. Le détail ancien est condensé puis supprimé, ce qui garde le fichier petit.\n\nLe plafond de taille est une limite stricte : quand le fichier la dépasserait, les données les plus anciennes sont supprimées en premier, quelles que soient les durées.\n\nL'estimation indique la taille que l'historique devrait atteindre une fois plein avec vos réglages. C'est une estimation, pas une promesse. Un préréglage est un point de départ ; modifier une valeur bascule en Personnalisé.",
     ),

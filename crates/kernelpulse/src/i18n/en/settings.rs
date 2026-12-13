@@ -70,6 +70,42 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.mem_crit", "Memory: critical (share of the RAM)"),
     ("settings.mem_warn", "Memory: warning (share of the RAM)"),
     ("settings.memory_window", "In-memory window (graphs, s)"),
+    ("settings.notify", "Desktop notifications"),
+    ("settings.notify_kinds", "Notify me about"),
+    (
+        "settings.notify_kinds_note",
+        "Suspicious program names always notify while the general switch is on.",
+    ),
+    ("settings.notify_master", "Show desktop notifications"),
+    (
+        "settings.notify_off_warning",
+        "Turned off: impersonation alerts and security alerts at startup stop too. The Problems tab still lists everything.",
+    ),
+    ("settings.notify_preset", "Notify me"),
+    ("settings.notify_preset.balanced", "Balanced level"),
+    (
+        "settings.notify_preset.balanced.desc",
+        "Critical problems only, with a limit on bubbles and one summary for the rest.",
+    ),
+    ("settings.notify_preset.detailed", "Detailed level"),
+    (
+        "settings.notify_preset.detailed.desc",
+        "Adds attention-level problems. The limit on bubbles and the summary stay.",
+    ),
+    ("settings.notify_preset.silent", "Silent level"),
+    (
+        "settings.notify_preset.silent.desc",
+        "Only suspicious program names and security alerts at startup.",
+    ),
+    ("settings.notify_resume", "Resume notifications"),
+    ("settings.notify_snooze", "Pause"),
+    ("settings.notify_snooze_1h", "Snooze for 1 hour"),
+    (
+        "settings.notify_snooze_note",
+        "Snoozing never holds suspicious program names or security alerts at startup.",
+    ),
+    ("settings.notify_snooze_tomorrow", "Snooze until tomorrow"),
+    ("settings.notify_snoozed_until", "Snoozed until {time}"),
     ("settings.persist_every", "History write interval (s)"),
     (
         "settings.persist_top",

@@ -79,6 +79,48 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Mémoire : avertissement (part de la RAM)",
     ),
     ("settings.memory_window", "Fenêtre en mémoire (graphes, s)"),
+    ("settings.notify", "Notifications de bureau"),
+    ("settings.notify_kinds", "Me notifier pour"),
+    (
+        "settings.notify_kinds_note",
+        "Les noms de programme suspects notifient toujours tant que l'interrupteur général est activé.",
+    ),
+    (
+        "settings.notify_master",
+        "Afficher les notifications de bureau",
+    ),
+    (
+        "settings.notify_off_warning",
+        "Désactivé : les alertes d'usurpation et les alertes de sécurité au démarrage s'arrêtent aussi. L'onglet Problèmes liste toujours tout.",
+    ),
+    ("settings.notify_preset", "Me notifier"),
+    ("settings.notify_preset.balanced", "Niveau équilibré"),
+    (
+        "settings.notify_preset.balanced.desc",
+        "Problèmes critiques seulement, avec une limite de bulles et un seul récapitulatif pour le reste.",
+    ),
+    ("settings.notify_preset.detailed", "Niveau détaillé"),
+    (
+        "settings.notify_preset.detailed.desc",
+        "Ajoute les problèmes de niveau attention. La limite de bulles et le récapitulatif restent.",
+    ),
+    ("settings.notify_preset.silent", "Niveau silencieux"),
+    (
+        "settings.notify_preset.silent.desc",
+        "Seulement les noms de programme suspects et les alertes de sécurité au démarrage.",
+    ),
+    ("settings.notify_resume", "Reprendre les notifications"),
+    ("settings.notify_snooze", "Pause"),
+    ("settings.notify_snooze_1h", "Suspendre 1 h"),
+    (
+        "settings.notify_snooze_note",
+        "La suspension ne retient jamais les noms de programme suspects ni les alertes de sécurité au démarrage.",
+    ),
+    (
+        "settings.notify_snooze_tomorrow",
+        "Suspendre jusqu'à demain",
+    ),
+    ("settings.notify_snoozed_until", "Suspendu jusqu'à {time}"),
     (
         "settings.persist_every",
         "Écriture de l'historique toutes les (s)",
