@@ -1,3 +1,304 @@
+//! In-memory write buffer for the collector: rows wait here until the next batched write.
+//!
+//! Pure data structure: no clock (time is injected as Unix seconds), no file, no I/O. The caps
+//! are in internal rows (a per-process row set counts one row per process) and in approximate
+//! bytes; past 100 % of a cap the oldest rows are dropped and counted, never silently.
+//!
+//! Interval origin: `push` carries no clock, so the origin of the interval is the timestamp
+//! of the oldest pending row (for an anomaly, its first-detection time).
+
+use std::collections::VecDeque;
+
+use crate::analyzer::Anomaly;
+use crate::history::store::persist::ProcessRow;
+use crate::model::{ProcEvent, SystemStats};
+
+/// Shortest allowed write interval (s).
+pub const MIN_INTERVAL_SECS: f64 = 30.0;
+/// Longest allowed write interval (s).
+pub const MAX_INTERVAL_SECS: f64 = 3_600.0;
+
+/// One row waiting to be written.
+// The size gap is accepted: rows are short-lived and bounded, and boxing would change the
+// constructor the other tasks (W2, W4) build against.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingRow {
+    System(SystemStats),
+    Processes { ts: f64, rows: Vec<ProcessRow> },
+    Event(ProcEvent),
+    Anomaly(Anomaly),
+}
+
+impl PendingRow {
+    /// Internal rows this entry stands for (the unit of the row cap).
+    fn row_count(&self) -> usize {
+        match self {
+            Self::Processes { rows, .. } => rows.len(),
+            _ => 1,
+        }
+    }
+
+    fn ts(&self) -> f64 {
+        match self {
+            Self::System(s) => s.ts,
+            Self::Processes { ts, .. } => *ts,
+            Self::Event(e) => e.ts,
+            Self::Anomaly(a) => a.since,
+        }
+    }
+
+    /// False when a value SQLite would bind as NULL (NaN, infinity) is present.
+    fn is_finite(&self) -> bool {
+        match self {
+            Self::System(s) => {
+                s.ts.is_finite() && s.cpu_total.is_finite() && s.load.iter().all(|v| v.is_finite())
+            }
+            Self::Processes { ts, rows } => ts.is_finite() && rows.iter().all(process_row_finite),
+            Self::Event(e) => e.ts.is_finite() && e.lifetime.is_finite(),
+            Self::Anomaly(a) => a.since.is_finite(),
+        }
+    }
+
+    fn approx_bytes(&self) -> usize {
+        const OVERHEAD: usize = std::mem::size_of::<PendingRow>();
+        match self {
+            Self::System(s) => {
+                OVERHEAD
+                    + s.host_name.len()
+                    + s.os_name.len()
+                    + s.per_core.len() * std::mem::size_of::<f32>()
+                    + s.net.len() * 64
+                    + s.disks.len() * 64
+            }
+            Self::Processes { rows, .. } => {
+                OVERHEAD + rows.iter().map(process_row_bytes).sum::<usize>()
+            }
+            Self::Event(e) => OVERHEAD + e.name.len() + e.cmd.len(),
+            Self::Anomaly(a) => OVERHEAD + a.name.len() + a.message.len(),
+        }
+    }
+}
+
+fn process_row_finite(r: &ProcessRow) -> bool {
+    r.cpu.is_finite() && r.read_bps.is_finite() && r.write_bps.is_finite()
+}
+
+fn process_row_bytes(r: &ProcessRow) -> usize {
+    std::mem::size_of::<ProcessRow>() + r.name.len()
+}
+
+/// Rows taken out of the buffer, oldest first, to hand to one write.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Batch {
+    pub rows: Vec<PendingRow>,
+}
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Internal rows in the batch (same unit as the buffer cap).
+    pub fn row_count(&self) -> usize {
+        self.rows.iter().map(PendingRow::row_count).sum()
+    }
+}
+
+/// What `push` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushOutcome {
+    Accepted,
+    /// A cap was exceeded: this many internal rows, the oldest, were dropped.
+    DroppedOldest(usize),
+    /// The row holds a non-finite value (NaN or infinity); it was not stored.
+    Rejected,
+}
+
+/// Exposed state of the buffer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BufferStatus {
+    pub rows: usize,
+    pub bytes: usize,
+    /// Origin of the current interval: timestamp of the oldest pending row.
+    pub since_ts: Option<f64>,
+    /// When the next write is due (never earlier than `now_ts`); `None` when empty.
+    pub next_flush_ts: Option<f64>,
+    pub dropped_total: u64,
+}
+
+#[derive(Debug)]
+pub struct WriteBuffer {
+    queue: VecDeque<PendingRow>,
+    interval_secs: f64,
+    max_rows: usize,
+    max_bytes: usize,
+    rows: usize,
+    bytes: usize,
+    dropped_total: u64,
+}
+
+fn clamp_interval(secs: f64) -> f64 {
+    if secs.is_nan() {
+        MIN_INTERVAL_SECS
+    } else {
+        secs.clamp(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS)
+    }
+}
+
+impl WriteBuffer {
+    pub fn new(interval_secs: f64, max_rows: usize, max_bytes: usize) -> Self {
+        Self {
+            queue: VecDeque::new(),
+            interval_secs: clamp_interval(interval_secs),
+            max_rows: max_rows.max(1),
+            max_bytes: max_bytes.max(1),
+            rows: 0,
+            bytes: 0,
+            dropped_total: 0,
+        }
+    }
+
+    /// Sets the write interval, clamped to 30..=3600 s.
+    pub fn set_interval(&mut self, secs: f64) {
+        self.interval_secs = clamp_interval(secs);
+    }
+
+    pub fn interval_secs(&self) -> f64 {
+        self.interval_secs
+    }
+
+    /// Sets the caps; a smaller cap drops the oldest rows at once (counted).
+    pub fn set_caps(&mut self, max_rows: usize, max_bytes: usize) {
+        self.max_rows = max_rows.max(1);
+        self.max_bytes = max_bytes.max(1);
+        self.enforce_caps();
+    }
+
+    pub fn push(&mut self, row: PendingRow) -> PushOutcome {
+        if !row.is_finite() {
+            self.dropped_total += 1;
+            return PushOutcome::Rejected;
+        }
+        if row.row_count() == 0 {
+            return PushOutcome::Accepted;
+        }
+        self.rows += row.row_count();
+        self.bytes += row.approx_bytes();
+        self.queue.push_back(row);
+        match self.enforce_caps() {
+            0 => PushOutcome::Accepted,
+            n => PushOutcome::DroppedOldest(n),
+        }
+    }
+
+    /// True when something is pending and the interval has elapsed since the oldest row.
+    pub fn is_due(&self, now_ts: f64) -> bool {
+        self.since_ts()
+            .is_some_and(|since| now_ts - since >= self.interval_secs)
+    }
+
+    /// True from 80 % of either cap: the caller flushes before anything is dropped.
+    pub fn is_full(&self) -> bool {
+        self.rows.saturating_mul(5) >= self.max_rows.saturating_mul(4)
+            || self.bytes.saturating_mul(5) >= self.max_bytes.saturating_mul(4)
+    }
+
+    /// Takes every pending row, oldest first; the buffer is empty afterwards.
+    pub fn drain(&mut self) -> Batch {
+        self.rows = 0;
+        self.bytes = 0;
+        Batch {
+            rows: self.queue.drain(..).collect(),
+        }
+    }
+
+    /// Puts a batch back in front of what is pending, order kept (failed write). If a cap is
+    /// now exceeded, the oldest rows (the front) are dropped and counted.
+    pub fn restore(&mut self, batch: Batch) {
+        for row in batch.rows.into_iter().rev() {
+            self.rows += row.row_count();
+            self.bytes += row.approx_bytes();
+            self.queue.push_front(row);
+        }
+        self.enforce_caps();
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
+    pub fn approx_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn dropped_total(&self) -> u64 {
+        self.dropped_total
+    }
+
+    pub fn status(&self, now_ts: f64) -> BufferStatus {
+        let since_ts = self.since_ts();
+        BufferStatus {
+            rows: self.rows,
+            bytes: self.bytes,
+            since_ts,
+            next_flush_ts: since_ts.map(|s| (s + self.interval_secs).max(now_ts)),
+            dropped_total: self.dropped_total,
+        }
+    }
+
+    fn since_ts(&self) -> Option<f64> {
+        self.queue.front().map(PendingRow::ts)
+    }
+
+    fn over_cap(&self) -> bool {
+        self.rows > self.max_rows || self.bytes > self.max_bytes
+    }
+
+    /// Drops the oldest rows until both caps hold; returns the internal rows dropped.
+    fn enforce_caps(&mut self) -> usize {
+        let mut dropped = 0;
+        while self.over_cap() {
+            if self.queue.len() > 1 {
+                if let Some(old) = self.queue.pop_front() {
+                    self.rows -= old.row_count();
+                    self.bytes -= old.approx_bytes();
+                    dropped += old.row_count();
+                }
+                continue;
+            }
+            // One entry is left and it alone exceeds a cap: trim its oldest process rows.
+            if let Some(PendingRow::Processes { rows, .. }) = self.queue.front_mut() {
+                let mut cut = 0;
+                while cut < rows.len()
+                    && (self.rows - cut > self.max_rows || self.bytes > self.max_bytes)
+                {
+                    self.bytes -= process_row_bytes(&rows[cut]);
+                    cut += 1;
+                }
+                rows.drain(..cut);
+                self.rows -= cut;
+                dropped += cut;
+                if rows.is_empty() {
+                    self.queue.clear();
+                    self.bytes = 0;
+                }
+            } else if let Some(old) = self.queue.pop_front() {
+                self.rows -= old.row_count();
+                self.bytes -= old.approx_bytes();
+                dropped += old.row_count();
+            }
+            break;
+        }
+        self.dropped_total += dropped as u64;
+        dropped
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,10 +591,10 @@ mod tests {
         b.push(procs(1.0, 4));
         b.push(sys(2.0));
         assert_eq!(b.len(), 5);
-        // 4 + 1 + 8 = 13 > 10: the oldest entry (4 rows) goes.
-        assert_eq!(b.push(procs(3.0, 8)), PushOutcome::DroppedOldest(5));
-        assert_eq!(b.len(), 8);
-        assert_eq!(b.dropped_total(), 5);
+        // 4 + 1 + 8 = 13 > 10: the oldest entry (4 rows) goes, leaving 9.
+        assert_eq!(b.push(procs(3.0, 8)), PushOutcome::DroppedOldest(4));
+        assert_eq!(b.len(), 9);
+        assert_eq!(b.dropped_total(), 4);
         // A single entry larger than the cap is trimmed to fit, oldest rows first.
         let mut c = WriteBuffer::new(60.0, 3, 1 << 20);
         assert_eq!(c.push(procs(1.0, 5)), PushOutcome::DroppedOldest(2));
@@ -302,7 +603,10 @@ mod tests {
         let PendingRow::Processes { rows, .. } = &batch.rows[0] else {
             panic!("expected processes row");
         };
-        assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![2, 3, 4]);
+        assert_eq!(
+            rows.iter().map(|r| r.pid).collect::<Vec<_>>(),
+            vec![2, 3, 4]
+        );
     }
 
     #[test]
@@ -310,8 +614,10 @@ mod tests {
         let mut b = WriteBuffer::new(60.0, 100, 1 << 20);
         assert_eq!(b.push(sys(f64::NAN)), PushOutcome::Rejected);
         assert_eq!(b.push(sys(f64::INFINITY)), PushOutcome::Rejected);
-        let mut s = SystemStats::default();
-        s.cpu_total = f32::NAN;
+        let s = SystemStats {
+            cpu_total: f32::NAN,
+            ..Default::default()
+        };
         assert_eq!(b.push(PendingRow::System(s)), PushOutcome::Rejected);
         let mut bad = prow(1);
         bad.read_bps = f64::INFINITY;
