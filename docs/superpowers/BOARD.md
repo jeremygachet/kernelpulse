@@ -143,8 +143,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Statut | Nombre |
 |---|---|
 | Backlog | 2 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 13 |
 | Bloqué | 0 |
@@ -202,7 +202,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | Fusionné | lot1b-W7-write-schema | efc45cc..ad57a57 | 2026-12-13 22:21 | fusion 264b3da |
-| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | Prêt | lot1b-W6-write-measurements | — | 2026-12-13 22:21 | Relancée après W7 : nouvelle mesure (avant 961 Mo/j à 5 min), puis révision du budget < 50 Mo/j (décision Jeremy) |
+| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | En cours (agent) | lot1b-W6-write-measurements | — | 2026-12-13 22:22 | Relancée après W7 : nouvelle mesure (avant 961 Mo/j à 5 min), puis révision du budget < 50 Mo/j (décision Jeremy) |
 | U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
 
 ### Vague B6
@@ -520,3 +520,4 @@ Le plus récent en dernier.
 - 2026-12-13 22:01 — W7 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 22:21 — W7 : En revue (agent neuf) → Fusionné
 - 2026-12-13 22:21 — W6 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 22:22 — W6 : Prêt → En cours (agent)
