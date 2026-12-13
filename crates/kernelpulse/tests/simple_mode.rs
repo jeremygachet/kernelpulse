@@ -169,7 +169,7 @@ fn one_row_per_application() {
     // And on screen: one name, and the count of instances.
     let harness = run(default_app(verified()));
     assert_eq!(harness.query_all_by_label("Firefox").count(), 1);
-    harness.get_by_label("3 processes");
+    harness.get_by_label("6 processes");
 }
 
 #[test]
@@ -815,7 +815,7 @@ fn identities_are_resolved_off_the_ui_thread() {
         0,
         "the plain identity is shown until the lookup lands"
     );
-    harness.get_by_label("3 processes");
+    harness.get_by_label("6 processes");
 
     released.store(true, std::sync::atomic::Ordering::SeqCst);
     run_until(&mut harness, "the publisher to appear", |h| {

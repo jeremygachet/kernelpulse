@@ -31,6 +31,7 @@ use kernelpulse_core::diag::activity::idle_capability;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::Snapshot;
 
 /// The command that makes the collector start with the user's session. The interface shows it
 /// and copies it; it never runs it (the interface starts no program).
@@ -243,6 +244,11 @@ pub struct SimpleUi {
     /// Identities are looked up on the calling thread instead of a worker (tests only: it makes
     /// the first frame deterministic). The application always uses the worker.
     pub identity_lookup_inline: bool,
+    /// The rows of the last snapshot, with the fingerprint of the snapshot they come from: the
+    /// rows (and the parent -> children map behind their counts) are built once per collector
+    /// cycle, not once per frame.
+    rows: Option<(u64, Vec<AppRow>)>,
+    rows_builds: usize,
 }
 
 impl SimpleUi {
@@ -257,6 +263,27 @@ impl SimpleUi {
             pending_ignore: None,
             utc_offset_secs: timeline::local_utc_offset_secs(),
             identity_lookup_inline: false,
+            rows: None,
+            rows_builds: 0,
+        }
+    }
+
+    /// How many times the rows were built (once per cycle of the collector).
+    pub fn rows_builds(&self) -> usize {
+        self.rows_builds
+    }
+
+    /// The rows of `snapshot`, rebuilt only when the snapshot changed.
+    fn rows_for(&mut self, snapshot: &Snapshot) -> Vec<AppRow> {
+        let key = snapshot_fingerprint(snapshot);
+        match &self.rows {
+            Some((k, rows)) if *k == key => rows.clone(),
+            _ => {
+                let rows = build_rows(&snapshot.processes, &snapshot.system);
+                self.rows_builds += 1;
+                self.rows = Some((key, rows.clone()));
+                rows
+            }
         }
     }
 
@@ -315,6 +342,19 @@ impl SimpleUi {
     }
 }
 
+/// A cheap fingerprint of what the rows are made of (one pass, no allocation).
+fn snapshot_fingerprint(snapshot: &Snapshot) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    snapshot.system.ts.to_bits().hash(&mut h);
+    snapshot.system.mem_total.hash(&mut h);
+    snapshot.system.per_core.len().hash(&mut h);
+    for p in &snapshot.processes {
+        (p.pid, p.ppid, p.start_time, p.mem, p.cpu.to_bits()).hash(&mut h);
+    }
+    h.finish()
+}
+
 impl Default for SimpleUi {
     fn default() -> Self {
         Self::new()
@@ -328,7 +368,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
     let (rows, anomalies, now, mem_total, mode) = {
         let Ok(g) = shared.lock() else { return };
-        let rows = build_rows(&g.snapshot.processes, &g.snapshot.system);
+        let rows = app.simple.rows_for(&g.snapshot);
         let mut anomalies: Vec<_> = g
             .analyzer
             .active
@@ -405,6 +445,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
 
     let mut clicked: Option<String> = None;
+    let mut kill: Option<AppRow> = None;
     egui::CentralPanel::default().show(ui, |ui| {
         let simple = &mut app.simple;
         let top_app = |range| {
@@ -450,8 +491,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let identity =
                         simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
-                    if app_list::show_row(ui, row, &identity, lang, is_selected) {
+                    let response = app_list::show_row(ui, row, &identity, lang, is_selected);
+                    if response.clicked {
                         clicked = Some(row.name.clone());
+                    }
+                    if response.kill {
+                        kill = Some(row.clone());
                     }
                 }
             });
@@ -459,6 +504,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     if let Some(name) = clicked {
         app.simple.selected = Some(name);
+    }
+    if let Some(row) = kill
+        && app.pending.is_none()
+    {
+        // The program and everything it started, after a confirmation that counts them.
+        app.pending = Some(PendingAction::new(
+            row.rep_pid,
+            row.name.clone(),
+            row.rep_start_time,
+            Action::Kill,
+            Scope::GroupTree,
+        ));
     }
     if let Some((action, row)) = card_action {
         apply_card_action(app, action, &row);

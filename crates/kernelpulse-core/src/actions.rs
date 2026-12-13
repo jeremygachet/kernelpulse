@@ -1,8 +1,9 @@
 //! Actions on processes: signals, suspension, priority.
 //!
-//! The public way to stop a process is one of the three **verified** calls:
-//! [`send_checked`] (one process), [`send_tree_checked`] (a process and its descendants) and
-//! [`send_group_checked`] (every instance of a program). Each one
+//! The public way to stop a process is one of the four **verified** calls:
+//! [`send_checked`] (one process), [`send_tree_checked`] (a process and its descendants),
+//! [`send_group_checked`] (every instance of a program) and [`send_group_tree_checked`] (every
+//! instance of a program and all their descendants, whatever their names). Each one
 //!
 //! 1. refuses a target whose PID now belongs to another process (the start time differs from
 //!    the one that was displayed), and
@@ -119,6 +120,9 @@ pub enum Scope {
     Tree,
     /// Every instance of the program (every process with the same name).
     Group,
+    /// Every instance of the program and all their descendants, whatever their names, each
+    /// process once. KernelPulse's own processes are left out.
+    GroupTree,
 }
 
 /// Why an action was not carried out.
@@ -433,40 +437,99 @@ pub struct Plan {
     pub confirm_name: String,
 }
 
+/// The parent -> children links of a list of processes, built once so that many subtrees can be
+/// walked without scanning the whole list each time.
+pub struct ChildIndex<'a> {
+    by_parent: HashMap<Pid, Vec<&'a ProcInfo>>,
+}
+
+impl<'a> ChildIndex<'a> {
+    pub fn new(procs: &'a [ProcInfo]) -> Self {
+        let mut by_parent: HashMap<Pid, Vec<&ProcInfo>> = HashMap::new();
+        for p in procs {
+            if let Some(parent) = p.ppid
+                && p.pid != parent
+            {
+                by_parent.entry(parent).or_default().push(p);
+            }
+        }
+        Self { by_parent }
+    }
+
+    /// Walks the subtree of `root` (descendants first, `root` last), skipping what `seen` holds
+    /// and adding what it visits to `seen` and `out`.
+    fn walk(&self, root: &ProcTarget, seen: &mut HashSet<Pid>, out: &mut Vec<ProcTarget>) {
+        if !seen.insert(root.pid) {
+            return;
+        }
+        // Post-order without recursion: (process, whether its children were queued already).
+        let mut stack: Vec<(ProcTarget, bool)> = vec![(root.clone(), false)];
+        while let Some((node, expanded)) = stack.pop() {
+            if expanded {
+                out.push(node);
+                continue;
+            }
+            let kids: Vec<ProcTarget> = self
+                .by_parent
+                .get(&node.pid)
+                .into_iter()
+                .flatten()
+                // A child cannot be older than its root: this drops a stale link to a reused PID.
+                .filter(|c| c.start_time >= root.start_time)
+                .filter(|c| seen.insert(c.pid))
+                .map(|c| ProcTarget::from_proc(c))
+                .collect();
+            stack.push((node, true));
+            for kid in kids.into_iter().rev() {
+                stack.push((kid, false));
+            }
+        }
+    }
+
+    /// Processes of the subtree of `root`, descendants first and `root` last.
+    pub fn subtree(&self, root: &ProcTarget) -> Vec<ProcTarget> {
+        let mut out = Vec::new();
+        self.walk(root, &mut HashSet::new(), &mut out);
+        out
+    }
+
+    /// The union of every process called `name` and all their descendants, each process once,
+    /// descendants before the process they descend from. KernelPulse's own processes are not
+    /// left out here (see [`plan`]).
+    pub fn group_tree(&self, name: &str, procs: &[ProcInfo]) -> Vec<ProcTarget> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for p in procs.iter().filter(|p| p.name == name) {
+            self.walk(&ProcTarget::from_proc(p), &mut seen, &mut out);
+        }
+        out
+    }
+}
+
 /// Processes of the subtree of `root`, descendants first and `root` last.
 fn tree_members(root: &ProcTarget, procs: &[ProcInfo]) -> Vec<ProcTarget> {
-    let mut children: HashMap<Pid, Vec<&ProcInfo>> = HashMap::new();
-    for p in procs {
-        // A child cannot be older than its parent: this drops a stale link to a reused PID.
-        if let Some(parent) = p.ppid
-            && p.pid != parent
-            && p.start_time >= root.start_time
-        {
-            children.entry(parent).or_default().push(p);
-        }
-    }
-    let mut out = Vec::new();
-    let mut seen = HashSet::from([root.pid]);
-    // Post-order without recursion: (process, whether its children were queued already).
-    let mut stack: Vec<(ProcTarget, bool)> = vec![(root.clone(), false)];
-    while let Some((node, expanded)) = stack.pop() {
-        if expanded {
-            out.push(node);
-            continue;
-        }
-        let kids: Vec<ProcTarget> = children
-            .get(&node.pid)
-            .into_iter()
-            .flatten()
-            .filter(|c| seen.insert(c.pid))
-            .map(|c| ProcTarget::from_proc(c))
-            .collect();
-        stack.push((node, true));
-        for kid in kids.into_iter().rev() {
-            stack.push((kid, false));
-        }
-    }
-    out
+    ChildIndex::new(procs).subtree(root)
+}
+
+/// Whether `m` is one of KernelPulse's own processes (the interface, or the collector by name):
+/// never stopped from the interface, whatever is typed.
+fn is_own_process(m: &ProcTarget, os: Os, own_pid: Pid) -> bool {
+    m.pid == own_pid
+        || ["kernelpulse", "kernelpulse-collector"].iter().any(|n| {
+            same_name(os, n, &m.name)
+                || (os == Os::Windows && same_name(os, &format!("{n}.exe"), &m.name))
+        })
+}
+
+/// What `Scope::GroupTree` reaches for the program called `name`, without KernelPulse's own
+/// processes. The single definition behind the confirmation window and the send.
+fn group_tree_plan(name: &str, procs: &[ProcInfo], list: &ProtectedList, own_pid: Pid) -> Plan {
+    let members = ChildIndex::new(procs)
+        .group_tree(name, procs)
+        .into_iter()
+        .filter(|m| !is_own_process(m, list.os, own_pid))
+        .collect();
+    plan_members(members, name.to_string(), procs, list, own_pid)
 }
 
 fn group_members(name: &str, procs: &[ProcInfo]) -> Vec<ProcTarget> {
@@ -514,6 +577,7 @@ pub fn plan(
         Scope::Single => vec![target.clone()],
         Scope::Tree => tree_members(target, procs),
         Scope::Group => group_members(&target.name, procs),
+        Scope::GroupTree => return group_tree_plan(&target.name, procs, list, own_pid),
     };
     plan_members(members, target.name.clone(), procs, list, own_pid)
 }
@@ -730,6 +794,29 @@ pub fn send_group_checked(
     send_group(name, action, procs)
 }
 
+/// Sends `action` to every process called `name` and to all their descendants (whatever their
+/// names), each process once. The protection is evaluated on the whole union: when any member is
+/// protected, `typed_name` must be exactly `name`. KernelPulse's own processes (the interface and
+/// the collector) are always left out, even with the name typed. Each member is checked against
+/// the live process (PID and start time) before it receives the action.
+pub fn send_group_tree_checked(
+    name: &str,
+    action: Action,
+    procs: &[ProcInfo],
+    list: &ProtectedList,
+    own_pid: u32,
+    typed_name: Option<&str>,
+) -> Result<TreeReport, ActionError> {
+    let plan = group_tree_plan(name, procs, list, own_pid);
+    require_name(plan.protection, name, typed_name)?;
+    if plan.members.is_empty() {
+        return Err(ActionError::Failed(
+            "no process to act on (KernelPulse never stops its own processes)".to_string(),
+        ));
+    }
+    send_members(&plan.members, action)
+}
+
 /// Sets the priority of `target`, if the process that holds the PID is still the one the user
 /// saw. The priority is a Unix `nice` value (-20 = highest priority, 19 = lowest); on Windows it
 /// is converted to a priority class.
@@ -765,7 +852,9 @@ pub fn get_priority(pid: Pid) -> Option<i32> {
 /// While the verified variants are public:
 ///
 /// ```
-/// use kernelpulse_core::actions::{send_checked, send_group_checked, send_tree_checked};
+/// use kernelpulse_core::actions::{
+///     send_checked, send_group_checked, send_group_tree_checked, send_tree_checked,
+/// };
 /// ```
 #[cfg(doctest)]
 mod unchecked_send_not_exported {}

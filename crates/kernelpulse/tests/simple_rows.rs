@@ -87,7 +87,6 @@ fn proc(pid: u32, ppid: u32, name: &str) -> ProcInfo {
 /// - `zsh` x2 (910, 911 under 910) with one `cat` (912) under 911.
 fn processes() -> Vec<ProcInfo> {
     vec![
-        proc(1, 0, "init"),
         proc(801, 1, "firefox"),
         proc(802, 1, "firefox"),
         proc(803, 1, "firefox"),
@@ -415,11 +414,13 @@ fn row_height_stays_44px() {
 // Confirmation and sending (simulated executor)
 // ---------------------------------------------------------------------------------------------
 
+type Call = (ActionRequest, Vec<u32>);
+
 #[derive(Clone, Default)]
-struct Calls(Arc<Mutex<Vec<(ActionRequest, Vec<u32>)>>>);
+struct Calls(Arc<Mutex<Vec<Call>>>);
 
 impl Calls {
-    fn all(&self) -> Vec<(ActionRequest, Vec<u32>)> {
+    fn all(&self) -> Vec<Call> {
         self.0.lock().expect("calls").clone()
     }
 }
@@ -653,7 +654,7 @@ fn pid_reuse_is_refused_by_identity_check() {
     // verified send can tell, the PID now belongs to another process.
     let mut stale = proc(child.id(), 1, "sleeper");
     stale.start_time = 1_000;
-    let procs = vec![proc(1, 0, "init"), stale];
+    let procs = vec![stale];
     let result = send_group_tree_checked(
         "sleeper",
         Action::Resume,

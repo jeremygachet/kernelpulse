@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, RichText};
 
+use super::super::confirm::destructive_button;
+use super::super::icons;
 use super::super::theme::{self, Level};
 use super::super::widgets::fmt_num;
 use super::app_card;
 use crate::tr;
+use kernelpulse_core::actions::ChildIndex;
 use kernelpulse_core::identity::AppIdentity;
 use kernelpulse_core::model::{Pid, ProcInfo, SystemStats};
 
@@ -69,6 +72,11 @@ pub struct AppRow {
     /// Name of the program (the process name shared by its instances).
     pub name: String,
     pub instances: usize,
+    /// Processes the program is made of: its instances and all their descendants (of any name),
+    /// each counted once. The confirmation window counts the same way.
+    pub total: usize,
+    /// `total` minus the instances.
+    pub subprocesses: usize,
     pub pids: Vec<Pid>,
     /// The instance the actions and the identity are taken from: the oldest PID.
     pub rep_pid: Pid,
@@ -90,6 +98,8 @@ pub struct AppRow {
 /// The applications behind `procs`, the ones that weigh most first.
 pub fn build_rows(procs: &[ProcInfo], system: &SystemStats) -> Vec<AppRow> {
     let cores = system.per_core.len().max(1) as f32;
+    // The parent -> children map is built once for the whole list, not once per program.
+    let index = ChildIndex::new(procs);
     let mut groups: BTreeMap<&str, Vec<&ProcInfo>> = BTreeMap::new();
     for p in procs {
         groups.entry(p.name.as_str()).or_default().push(p);
@@ -109,9 +119,12 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats) -> Vec<AppRow> {
             exes.sort_unstable();
             exes.dedup();
             let mixed_exe = exes.len() > 1;
+            let total = index.group_tree(name, procs).len();
             AppRow {
                 name: name.to_string(),
                 instances: members.len(),
+                total,
+                subprocesses: total.saturating_sub(members.len()),
                 pids: members.iter().map(|p| p.pid).collect(),
                 rep_pid: rep.pid,
                 rep_start_time: rep.start_time,
@@ -147,19 +160,54 @@ pub fn instances_text(n: usize) -> String {
     }
 }
 
+/// "including 1 subprocess" / "including 5 subprocesses" (nothing to say for 0).
+pub fn subprocesses_text(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(tr!("simple.apps.including_one").to_string()),
+        n => Some(tr!("simple.apps.including_other", n = n)),
+    }
+}
+
+/// Visible text of the Kill button of a row: the icon and the word, never the colour alone.
+pub fn kill_button_text() -> String {
+    format!("{} {}", icons::SKULL, tr!("common.verb.kill"))
+}
+
+/// Accessible name of the Kill button: what it stops, with the counts.
+pub fn kill_accessible_name(name: &str, subprocesses: usize) -> String {
+    match subprocesses {
+        0 => tr!("simple.apps.kill_label_none", name = name),
+        1 => tr!("simple.apps.kill_label_one", name = name),
+        n => tr!("simple.apps.kill_label_other", name = name, n = n),
+    }
+}
+
+/// Width reserved at the right of a row for its Kill button.
+const KILL_WIDTH: f32 = 96.0;
+
+/// What the user did on a row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RowResponse {
+    /// The name was clicked (the application gets selected).
+    pub clicked: bool,
+    /// The Kill button was clicked (a confirmation follows).
+    pub kill: bool,
+}
+
 /// Share of the machine, in the language of the interface.
 pub fn percent_text(v: f32) -> String {
     tr!("common.percent", n = fmt_num(f64::from(v), 1))
 }
 
-/// Draws one row. Returns whether the name was clicked (the application gets selected).
+/// Draws one row: what was clicked, the name and/or the Kill button.
 pub fn show_row(
     ui: &mut egui::Ui,
     row: &AppRow,
     identity: &AppIdentity,
     lang: kernelpulse_core::lang::Lang,
     selected: bool,
-) -> bool {
+) -> RowResponse {
     let t = theme::current(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ROW_HEIGHT),
@@ -174,8 +222,16 @@ pub fn show_row(
         ui.painter().rect_filled(bar, 0.0, t.accent);
     }
     let mut clicked = false;
+    let inner = rect.shrink2(egui::vec2(8.0, 0.0));
+    let content = egui::Rect::from_min_max(
+        inner.min,
+        egui::pos2(
+            (inner.max.x - KILL_WIDTH - 8.0).max(inner.min.x),
+            inner.max.y,
+        ),
+    );
     let builder = egui::UiBuilder::new()
-        .max_rect(rect.shrink2(egui::vec2(8.0, 0.0)))
+        .max_rect(content)
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     ui.scope_builder(builder, |ui| {
         super::super::app_icon::show(
@@ -198,8 +254,14 @@ pub fn show_row(
                 ui.add(egui::Label::new(RichText::new(publisher).weak().small()).truncate());
             });
         });
-        column(ui, rect.min.y, 100.0, |ui| {
-            ui.label(instances_text(row.instances));
+        column(ui, rect.min.y, 170.0, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(instances_text(row.total));
+                if let Some(text) = subprocesses_text(row.subprocesses) {
+                    ui.add(egui::Label::new(RichText::new(text).weak().small()).truncate());
+                }
+            });
         });
         column(ui, rect.min.y, 130.0, |ui| {
             app_card::verified_badge(ui, &identity.signature);
@@ -211,7 +273,28 @@ pub fn show_row(
             ui.add(egui::Label::new(RichText::new(description.get(lang)).weak()).truncate());
         }
     });
-    clicked
+    // Last, so that the tab order follows the visual order (name first, Kill at the right end).
+    let button_rect = egui::Rect::from_min_max(
+        egui::pos2(inner.max.x - KILL_WIDTH, rect.min.y),
+        egui::pos2(inner.max.x, rect.max.y),
+    );
+    let mut kill = false;
+    let builder = egui::UiBuilder::new()
+        .max_rect(button_rect)
+        .layout(egui::Layout::right_to_left(egui::Align::Center));
+    ui.scope_builder(builder, |ui| {
+        let response = destructive_button(ui, kill_button_text(), true);
+        let enabled = ui.is_enabled();
+        let label = kill_accessible_name(&identity.display_name, row.subprocesses);
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.clone()));
+        // The button was named after its icon and word: name it after what it stops instead.
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_label(label.clone());
+        });
+        kill = response.clicked();
+    });
+    RowResponse { clicked, kill }
 }
 
 /// A fixed-width cell of a row.
