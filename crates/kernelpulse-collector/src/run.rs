@@ -518,8 +518,15 @@ impl Collector {
         self.flusher.push([PendingRow::Processes { ts, rows }]);
     }
 
-    /// Writes the buffer; the size of the database is read again after a write.
+    /// Writes the buffer, after the hashes of executables computed since the last write (their
+    /// own transaction: a failure keeps them for the next write and does not hold the buffer
+    /// back). The size of the database is read again after a write.
     fn flush(&mut self, ts: f64, reason: FlushReason) -> FlushStep {
+        if let Some(store) = &self.store
+            && let Err(e) = self.exe_watcher.write_hashes(store)
+        {
+            log::warn!("cannot write the hashes of executables, kept for the next write: {e:#}");
+        }
         let step = self.flusher.flush(self.store.as_mut(), ts, reason);
         if matches!(step, FlushStep::Done { .. })
             && let Some(bytes) = self.store.as_ref().and_then(|s| s.size_bytes().ok())
