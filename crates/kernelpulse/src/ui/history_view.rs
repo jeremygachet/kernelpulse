@@ -1,19 +1,38 @@
-//! "History" tab: persisted data (SQLite).
+//! "History" tab: persisted data (SQLite), and the rows still waiting in the collector's write
+//! buffer.
+//!
+//! The collector writes its measurements every few minutes (its write delay). The curves show
+//! the waiting rows too: they are asked of the collector (`WriteControl::pending_rows`) on a
+//! worker thread, only while this tab is on screen, at most every [`PENDING_POLL_EVERY`] and
+//! when a new sample arrived. A row already written is counted once (see
+//! `Store::system_curve_with_pending`). The lists (top consumers, events, anomalies) read the
+//! database only: a permanent note says how many minutes they lack. Without a collector, or
+//! with one of another version, the curves come from the database alone, and a note says so.
 
 use std::path::Path;
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::help::next_step::{ErrorKind, next_step};
+use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
+use super::simple::AUTOSTART_COMMAND;
 use super::theme::{self, Level, Series};
 use super::widgets::{fmt_bytes, fmt_num};
 use super::widgets::{fmt_minutes_axis, time_plot};
 use super::{App, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
+use kernelpulse_core::history::buffer::PendingRow;
 use kernelpulse_core::history::store::{Store, StoredAnomaly, StoredEvent, TopConsumer};
+use kernelpulse_core::ipc::{PendingRows, WriteControl};
 use kernelpulse_core::model::now_ts;
+
+/// The waiting rows are asked of the collector at most this often.
+pub const PENDING_POLL_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Period {
@@ -64,6 +83,14 @@ pub struct HistoryUi {
     loaded_at: Option<Instant>,
     selected_program: Option<String>,
     sub: SubTab,
+    /// Last answer of the collector about its write buffer; `Err` = nobody could answer.
+    pending: Option<Result<PendingRows, String>>,
+    /// The question asked on a worker thread, while it runs.
+    pending_rx: Option<Receiver<anyhow::Result<PendingRows>>>,
+    last_pending_poll: Option<Instant>,
+    /// Timestamp of the sample shown when the waiting rows were last asked for.
+    last_sample_ts: Option<f64>,
+    pending_poll_every: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,11 +110,93 @@ impl Default for HistoryUi {
             loaded_at: None,
             selected_program: None,
             sub: SubTab::Consumers,
+            pending: None,
+            pending_rx: None,
+            last_pending_poll: None,
+            last_sample_ts: None,
+            pending_poll_every: PENDING_POLL_EVERY,
         }
     }
 }
 
 impl HistoryUi {
+    /// Changes how often the waiting rows are asked of the collector (tests).
+    pub fn set_pending_poll_every(&mut self, every: Duration) {
+        self.pending_poll_every = every;
+    }
+
+    /// The rows waiting in the collector's buffer, as last received (none without a collector).
+    fn pending_rows(&self) -> &[PendingRow] {
+        match &self.pending {
+            Some(Ok(p)) => &p.rows,
+            _ => &[],
+        }
+    }
+
+    /// Nothing at all to show: no curve and no list.
+    fn is_empty(&self) -> bool {
+        let d = &self.data;
+        d.curve.is_empty() && d.top.is_empty() && d.events.is_empty() && d.anomalies.is_empty()
+    }
+
+    /// Collects the answer about the waiting rows and asks again when due: when the tab first
+    /// shows, then at a new sample at most every `pending_poll_every`. Returns true when the
+    /// curves must be computed again. Without a collector nothing is asked: the curves come
+    /// from the database alone.
+    fn poll_pending(
+        &mut self,
+        control: &Arc<dyn WriteControl>,
+        sample_ts: f64,
+        ctx: &egui::Context,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(rx) = &self.pending_rx {
+            match rx.try_recv() {
+                Ok(answer) => {
+                    self.pending = Some(answer.map_err(|e| format!("{e:#}")));
+                    self.pending_rx = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.pending = Some(Err("the status thread stopped".to_string()));
+                    self.pending_rx = None;
+                    changed = true;
+                }
+            }
+        }
+        if !control.is_available() {
+            self.pending_rx = None;
+            if !matches!(self.pending, Some(Err(_))) {
+                self.pending = Some(Err("no collector".to_string()));
+                changed = true;
+            }
+            return changed;
+        }
+        if self.pending_rx.is_some() {
+            return changed;
+        }
+        let new_sample = self.last_sample_ts != Some(sample_ts);
+        let throttled = self
+            .last_pending_poll
+            .is_some_and(|t| t.elapsed() < self.pending_poll_every);
+        if self.last_pending_poll.is_some() && (!new_sample || throttled) {
+            return changed;
+        }
+        self.last_pending_poll = Some(Instant::now());
+        self.last_sample_ts = Some(sample_ts);
+        let since = now_ts() - self.period.secs();
+        let control = control.clone();
+        let ctx = ctx.clone();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(control.pending_rows(since));
+            ctx.request_repaint();
+        });
+        self.pending_rx = Some(rx);
+        changed
+    }
+
     fn reload(&mut self, db_path: &Path) {
         // Retried at every reload, so the tab recovers as soon as the database can be read. The
         // interface never writes: the collector creates and migrates the database.
@@ -114,11 +223,14 @@ impl HistoryUi {
             }
         }
         let Some(store) = &self.store else { return };
+        let pending = self.pending_rows();
         let now = now_ts();
         let since = now - self.period.secs();
         let mut d = Data {
             top: store.top_consumers(since, 60).unwrap_or_default(),
-            curve: store.system_curve(since, now, 300).unwrap_or_default(),
+            curve: store
+                .system_curve_with_pending(since, now, 300, pending)
+                .unwrap_or_default(),
             events: store.recent_events(since, 500).unwrap_or_default(),
             anomalies: store.recent_anomalies(since, 500).unwrap_or_default(),
             program: None,
@@ -126,7 +238,9 @@ impl HistoryUi {
         if let Some(name) = &self.selected_program {
             d.program = Some((
                 name.clone(),
-                store.program_curve(name, since, 200).unwrap_or_default(),
+                store
+                    .program_curve_with_pending(name, since, 200, pending)
+                    .unwrap_or_default(),
             ));
         }
         self.data = d;
@@ -138,23 +252,83 @@ fn fmt_ts(ts: f64) -> String {
     super::local_time::format_local(ts, "%d/%m %H:%M:%S")
 }
 
+/// The notes above the curves: rows not written yet (with the help on the write delay), a write
+/// that keeps failing (with what to do), or curves from the database alone.
+fn pending_notes(ui: &mut egui::Ui, pending: Option<&Result<PendingRows, String>>) {
+    let t = theme::current(ui.ctx());
+    match pending {
+        Some(Ok(p)) => {
+            if let Some(error) = &p.info.last_error {
+                let next = next_step(ErrorKind::from_write_error(error));
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}",
+                        Level::Warn.icon(),
+                        tr!("history.write_failing", error = error, next = next)
+                    ))
+                    .color(Level::Warn.color(&t)),
+                );
+            }
+            if p.info.rows > 0 && p.info.since_ts > 0.0 {
+                let minutes = ((now_ts() - p.info.since_ts) / 60.0).ceil().max(1.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!(
+                        "{} {}",
+                        icons::TIMER,
+                        tr!("history.pending_note", n = minutes as u64)
+                    ));
+                    help_icon(ui, HelpTopic::Settings(SettingsTopic::Flush));
+                });
+            }
+        }
+        Some(Err(_)) => {
+            ui.label(
+                RichText::new(format!("{} {}", Level::Info.icon(), tr!("history.db_only")))
+                    .color(Level::Info.color(&t)),
+            );
+        }
+        None => {}
+    }
+}
+
+/// Nothing recorded yet: what is missing, and the exact command to copy. Nothing is started
+/// from here.
+fn empty_history(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    ui.label(format!(
+        "{} {}",
+        Level::Info.icon(),
+        tr!("history.empty.title")
+    ));
+    ui.label(tr!("history.empty.command"));
+    ui.horizontal(|ui| {
+        ui.add(egui::Label::new(RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true));
+        if ui.button(tr!("history.empty.copy")).clicked() {
+            ui.ctx().copy_text(AUTOSTART_COMMAND.to_string());
+        }
+    });
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let mem_total = app
+    let (mem_total, sample_ts) = app
         .collector
         .shared
         .lock()
-        .map(|g| g.snapshot.system.mem_total)
-        .unwrap_or(0);
+        .map(|g| (g.snapshot.system.mem_total, g.snapshot.system.ts))
+        .unwrap_or((0, 0.0));
     let db_path = app.db_path.clone();
+    let control = app.retention_ui.write_control.clone();
     let h = &mut app.history;
-    // Automatic reload every 15 s.
-    if h.loaded_at.is_none_or(|t| t.elapsed().as_secs() >= 15) {
+    let pending_changed = h.poll_pending(&control, sample_ts, ui.ctx());
+    // Automatic reload every 15 s, and when new waiting rows arrived.
+    if pending_changed || h.loaded_at.is_none_or(|t| t.elapsed().as_secs() >= 15) {
         h.reload(&db_path);
     }
 
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading(tr!("history.title"));
+            help_icon(ui, HelpTopic::General(GeneralTopic::History));
             ui.separator();
             let before = h.period;
             for p in [Period::Hour, Period::SixHours, Period::Day, Period::Week] {
@@ -186,6 +360,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ))
                 .color(theme::current(ui.ctx()).crit),
             );
+            return;
+        }
+        pending_notes(ui, h.pending.as_ref());
+        if h.is_empty() {
+            empty_history(ui);
             return;
         }
 

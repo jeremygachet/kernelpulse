@@ -7,6 +7,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -14,7 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::config::AutostartRecord;
 use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
-use crate::ipc::{MaintenanceReport, MaintenanceRunner, PROTO_VERSION, Request, Response};
+use crate::ipc::{
+    FlushReport, MaintenanceReport, MaintenanceRunner, PROTO_VERSION, PendingInfo, PendingRows,
+    Request, Response, WriteControl,
+};
 
 /// Time the collector has to answer the greeting.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(3);
@@ -24,6 +28,10 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Time a maintenance request has to be answered (it waits for the collector loop).
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(130);
+/// Time a "Write now" has to be answered: the collector waits up to 30 s for its loop.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(40);
+/// Time a request for the waiting rows has to be answered (the collector spaces them out).
+const PENDING_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// File name of the collector next to the interface.
 pub const COLLECTOR_EXE: &str = if cfg!(windows) {
@@ -228,6 +236,20 @@ fn verify_peer(
     Ok(())
 }
 
+/// True when `error` says that the collector speaks another version of the protocol: it refused
+/// the greeting for that reason (a collector of version 1 answers "unsupported protocol version
+/// 2 (this collector speaks 1)"), or it greeted back with another version.
+pub fn is_version_mismatch(error: &IpcError) -> bool {
+    match error {
+        IpcError::Refused(reason) => reason.contains("protocol version"),
+        IpcError::Protocol(message) => message.starts_with(COLLECTOR_SPEAKS),
+        _ => false,
+    }
+}
+
+/// Start of the error of a collector that greets back with another protocol version.
+const COLLECTOR_SPEAKS: &str = "the collector speaks protocol";
+
 /// A connection to the collector, greeted and authenticated.
 #[derive(Debug)]
 pub struct IpcClient {
@@ -275,7 +297,7 @@ impl IpcClient {
                 }) => {
                     if proto != PROTO_VERSION {
                         return Err(IpcError::Protocol(format!(
-                            "the collector speaks protocol {proto}, this interface {PROTO_VERSION}"
+                            "{COLLECTOR_SPEAKS} {proto}, this interface {PROTO_VERSION}"
                         )));
                     }
                     client.collector_version = collector_version;
@@ -367,5 +389,86 @@ impl MaintenanceRunner for IpcMaintenance {
             Response::Error(message) => bail!("{message}"),
             other => bail!("unexpected answer from the collector: {other:?}"),
         }
+    }
+}
+
+/// The write buffer of the collector, seen from the interface ("Disk writes" status, "Write
+/// now", the waiting rows of the History tab). The connection is checked like every other one
+/// (nothing is sent to a program that is not the expected collector), then kept for the next
+/// calls: checking may hash the collector's executable, which is not worth repeating every 10 s.
+/// Any error drops it; the next call connects again.
+pub struct IpcWriteControl {
+    endpoint: Endpoint,
+    policy: PeerPolicy,
+    client: Mutex<Option<IpcClient>>,
+}
+
+impl IpcWriteControl {
+    pub fn new(endpoint: Endpoint, policy: PeerPolicy) -> Self {
+        Self {
+            endpoint,
+            policy,
+            client: Mutex::new(None),
+        }
+    }
+
+    /// Sends `request` on the kept connection, or on a new one. A kept connection that is found
+    /// closed is replaced once (the collector may have restarted since); a timeout, or the
+    /// error of a new connection, is final.
+    fn request(&self, request: &Request, timeout: Duration) -> Result<Response> {
+        let mut kept = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(client) = kept.as_mut() {
+            match client.request_within(request, timeout) {
+                Ok(answer) => return Ok(answer),
+                Err(IpcError::Timeout) => {
+                    // A late answer would be read as the answer to the next request.
+                    *kept = None;
+                    return Err(IpcError::Timeout.into());
+                }
+                Err(e) => {
+                    log::debug!("the kept collector connection failed: {e}");
+                    *kept = None;
+                }
+            }
+        }
+        let mut client = IpcClient::connect(&self.endpoint, &self.policy)?;
+        let answer = client.request_within(request, timeout)?;
+        *kept = Some(client);
+        Ok(answer)
+    }
+
+    fn pending_since(&self, since_ts: f64) -> Result<PendingRows> {
+        match self.request(&Request::Pending { since_ts }, PENDING_TIMEOUT)? {
+            Response::Pending {
+                info,
+                rows,
+                truncated,
+            } => Ok(PendingRows {
+                info,
+                rows,
+                truncated,
+            }),
+            Response::Error(message) => bail!("{message}"),
+            other => bail!("unexpected answer from the collector: {other:?}"),
+        }
+    }
+}
+
+impl WriteControl for IpcWriteControl {
+    fn pending(&self) -> Result<PendingInfo> {
+        // No row travels for the counts.
+        Ok(self.pending_since(f64::INFINITY)?.info)
+    }
+
+    fn flush_now(&self) -> Result<FlushReport> {
+        match self.request(&Request::FlushNow, FLUSH_TIMEOUT)? {
+            Response::Flushed(report) => Ok(report),
+            Response::Error(message) => bail!("{message}"),
+            other => bail!("unexpected answer from the collector: {other:?}"),
+        }
+    }
+
+    fn pending_rows(&self, since_ts: f64) -> Result<PendingRows> {
+        self.pending_since(since_ts)
     }
 }

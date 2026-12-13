@@ -33,8 +33,8 @@ use eframe::egui::{self, RichText};
 use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::config::{Settings, ThemePref, UiMode};
 use kernelpulse_core::history::store::default_db_path;
-use kernelpulse_core::ipc::client::IpcMaintenance;
-use kernelpulse_core::ipc::{LiveState, MaintenanceRunner};
+use kernelpulse_core::ipc::client::{IpcMaintenance, IpcWriteControl};
+use kernelpulse_core::ipc::{LiveState, MaintenanceRunner, NoWriteControl, WriteControl};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, ProcInfo, Snapshot};
 
@@ -72,6 +72,19 @@ fn maintenance_for(
             db_path: db_path.to_path_buf(),
             settings: settings.clone(),
         }),
+    }
+}
+
+/// The control of the write buffer that fits the way the data is obtained: the collector's, over
+/// IPC, when one is connected; none otherwise (no collector, one refused, or one of another
+/// version: the curves then come from the database alone).
+fn write_control_for(link: Option<&LiveLink>) -> Arc<dyn WriteControl> {
+    match link {
+        Some(link) => Arc::new(IpcWriteControl::new(
+            link.endpoint.clone(),
+            link.policy.clone(),
+        )),
+        None => Arc::new(NoWriteControl),
     }
 }
 
@@ -332,6 +345,8 @@ impl App {
             shared.map_or((SourceMode::Fixed, None), |s| (s.mode, s.link.clone()))
         };
         let maintenance = maintenance_for(link.as_ref(), &db_path, &settings);
+        let mut retention_ui = retention_view::RetentionUi::default();
+        retention_ui.write_control = write_control_for(link.as_ref());
         let notice_seen = settings.read().is_ok_and(|s| s.not_antivirus_notice_seen);
         Self {
             settings,
@@ -359,7 +374,7 @@ impl App {
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
-            retention_ui: retention_view::RetentionUi::default(),
+            retention_ui,
             problems: problems_view::SignatureChecks::default(),
             applied_theme: None,
             system_lang,
@@ -529,8 +544,9 @@ impl App {
         }
     }
 
-    /// Switches `maintenance` when the source switched between the collector and the interface's
-    /// own sampling. Only a change is acted on: a runner put there by hand stays.
+    /// Switches `maintenance` and the write control of the retention section when the source
+    /// switched between the collector and the interface's own sampling. Only a change is acted
+    /// on: a runner or a control put there by hand stays.
     fn sync_maintenance(&mut self) {
         let (mode, link) = match self.collector.shared.lock() {
             Ok(shared) => (shared.mode, shared.link.clone()),
@@ -541,10 +557,11 @@ impl App {
         }
         self.maintenance_mode = mode;
         self.maintenance = maintenance_for(link.as_ref(), &self.db_path, &self.settings);
+        self.retention_ui.write_control = write_control_for(link.as_ref());
     }
 
-    /// Banner shown when the interface samples by itself: which of the two reasons it is decides
-    /// the text, and a refused collector is a stronger warning than an absent one.
+    /// Banner shown when the interface samples by itself: the reason decides the text, and a
+    /// refused collector is a stronger warning than an absent one or one of another version.
     fn source_banner(&mut self, ui: &mut egui::Ui) {
         let mode = self
             .collector
@@ -552,12 +569,21 @@ impl App {
             .lock()
             .map_or(SourceMode::Fixed, |s| s.mode);
         let (level, text) = match mode {
-            SourceMode::InProcess(FallbackReason::NoCollector) => {
-                (theme::Level::Warn, tr!("common.banner.collector_absent"))
-            }
-            SourceMode::InProcess(FallbackReason::PeerRejected) => {
-                (theme::Level::Crit, tr!("common.banner.collector_rejected"))
-            }
+            SourceMode::InProcess(FallbackReason::NoCollector) => (
+                theme::Level::Warn,
+                tr!("common.banner.collector_absent").to_string(),
+            ),
+            SourceMode::InProcess(FallbackReason::PeerRejected) => (
+                theme::Level::Crit,
+                tr!("common.banner.collector_rejected").to_string(),
+            ),
+            SourceMode::InProcess(FallbackReason::VersionMismatch) => (
+                theme::Level::Warn,
+                help::next_step::with_next_step(
+                    tr!("common.banner.version_mismatch"),
+                    help::next_step::ErrorKind::CollectorVersion,
+                ),
+            ),
             SourceMode::Connecting | SourceMode::Collector | SourceMode::Fixed => return,
         };
         let t = theme::current(ui.ctx());

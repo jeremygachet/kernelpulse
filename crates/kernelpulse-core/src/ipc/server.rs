@@ -8,6 +8,13 @@
 //! The sampling cadence follows the subscriptions: while at least one interface is subscribed,
 //! the collector samples at the fastest requested interval; when the last one leaves, at the
 //! background interval of the settings.
+//!
+//! The server does not identify its clients: its protection is the endpoint itself, reserved to
+//! the user (socket `0o600` in a `0o700` folder, pipe restricted to its owner). The interface
+//! checks the server before it sends anything (see `client`). A client of the same user asking
+//! for the waiting rows (`Request::Pending`) gets a bounded answer ([`MAX_PENDING_ROWS`],
+//! [`MAX_PENDING_BYTES`]), masked, and at most one every [`PENDING_SPACING`] for all clients
+//! together.
 
 use std::collections::HashMap;
 use std::io;
@@ -17,9 +24,14 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::config::Settings;
+use crate::history::buffer::PendingRow;
 use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
-use crate::ipc::{LiveState, MaintenanceReport, PROTO_VERSION, Request, Response};
+use crate::ipc::{
+    LiveState, MAX_PENDING_BYTES, MAX_PENDING_ROWS, MaintenanceReport, PROTO_VERSION, Request,
+    Response, WriteControl,
+};
 use crate::model::ProcEvent;
+use crate::redact::redact_for_storage;
 
 /// Number of interfaces served at the same time.
 pub const MAX_CLIENTS: usize = 8;
@@ -40,6 +52,9 @@ const MAX_INTERVAL_MS: u32 = 3_600_000;
 const MAX_PENDING_EVENTS: usize = 512;
 /// How long a maintenance request waits for the collector loop to run it.
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Shortest time between two answers to `Request::Pending`, all clients together: copying the
+/// waiting rows holds the buffer of the collector loop for a moment.
+pub const PENDING_SPACING: Duration = Duration::from_millis(250);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -101,6 +116,14 @@ impl MaintenanceLog {
     }
 }
 
+/// The write buffer of the collector, as the server sees it: what waits (`pending`), the rows
+/// themselves, and "Write now" (`flush_now`, which waits for the collector loop).
+pub trait PendingSource: WriteControl {
+    /// Calls `visit` with each waiting row, oldest first, while the buffer is held: keep it
+    /// short. Stops when `visit` returns false.
+    fn visit_rows(&self, visit: &mut dyn FnMut(&PendingRow) -> bool);
+}
+
 /// Everything the server shares with the collector, plus its own knobs.
 pub struct ServerConfig {
     pub live: Arc<RwLock<LiveState>>,
@@ -116,6 +139,8 @@ pub struct ServerConfig {
     pub reload_settings: Arc<dyn Fn() -> Settings + Send + Sync>,
     /// Time a client has to accept what the server sends before it is disconnected.
     pub write_timeout: Duration,
+    /// The write buffer of the collector (`Pending`, `FlushNow`); `None` answers an error.
+    pub write_buffer: Option<Arc<dyn PendingSource>>,
 }
 
 impl ServerConfig {
@@ -135,6 +160,7 @@ impl ServerConfig {
             endpoint: Endpoint::for_user(&|k| std::env::var(k).ok()),
             reload_settings: Arc::new(Settings::load),
             write_timeout: Duration::from_secs(2),
+            write_buffer: None,
         }
     }
 }
@@ -152,9 +178,26 @@ struct Shared {
     shutdown: AtomicBool,
     refusers: AtomicUsize,
     bytes_received: AtomicU64,
+    /// Earliest time the next `Pending` may be answered.
+    next_pending: Mutex<Instant>,
 }
 
 impl Shared {
+    /// Waits for the turn of a `Pending` answer: at most one every [`PENDING_SPACING`], whoever
+    /// asks. Only the thread of the asking client waits.
+    fn wait_pending_turn(&self) {
+        let wait = {
+            let mut next = lock(&self.next_pending);
+            let now = Instant::now();
+            let at = (*next).max(now);
+            *next = at + PENDING_SPACING;
+            at - now
+        };
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+    }
+
     /// Registers a new client, unless [`MAX_CLIENTS`] are already there.
     fn register(&self) -> Option<u64> {
         let mut reg = lock(&self.registry);
@@ -226,6 +269,7 @@ impl IpcServer {
             shutdown: AtomicBool::new(false),
             refusers: AtomicUsize::new(0),
             bytes_received: AtomicU64::new(0),
+            next_pending: Mutex::new(Instant::now()),
         });
         let accept = {
             let shared = shared.clone();
@@ -570,5 +614,93 @@ fn handle(
             };
             write_frame(stream, &response)
         }
+        Request::Pending { since_ts } => {
+            let response = match &config.write_buffer {
+                Some(buffer) => {
+                    shared.wait_pending_turn();
+                    match buffer.pending() {
+                        Ok(info) => {
+                            let (rows, truncated) = waiting_rows(buffer.as_ref(), since_ts);
+                            Response::Pending {
+                                info,
+                                rows,
+                                truncated,
+                            }
+                        }
+                        Err(e) => Response::Error(format!("{e:#}")),
+                    }
+                }
+                None => Response::Error(NO_WRITE_BUFFER.into()),
+            };
+            write_frame(stream, &response)
+        }
+        Request::FlushNow => {
+            let response = match &config.write_buffer {
+                // Bounded wait: the collector loop serves the request at its next cycle.
+                Some(buffer) => match buffer.flush_now() {
+                    Ok(report) => Response::Flushed(report),
+                    Err(e) => Response::Error(format!("{e:#}")),
+                },
+                None => Response::Error(NO_WRITE_BUFFER.into()),
+            };
+            write_frame(stream, &response)
+        }
     }
+}
+
+/// Bytes of `row` once encoded for the wire.
+fn encoded_size(row: &PendingRow) -> usize {
+    postcard::serialize_with_flavor(row, postcard::ser_flavors::Size::default())
+        .unwrap_or(usize::MAX)
+}
+
+const NO_WRITE_BUFFER: &str = "the write buffer of the collector is not available";
+
+/// Copies the waiting rows from `since_ts` on, oldest first, while they fit in
+/// [`MAX_PENDING_ROWS`] internal rows and [`MAX_PENDING_BYTES`] encoded bytes; the second value
+/// is true when some were left out. The buffer is held only for the copy. Command lines are
+/// masked again afterwards (the buffer already holds them masked: masking twice changes
+/// nothing, and a row that reached the buffer unmasked still leaves masked).
+fn waiting_rows(buffer: &dyn PendingSource, since_ts: f64) -> (Vec<PendingRow>, bool) {
+    let mut rows = Vec::new();
+    // No row is asked for (only the counts): the buffer is not even held.
+    if since_ts.is_nan() || since_ts == f64::INFINITY {
+        return (rows, false);
+    }
+    let mut truncated = false;
+    let (mut count, mut bytes) = (0usize, 0usize);
+    buffer.visit_rows(&mut |row| {
+        if row.ts() < since_ts {
+            return true;
+        }
+        let size = encoded_size(row);
+        if count + row.row_count() > MAX_PENDING_ROWS
+            || bytes.saturating_add(size) > MAX_PENDING_BYTES
+        {
+            truncated = true;
+            return false;
+        }
+        count += row.row_count();
+        bytes += size;
+        rows.push(row.clone());
+        true
+    });
+    let mut bytes = 0usize;
+    let mut kept = rows.len();
+    for (i, row) in rows.iter_mut().enumerate() {
+        if let PendingRow::Event(e) = row {
+            e.cmd = redact_for_storage(&e.cmd);
+        }
+        // A mask can be longer than the secret it replaces: the byte cap is checked again.
+        bytes = bytes.saturating_add(encoded_size(row));
+        if bytes > MAX_PENDING_BYTES {
+            kept = i;
+            break;
+        }
+    }
+    if kept < rows.len() {
+        rows.truncate(kept);
+        truncated = true;
+    }
+    (rows, truncated)
 }

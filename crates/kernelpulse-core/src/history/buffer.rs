@@ -9,6 +9,8 @@
 
 use std::collections::VecDeque;
 
+use serde::{Deserialize, Serialize};
+
 use crate::analyzer::Anomaly;
 use crate::history::store::persist::ProcessRow;
 use crate::model::{ProcEvent, SystemStats};
@@ -18,11 +20,12 @@ pub const MIN_INTERVAL_SECS: f64 = 30.0;
 /// Longest allowed write interval (s).
 pub const MAX_INTERVAL_SECS: f64 = 3_600.0;
 
-/// One row waiting to be written.
+/// One row waiting to be written. Also sent to the interface over IPC (`Response::Pending`):
+/// postcard-compatible, so no `skip_serializing_if`, `flatten` or `untagged`.
 // The size gap is accepted: rows are short-lived and bounded, and boxing would change the
 // constructor the other tasks (W2, W4) build against.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PendingRow {
     System(SystemStats),
     Processes { ts: f64, rows: Vec<ProcessRow> },
@@ -32,14 +35,15 @@ pub enum PendingRow {
 
 impl PendingRow {
     /// Internal rows this entry stands for (the unit of the row cap).
-    fn row_count(&self) -> usize {
+    pub fn row_count(&self) -> usize {
         match self {
             Self::Processes { rows, .. } => rows.len(),
             _ => 1,
         }
     }
 
-    fn ts(&self) -> f64 {
+    /// Timestamp of the row (for an anomaly, its first-detection time).
+    pub fn ts(&self) -> f64 {
         match self {
             Self::System(s) => s.ts,
             Self::Processes { ts, .. } => *ts,
@@ -238,6 +242,11 @@ impl WriteBuffer {
 
     pub fn dropped_total(&self) -> u64 {
         self.dropped_total
+    }
+
+    /// The pending rows, oldest first, without taking them.
+    pub fn iter(&self) -> impl Iterator<Item = &PendingRow> {
+        self.queue.iter()
     }
 
     pub fn status(&self, now_ts: f64) -> BufferStatus {

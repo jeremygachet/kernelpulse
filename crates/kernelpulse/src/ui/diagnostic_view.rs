@@ -474,6 +474,13 @@ fn collector_headline(input: &DiagnosticInput) -> (theme::Level, String) {
                 ErrorKind::CollectorRejected,
             ),
         ),
+        SourceMode::InProcess(FallbackReason::VersionMismatch) => (
+            theme::Level::Warn,
+            with_next_step(
+                tr!("common.banner.version_mismatch"),
+                ErrorKind::CollectorVersion,
+            ),
+        ),
         SourceMode::Connecting => (
             theme::Level::Info,
             tr!("diagnostic.collector.connecting").to_string(),

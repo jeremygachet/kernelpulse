@@ -11,6 +11,7 @@
 
 use anyhow::Result;
 use rusqlite::{ErrorCode, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 
 use super::Store;
 use crate::history::buffer::{Batch, PendingRow};
@@ -23,8 +24,9 @@ pub(super) const INSERT_PROCESS: &str = "INSERT INTO process_samples (ts, pid, n
 pub(super) const INSERT_EVENT: &str = "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 pub(super) const INSERT_ANOMALY: &str = "INSERT INTO anomalies (ts, pid, name, kind, severity, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
-/// One per-process row to persist: the aggregate of a process over a write window.
-#[derive(Debug, Clone, PartialEq)]
+/// One per-process row to persist: the aggregate of a process over a write window. Also sent
+/// over IPC inside a pending row (postcard-compatible).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProcessRow {
     pub pid: Pid,
     pub name: String,

@@ -22,7 +22,7 @@ use kernelpulse_core::history::known_exe::ExeWatcher;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
-use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, ServerConfig};
+use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
 use kernelpulse_core::model::{Pid, ProcEvent, Snapshot};
 use kernelpulse_core::sampler::Sampler;
@@ -70,7 +70,8 @@ impl RunContext {
     }
 
     /// The configuration of the IPC server that serves this collector: it shares the live
-    /// state, the cadence, the settings and the maintenance request of the context.
+    /// state, the cadence, the settings, the maintenance request and the write buffer of the
+    /// context.
     pub fn ipc_config(&self) -> ServerConfig {
         let mut config = ServerConfig::new(
             self.live.clone(),
@@ -79,7 +80,21 @@ impl RunContext {
             self.maintenance_now.clone(),
         );
         config.maintenance_log = self.maintenance_log.clone();
+        config.write_buffer = Some(self.flush.clone());
         config
+    }
+}
+
+/// The IPC server reads the waiting rows of the buffer (`Request::Pending`) under its lock: the
+/// server copies at most a bounded number of them and lets go (see `ipc::server`).
+impl PendingSource for FlushHandle {
+    fn visit_rows(&self, visit: &mut dyn FnMut(&PendingRow) -> bool) {
+        let buffer = self.buffer();
+        for row in buffer.iter() {
+            if !visit(row) {
+                break;
+            }
+        }
     }
 }
 

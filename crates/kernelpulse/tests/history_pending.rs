@@ -315,10 +315,8 @@ fn status_poll_is_throttled_on_retention_view() {
     // Over the real IPC: the requests are counted where the collector receives them.
     let served = serve(info(10, now_ts() - 60.0), Vec::new());
     let mut app = app_on(&common::temp_db_path(), Tab::Settings, Lang::En);
-    app.retention_ui.write_control = Arc::new(IpcWriteControl::new(
-        served.endpoint.clone(),
-        genuine(),
-    ));
+    app.retention_ui.write_control =
+        Arc::new(IpcWriteControl::new(served.endpoint.clone(), genuine()));
     let mut harness = common::harness(app);
     harness.run();
     harness.get_by_label("Disk writes").scroll_to_me();
@@ -351,10 +349,8 @@ fn status_poll_is_throttled_on_retention_view() {
 fn status_line_uses_pending_info_over_ipc() {
     let served = serve(info(312, now_ts() - 120.0), Vec::new());
     let mut app = app_on(&common::temp_db_path(), Tab::Settings, Lang::En);
-    app.retention_ui.write_control = Arc::new(IpcWriteControl::new(
-        served.endpoint.clone(),
-        genuine(),
-    ));
+    app.retention_ui.write_control =
+        Arc::new(IpcWriteControl::new(served.endpoint.clone(), genuine()));
     let mut harness = common::harness(app);
     harness.run();
     harness.get_by_label("Disk writes").scroll_to_me();
@@ -373,12 +369,12 @@ fn history_tab_uses_the_rows_of_the_collector_over_ipc() {
     let served = serve(info(10, now - 100.0), rows);
     let (_dir, db) = recent_database();
     let mut app = app_on(&db, Tab::History, Lang::En);
-    app.retention_ui.write_control = Arc::new(IpcWriteControl::new(
-        served.endpoint.clone(),
-        genuine(),
-    ));
+    app.retention_ui.write_control =
+        Arc::new(IpcWriteControl::new(served.endpoint.clone(), genuine()));
     let mut harness = common::harness(app);
-    settle(&mut harness, |h| has_label(h, "The last 2 min are not written"));
+    settle(&mut harness, |h| {
+        has_label(h, "The last 2 min are not written")
+    });
     assert!(!has_label(&harness, "database only"));
 }
 

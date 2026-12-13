@@ -241,9 +241,7 @@ fn ipc_messages_roundtrip_postcard_v2() {
         postcard::to_stdvec(&Request::Hello { proto: 1 }).unwrap(),
         vec![0, 1]
     );
-    let refused = Response::Refused {
-        reason: "x".into(),
-    };
+    let refused = Response::Refused { reason: "x".into() };
     assert_eq!(postcard::to_stdvec(&refused).unwrap(), vec![1, 1, b'x']);
 }
 

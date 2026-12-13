@@ -249,8 +249,10 @@ fn pending_rows_extend_past_the_database() {
             _ => None,
         })
         .fold(f64::NEG_INFINITY, f64::max);
-    assert!((newest - (BASE_WALL + 20.0)).abs() < 1e-6, "{newest}");
+    // System rows are kept every `persist_every_secs` (10 s): the newest is the one of 15 s.
+    assert!((newest - (BASE_WALL + 15.0)).abs() < 1e-6, "{newest}");
     assert_eq!(pending.info.since_ts, BASE_WALL + 5.0);
+    assert_eq!(running.system_rows(), 0, "none of them is written yet");
 }
 
 #[test]
@@ -258,7 +260,11 @@ fn flush_now_flushes_and_reports() {
     let mut running = Running::new();
     running.step(5.0);
     running.step(5.0);
-    assert_eq!(running.system_rows(), 0, "nothing written before the interval");
+    assert_eq!(
+        running.system_rows(),
+        0,
+        "nothing written before the interval"
+    );
 
     let control = running.control();
     let asker = std::thread::spawn(move || control.flush_now());

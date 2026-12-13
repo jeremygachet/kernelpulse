@@ -15,10 +15,20 @@ pub use transport::IpcError;
 use serde::{Deserialize, Serialize};
 
 use crate::analyzer::Anomaly;
+use crate::history::buffer::PendingRow;
 use crate::model::{ProcEvent, Snapshot};
 
-/// Version of the protocol, negotiated in the `Hello` exchange.
-pub const PROTO_VERSION: u16 = 1;
+/// Version of the protocol, checked in the `Hello` exchange: both sides must speak the same one
+/// (no negotiation). Version 2 added `Pending` / `FlushNow`.
+///
+/// New variants go at the end of `Request` and `Response`: postcard encodes a variant by its
+/// position, and a peer of another version must still read the greeting and the refusal.
+pub const PROTO_VERSION: u16 = 2;
+
+/// Most internal rows (a per-process window counts one per process) in one `Response::Pending`.
+pub const MAX_PENDING_ROWS: usize = 5_000;
+/// Most encoded bytes of the rows of one `Response::Pending`.
+pub const MAX_PENDING_BYTES: usize = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Request {
@@ -36,6 +46,13 @@ pub enum Request {
     ReloadSettings,
     /// Run the maintenance (purge, roll-up) now.
     MaintenanceNow,
+    /// What waits in the write buffer, and its rows from `since_ts` on (none when `since_ts` is
+    /// infinite). Version 2.
+    Pending {
+        since_ts: f64,
+    },
+    /// Write the buffer now ("Write now"). Version 2.
+    FlushNow,
 }
 
 // `Live` carries a whole snapshot, far larger than the other variants. Boxing it would change how
@@ -58,6 +75,15 @@ pub enum Response {
     Status(CollectorStatus),
     MaintenanceDone(MaintenanceReport),
     Error(String),
+    /// Answer to `Request::Pending`: at most [`MAX_PENDING_ROWS`] rows and [`MAX_PENDING_BYTES`],
+    /// oldest first, masked; `truncated` when some were left out. Version 2.
+    Pending {
+        info: PendingInfo,
+        rows: Vec<PendingRow>,
+        truncated: bool,
+    },
+    /// Answer to `Request::FlushNow`. Version 2.
+    Flushed(FlushReport),
 }
 
 /// Health of the collector, shown in the diagnostic tab.
@@ -138,14 +164,33 @@ pub struct FlushReport {
     pub at_ts: f64,
 }
 
+/// What waits in the write buffer, with the waiting rows themselves (bounded).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PendingRows {
+    pub info: PendingInfo,
+    /// Oldest first, already masked.
+    pub rows: Vec<PendingRow>,
+    /// Some rows were left out to keep the answer bounded.
+    pub truncated: bool,
+}
+
 /// Looks at and drives the write buffer of the collector on behalf of the interface, which never
-/// writes the history itself while a collector runs. Both calls may block (they talk to the
+/// writes the history itself while a collector runs. Every call may block (they talk to the
 /// collector): the interface runs them on a worker thread.
 pub trait WriteControl: Send + Sync {
     /// What is waiting to be written.
     fn pending(&self) -> anyhow::Result<PendingInfo>;
     /// Write the buffer now.
     fn flush_now(&self) -> anyhow::Result<FlushReport>;
+    /// What is waiting, with the waiting rows from `since_ts` on (the History tab extends its
+    /// curves with them).
+    fn pending_rows(&self, _since_ts: f64) -> anyhow::Result<PendingRows> {
+        anyhow::bail!("the waiting rows are not available")
+    }
+    /// False when no call can succeed (no collector): the interface then does not even ask.
+    fn is_available(&self) -> bool {
+        true
+    }
 }
 
 /// The control used while no collector is reachable: every call fails with "unavailable".
@@ -159,6 +204,14 @@ impl WriteControl for NoWriteControl {
 
     fn flush_now(&self) -> anyhow::Result<FlushReport> {
         anyhow::bail!("the collector is not available")
+    }
+
+    fn pending_rows(&self, _since_ts: f64) -> anyhow::Result<PendingRows> {
+        anyhow::bail!("the collector is not available")
+    }
+
+    fn is_available(&self) -> bool {
+        false
     }
 }
 
@@ -204,5 +257,7 @@ mod write_control_tests {
     fn no_write_control_reports_unavailable() {
         assert!(NoWriteControl.pending().is_err());
         assert!(NoWriteControl.flush_now().is_err());
+        assert!(NoWriteControl.pending_rows(0.0).is_err());
+        assert!(!NoWriteControl.is_available());
     }
 }

@@ -339,8 +339,8 @@ fn pending_response_is_size_capped() {
                 .collect(),
         })
         .collect();
-    let rig = rig(windows.clone());
-    let mut client = rig.connect();
+    let by_rows = rig(windows.clone());
+    let mut client = by_rows.connect();
     let (_, got, truncated) = ask_pending(&mut client, 0.0);
     let count: usize = got.iter().map(PendingRow::row_count).sum();
     assert!(truncated, "the answer says it was cut");
@@ -369,7 +369,10 @@ fn pending_rows_are_masked_by_the_server_too() {
     // The buffer holds rows already masked by the collector (end to end with the real buffer:
     // `pending_rows_are_redacted` in the collector's tests). A row that reached it unmasked (a
     // bug upstream) still leaves masked.
-    let rig = rig(vec![event_row(T0, "tool --password=hunter2 --token=abcd1234 run")]);
+    let rig = rig(vec![event_row(
+        T0,
+        "tool --password=hunter2 --token=abcd1234 run",
+    )]);
     let pending = rig.control().pending_rows(0.0).unwrap();
     match &pending.rows[..] {
         [PendingRow::Event(e)] => {
@@ -410,7 +413,10 @@ fn pending_info_roundtrips_postcard() {
         anomaly_row(T0),
     ];
     let bytes = postcard::to_stdvec(&rows).unwrap();
-    assert_eq!(postcard::from_bytes::<Vec<PendingRow>>(&bytes).unwrap(), rows);
+    assert_eq!(
+        postcard::from_bytes::<Vec<PendingRow>>(&bytes).unwrap(),
+        rows
+    );
 }
 
 // ------------------------------------------------------------------------------- FlushNow
@@ -448,7 +454,10 @@ fn interface_sends_no_pending_or_flush_to_unverified_peer() {
     let rig = rig(vec![system_row(T0, 1.0, 2)]);
     let control = IpcWriteControl::new(rig.endpoint.clone(), foreign());
     let err = control.pending().expect_err("refused");
-    assert!(format!("{err:#}").contains("not an expected collector"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("not an expected collector"),
+        "{err:#}"
+    );
     assert!(control.pending_rows(0.0).is_err());
     assert!(control.flush_now().is_err());
     // Not a single byte reached the unknown program, and it was asked nothing.
@@ -648,13 +657,14 @@ fn pending_extends_curve_to_now() {
     assert!((merged.last().unwrap().1 - 50.0).abs() < 1e-6);
     assert!(merged.len() > base.len());
 
-    // The program curve too.
+    // The program curve too (it always ends now).
+    let now = kernelpulse_core::model::now_ts();
     let mut store = store;
     store
-        .record_process_rows(T0, &[process_row(1, "editor", 5.0, 100)])
+        .record_process_rows(now - 1200.0, &[process_row(1, "editor", 5.0, 100)])
         .unwrap();
     let pending = vec![PendingRow::Processes {
-        ts: T0 + 1150.0,
+        ts: now - 50.0,
         rows: vec![
             process_row(1, "editor", 7.0, 300),
             process_row(2, "editor", 1.0, 100),
@@ -662,12 +672,24 @@ fn pending_extends_curve_to_now() {
         ],
     }];
     let curve = store
-        .program_curve_with_pending("editor", T0 - 1.0, 12, &pending)
+        .program_curve_with_pending("editor", now - 1260.0, 12, &pending)
         .unwrap();
     let last = curve.last().unwrap();
-    assert!((last.0 - (T0 + 1150.0)).abs() < 1e-6, "{curve:?}");
+    assert!((last.0 - (now - 50.0)).abs() < 1e-6, "{curve:?}");
     assert!((last.1 - 8.0).abs() < 1e-6, "instances added: {curve:?}");
     assert!((last.2 - 400.0).abs() < 1e-6, "{curve:?}");
+}
+
+/// Same points, give or take the rounding of sums taken in another order.
+fn assert_same_curve(a: &[(f64, f64, f64)], b: &[(f64, f64, f64)]) {
+    assert_eq!(a.len(), b.len(), "{a:?} / {b:?}");
+    let close = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0);
+    for (p, q) in a.iter().zip(b) {
+        assert!(
+            close(p.0, q.0) && close(p.1, q.1) && close(p.2, q.2),
+            "{a:?} / {b:?}"
+        );
+    }
 }
 
 #[test]
@@ -677,9 +699,11 @@ fn no_duplicate_after_flush() {
     let pending: Vec<PendingRow> = (60..90)
         .map(|i| system_row(T0 + f64::from(i) * 10.0, 50.0, 2 << 30))
         .collect();
+    // One bucket mixes the written rows (10 %) and the waiting ones (50 %): counting a row twice
+    // would move its mean.
     let (since, until) = (T0, T0 + 1200.0);
     let before = store
-        .system_curve_with_pending(since, until, 12, &pending)
+        .system_curve_with_pending(since, until, 1, &pending)
         .unwrap();
     // The collector writes the buffer between the two reads of the interface, which still holds
     // the rows it was sent before.
@@ -689,23 +713,24 @@ fn no_duplicate_after_flush() {
         }
     }
     let after = store
-        .system_curve_with_pending(since, until, 12, &pending)
+        .system_curve_with_pending(since, until, 1, &pending)
         .unwrap();
-    assert_eq!(after, before, "a written row is counted once");
+    assert_same_curve(&after, &before);
 
-    // Same for the program curve.
+    // Same for the program curve: the window was written with other values than the copy the
+    // interface still holds would give, so a double count would show.
     store
         .record_process_rows(T0 + 900.0, &[process_row(1, "editor", 5.0, 100)])
         .unwrap();
     let window = vec![PendingRow::Processes {
         ts: T0 + 900.0,
-        rows: vec![process_row(1, "editor", 5.0, 100)],
+        rows: vec![process_row(1, "editor", 50.0, 1000)],
     }];
     let with = store
         .program_curve_with_pending("editor", T0 - 1.0, 12, &window)
         .unwrap();
     let without = store.program_curve("editor", T0 - 1.0, 12).unwrap();
-    assert_eq!(with, without);
+    assert_same_curve(&with, &without);
 }
 
 #[test]
@@ -721,7 +746,10 @@ fn curve_merge_keeps_database_row_on_same_timestamp() {
         .unwrap();
     assert_eq!(merged.len(), 1, "{merged:?}");
     assert!((merged[0].1 - 10.0).abs() < 1e-6, "{merged:?}");
-    assert!((merged[0].2 - f64::from(1u32 << 30)).abs() < 1.0, "{merged:?}");
+    assert!(
+        (merged[0].2 - f64::from(1u32 << 30)).abs() < 1.0,
+        "{merged:?}"
+    );
 }
 
 #[test]
@@ -734,10 +762,10 @@ fn curves_ignore_waiting_rows_outside_the_period() {
         event_row(T0 + 100.0, "not a system row"),
     ];
     let (since, until) = (T0, T0 + 600.0);
-    assert_eq!(
-        store
+    assert_same_curve(
+        &store
             .system_curve_with_pending(since, until, 6, &pending)
             .unwrap(),
-        store.system_curve(since, until, 6).unwrap()
+        &store.system_curve(since, until, 6).unwrap(),
     );
 }
