@@ -445,6 +445,7 @@ impl App {
         self.help.open = false;
         self.about_open = false;
         self.pending = None;
+        self.retention_ui.dismiss_confirmation();
         self.tour.start(tour, content);
     }
 
@@ -887,6 +888,7 @@ impl eframe::App for App {
             self.help.open = false;
             self.about_open = false;
             self.pending = None;
+            self.retention_ui.dismiss_confirmation();
         }
         confirm::show(self, &ctx);
         about::show_notice(self, &ctx);
