@@ -143,8 +143,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Statut | Nombre |
 |---|---|
 | Backlog | 2 |
-| Prêt | 2 |
-| En cours (agent) | 0 |
+| Prêt | 1 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 11 |
 | Bloqué | 0 |
@@ -195,7 +195,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | Prêt | lot1b-G3-tour-content | — | 2026-12-13 16:45 | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
+| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | En cours (agent) | lot1b-G3-tour-content | — | 2026-12-13 16:45 | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
 
 ### Vague B5
 
@@ -494,3 +494,4 @@ Le plus récent en dernier.
 - 2026-12-13 16:45 — G3 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 16:45 — W6 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 16:45 — N4 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 16:45 — G3 : Prêt → En cours (agent)
