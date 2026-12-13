@@ -2,8 +2,9 @@
 //!
 //! Each rule is a pure function on a process's series, testable in isolation.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -423,6 +424,8 @@ enum EpisodeKey {
         exe: Option<String>,
         kind: AnomalyKind,
     },
+    /// The new applications of one folder (compared as [`parent_dir`] does).
+    Group { dir: String },
     /// An episode of its own (R15).
     Unique(u64),
 }
@@ -442,6 +445,8 @@ struct Episode {
     start_time: u64,
     /// Raised outside the rules (executable watcher): detected as long as its process lives.
     external: bool,
+    /// The programs it stands for, when it is a burst of new applications.
+    group: Option<Group>,
 }
 
 /// One detection of one cycle, before it is matched with an episode.
@@ -504,15 +509,417 @@ fn by_importance(a: &Anomaly, b: &Anomaly) -> std::cmp::Ordering {
         .then(a.pid.cmp(&b.pid))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Crash loops: who restarts the program, and where it lives
+// ---------------------------------------------------------------------------------------------
+
+/// Most processes whose identity (executable, parent) the analyzer remembers between two cycles.
+/// The cache only holds live processes, so this is a safety net against a process flood.
+const MAX_PROC_CACHE: usize = 32_768;
+
+/// A process that ends within this delay (s) of its start made a quick exit.
+const QUICK_EXIT_SECS: f64 = 30.0;
+
+/// What the analyzer remembers of a process at the previous cycle: an exit event carries only
+/// the PID and the name, and the process is gone from the history by then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcMeta {
+    name: String,
+    exe: Option<String>,
+    ppid: Option<Pid>,
+    /// Name of the parent when it was last seen.
+    parent_name: Option<String>,
+}
+
+/// Quick exits of one program started by one parent.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ExitKey {
+    name: String,
+    exe: Option<String>,
+    /// Parent process. `None` when the executable is unknown too: those exits may belong to any
+    /// parent and are shared by the programs of that name.
+    parent: Option<Pid>,
+}
+
+#[derive(Debug, Default)]
+struct QuickExits {
+    parent_name: Option<String>,
+    times: VecDeque<f64>,
+}
+
+/// Role of the process that starts a program, as far as crash loops are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParentKind {
+    /// A command shell or a build tool: it runs the same command again and again on purpose.
+    CommandRepeater,
+    /// The service manager (PID 1, `systemd`, Windows services...): it restarts what crashes.
+    ServiceManager,
+    /// Anything else (a browser starting its helpers...).
+    Ordinary,
+    /// The parent is not known.
+    Unknown,
+}
+
+/// Command shells and build tools (lower case, without `.exe`).
+const COMMAND_REPEATERS: &[&str] = &[
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "ash",
+    "ksh",
+    "csh",
+    "tcsh",
+    "nu",
+    "pwsh",
+    "powershell",
+    "cmd",
+    "make",
+    "gmake",
+    "nmake",
+    "cmake",
+    "ninja",
+    "cargo",
+    "msbuild",
+    "gradle",
+    "mvn",
+    "bazel",
+    "meson",
+    "just",
+];
+
+/// Service managers (lower case, without `.exe`); PID 1 is one whatever its name.
+const SERVICE_MANAGERS: &[&str] = &[
+    "systemd",
+    "init",
+    "launchd",
+    "upstart",
+    "runit",
+    "s6-svscan",
+    "supervisord",
+    "services",
+    "svchost",
+    "wininit",
+];
+
+fn parent_kind(pid: Option<Pid>, name: Option<&str>) -> ParentKind {
+    if pid == Some(1) {
+        return ParentKind::ServiceManager;
+    }
+    let Some(name) = name else {
+        return ParentKind::Unknown;
+    };
+    let name = name.to_lowercase();
+    let name = name.trim_start_matches('-');
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    if COMMAND_REPEATERS.contains(&name) {
+        ParentKind::CommandRepeater
+    } else if SERVICE_MANAGERS.contains(&name) {
+        ParentKind::ServiceManager
+    } else {
+        ParentKind::Ordinary
+    }
+}
+
+/// Folder names that mark a place anybody can write to or that is cleaned up (lower case).
+const WRITABLE_FOLDERS: &[&str] = &[
+    "tmp",
+    "temp",
+    "downloads",
+    "téléchargements",
+    "telechargements",
+    ".cache",
+    "appdata",
+    "programdata",
+    "$recycle.bin",
+    ".trash",
+];
+
+/// Whether an executable lives in a temporary, download or otherwise user-writable folder, or
+/// somewhere that cannot be told (a relative path): such a program is never excused (R17).
+fn is_temporary_or_user_writable(os: Os, exe: &str) -> bool {
+    let p = exe.to_lowercase().replace('\\', "/");
+    let absolute = match os {
+        Os::Linux => p.starts_with('/'),
+        Os::Windows => p.starts_with("//") || p.as_bytes().get(1) == Some(&b':'),
+    };
+    if !absolute {
+        return true;
+    }
+    let parts: Vec<&str> = p.split('/').filter(|c| !c.is_empty()).collect();
+    let Some((_, dirs)) = parts.split_last() else {
+        return true;
+    };
+    p.starts_with("/dev/shm/")
+        || p.starts_with("/run/user/")
+        || dirs.iter().any(|c| WRITABLE_FOLDERS.contains(c))
+        || dirs.windows(2).any(|w| w == ["users", "public"])
+}
+
+/// Severity of a crash loop of the program at `exe` (`None` when unreadable) started by the
+/// process `parent_pid` named `parent_name`.
+///
+/// A program that a command shell or a build tool starts again and again is a repeated command,
+/// not a daemon that dies: Info (listed, never notified), but only when its executable is outside
+/// the temporary and user-writable folders and can be read. Everything else (a service manager
+/// restarting a daemon, an ordinary application starting its helpers, an unknown parent) keeps
+/// Warning.
+pub fn crash_loop_severity(
+    os: Os,
+    exe: Option<&str>,
+    parent_pid: Option<Pid>,
+    parent_name: Option<&str>,
+) -> Severity {
+    let repeated = parent_kind(parent_pid, parent_name) == ParentKind::CommandRepeater;
+    match exe {
+        Some(exe) if repeated && !is_temporary_or_user_writable(os, exe) => Severity::Info,
+        _ => Severity::Warning,
+    }
+}
+
+/// The built-in list of short-lived system tools (`data/short_lived_tools.json`).
+#[derive(Debug, Deserialize)]
+struct ShortLivedFile {
+    tools: Vec<ShortLivedTool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShortLivedTool {
+    /// Names the entry in the file; the paths are what is compared (the tests read it).
+    #[cfg_attr(not(test), allow(dead_code))]
+    name: String,
+    #[serde(default)]
+    linux: Vec<String>,
+    #[serde(default)]
+    windows: Vec<String>,
+}
+
+fn short_lived_file() -> ShortLivedFile {
+    serde_json::from_str(include_str!("../data/short_lived_tools.json"))
+        .expect("data/short_lived_tools.json is valid (checked by the analyzer tests)")
+}
+
+/// A Windows path as it is compared: no case, one kind of separator.
+fn windows_key(path: &str) -> String {
+    path.to_lowercase().replace('/', "\\")
+}
+
+/// Whether the executable at `exe` is one of the short-lived system tools (`sleep`, `pgrep`...),
+/// which are started again and again by scripts and never are a crash loop. The comparison is on
+/// the **path**: a binary called `sleep` anywhere else is not excused (R17).
+pub fn is_short_lived_tool(os: Os, exe: &str) -> bool {
+    static PATHS: OnceLock<(HashSet<String>, HashSet<String>)> = OnceLock::new();
+    let (linux, windows) = PATHS.get_or_init(|| {
+        let file = short_lived_file();
+        let linux = file.tools.iter().flat_map(|t| t.linux.clone()).collect();
+        let windows = file
+            .tools
+            .iter()
+            .flat_map(|t| &t.windows)
+            .map(|p| windows_key(p))
+            .collect();
+        (linux, windows)
+    });
+    match os {
+        Os::Linux => linux.contains(exe),
+        Os::Windows => windows.contains(&windows_key(exe)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bursts of new applications
+// ---------------------------------------------------------------------------------------------
+
+/// Programs of one folder that first appear within this delay of each other (s) are one episode.
+const NEW_APP_GROUP_SECS: f64 = 600.0;
+
+/// Paths a group lists in its message, the unsigned ones first. Unsigned programs are never cut
+/// by this limit.
+const GROUP_LISTED: usize = 20;
+
+/// Members whose path a group keeps (the others are only counted).
+const MAX_GROUP_MEMBERS: usize = 64;
+
+#[derive(Debug, Clone)]
+struct Member {
+    /// Identity: the executable path as compared (lower case on Windows).
+    id: String,
+    path: String,
+    severity: Severity,
+}
+
+/// The new applications of one folder, seen within [`NEW_APP_GROUP_SECS`] of each other.
+#[derive(Debug)]
+struct Group {
+    /// Folder, as displayed.
+    dir: String,
+    members: Vec<Member>,
+    /// Programs seen, including those whose path is no longer kept.
+    total: usize,
+    worst: Severity,
+    last_member: f64,
+}
+
+impl Group {
+    fn new(dir: String, first: Member, now: f64) -> Self {
+        let worst = first.severity;
+        Self {
+            dir,
+            members: vec![first],
+            total: 1,
+            worst,
+            last_member: now,
+        }
+    }
+
+    fn add(&mut self, member: Member, now: f64) {
+        self.last_member = now;
+        self.worst = self.worst.max(member.severity);
+        if let Some(known) = self.members.iter_mut().find(|m| m.id == member.id) {
+            // The same program again (its content changed): not a new program.
+            known.severity = member.severity;
+            return;
+        }
+        self.total += 1;
+        if self.members.len() < MAX_GROUP_MEMBERS {
+            self.members.push(member);
+        } else if member.severity >= Severity::Warning
+            && let Some(slot) = self
+                .members
+                .iter_mut()
+                .rev()
+                .find(|m| m.severity < Severity::Warning)
+        {
+            // An unsigned program takes the place of a signed one: it is never left out.
+            *slot = member;
+        }
+    }
+
+    /// The anomaly message: a header, then one path per line, the unsigned programs first, and
+    /// the number of those that are not listed.
+    fn message(&self) -> String {
+        let clean = |s: &str| -> String {
+            s.chars()
+                .map(|c| if c.is_control() { '?' } else { c })
+                .collect()
+        };
+        let (unsigned, signed): (Vec<&Member>, Vec<&Member>) = self
+            .members
+            .iter()
+            .partition(|m| m.severity >= Severity::Warning);
+        let room = GROUP_LISTED.saturating_sub(unsigned.len());
+        let listed: Vec<&Member> = unsigned
+            .into_iter()
+            .chain(signed.into_iter().take(room))
+            .collect();
+        let mut msg = format!("{} new programs in {}", self.total, clean(&self.dir));
+        for m in &listed {
+            msg.push('\n');
+            msg.push_str(&clean(&m.path));
+        }
+        let rest = self.total.saturating_sub(listed.len());
+        if rest > 0 {
+            msg.push_str(&format!("\n(and {rest} more)"));
+        }
+        msg
+    }
+}
+
+/// The folder of an executable: as displayed, and as compared (lower case on Windows, slashes
+/// unified). `None` when the path has no folder.
+fn parent_dir(os: Os, exe: &str) -> Option<(String, String)> {
+    let cut = match os {
+        Os::Linux => exe.rfind('/')?,
+        Os::Windows => exe.rfind(['/', '\\'])?,
+    };
+    if cut == 0 {
+        return None;
+    }
+    let dir = &exe[..cut];
+    let key = match os {
+        Os::Windows => windows_key(dir),
+        Os::Linux => dir.to_string(),
+    };
+    Some((dir.to_string(), key))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Programs of several processes
+// ---------------------------------------------------------------------------------------------
+
+/// The live programs that run as two or more processes, by (name, executable path as compared).
+/// A process whose executable is unknown belongs to no program: it is judged alone (R17).
+fn pooled_programs(h: &History, os: Os) -> HashMap<(String, String), Vec<&ProcSeries>> {
+    let mut pools: HashMap<(String, String), Vec<&ProcSeries>> = HashMap::new();
+    for s in h.procs.values() {
+        if let Some(exe) = program_exe(os, s.exe.as_deref()) {
+            pools.entry((s.name.clone(), exe)).or_default().push(s);
+        }
+    }
+    pools.retain(|_, members| members.len() >= 2);
+    pools
+}
+
+/// The processes of a program as one series whose memory is their sum, over the time every one of
+/// them has been sampled (a worker that starts is a real growth, but the older samples, taken
+/// without it, must not make it look like a ramp). `None` when there is not a single such
+/// sample. The series carries the oldest process's identity.
+fn pool_series(members: &[&ProcSeries], t: &Thresholds) -> Option<ProcSeries> {
+    let leader = members.iter().min_by_key(|s| (s.start_time, s.pid))?;
+    let newest = members
+        .iter()
+        .filter_map(|s| s.samples.back().map(|x| x.ts))
+        .fold(f64::MIN, f64::max);
+    // Timestamps are positive, so their bit patterns sort like the numbers.
+    let mut by_time: BTreeMap<u64, (f64, u64, usize)> = BTreeMap::new();
+    for s in members {
+        for x in s
+            .samples
+            .iter()
+            .filter(|x| x.ts >= newest - t.leak_window_secs - 1.0)
+        {
+            let slot = by_time.entry(x.ts.to_bits()).or_insert((x.ts, 0, 0));
+            slot.1 += x.mem;
+            slot.2 += 1;
+        }
+    }
+    let samples: VecDeque<ProcSample> = by_time
+        .into_values()
+        .filter(|(_, _, count)| *count == members.len())
+        .map(|(ts, mem, _)| ProcSample {
+            ts,
+            cpu: 0.0,
+            mem,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            state: ProcState::Running,
+            children: 0,
+        })
+        .collect();
+    let first = samples.front()?.ts;
+    Some(ProcSeries {
+        pid: leader.pid,
+        name: leader.name.clone(),
+        exe: leader.exe.clone(),
+        ppid: leader.ppid,
+        start_time: leader.start_time,
+        first_seen: first,
+        last_seen: samples.back()?.ts,
+        samples,
+        alive: true,
+    })
+}
+
 /// Stateful analyzer: follows anomaly **episodes** (see [`EPISODE_HOLD_SECS`]) and the history of
 /// quick terminations (crash loops).
 pub struct Analyzer {
     episodes: HashMap<EpisodeKey, Episode>,
-    /// Quick exits by program (name, executable path).
-    short_exits: HashMap<(String, Option<String>), VecDeque<f64>>,
-    /// Name and executable of every live process at the previous cycle: an exit event only
-    /// carries the PID and the name, and the process is gone from the history by then.
-    exes: HashMap<Pid, (String, Option<String>)>,
+    /// Quick exits by program (name, executable path) and parent.
+    short_exits: HashMap<ExitKey, QuickExits>,
+    /// What the live processes were at the previous cycle (see [`ProcMeta`]); bounded by
+    /// [`MAX_PROC_CACHE`].
+    proc_cache: HashMap<Pid, ProcMeta>,
     /// Episodes listed in `active` but not detected this cycle: (pid, kind, since bits).
     held: HashSet<(Pid, AnomalyKind, u64)>,
     next_unique: u64,
@@ -532,7 +939,7 @@ impl Analyzer {
         Self {
             episodes: HashMap::new(),
             short_exits: HashMap::new(),
-            exes: HashMap::new(),
+            proc_cache: HashMap::new(),
             held: HashSet::new(),
             next_unique: 0,
             active: Vec::new(),
@@ -575,6 +982,33 @@ impl Analyzer {
         let now = Self::cycle_time(h);
         let mut found: Vec<Detection> = Vec::new();
 
+        // A program of several processes (a database and its workers) leaks as a whole: its
+        // memory is judged once, summed, and not process by process.
+        let pools = pooled_programs(h, self.os);
+        let pooled: HashSet<Pid> = pools.values().flatten().map(|s| s.pid).collect();
+        for ((name, exe), members) in &pools {
+            let Some(total) = pool_series(members, t) else {
+                continue;
+            };
+            if let Some((severity, message)) = check_memory_leak(&total, t) {
+                found.push(Detection {
+                    key: EpisodeKey::Program {
+                        name: name.clone(),
+                        exe: Some(exe.clone()),
+                        kind: AnomalyKind::MemoryLeak,
+                    },
+                    pid: total.pid,
+                    name: name.clone(),
+                    kind: AnomalyKind::MemoryLeak,
+                    severity,
+                    message: format!("{message}, {} processes together", members.len()),
+                    exe: total.exe.clone(),
+                    start_time: total.start_time,
+                    since: now,
+                });
+            }
+        }
+
         for s in h.procs.values() {
             let mut add = |kind: AnomalyKind, r: Option<(Severity, String)>| {
                 if let Some((severity, message)) = r {
@@ -597,7 +1031,9 @@ impl Analyzer {
             };
             add(AnomalyKind::SustainedCpu, check_sustained_cpu(s, t));
             add(AnomalyKind::MemoryHog, check_memory_hog(s, mem_total, t));
-            add(AnomalyKind::MemoryLeak, check_memory_leak(s, t));
+            if !pooled.contains(&s.pid) {
+                add(AnomalyKind::MemoryLeak, check_memory_leak(s, t));
+            }
             add(AnomalyKind::IoStorm, check_io_storm(s, t));
             add(AnomalyKind::ForkBomb, check_fork_bomb(s, t));
             add(
@@ -627,59 +1063,99 @@ impl Analyzer {
             );
         }
 
-        // Crash loops: repeated quick terminations of the same program (name and executable).
+        // Crash loops: repeated quick terminations of the same program (executable path) started
+        // by the same parent.
         for e in events
             .iter()
-            .filter(|e| e.kind == ProcEventKind::Exited && e.lifetime < 30.0)
+            .filter(|e| e.kind == ProcEventKind::Exited && e.lifetime < QUICK_EXIT_SECS)
         {
-            let exe = self
-                .exes
-                .get(&e.pid)
-                .filter(|(name, _)| *name == e.name)
-                .and_then(|(_, exe)| program_exe(self.os, exe.as_deref()));
-            self.short_exits
-                .entry((e.name.clone(), exe))
-                .or_default()
-                .push_back(e.ts);
+            let meta = self.proc_cache.get(&e.pid).filter(|m| m.name == e.name);
+            let exe = meta.and_then(|m| program_exe(self.os, m.exe.as_deref()));
+            // Without a readable executable the parent does not tell the program apart either.
+            let (parent, parent_name) = match (&exe, meta) {
+                (Some(_), Some(m)) => (m.ppid, m.parent_name.clone()),
+                _ => (None, None),
+            };
+            let quick = self
+                .short_exits
+                .entry(ExitKey {
+                    name: e.name.clone(),
+                    exe,
+                    parent,
+                })
+                .or_default();
+            quick.parent_name = parent_name;
+            quick.times.push_back(e.ts);
         }
         let cutoff = now - t.crash_loop_window_secs;
         self.short_exits.retain(|_, q| {
-            while q.front().is_some_and(|ts| *ts < cutoff) {
-                q.pop_front();
+            while q.times.front().is_some_and(|ts| *ts < cutoff) {
+                q.times.pop_front();
             }
-            !q.is_empty()
+            !q.times.is_empty()
         });
-        for ((name, exe), q) in &self.short_exits {
+        // The worst reading of each program: (severity, number of exits).
+        let mut loops: HashMap<(String, Option<String>), (Severity, usize)> = HashMap::new();
+        for (key, q) in &self.short_exits {
             // Exits whose executable could not be read (zombie, gone during the enumeration)
             // may belong to any program of that name: they count for the ones whose path is
             // known, and for a program of its own only when no path is known at all.
-            let unknown = match exe {
+            let unknown = match &key.exe {
                 Some(_) => self
                     .short_exits
-                    .get(&(name.clone(), None))
-                    .map_or(0, VecDeque::len),
+                    .get(&ExitKey {
+                        name: key.name.clone(),
+                        exe: None,
+                        parent: None,
+                    })
+                    .map_or(0, |u| u.times.len()),
                 None if self
                     .short_exits
                     .keys()
-                    .any(|(n, e)| n == name && e.is_some()) =>
+                    .any(|k| k.name == key.name && k.exe.is_some()) =>
                 {
                     continue;
                 }
                 None => 0,
             };
-            let exits = q.len() + unknown;
+            let exits = q.times.len() + unknown;
             if exits < t.crash_loop_count {
                 continue;
             }
+            // A system tool that scripts start all the time is never a crash loop (by path).
+            if key
+                .exe
+                .as_deref()
+                .is_some_and(|exe| is_short_lived_tool(self.os, exe))
+            {
+                continue;
+            }
+            let severity = crash_loop_severity(
+                self.os,
+                key.exe.as_deref(),
+                key.parent,
+                q.parent_name.as_deref(),
+            );
+            let worst = loops
+                .entry((key.name.clone(), key.exe.clone()))
+                .or_insert((severity, exits));
+            *worst = (*worst).max((severity, exits));
+        }
+        for ((name, exe), (severity, exits)) in loops {
             // The program's most recent process, if any (otherwise 0).
             let latest = h
                 .procs
                 .values()
                 .filter(|s| {
-                    s.name == *name
-                        && (exe.is_none() || program_exe(self.os, s.exe.as_deref()) == *exe)
+                    s.name == name
+                        && (exe.is_none() || program_exe(self.os, s.exe.as_deref()) == exe)
                 })
                 .max_by_key(|s| (s.start_time, s.pid));
+            let origin = if severity == Severity::Info {
+                ", started again and again by a shell or a build tool"
+            } else {
+                ""
+            };
             found.push(Detection {
                 key: EpisodeKey::Program {
                     name: name.clone(),
@@ -687,14 +1163,14 @@ impl Analyzer {
                     kind: AnomalyKind::CrashLoop,
                 },
                 pid: latest.map_or(0, |s| s.pid),
-                name: name.clone(),
+                name,
                 kind: AnomalyKind::CrashLoop,
-                severity: Severity::Warning,
+                severity,
                 message: format!(
-                    "{} quick exits (< 30 s) in {:.0} s",
-                    exits, t.crash_loop_window_secs
+                    "{exits} quick exits (< {QUICK_EXIT_SECS:.0} s) in {:.0} s{origin}",
+                    t.crash_loop_window_secs
                 ),
-                exe: exe.clone().or_else(|| latest.and_then(|s| s.exe.clone())),
+                exe: exe.or_else(|| latest.and_then(|s| s.exe.clone())),
                 start_time: latest.map_or(0, |s| s.start_time),
                 since: now,
             });
@@ -719,7 +1195,7 @@ impl Analyzer {
                 e.last_detected = now;
             }
         }
-        self.remember_exes(h);
+        self.remember_procs(h);
         self.settle(h, now);
         fresh
     }
@@ -737,6 +1213,20 @@ impl Analyzer {
             }
             let series = h.procs.get(&a.pid).filter(|s| s.name == a.name);
             let start_time = series.map_or(0, |s| s.start_time);
+            // The new applications of one folder are one episode (never an impersonation).
+            if a.kind == AnomalyKind::NewApplication
+                && a.pid != 0
+                && let Some(exe) = series.and_then(|s| s.exe.as_deref())
+                && let Some((dir, dir_key)) = parent_dir(self.os, exe)
+            {
+                let member = Member {
+                    id: program_exe(self.os, Some(exe)).unwrap_or_default(),
+                    path: exe.to_string(),
+                    severity: a.severity,
+                };
+                kept.extend(self.record_group(now, a, start_time, (dir, dir_key), member));
+                continue;
+            }
             let key = if a.kind == AnomalyKind::Impersonation {
                 self.next_unique += 1;
                 EpisodeKey::Unique(self.next_unique)
@@ -768,6 +1258,65 @@ impl Analyzer {
         kept
     }
 
+    /// Adds a new application to the episode of its folder: the first one starts it, the next
+    /// ones seen within [`NEW_APP_GROUP_SECS`] join it, and it is new again only when the worst
+    /// severity of the group rises. A group whose last program is older than that is left as it
+    /// is (still listed, still alive while its program lives) and a new one starts.
+    fn record_group(
+        &mut self,
+        now: f64,
+        a: Anomaly,
+        start_time: u64,
+        (dir, dir_key): (String, String),
+        member: Member,
+    ) -> Option<Anomaly> {
+        let key = EpisodeKey::Group { dir: dir_key };
+        let stale = self
+            .episodes
+            .get(&key)
+            .and_then(|e| e.group.as_ref())
+            .is_some_and(|g| now - g.last_member >= NEW_APP_GROUP_SECS);
+        if stale && let Some(old) = self.episodes.remove(&key) {
+            self.next_unique += 1;
+            self.episodes
+                .insert(EpisodeKey::Unique(self.next_unique), old);
+        }
+        let exe = Some(member.path.clone());
+        if let Some(e) = self.episodes.get_mut(&key)
+            && let Some(g) = e.group.as_mut()
+        {
+            g.add(member, now);
+            e.last_detected = now;
+            let escalated = g.worst > e.peak;
+            e.peak = e.peak.max(g.worst);
+            e.exe = exe;
+            e.start_time = start_time;
+            let message = if g.total > 1 { g.message() } else { a.message };
+            e.anomaly = Anomaly {
+                pid: a.pid,
+                name: a.name,
+                kind: a.kind,
+                severity: g.worst,
+                message,
+                since: e.since,
+            };
+            return escalated.then(|| e.anomaly.clone());
+        }
+        let episode = Episode {
+            since: a.since,
+            last_detected: now,
+            peak: a.severity,
+            exe,
+            start_time,
+            external: true,
+            group: Some(Group::new(dir, member, now)),
+            anomaly: a,
+        };
+        let fresh = episode.anomaly.clone();
+        self.episodes.insert(key, episode);
+        Some(fresh)
+    }
+
     /// Matches a detection with its episode. Returns the anomaly when it is new: the episode
     /// starts, or the severity goes above the worst one of the episode so far.
     fn record(&mut self, now: f64, d: Detection, external: bool) -> Option<Anomaly> {
@@ -796,6 +1345,7 @@ impl Analyzer {
             exe: d.exe.clone(),
             start_time: d.start_time,
             external,
+            group: None,
             anomaly: anomaly(d.since, d),
         };
         let fresh = episode.anomaly.clone();
@@ -803,18 +1353,35 @@ impl Analyzer {
         Some(fresh)
     }
 
-    /// Forgets what the program table of the previous cycle held for processes that are gone
-    /// and learns the new ones.
-    fn remember_exes(&mut self, h: &History) {
-        self.exes.retain(|pid, _| h.procs.contains_key(pid));
+    /// Forgets what the previous cycle knew of processes that are gone and learns the new ones
+    /// (executable, parent), within [`MAX_PROC_CACHE`].
+    fn remember_procs(&mut self, h: &History) {
+        self.proc_cache.retain(|pid, _| h.procs.contains_key(pid));
         for s in h.procs.values() {
-            let known = self
-                .exes
-                .get(&s.pid)
-                .is_some_and(|(name, exe)| *name == s.name && *exe == s.exe);
-            if !known {
-                self.exes.insert(s.pid, (s.name.clone(), s.exe.clone()));
+            let previous = self.proc_cache.get(&s.pid);
+            // The parent may be gone by now: its name is then the one last seen.
+            let parent_name = s
+                .ppid
+                .and_then(|pp| h.procs.get(&pp))
+                .map(|p| p.name.clone())
+                .or_else(|| {
+                    previous
+                        .filter(|m| m.ppid == s.ppid)
+                        .and_then(|m| m.parent_name.clone())
+                });
+            let meta = ProcMeta {
+                name: s.name.clone(),
+                exe: s.exe.clone(),
+                ppid: s.ppid,
+                parent_name,
+            };
+            if previous.is_some_and(|m| *m == meta) {
+                continue;
             }
+            if previous.is_none() && self.proc_cache.len() >= MAX_PROC_CACHE {
+                continue;
+            }
+            self.proc_cache.insert(s.pid, meta);
         }
     }
 
@@ -836,7 +1403,13 @@ impl Analyzer {
             }
             // A clock that stepped back must not keep an episode alive for ever.
             e.last_detected = e.last_detected.min(now);
-            now - e.last_detected < EPISODE_HOLD_SECS
+            // A burst of new applications stays open for as long as a program can still join it.
+            let hold = if e.group.is_some() {
+                NEW_APP_GROUP_SECS.max(EPISODE_HOLD_SECS)
+            } else {
+                EPISODE_HOLD_SECS
+            };
+            now - e.last_detected < hold
         });
         if self.episodes.len() > MAX_EPISODES {
             let excess = self.episodes.len() - MAX_EPISODES;
@@ -1837,7 +2410,7 @@ mod tests {
         rig.step(5.0, vec![]);
         assert_eq!(rig.a.active.len(), 1);
         assert!(rig.a.is_held(&rig.a.active[0]));
-        rig.step(300.0, vec![]);
+        rig.step(NEW_APP_GROUP_SECS, vec![]);
         assert!(rig.a.active.is_empty());
         assert!(rig.a.episodes.is_empty());
     }

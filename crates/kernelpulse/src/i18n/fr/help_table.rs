@@ -3,7 +3,7 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "help_table.anomaly.crash_loop.body",
-        "Signalé quand un même programme se termine vite et redémarre {crash_count} fois en {crash_secs} s. Ce sont les valeurs par défaut ; elles se modifient dans les réglages.\n\nQue faire : le programme échoue dès son démarrage, ou quelque chose le relance sans cesse. Cherchez une mise à jour, consultez ses propres journaux, et arrêtez ce qui le relance si ce n'est pas utile.",
+        "Signalé quand un même programme se termine vite et redémarre {crash_count} fois en {crash_secs} s. Ce sont les valeurs par défaut ; elles se modifient dans les réglages.\n\nLa gravité dépend de qui lance le programme. Quand un interpréteur de commandes ou un outil de compilation le relance sans cesse (un script, une compilation), c'est une commande répétée plutôt qu'un programme qui échoue : il est listé en Info et jamais notifié, sauf s'il se trouve dans un dossier temporaire ou de téléchargements, où il reste en Attention. Quand un gestionnaire de services le relance, ou quand le parent est inconnu ou une application ordinaire (un navigateur qui lance ses auxiliaires), c'est une Attention. Une liste intégrée d'outils éphémères du système, reconnus à leur seul chemin système, n'est jamais signalée.\n\nQue faire : le programme échoue dès son démarrage, ou quelque chose le relance sans cesse. Cherchez une mise à jour, consultez ses propres journaux, et arrêtez ce qui le relance si ce n'est pas utile.",
     ),
     (
         "help_table.anomaly.crash_loop.title",
