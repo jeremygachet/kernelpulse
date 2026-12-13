@@ -898,10 +898,23 @@ mod tests {
                 .unwrap()
                 .len()
         };
-        // 40 s of cycles: the file is hashed, no write of the buffer is due yet.
-        for _ in 0..8 {
+        // The first cycle sees the program and starts its hash; the hash is collected at the
+        // same instant, however long the worker takes (bounded wait, no time passes for the
+        // collector).
+        collector.cycle();
+        assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
+        let now = 1_700_000_005.0;
+        for _ in 0..2_000 {
+            let store = collector.store.as_ref().unwrap();
+            collector.exe_watcher.hash_step(store, now).unwrap();
+            if !collector.exe_watcher.hashing_in_flight() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // 40 s of cycles: no write of the buffer is due yet.
+        for _ in 0..7 {
             collector.cycle();
-            std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
         assert!(!collector.exe_watcher.hashing_in_flight());
