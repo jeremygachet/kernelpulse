@@ -112,3 +112,97 @@ pub trait MaintenanceRunner: Send + Sync {
     /// interface writes only when no collector runs, and reads the settings itself).
     fn reload_settings(&self) -> anyhow::Result<()>;
 }
+
+/// What waits in the write buffer of the collector. Counts are unsigned, timestamps are Unix
+/// seconds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PendingInfo {
+    /// Rows waiting to be written.
+    pub rows: u64,
+    /// Their approximate size in memory (bytes).
+    pub bytes: u64,
+    /// When the oldest waiting row was recorded.
+    pub since_ts: f64,
+    /// When the next write is planned.
+    pub next_flush_ts: f64,
+    /// Rows abandoned since the collector started because the buffer was full.
+    pub dropped_total: u64,
+    /// Why the last write failed, while it keeps failing.
+    pub last_error: Option<String>,
+}
+
+/// Outcome of a write asked for with [`WriteControl::flush_now`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct FlushReport {
+    pub rows_written: u64,
+    pub at_ts: f64,
+}
+
+/// Looks at and drives the write buffer of the collector on behalf of the interface, which never
+/// writes the history itself while a collector runs. Both calls may block (they talk to the
+/// collector): the interface runs them on a worker thread.
+pub trait WriteControl: Send + Sync {
+    /// What is waiting to be written.
+    fn pending(&self) -> anyhow::Result<PendingInfo>;
+    /// Write the buffer now.
+    fn flush_now(&self) -> anyhow::Result<FlushReport>;
+}
+
+/// The control used while no collector is reachable: every call fails with "unavailable".
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoWriteControl;
+
+impl WriteControl for NoWriteControl {
+    fn pending(&self) -> anyhow::Result<PendingInfo> {
+        anyhow::bail!("the collector is not available")
+    }
+
+    fn flush_now(&self) -> anyhow::Result<FlushReport> {
+        anyhow::bail!("the collector is not available")
+    }
+}
+
+#[cfg(test)]
+mod write_control_tests {
+    use super::*;
+
+    #[test]
+    fn pending_info_and_flush_report_roundtrip_postcard() {
+        let info = PendingInfo {
+            rows: 312,
+            bytes: 31_200,
+            since_ts: 1_700_000_000.5,
+            next_flush_ts: 1_700_000_120.25,
+            dropped_total: 40,
+            last_error: Some("disk full".to_string()),
+        };
+        let bytes = postcard::to_stdvec(&info).expect("encode");
+        assert_eq!(
+            postcard::from_bytes::<PendingInfo>(&bytes).expect("decode"),
+            info
+        );
+
+        let none = PendingInfo::default();
+        let bytes = postcard::to_stdvec(&none).expect("encode");
+        assert_eq!(
+            postcard::from_bytes::<PendingInfo>(&bytes).expect("decode"),
+            none
+        );
+
+        let report = FlushReport {
+            rows_written: 312,
+            at_ts: 1_700_000_030.0,
+        };
+        let bytes = postcard::to_stdvec(&report).expect("encode");
+        assert_eq!(
+            postcard::from_bytes::<FlushReport>(&bytes).expect("decode"),
+            report
+        );
+    }
+
+    #[test]
+    fn no_write_control_reports_unavailable() {
+        assert!(NoWriteControl.pending().is_err());
+        assert!(NoWriteControl.flush_now().is_err());
+    }
+}
