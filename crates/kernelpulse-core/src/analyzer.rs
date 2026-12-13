@@ -2648,6 +2648,75 @@ mod tests {
         assert!(at <= 120.0, "reported after {at:.0} s");
     }
 
+    /// A command restarted by a **fresh wrapper each attempt** (`sh -c ...`): every attempt has
+    /// its own parent PID, which must not hide the loop.
+    fn wrapped_loop(
+        rig: &mut Rig,
+        wrapper: (&str, &str),
+        name: &str,
+        exe: &str,
+        cycles: u32,
+    ) -> Vec<Anomaly> {
+        let mut fresh = Vec::new();
+        for i in 0..cycles {
+            let mut wrap = ep_proc(
+                3_000 + i,
+                wrapper.0,
+                wrapper.1,
+                30_000 + u64::from(i),
+                CALM_MEM,
+            );
+            wrap.ppid = Some(SHELL_PID);
+            let procs = vec![
+                shell(),
+                wrap.clone(),
+                child_of(&wrap, 1_000 + i, name, exe, 10_000 + u64::from(i)),
+            ];
+            let new = rig.step(5.0, procs);
+            // The wrappers are quick exits too: only the command itself is looked at here.
+            fresh.extend(
+                of_kind(&new, AnomalyKind::CrashLoop)
+                    .into_iter()
+                    .filter(|a| a.name == name)
+                    .cloned(),
+            );
+        }
+        fresh
+    }
+
+    #[test]
+    fn crash_loop_is_detected_when_every_attempt_has_a_fresh_parent() {
+        // A program outside the temporary folders under a new `sh -c` each time: Info, but seen.
+        let mut rig = Rig::new();
+        let fresh = wrapped_loop(
+            &mut rig,
+            ("sh", "/usr/bin/sh"),
+            "mytool",
+            "/opt/mytool/bin/mytool",
+            40,
+        );
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Info);
+        let seen = of_kind(&rig.a.active, AnomalyKind::CrashLoop);
+        assert_eq!(seen.iter().filter(|a| a.name == "mytool").count(), 1);
+        // A temporary binary under the same wrappers keeps the Warning (the former behaviour).
+        let mut rig = Rig::new();
+        let fresh = wrapped_loop(&mut rig, ("sh", "/usr/bin/sh"), "mytool", "/tmp/mytool", 40);
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Warning);
+        // A wrapper that is not a shell (an ordinary application) is Warning too.
+        let mut rig = Rig::new();
+        let fresh = wrapped_loop(
+            &mut rig,
+            ("launcher", "/opt/launcher/launcher"),
+            "mytool",
+            "/opt/mytool/bin/mytool",
+            40,
+        );
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Warning);
+    }
+
     #[test]
     fn parent_cache_is_bounded_and_refreshed() {
         let mut rig = Rig::new();
