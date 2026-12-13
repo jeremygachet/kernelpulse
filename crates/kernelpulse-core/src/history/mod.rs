@@ -1,6 +1,7 @@
 //! History: in-memory ring buffer (graphs, detection) + persistent SQLite storage.
 
 pub mod apps;
+pub mod buffer;
 pub mod known_exe;
 pub mod purge;
 pub mod rollup;
