@@ -5,10 +5,19 @@
 //! SIGINT, SIGTERM and SIGHUP (Linux) or the console control events (Windows: Ctrl+C,
 //! Ctrl+Break, closing the console, logoff, shutdown) set an `AtomicBool`; the loop then ends and
 //! flushes. Call [`mark_complete`] once the flush is done.
+//!
+//! On Windows the console handler and the hidden window of [`super::session_end`] both hold the
+//! system back until that call, through the shared [`wait_complete`].
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// Set by [`mark_complete`]: the orderly shutdown (final flush included) is finished.
+static COMPLETE: AtomicBool = AtomicBool::new(false);
+/// How often a waiter looks at the completion flag.
+const POLL: Duration = Duration::from_millis(25);
 
 /// Makes the stop requests of the system set `flag`. Call it once, early in `main`; a second
 /// call replaces the flag. The flag is kept for the lifetime of the process.
@@ -17,10 +26,35 @@ pub fn install_handler(flag: Arc<AtomicBool>) -> io::Result<()> {
 }
 
 /// Tells the handler that the orderly shutdown is finished. On Windows the system ends the
-/// process as soon as its control handler returns, so the handler waits (a few seconds at most)
-/// for this call; elsewhere it does nothing.
+/// process as soon as its control handler (or the session-end window) returns, so the handler
+/// waits (a few seconds at most) for this call through [`wait_complete`]; elsewhere nobody
+/// waits for it.
 pub fn mark_complete() {
-    imp::mark_complete();
+    COMPLETE.store(true, Ordering::Release);
+}
+
+/// Waits until [`mark_complete`] has been called, `timeout` at most. Returns true when it was.
+/// Used by the handlers that must not return before the final flush (Windows: the console
+/// control handler and the session-end window, since the system ends the process when they
+/// return).
+pub fn wait_complete(timeout: Duration) -> bool {
+    wait_until_set(&COMPLETE, timeout)
+}
+
+/// Waits until `flag` is set, `timeout` at most; true when it was. Polls, so that it can run on
+/// a thread the system lends to a handler (no lock is held).
+pub fn wait_until_set(flag: &AtomicBool, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if flag.load(Ordering::Acquire) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(POLL.min(deadline - now));
+    }
 }
 
 #[cfg(unix)]
@@ -61,8 +95,6 @@ mod imp {
         }
         Ok(())
     }
-
-    pub fn mark_complete() {}
 }
 
 #[cfg(windows)]
@@ -70,7 +102,7 @@ mod imp {
     use std::io;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
@@ -79,7 +111,6 @@ mod imp {
 
     /// See the Unix implementation: a leaked `Arc<AtomicBool>`.
     static FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
-    static COMPLETE: AtomicBool = AtomicBool::new(false);
     /// Windows gives a control handler about five seconds before it ends the process anyway.
     const WAIT_FOR_COMPLETION: Duration = Duration::from_secs(4);
 
@@ -114,10 +145,7 @@ mod imp {
             event,
             CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
         ) {
-            let deadline = Instant::now() + WAIT_FOR_COMPLETION;
-            while !COMPLETE.load(Ordering::Acquire) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(25));
-            }
+            super::wait_complete(WAIT_FOR_COMPLETION);
         }
         1
     }
@@ -132,10 +160,6 @@ mod imp {
             Ok(())
         }
     }
-
-    pub fn mark_complete() {
-        COMPLETE.store(true, Ordering::Release);
-    }
 }
 
 /// Other platforms are not targeted.
@@ -148,6 +172,4 @@ mod imp {
     pub fn install_handler(_flag: Arc<AtomicBool>) -> io::Result<()> {
         Ok(())
     }
-
-    pub fn mark_complete() {}
 }

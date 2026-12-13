@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod autostart;
+pub mod flush;
 pub mod lock;
 pub mod notify;
 pub mod run;
