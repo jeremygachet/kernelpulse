@@ -143,8 +143,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Statut | Nombre |
 |---|---|
 | Backlog | 5 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 1 |
 | Fusionné | 8 |
 | Bloqué | 0 |
@@ -189,7 +189,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | W5 | IPC : lignes en attente + « Écrire maintenant » + courbes d'historique prolongées | Opus high | M | W4, U1, U4, G2 | Backlog | lot1b-W5-ipc-pending | — | — | Relecteur Opus medium ; `PROTO_VERSION` 1 → 2 (refus strict, bandeau de version) ; fichiers IPC après W3 et W4 ; consomme U1 et `help::next_step` (U4) ; `ui/mod.rs` après G2 |
-| G2 | Visite guidée : surcouche, ancres, clavier, accessibilité | Sonnet high | M | G1, U1 | Prêt | lot1b-G2-tour-overlay | — | 2026-12-13 14:56 | `gui/ui/mod.rs` après U1 ; navigation entre écrans et restauration ; W5 passe après G2 |
+| G2 | Visite guidée : surcouche, ancres, clavier, accessibilité | Sonnet high | M | G1, U1 | En cours (agent) | lot1b-G2-tour-overlay | — | 2026-12-13 15:00 | `gui/ui/mod.rs` après U1 ; navigation entre écrans et restauration ; W5 passe après G2 |
 
 ### Vague B4
 
@@ -483,3 +483,4 @@ Le plus récent en dernier.
 - 2026-12-13 14:56 — G1 : En revue (agent neuf) → Fusionné (fusion 083a5eb)
 - 2026-12-13 14:56 — G2 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 15:00 — U4 : En revue (agent neuf) → Fusionné (fusion a8df396)
+- 2026-12-13 15:00 — G2 : Prêt → En cours (agent)
