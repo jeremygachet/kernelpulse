@@ -106,6 +106,12 @@ impl Default for RetentionUi {
 }
 
 impl RetentionUi {
+    /// Closes the purge confirmation without running anything (a guided tour never stacks on
+    /// another window).
+    pub fn dismiss_confirmation(&mut self) {
+        self.confirm_purge = false;
+    }
+
     /// A manual purge is running.
     pub fn purging(&self) -> bool {
         self.purge.is_some()
@@ -404,7 +410,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     app.retention_ui.preset = Some(selected);
-    if ask_purge {
+    // Never a second window over a guided-tour card.
+    if ask_purge && !app.tour.is_active() {
         app.retention_ui.confirm_purge = true;
     }
     confirm_window(app, ui.ctx());
