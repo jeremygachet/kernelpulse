@@ -33,6 +33,22 @@ const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 /// `PRAGMA auto_vacuum` value of the incremental mode.
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
+/// Free pages (4 MiB) the periodic maintenance keeps for the next inserts, or a tenth of the
+/// file when that is more (see [`Store::periodic_maintenance`]).
+const FREE_PAGES_KEPT: u32 = 1_024;
+
+/// CPU / memory curve of a program: `?1` start of the period, `?2` bucket width, `?3` name.
+const PROGRAM_CURVE_SQL: &str = "WITH u(ts, cpu, mem, w) AS (
+         SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
+         WHERE ts >= ?1 AND name = ?3 GROUP BY ts
+         UNION ALL
+         SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
+         UNION ALL
+         SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
+     )
+     SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+            SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+     FROM u GROUP BY b ORDER BY b";
 
 /// Reports the free disk space (bytes) where a path lives, `None` when unknown.
 type FreeSpaceProbe<'a> = dyn Fn(&Path) -> Option<u64> + 'a;
@@ -248,11 +264,12 @@ impl Store {
 
     /// Same as [`Store::open`], with the free-space probe injected (tests).
     ///
-    /// A v1 database (the prototype's, `user_version` 0) is migrated to v2 in one transaction,
-    /// then converted to `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole
-    /// file: it is blocking and may need up to twice the size of the database in free disk
-    /// space, so it runs only if `free_space(path)` reports at least that much. Otherwise it is
-    /// postponed (and logged) to a later opening.
+    /// An older database (the prototype's v1, `user_version` 0, or a v2) is migrated to the
+    /// current schema in one transaction. A v1 one is then converted to
+    /// `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole file: it is
+    /// blocking and may need up to twice the size of the database in free disk space, so it runs
+    /// only if `free_space(path)` reports at least that much. Otherwise it is postponed (and
+    /// logged) to a later opening.
     pub fn open_with_free_space(
         path: &Path,
         free_space: &dyn Fn(&Path) -> Option<u64>,
@@ -288,7 +305,8 @@ impl Store {
 
     /// Opens an existing database without write access. Fails if the file does not exist.
     ///
-    /// A database older than schema v2 is migrated first, through a short write opening. That
+    /// A database older than the current schema is migrated first, through a short write
+    /// opening (v2 to v3 drops one index: no row is copied). That
     /// opening never runs the one-off `VACUUM` of the incremental auto-vacuum conversion (a
     /// blocking pass over the whole file, unacceptable on the interface thread): the collector's
     /// own opening does it.
@@ -416,24 +434,69 @@ impl Store {
         Ok(())
     }
 
-    /// Periodic maintenance of the database, called by the collector every 10 minutes and by
-    /// `DirectMaintenance`: roll-ups, purge of what is expired, size ceiling, then a bounded
-    /// recovery of the free pages. The time of the run is stored in `meta`
-    /// (see [`Store::last_maintenance_ts`]).
+    /// Maintenance asked for ("Maintenance now", and `DirectMaintenance` when no collector
+    /// runs): roll-ups, purge of what is expired, size ceiling, then a bounded recovery of the
+    /// free pages. The time of the run is stored in `meta` (see [`Store::last_maintenance_ts`]).
     pub fn maintenance(&mut self, now: f64, policy: &RetentionPolicy) -> Result<MaintenanceReport> {
+        let purged = self.expire(now, policy)?;
+        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        self.record_maintenance(now)?;
+        Ok(MaintenanceReport {
+            purged_rows: purged,
+            size_bytes: self.size_bytes()?,
+        })
+    }
+
+    /// The collector's hourly maintenance: the same steps, but it writes only what has to be.
+    /// The free pages a purge leaves are kept for the next inserts (giving them back to the
+    /// file system moves the pages at the end of the file into the holes, hundreds of pages
+    /// every run); only a reserve over [`FREE_PAGES_KEPT`] pages or a tenth of the file, or a
+    /// file over its size ceiling, is given back. A run that changed nothing does not record
+    /// its time either: an idle run writes nothing.
+    pub fn periodic_maintenance(
+        &mut self,
+        now: f64,
+        policy: &RetentionPolicy,
+    ) -> Result<MaintenanceReport> {
+        let before = self.conn.total_changes();
+        let purged = self.expire(now, policy)?;
+        let (free, pages): (i64, i64) = self.conn.query_row(
+            "SELECT freelist_count, page_count FROM pragma_freelist_count(), pragma_page_count()",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let kept = (pages / 10).max(i64::from(FREE_PAGES_KEPT));
+        let over_ceiling = self.size_bytes()? > u64::from(policy.max_db_mb) * 1024 * 1024;
+        let excess = if over_ceiling { free } else { free - kept };
+        let reclaimed = excess > 0;
+        if reclaimed {
+            let max_pages = excess.min(i64::from(super::purge::VACUUM_PAGES_PER_RUN));
+            self.reclaim_free_pages(max_pages as u32)?;
+        }
+        if reclaimed || self.conn.total_changes() != before {
+            self.record_maintenance(now)?;
+        }
+        Ok(MaintenanceReport {
+            purged_rows: purged,
+            size_bytes: self.size_bytes()?,
+        })
+    }
+
+    /// Roll-ups, purge and size ceiling; returns the number of rows deleted.
+    fn expire(&mut self, now: f64, policy: &RetentionPolicy) -> Result<u64> {
         self.rollup(now, policy)?;
         let purged = self.purge(now, policy)?;
         let capped = self.enforce_size_cap(u64::from(policy.max_db_mb) * 1024 * 1024)?;
-        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        Ok((purged + capped) as u64)
+    }
+
+    fn record_maintenance(&self, now: f64) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![META_LAST_MAINTENANCE, now.to_string()],
         )?;
-        Ok(MaintenanceReport {
-            purged_rows: (purged + capped) as u64,
-            size_bytes: self.size_bytes()?,
-        })
+        Ok(())
     }
 
     /// Time (epoch seconds) of the last complete maintenance run, if any.
@@ -543,19 +606,7 @@ impl Store {
     ) -> Result<Vec<(f64, f64, f64)>> {
         let until = crate::model::now_ts();
         let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let mut stmt = self.conn.prepare(
-            "WITH u(ts, cpu, mem, w) AS (
-                 SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
-                 WHERE ts >= ?1 AND name = ?3 GROUP BY ts
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
-             )
-             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
-                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
-             FROM u GROUP BY b ORDER BY b",
-        )?;
+        let mut stmt = self.conn.prepare(PROGRAM_CURVE_SQL)?;
         let rows = stmt.query_map(params![since, width, name], |r| {
             Ok((r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
@@ -964,6 +1015,37 @@ mod tests {
             severity,
             message: "synthetic".into(),
             since: ts,
+        }
+    }
+
+    /// Plan of `sql` with three parameters bound, one line per step.
+    fn query_plan(store: &Store, sql: &str) -> Vec<String> {
+        let mut stmt = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params![0.0, 60.0, "firefox"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// W7: the per-program curve reads the raw samples of the period through the time index,
+    /// the only index of `process_samples` (schema v3): never a full scan of the table.
+    #[test]
+    fn per_process_curve_query_uses_an_index() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = query_plan(&store, PROGRAM_CURVE_SQL);
+        let raw: Vec<&String> = plan
+            .iter()
+            .filter(|l| l.contains("process_samples"))
+            .collect();
+        assert!(!raw.is_empty(), "{plan:?}");
+        for line in raw {
+            assert!(
+                line.starts_with("SEARCH process_samples USING INDEX idx_proc_ts (ts>?)"),
+                "the raw tier must be searched by time, plan: {plan:?}"
+            );
         }
     }
 

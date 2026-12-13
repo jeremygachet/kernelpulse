@@ -367,6 +367,77 @@ fn pending_response_is_size_capped() {
     assert!(!got.is_empty());
 }
 
+/// W7: fifteen minutes of buffer at twice the rate W6 measured on a busy machine (one window of
+/// 45 processes every 30 s, one system row every 10 s, and about 1 420 events with long command
+/// lines every 5 min). The events alone are several times the byte cap; the curves of the
+/// History view read only the system and process rows, which must reach the newest instant.
+#[test]
+fn pending_keeps_the_newest_curve_rows_at_fifteen_minutes() {
+    let mut rows = Vec::new();
+    for k in 0..90 {
+        let ts = T0 + 10.0 * f64::from(k);
+        rows.push(system_row(ts, 5.0, 1 << 30));
+        if k % 3 == 2 {
+            rows.push(PendingRow::Processes {
+                ts,
+                rows: (0..45)
+                    .map(|p| process_row(1_000 + p, &format!("proc-{p}"), 1.0, 1 << 20))
+                    .collect(),
+            });
+        }
+        for e in 0..47 {
+            rows.push(event_row(ts + f64::from(e) * 0.2, &"a".repeat(640)));
+        }
+    }
+    let newest_system = rows
+        .iter()
+        .rev()
+        .find(|r| matches!(r, PendingRow::System(_)))
+        .cloned()
+        .unwrap();
+    let newest_window = rows
+        .iter()
+        .rev()
+        .find(|r| matches!(r, PendingRow::Processes { .. }))
+        .cloned()
+        .unwrap();
+    let curve_rows: Vec<PendingRow> = rows
+        .iter()
+        .filter(|r| matches!(r, PendingRow::System(_) | PendingRow::Processes { .. }))
+        .cloned()
+        .collect();
+    let rig = rig(rows);
+    let pending = rig.control().pending_rows(0.0).unwrap();
+
+    // The bound of the answer still holds.
+    assert!(pending.truncated, "the events do not all fit");
+    let count: usize = pending.rows.iter().map(PendingRow::row_count).sum();
+    let bytes: usize = pending
+        .rows
+        .iter()
+        .map(|r| postcard::to_stdvec(r).unwrap().len())
+        .sum();
+    assert!(count <= MAX_PENDING_ROWS, "{count} rows sent");
+    assert!(bytes <= MAX_PENDING_BYTES, "{bytes} bytes sent");
+    // Every curve row is there, up to the newest one.
+    assert!(pending.rows.contains(&newest_system), "newest system row");
+    assert!(
+        pending.rows.contains(&newest_window),
+        "newest process window"
+    );
+    let sent_curve: Vec<&PendingRow> = pending
+        .rows
+        .iter()
+        .filter(|r| matches!(r, PendingRow::System(_) | PendingRow::Processes { .. }))
+        .collect();
+    assert_eq!(sent_curve.len(), curve_rows.len(), "every curve row");
+    // Still in buffer order.
+    assert!(
+        pending.rows.windows(2).all(|w| w[0].ts() <= w[1].ts()),
+        "oldest first"
+    );
+}
+
 #[test]
 fn pending_rows_are_masked_by_the_server_too() {
     // The buffer holds rows already masked by the collector (end to end with the real buffer:

@@ -227,10 +227,24 @@ fn write_settings_file(json: &str) -> Settings {
 fn old_settings_file_without_flush_keys_loads_with_defaults() {
     let s = write_settings_file(r#"{"refresh_ms": 1000, "persist_top_n": 40}"#);
     assert_eq!(s.flush_interval_secs, 300);
-    assert_eq!(s.flush_max_rows, 5_000);
+    assert_eq!(s.flush_max_rows, 9_000);
     assert_eq!(s.persist_top_n, 40, "the other fields are kept");
     assert_eq!(Settings::default().flush_interval_secs, 300);
-    assert_eq!(Settings::default().flush_max_rows, 5_000);
+    assert_eq!(Settings::default().flush_max_rows, 9_000);
+}
+
+/// W7: the row cap was not chosen by the user when it equals the former default (5 000, saved
+/// with the rest of the settings): it follows the new default, so that the 15 min preset keeps
+/// its margin. Any other value is the user's own and stays.
+#[test]
+fn saved_former_default_row_cap_follows_the_new_default() {
+    let s = write_settings_file(r#"{"flush_interval_secs": 900, "flush_max_rows": 5000}"#);
+    assert_eq!(s.flush_max_rows, 9_000);
+    assert_eq!(s.flush_interval_secs, 900, "the other fields are kept");
+    let s = write_settings_file(r#"{"flush_max_rows": 4000}"#);
+    assert_eq!(s.flush_max_rows, 4_000, "a value of the user's own stays");
+    let s = write_settings_file(r#"{"flush_max_rows": 12000}"#);
+    assert_eq!(s.flush_max_rows, 12_000);
 }
 
 #[test]

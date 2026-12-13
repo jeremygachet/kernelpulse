@@ -5,7 +5,10 @@
 //! collection loop (hashing hundreds of binaries at the first collection would be an I/O spike).
 //! The SHA-256 is computed later by a background worker, one file per 10 s, at idle I/O
 //! priority; it only serves to tell a binary that was really replaced from one that was merely
-//! touched.
+//! touched. A computed hash is compared at once (the alert of a replaced binary does not wait),
+//! but it is written later, with the other waiting hashes, in one transaction: the collector
+//! calls [`ExeWatcher::write_hashes`] with each write of its buffer, and the watcher writes by
+//! itself once [`HASH_BATCH`] hashes wait. Nothing is written while nothing new is seen.
 //!
 //! The executables present at the very first collection are registered without a novelty alert
 //! (`meta.baseline_done`). The impersonation check (R2, [`catalog_check`], pure) runs on every
@@ -29,6 +32,9 @@ use crate::model::{Pid, ProcInfo};
 
 /// One file hashed per this many seconds.
 pub const HASH_INTERVAL_SECS: f64 = 10.0;
+/// Computed hashes kept in memory at most before they are written without waiting for the
+/// next write of the buffer (a first collection can take an hour of hashing).
+pub const HASH_BATCH: usize = 64;
 
 const META_BASELINE_DONE: &str = "baseline_done";
 
@@ -92,6 +98,20 @@ impl Store {
         mtime: f64,
         now: f64,
     ) -> Result<Observation> {
+        self.observe_executable_with(path, name, size, mtime, now, None)
+    }
+
+    /// [`Store::observe_executable`] for a file whose hash was computed but not written yet
+    /// (`unwritten`): if the file changed, that hash is the previous one to compare with.
+    fn observe_executable_with(
+        &self,
+        path: &Path,
+        name: &str,
+        size: u64,
+        mtime: f64,
+        now: f64,
+        unwritten: Option<&str>,
+    ) -> Result<Observation> {
         self.ensure_known_executables()?;
         let key = path_key(path);
         let size = i64::try_from(size).unwrap_or(i64::MAX);
@@ -118,9 +138,9 @@ impl Store {
                 self.conn.execute(
                     "UPDATE known_executables
                      SET name = ?2, size = ?3, mtime = ?4,
-                         prev_sha256 = COALESCE(sha256, prev_sha256), sha256 = NULL
+                         prev_sha256 = COALESCE(sha256, ?5, prev_sha256), sha256 = NULL
                      WHERE path = ?1",
-                    params![key, name, size, mtime],
+                    params![key, name, size, mtime, unwritten],
                 )?;
                 Ok(Observation::Changed)
             }
@@ -146,27 +166,50 @@ impl Store {
     /// Records the SHA-256 of an executable (an empty string marks a file that cannot be read,
     /// so that it is not retried forever) and says whether it differs from the previous one.
     pub fn set_hash(&self, path: &Path, sha256: &str) -> Result<HashOutcome> {
+        let outcome = self.hash_outcome(path, sha256)?;
+        self.set_hashes(&[(path.to_path_buf(), sha256.to_string())])?;
+        Ok(outcome)
+    }
+
+    /// What recording `sha256` for `path` would reveal, compared with the hash known before the
+    /// file changed. Reads only.
+    pub fn hash_outcome(&self, path: &Path, sha256: &str) -> Result<HashOutcome> {
         self.ensure_known_executables()?;
-        let key = path_key(path);
         let previous: Option<String> = self
             .conn
             .query_row(
                 "SELECT prev_sha256 FROM known_executables WHERE path = ?1",
-                [&key],
+                [path_key(path)],
                 |r| r.get(0),
             )
             .optional()?
             .flatten();
-        self.conn.execute(
-            "UPDATE known_executables SET sha256 = ?2, prev_sha256 = NULL WHERE path = ?1",
-            params![key, sha256],
-        )?;
         Ok(match previous.filter(|p| !p.is_empty()) {
             _ if sha256.is_empty() => HashOutcome::Recorded,
             None => HashOutcome::Recorded,
             Some(p) if p == sha256 => HashOutcome::Unchanged,
             Some(_) => HashOutcome::Modified,
         })
+    }
+
+    /// Records several hashes (path, SHA-256) in one transaction: all of them or none. An empty
+    /// list opens no transaction.
+    pub fn set_hashes(&self, hashes: &[(PathBuf, String)]) -> Result<()> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        self.ensure_known_executables()?;
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut update = tx.prepare_cached(
+                "UPDATE known_executables SET sha256 = ?2, prev_sha256 = NULL WHERE path = ?1",
+            )?;
+            for (path, sha256) in hashes {
+                update.execute(params![path_key(path), sha256])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Remembers the verified publisher of an executable (display only).
@@ -279,6 +322,8 @@ pub struct ExeWatcher {
     in_flight: bool,
     last_submit: Option<f64>,
     submitted: usize,
+    /// Hashes computed and compared, not written yet (see [`ExeWatcher::write_hashes`]).
+    unwritten: HashMap<PathBuf, String>,
 }
 
 impl ExeWatcher {
@@ -293,6 +338,7 @@ impl ExeWatcher {
             in_flight: false,
             last_submit: None,
             submitted: 0,
+            unwritten: HashMap::new(),
         }
     }
 
@@ -309,6 +355,23 @@ impl ExeWatcher {
     /// Whether a file is being hashed.
     pub fn hashing_in_flight(&self) -> bool {
         self.in_flight
+    }
+
+    /// Writes the hashes computed since the last call, in one transaction; returns how many.
+    /// Nothing waiting: no transaction. On failure they are kept for the next call (their
+    /// alerts were raised when they were computed: nothing is lost).
+    pub fn write_hashes(&mut self, store: &Store) -> Result<usize> {
+        if self.unwritten.is_empty() {
+            return Ok(0);
+        }
+        let hashes: Vec<(PathBuf, String)> = self
+            .unwritten
+            .iter()
+            .map(|(p, h)| (p.clone(), h.clone()))
+            .collect();
+        store.set_hashes(&hashes)?;
+        self.unwritten.clear();
+        Ok(hashes.len())
     }
 
     /// Looks at the processes of one collection. Returns the anomalies to raise: an impersonation
@@ -337,11 +400,19 @@ impl ExeWatcher {
             // A sighting counts only once the table has taken it: if the write fails (database
             // busy), the process is looked at again at the next collection, and the alert is
             // not lost. The other processes of this collection are still handled.
-            match store.observe_executable(&path, &p.name, size, mtime, now) {
+            let unwritten = self.unwritten.get(&path).map(String::as_str);
+            match store.observe_executable_with(&path, &p.name, size, mtime, now, unwritten) {
                 Ok(Observation::New) => {
                     self.seen.insert(key);
                 }
-                Ok(_) => {
+                Ok(Observation::Changed) => {
+                    // The unwritten hash, if any, is now the previous one kept by the table:
+                    // the file is hashed again.
+                    self.unwritten.remove(&path);
+                    self.seen.insert(key);
+                    continue;
+                }
+                Ok(Observation::Known) => {
                     self.seen.insert(key);
                     continue;
                 }
@@ -388,9 +459,11 @@ impl ExeWatcher {
 
     /// One step of the deferred hashing: collects the finished hash, if any, then starts the next
     /// file when 10 s have passed since the previous one. Returns the anomalies of binaries whose
-    /// content turned out to have changed.
+    /// content turned out to have changed: at once, the hash itself is written later (see
+    /// [`ExeWatcher::write_hashes`]), or here when [`HASH_BATCH`] of them wait.
     pub fn hash_step(&mut self, store: &Store, now: f64) -> Result<Vec<Anomaly>> {
         let mut out = Vec::new();
+        let mut received = false;
         if let Some(worker) = &self.worker {
             loop {
                 match worker.results.try_recv() {
@@ -400,7 +473,15 @@ impl ExeWatcher {
                             log::debug!("cannot hash {}: {e}", path.display());
                             String::new()
                         });
-                        if store.set_hash(&path, &hash)? == HashOutcome::Modified {
+                        let outcome = match store.hash_outcome(&path, &hash) {
+                            Ok(outcome) => outcome,
+                            Err(e) => {
+                                // Not kept: the file is still to hash, it is done again later.
+                                log::warn!("cannot compare the hash of {}: {e:#}", path.display());
+                                continue;
+                            }
+                        };
+                        if outcome == HashOutcome::Modified {
                             let (pid, name) =
                                 self.running.get(&path).cloned().unwrap_or_else(|| {
                                     let name = path
@@ -411,6 +492,8 @@ impl ExeWatcher {
                                 });
                             out.push(self.appearance(store, pid, &name, &path, now));
                         }
+                        self.unwritten.insert(path, hash);
+                        received = true;
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
@@ -421,6 +504,13 @@ impl ExeWatcher {
                 }
             }
         }
+        // Tried when a hash comes in, so at most once per file while the database refuses.
+        if received
+            && self.unwritten.len() >= HASH_BATCH
+            && let Err(e) = self.write_hashes(store)
+        {
+            log::warn!("cannot write the hashes of executables, kept for later: {e:#}");
+        }
         if self.in_flight
             || self
                 .last_submit
@@ -428,7 +518,18 @@ impl ExeWatcher {
         {
             return Ok(out);
         }
-        let Some(job) = store.pending_hashes(1)?.into_iter().next() else {
+        // The files hashed but not written yet are still pending in the table: skip them.
+        let pending = match store.pending_hashes(self.unwritten.len() + 1) {
+            Ok(pending) => pending,
+            Err(e) => {
+                log::warn!("cannot list the executables to hash: {e:#}");
+                return Ok(out);
+            }
+        };
+        let Some(job) = pending
+            .into_iter()
+            .find(|job| !self.unwritten.contains_key(&job.path))
+        else {
             return Ok(out);
         };
         if self.worker.is_none() {

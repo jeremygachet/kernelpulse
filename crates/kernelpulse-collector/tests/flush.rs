@@ -656,42 +656,58 @@ fn existing_cadence_tests_still_pass() {
 
 #[test]
 fn flush_interval_longer_than_maintenance_cadence_is_honoured() {
-    let mut rig = Rig::with_interval(900);
-    let mut writes = Vec::new();
-    let mut maintenances = Vec::new();
-    let mut seen = 0;
-    let mut last_maintenance = None;
-    while rig.clock.elapsed() < 2000.0 {
-        rig.step(5.0);
-        if rig.attempts() > seen {
-            seen = rig.attempts();
-            writes.push(rig.clock.elapsed());
+    // W7: the maintenance runs every hour (the longest write interval), so the 15 min and
+    // 1 h intervals are checked.
+    for interval in [900, 3_600] {
+        let mut rig = Rig::with_interval(interval);
+        let mut writes = Vec::new();
+        let mut maintenances = Vec::new();
+        let mut seen = 0;
+        let mut last_maintenance = None;
+        while rig.clock.elapsed() < 8_000.0 {
+            rig.step(5.0);
+            if rig.attempts() > seen {
+                seen = rig.attempts();
+                writes.push(rig.clock.elapsed());
+            }
+            let m = rig.ctx.live.read().unwrap().status.last_maintenance_ts;
+            if m != last_maintenance {
+                last_maintenance = m;
+                maintenances.push(rig.clock.elapsed());
+            }
         }
-        let m = rig.ctx.live.read().unwrap().status.last_maintenance_ts;
-        if m != last_maintenance {
-            last_maintenance = m;
-            maintenances.push(rig.clock.elapsed());
-        }
+        // The first maintenance (60 s after the first cycle) writes first; afterwards one write
+        // per interval, and the periodic maintenance follows the writes, once an hour, instead
+        // of forcing one of its own.
+        let expected: Vec<f64> = (0..)
+            .map(|k| 65.0 + f64::from(interval * k))
+            .take_while(|&t| t < 8_000.0)
+            .collect();
+        assert_eq!(writes, expected, "interval {interval} s");
+        assert_eq!(
+            maintenances,
+            vec![65.0, 3_665.0, 7_265.0],
+            "interval {interval} s"
+        );
     }
-    // The first maintenance (60 s after the first cycle) writes first; afterwards one write
-    // every 15 min, and the periodic maintenance follows the writes instead of forcing one
-    // every 10 min.
-    assert_eq!(writes, vec![65.0, 965.0, 1865.0]);
-    assert_eq!(maintenances, vec![65.0, 965.0, 1865.0]);
 }
 
 #[test]
 fn flush_interval_longer_than_maintenance_cadence_is_honoured_with_jittered_cycles() {
     // Real cycles land a few milliseconds short of the 5 s cadence, so a write fires up to
     // half a cycle before its interval is exactly over. The periodic maintenance must still
-    // follow that write instead of waiting for the next one.
-    for (interval, step) in [(300, 4.98), (900, 4.98), (900, 4.998)] {
+    // follow that write instead of waiting for the next one. W7: a slow cycle (60 s, set by
+    // hand) with the 30 s preset writes once a cycle; the maintenance must still wait its hour.
+    for (interval, step) in [(300, 4.98_f64), (900, 4.98), (900, 4.998), (30, 60.0)] {
         let mut rig = Rig::with_interval(interval);
+        rig.ctx
+            .cadence
+            .store((step * 1000.0).round() as u32, Ordering::SeqCst);
         let mut writes = Vec::new();
         let mut maintenances = Vec::new();
         let mut seen = 0;
         let mut last_maintenance = None;
-        while rig.clock.elapsed() < 4000.0 {
+        while rig.clock.elapsed() < 11_000.0 {
             rig.step(step);
             if rig.attempts() > seen {
                 seen = rig.attempts();
@@ -711,12 +727,21 @@ fn flush_interval_longer_than_maintenance_cadence_is_honoured_with_jittered_cycl
                 "{case}: maintenance at {m} without a write"
             );
         }
-        let every = f64::from(interval.max(600));
+        // W7: hourly. Each write of the hour may come up to half a cycle early, so the write
+        // that carries the maintenance may be that much early too (12 writes at 5 min), plus
+        // one cycle of rounding; never a whole write early.
+        let every = f64::from(interval.max(3_600));
+        let write_every = f64::from(interval).max(step);
+        let writes = every / write_every;
         for pair in maintenances.windows(2) {
             let gap = pair[1] - pair[0];
             assert!(
-                (gap - every).abs() <= step + 1e-9,
+                (gap - every).abs() <= writes * step / 2.0 + step + 1e-9,
                 "{case}: gap {gap} instead of {every}"
+            );
+            assert!(
+                gap >= every - write_every,
+                "{case}: gap {gap}, a whole write early"
             );
         }
     }

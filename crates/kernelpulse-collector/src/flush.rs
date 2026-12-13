@@ -33,8 +33,12 @@ use kernelpulse_core::ipc::{FlushReport, PendingInfo, WriteControl};
 use kernelpulse_core::model::SystemStats;
 use kernelpulse_core::redact::redact_for_storage;
 
-/// Byte cap of the write buffer (approximate size in memory).
-pub const MAX_BUFFER_BYTES: usize = 1 << 20;
+/// Byte cap of the write buffer (approximate size in memory). Sized so that at the 15 min
+/// preset the write comes from the delay, not from the cap, at twice the rate W6 measured on a
+/// busy machine (2.65 kB/s, mostly process events with long command lines): 2 x 900 s x 2.65 kB/s
+/// = 4.8 MB, under 80 % of 6 MiB. That is also the most the buffer holds (about 0.8 MB at the
+/// 5 min default and that rate); a quiet machine holds far less.
+pub const MAX_BUFFER_BYTES: usize = 6 << 20;
 /// A failed write is tried again at most this often (s), by the collector's own triggers.
 pub const RETRY_EVERY_SECS: f64 = 10.0;
 /// Longest wait of a "Write now" request asked over IPC: the loop serves it at its next cycle.
@@ -582,5 +586,56 @@ impl Flusher {
         let mut published = lock(&self.handle.published);
         published.next_flush_ts = planned.map(|at| at.max(ts));
         published.last_error = self.error.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kernelpulse_core::config::FlushPreset;
+    use kernelpulse_core::model::{ProcEvent, ProcEventKind};
+
+    use super::*;
+
+    /// Buffer rate measured by W6 at the 15 min preset on a populated database (the run whose
+    /// writes were all triggered by the old 1 MiB cap, so each one stands for 80 % of it): 10
+    /// writes and 12 510 rows in 3 163 s.
+    const MEASURED_ROWS_PER_SEC: f64 = 12_510.0 / 3_163.0;
+    const MEASURED_BYTES_PER_SEC: f64 = 10.0 * 0.8 * 1_048_576.0 / 3_163.0;
+    /// Head room over the measured rate.
+    const MARGIN: f64 = 2.0;
+
+    /// W7: at the 15 min preset the write must come from the delay, not from the cap, at twice
+    /// the rate measured by W6 (both caps: rows and bytes).
+    #[test]
+    fn buffer_cap_fits_fifteen_minutes_at_measured_rate() {
+        let handle = FlushHandle::new(&Settings::default());
+        let secs = f64::from(FlushPreset::DiskSaver.secs().unwrap());
+        let rows = (MARGIN * secs * MEASURED_ROWS_PER_SEC).ceil() as usize;
+        // Rows of the measured mean size, as the buffer counts them.
+        let row_bytes = (MEASURED_BYTES_PER_SEC / MEASURED_ROWS_PER_SEC).ceil() as usize;
+        let cmd_len = row_bytes.saturating_sub(std::mem::size_of::<PendingRow>() + "tool".len());
+        let mut buffer = handle.buffer();
+        for i in 0..rows {
+            let ts = i as f64 * secs / rows as f64;
+            buffer.push(PendingRow::Event(ProcEvent {
+                ts,
+                pid: 1,
+                name: "tool".into(),
+                kind: ProcEventKind::Started,
+                lifetime: 0.0,
+                cmd: "x".repeat(cmd_len),
+            }));
+            assert!(
+                !buffer.is_full(),
+                "the cap triggers a write after {ts:.0} s of the 15 min delay ({} rows, {} bytes)",
+                buffer.len(),
+                buffer.approx_bytes()
+            );
+        }
+        assert_eq!(buffer.dropped_total(), 0);
+        assert!(
+            buffer.approx_bytes() as f64 >= MARGIN * secs * MEASURED_BYTES_PER_SEC,
+            "the fixture stands for twice the measured bytes"
+        );
     }
 }
