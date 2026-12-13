@@ -142,15 +142,15 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 5 |
-| Prêt | 0 |
+| Backlog | 4 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 9 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 10 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 9 / 15**
+**Fusionné : 10 / 15**
 
 ### Règles du lot 1b
 
@@ -178,7 +178,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | En revue (agent neuf) | lot1b-W4-collector-flush | b65e3fa..ed4ee84 | 2026-12-13 14:48 | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
+| W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | Fusionné | lot1b-W4-collector-flush | b65e3fa..03df6be | 2026-12-13 15:52 | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
 | U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Fusionné | lot1b-U2-help-advanced | 33fbd9a..7f6f5ff | 2026-12-13 14:09 | Seuils d'aide lus dans les constantes de l'analyseur |
 | U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Fusionné | lot1b-U3-help-settings | 33fbd9a..c0668c0 | 2026-12-13 14:03 | `retention_view.rs` et `settings_view.rs` après W3 |
 | U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | Fusionné | lot1b-U4-help-simple | 9346656..6f32912 | 2026-12-13 15:00 | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
@@ -188,7 +188,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W5 | IPC : lignes en attente + « Écrire maintenant » + courbes d'historique prolongées | Opus high | M | W4, U1, U4, G2 | Backlog | lot1b-W5-ipc-pending | — | — | Relecteur Opus medium ; `PROTO_VERSION` 1 → 2 (refus strict, bandeau de version) ; fichiers IPC après W3 et W4 ; consomme U1 et `help::next_step` (U4) ; `ui/mod.rs` après G2 |
+| W5 | IPC : lignes en attente + « Écrire maintenant » + courbes d'historique prolongées | Opus high | M | W4, U1, U4, G2 | Prêt | lot1b-W5-ipc-pending | — | 2026-12-13 15:52 | Relecteur Opus medium ; `PROTO_VERSION` 1 → 2 (refus strict, bandeau de version) ; fichiers IPC après W3 et W4 ; consomme U1 et `help::next_step` (U4) ; `ui/mod.rs` après G2 |
 | G2 | Visite guidée : surcouche, ancres, clavier, accessibilité | Sonnet high | M | G1, U1 | Fusionné | lot1b-G2-tour-overlay | 4268033..44a5237 | 2026-12-13 15:36 | `gui/ui/mod.rs` après U1 ; navigation entre écrans et restauration ; W5 passe après G2 |
 
 ### Vague B4
@@ -486,3 +486,5 @@ Le plus récent en dernier.
 - 2026-12-13 15:00 — G2 : Prêt → En cours (agent)
 - 2026-12-13 15:27 — G2 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 15:36 — G2 : En revue (agent neuf) → Fusionné (fusion 9a76af2)
+- 2026-12-13 15:52 — W4 : En revue (agent neuf) → Fusionné (fusion 6a1dd64)
+- 2026-12-13 15:52 — W5 : Backlog → Prêt (dépendances fusionnées)
