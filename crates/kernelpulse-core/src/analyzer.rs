@@ -1587,9 +1587,92 @@ mod tests {
         assert_eq!(fresh.len(), 1);
         assert_eq!(
             rig.a.active.len(),
-            2,
-            "the old one is held, the new one is live"
+            1,
+            "the old process is gone for good: its held anomaly must not stay on the reused PID"
         );
+        assert_eq!(rig.a.for_pid(7).count(), 1);
+        assert!(!rig.a.is_held(&rig.a.active[0]));
+    }
+
+    #[test]
+    fn held_anomaly_of_an_exited_process_survives_while_its_pid_is_free() {
+        let mut rig = Rig::new();
+        rig.step(5.0, encoder_at(WARN_MEM));
+        rig.step(5.0, vec![]);
+        assert_eq!(rig.a.for_pid(7).count(), 1, "not reused: still listed");
+        // Another process takes the PID without any anomaly: the dead one's is dropped.
+        rig.step(5.0, vec![ep_proc(7, "other", "/opt/other", 9, CALM_MEM)]);
+        assert_eq!(rig.a.for_pid(7).count(), 0);
+        assert!(rig.a.active.is_empty());
+    }
+
+    #[test]
+    fn crash_loop_reports_the_latest_pid_while_since_is_the_episode_start() {
+        // Pins the contract the Problems view relies on: the PID follows the program, `since`
+        // stays the start of the episode, so a live process of the loop started after `since`.
+        let mut rig = Rig::new();
+        for i in 0..40 {
+            rig.step(5.0, vec![short_lived("sleep", "/usr/bin/sleep", 100, i)]);
+        }
+        let loops = of_kind(&rig.a.active, AnomalyKind::CrashLoop);
+        assert_eq!(loops.len(), 1);
+        assert_eq!(loops[0].pid, 100 + 39);
+        assert!(loops[0].since < rig.ts - 100.0);
+    }
+
+    #[test]
+    fn crash_loop_counts_exits_whose_exe_could_not_be_read() {
+        // Eight quick exits in 45 s, the executable readable every other time: one program.
+        let mut rig = Rig::new();
+        let mut fresh_loops = 0;
+        for i in 0..9 {
+            let mut p = short_lived("sleep", "/usr/bin/sleep", 100, i);
+            if i % 2 == 1 {
+                p.exe = None;
+            }
+            fresh_loops += of_kind(&rig.step(5.0, vec![p]), AnomalyKind::CrashLoop).len();
+        }
+        assert_eq!(fresh_loops, 1);
+        assert_eq!(of_kind(&rig.a.active, AnomalyKind::CrashLoop).len(), 1);
+    }
+
+    #[test]
+    fn crash_loop_with_no_readable_exe_at_all_is_one_episode() {
+        let mut rig = Rig::new();
+        let mut fresh_loops = 0;
+        for i in 0..20 {
+            let mut p = short_lived("sleep", "/usr/bin/sleep", 100, i);
+            p.exe = None;
+            fresh_loops += of_kind(&rig.step(5.0, vec![p]), AnomalyKind::CrashLoop).len();
+        }
+        assert_eq!(fresh_loops, 1);
+        assert_eq!(of_kind(&rig.a.active, AnomalyKind::CrashLoop).len(), 1);
+    }
+
+    #[test]
+    fn pid0_external_anomalies_of_two_binaries_are_two_episodes() {
+        // Two different binaries called alike, both modified while not running: the watcher
+        // only knows the file name, so they must not be told apart by it (R17).
+        let mut rig = Rig::new();
+        rig.step(5.0, vec![]);
+        let modified = |msg: &str, since: f64| Anomaly {
+            pid: 0,
+            name: "tool".to_string(),
+            kind: AnomalyKind::NewApplication,
+            severity: Severity::Warning,
+            message: msg.to_string(),
+            since,
+        };
+        let first = rig
+            .a
+            .admit(&rig.h, &rig.cfg, vec![modified("/opt/a/tool", rig.ts)]);
+        assert_eq!(first.len(), 1);
+        rig.step(5.0, vec![]);
+        let second = rig
+            .a
+            .admit(&rig.h, &rig.cfg, vec![modified("/opt/b/tool", rig.ts)]);
+        assert_eq!(second.len(), 1, "the second binary is not the first one");
+        assert_eq!(rig.a.active.len(), 2);
     }
 
     #[test]
