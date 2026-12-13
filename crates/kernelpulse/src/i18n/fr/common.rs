@@ -19,6 +19,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.confirm.title_group",
         "{verb} toutes les instances de {name} ?",
     ),
+    (
+        "common.confirm.title_group_tree",
+        "{verb} {name} et ses {n} sous-processus ?",
+    ),
+    (
+        "common.confirm.title_group_tree_one",
+        "{verb} {name} et son sous-processus ?",
+    ),
     ("common.confirm.title_single", "{verb} {name} ?"),
     (
         "common.confirm.title_tree",
@@ -27,6 +35,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.confirm.type_name",
         "Saisissez le nom exact du processus pour confirmer :",
+    ),
+    (
+        "common.confirm.unsaved",
+        "Les données non enregistrées seront perdues.",
     ),
     (
         "common.confirm.windows_note",
