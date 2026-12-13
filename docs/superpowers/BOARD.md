@@ -219,8 +219,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Statut | Nombre |
 |---|---|
 | Backlog | 6 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 1 |
 | Bloqué | 0 |
@@ -244,7 +244,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | Prêt | lot1c-N2-episodes | — | 2026-12-13 12:56 | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
+| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | En cours (agent) | lot1c-N2-episodes | — | 2026-12-13 13:01 | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
 
 ### Vague C3
 
@@ -450,3 +450,4 @@ Le plus récent en dernier.
 - 2026-12-13 12:56 — W3 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 13:00 — W3 : En revue (agent neuf) → Fusionné (fusion cb63993)
 - 2026-12-13 13:00 — U1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 13:01 — N2 : Prêt → En cours (agent)
