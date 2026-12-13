@@ -219,8 +219,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Statut | Nombre |
 |---|---|
 | Backlog | 1 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 6 |
 | Bloqué | 0 |
@@ -264,7 +264,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | Prêt | lot1c-N6-grouped-display | — | 2026-12-13 18:51 | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
+| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | En cours (agent) | lot1c-N6-grouped-display | — | 2026-12-13 18:51 | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
 
 ### Vague C6
 
@@ -511,3 +511,4 @@ Le plus récent en dernier.
 - 2026-12-13 18:48 — W6 : En cours (agent) → Bloqué (budget d'écriture non tenu, arrêt selon le plan)
 - 2026-12-13 18:51 — S1 : En revue (agent neuf) → Fusionné (fusion c9157a1)
 - 2026-12-13 18:51 — N6 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 18:51 — N6 : Prêt → En cours (agent)
