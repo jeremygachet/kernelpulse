@@ -52,7 +52,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | C. Actions on processes | 2 | 2 | 7 | Signals and priority OK; affinity, ionice, privilege elevation, whole tree missing |
 | D. Process detail | 2 | 0 | 10 | Identity + graphs; the whole "inspection" part (files, network, DLL, signature) still to do |
 | E. History | 7 | 0 | 7 | Solid database; mainly missing the **background collection** and temporal replay |
-| F. Anomaly detection | 9 | 0 | 9 | 8 active rules; allowlist, notifications, security rules missing |
+| F. Anomaly detection | 9 | 0 | 12 | 8 active rules; allowlist, notifications, security rules missing; F19–F21 (episodes, notification policy, rule precision) in lot 1c |
 | G. AI analysis | 5 | 1 | 12 | Claude API ready (not tested live); Gemini, Claude Code CLI, keychain, streaming, dialogue missing |
 | H. Interface | 4 | 1 | 13 | Including H15 ("not an antivirus" message) in lot 1; H11 and H16–H18 (help, guided tour, user guide) in lot 1b |
 | I. Platforms & distribution | 2 | 0 | 9 | Local Windows compilation never done; CI abandoned |
@@ -176,7 +176,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F8 | Child explosion (fork bomb) | ✅ | ✓ | ✓ | — |
 | F9 | Adjustable thresholds + logging in the database | ✅ | ✓ | ✓ | — |
 | F10 | **Allowlist / ignore** a program or a rule (e.g. compiler, video encoder) — **tied to the binary: path + signed publisher, or path + SHA-256, never the name alone** (a renamed or replaced binary does not inherit the exemption; an update from the same publisher keeps it); see **N3** | ⬜ | | | **P1** |
-| F11 | Desktop notifications on critical anomaly | ⬜ | | | P1 |
+| F11 | Desktop notifications on critical anomaly — **with a policy** (see F20): global cap, digest, persistent per-program cooldown, grace period, presets, snooze | ⬜ (basic version done in T20) | | | P1 (lot 1c) |
 | F12 | Security rules: executable deleted from disk, launched from `/tmp` or `%TEMP%`, unexpected parent, unusual listening port (**"name imitating a system binary" brought forward to lot 1: N2**) | ⬜ | | | P2 |
 | F13 | Reference behaviour learned from history (unusual deviation for **this** program) | ⬜ | | | P2 |
 | F14 | System saturation: runaway swap, OOM killer (kernel log) | ⬜ | | | P2 |
@@ -184,6 +184,9 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F16 | Custom rules (combined conditions) | ⬜ | | | P3 |
 | F17 | Health score per program | ⬜ | | | P3 |
 | F18 | Optional automatic actions (lower priority, kill) on rule | ⬜ | | | P3 |
+| F19 | **Anomaly episodes with hysteresis**: an anomaly is identified by program (name + executable path), not by PID, and ends only after a quiet delay; today a PID that changes every cycle makes a "new" anomaly every cycle (≈ 800 per hour measured for a harmless `sleep` loop) | ⬜ | ✓ | ✓ | **P1** (lot 1c, N2) |
+| F20 | **Notification policy**: ≤ 3 desktop notifications per 10 min then one digest, never twice for the same episode, state kept across restarts, 5 min grace after start / resume, presets Silent / Balanced / Detailed, per-kind switches, snooze; an impersonation alert is never delayed, grouped or silenced by these rules | ⬜ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
+| F21 | **Rule precision**: quick-exit loops under a shell are Info, under a service manager Warning; short-lived tools excused **by path**, never by name; bursts of new applications from one folder grouped in one episode; grouped display (Problems tab, alert feed) with Info hidden by default | ⬜ | ✓ | ✓ | **P1** (lot 1c, N3, N6) |
 
 ## G. AI analysis
 
@@ -284,6 +287,7 @@ user; full comparison and design: [APPCONTROL.md](APPCONTROL.md). Everything is 
 | M11 | Customisable dashboard | ⬜ | 3 |
 | M12 | Global keyboard shortcut | ⬜ | 3 |
 | M13 | Local read-only MCP server (query the history with your AI assistant, including Claude Code) — **hardened: see N11** (disabled by default, access token, read log, same masking as for the AI) | ⬜ | 3 |
+| M14 | Simple mode rows: **sub-process count** per program (descendants of any name) and a clear **Kill** button on every row (confirmation, protected programs need the typed name; "Close" stays in the sheet) | ⬜ | 1 (lot 1c, S1) |
 
 ## J. Retention and data export
 
