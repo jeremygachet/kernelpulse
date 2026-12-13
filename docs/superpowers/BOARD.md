@@ -144,8 +144,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 8 |
 | Prêt | 3 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 3 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -170,7 +170,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | W1 | Tampon d'écriture `WriteBuffer` (pur, sans E/S) | Sonnet medium | S | — | Fusionné | lot1b-W1-write-buffer | 41d3637..308198f | 2026-12-13 13:04 | Tests inline ; fichiers : `core/history/buffer.rs`, une ligne dans `core/history/mod.rs` ; renvoie `BufferStatus` (`PendingInfo` est construit par W4, car produit par W3) ; plafond en lignes internes, seuil de vidage à 80 % |
-| W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | En cours (agent) | lot1b-W2-write-batch | — | 2026-12-13 13:05 | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
+| W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | En revue (agent neuf) | lot1b-W2-write-batch | 998d8b5..bcbaae5 | 2026-12-13 13:25 | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
 | W3 | Réglages du délai d'écriture + section d'interface « Écriture sur disque » | Sonnet medium | M | — | Fusionné | lot1b-W3-flush-settings | 41d3637..cdf162e | 2026-12-13 13:00 | Défaut 300 s, bornes 30 à 3 600 ; trait `WriteControl` (porté par `RetentionUi` : `ui/mod.rs` non touché) ; `config.rs` (dont `KERNELPULSE_CONFIG_DIR`), `retention.rs`, `ipc/mod.rs`, vues Rétention et Réglages |
 | U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | Fusionné | lot1b-U1-help-foundation | 41d3637..15185a6 | 2026-12-13 13:25 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
 
@@ -459,3 +459,4 @@ Le plus récent en dernier.
 - 2026-12-13 13:25 — U3 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:25 — G1 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:25 — N2 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 13:25 — W2 : En cours (agent) → En revue (agent neuf)
