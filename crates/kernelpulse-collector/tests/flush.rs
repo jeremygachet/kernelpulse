@@ -472,7 +472,9 @@ fn interval_change_takes_effect_without_restart() {
 #[test]
 fn notifications_are_not_delayed() {
     let mut rig = Rig::new(Settings::default());
-    // 6 GiB of 8 GiB: a critical memory hog from the first sample.
+    // Past the five minutes of grace that follow the start of the collector.
+    rig.run_until(310.0, 5.0);
+    // 6 GiB of 8 GiB: a critical memory hog from the next sample.
     let mut hog = process(900_100, "memory-hog");
     hog.mem = 6 << 30;
     rig.extra.lock().unwrap().push(hog);

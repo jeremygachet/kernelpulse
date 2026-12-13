@@ -36,24 +36,44 @@ impl Notifier for Recording {
     }
 }
 
-/// Feeds the anomalies of every cycle to the notification policy, one cycle at a time.
-fn notify_all(outcomes: &[CycleOutcome]) -> Vec<Sent> {
+/// Everything the analyzer found is still there for the policy: the replay has no process list
+/// to ask.
+fn all_active(_: &Anomaly) -> bool {
+    true
+}
+
+/// Feeds the anomalies of every cycle to the notification policy, one cycle at a time, then
+/// lets two more minutes of quiet cycles go by (the collector keeps cycling: a digest waits for
+/// the burst to be over). The collector is taken to have started long before the scenario, so
+/// its grace period is over; a time gap inside the scenario starts a new one.
+fn notify_all(outcomes: &[CycleOutcome], interval_secs: f64) -> Vec<Sent> {
     let clock = Rc::new(Cell::new(0.0));
     let sent = Rc::new(RefCell::new(Vec::new()));
-    let mut n = Notifications::new(Box::new(Recording {
-        clock: clock.clone(),
-        sent: sent.clone(),
-    }));
+    let mut n = Notifications::with_start(
+        Box::new(Recording {
+            clock: clock.clone(),
+            sent: sent.clone(),
+        }),
+        noise::BASE - 3_600.0,
+    );
+    n.set_expected_interval(interval_secs);
+    let mut last = noise::BASE;
     for o in outcomes {
         clock.set(o.ts);
-        n.on_anomalies(&o.fresh, o.ts, true, Lang::En);
+        n.on_anomalies(&o.fresh, &all_active, o.ts, true, Lang::En);
+        last = o.ts;
+    }
+    for i in 1..=(120.0 / interval_secs).ceil() as u32 {
+        let ts = last + f64::from(i) * interval_secs;
+        clock.set(ts);
+        n.on_anomalies(&[], &all_active, ts, true, Lang::En);
     }
     sent.borrow().clone()
 }
 
 fn full_report(scenario: &Scenario) -> (Report, Vec<CycleOutcome>, Vec<Sent>) {
     let outcomes = replay(scenario);
-    let sent = notify_all(&outcomes);
+    let sent = notify_all(&outcomes, scenario.interval_secs);
     (Report::new(scenario, &outcomes, sent.len()), outcomes, sent)
 }
 
@@ -85,7 +105,6 @@ fn quiet_machine_produces_nothing() {
 }
 
 #[test]
-#[ignore = "red until N4"]
 fn b1_at_most_one_notification_per_hour_and_none_below_critical() {
     // S7 is left out: impersonations are never held back (B3), so its two alerts are the point.
     for scenario in noise::all().into_iter().filter(|s| s.id != "S7") {
@@ -104,7 +123,6 @@ fn b1_at_most_one_notification_per_hour_and_none_below_critical() {
 }
 
 #[test]
-#[ignore = "red until N4"]
 fn b3_s7_impersonation_is_notified_in_the_same_cycle_and_never_delayed() {
     let (_, outcomes, sent) = full_report(&noise::s7_impersonation());
     let cycles: Vec<f64> = outcomes
@@ -122,7 +140,6 @@ fn b3_s7_impersonation_is_notified_in_the_same_cycle_and_never_delayed() {
 }
 
 #[test]
-#[ignore = "red until N4"]
 fn b4_global_cap_three_per_ten_minutes_then_one_digest() {
     // Ten different programs go critical within one minute.
     let kinds = [AnomalyKind::ForkBomb, AnomalyKind::SustainedCpu];
@@ -140,7 +157,7 @@ fn b4_global_cap_three_per_ten_minutes_then_one_digest() {
             CycleOutcome { ts, fresh: vec![a] }
         })
         .collect();
-    let sent = notify_all(&outcomes);
+    let sent = notify_all(&outcomes, 6.0);
     assert_eq!(
         sent.len(),
         4,
