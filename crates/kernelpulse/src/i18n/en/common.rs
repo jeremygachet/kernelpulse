@@ -19,6 +19,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.confirm.title_group",
         "{verb} all instances of {name}?",
     ),
+    (
+        "common.confirm.title_group_tree",
+        "{verb} {name} and its {n} subprocesses?",
+    ),
+    (
+        "common.confirm.title_group_tree_one",
+        "{verb} {name} and its subprocess?",
+    ),
     ("common.confirm.title_single", "{verb} {name}?"),
     (
         "common.confirm.title_tree",
@@ -28,6 +36,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.confirm.type_name",
         "Type the exact process name to confirm:",
     ),
+    ("common.confirm.unsaved", "Unsaved data will be lost."),
     (
         "common.confirm.windows_note",
         "On Windows, Terminate and Kill both stop the process immediately.",
