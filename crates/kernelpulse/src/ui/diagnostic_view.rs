@@ -14,6 +14,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 
 use super::ai_view::{error_text, provider_name};
+use super::help::{HelpTopic, TableTopic, help_icon};
 use super::{icons, theme, widgets};
 use crate::i18n;
 use crate::tr;
@@ -588,9 +589,12 @@ fn level_line(ui: &mut egui::Ui, level: theme::Level, text: &str) {
     ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
 }
 
-fn section(ui: &mut egui::Ui, icon: &str, title: &str) {
+fn section(ui: &mut egui::Ui, icon: &str, title: &str, topic: TableTopic) {
     ui.add_space(8.0);
-    ui.label(theme::semibold(format!("{icon} {title}")).size(16.0));
+    ui.horizontal(|ui| {
+        ui.label(theme::semibold(format!("{icon} {title}")).size(16.0));
+        help_icon(ui, HelpTopic::Table(topic));
+    });
     ui.separator();
 }
 
@@ -700,10 +704,20 @@ pub fn show(
                 }
             });
 
-            section(ui, icons::CPU, tr!("diagnostic.inventory.title"));
+            section(
+                ui,
+                icons::CPU,
+                tr!("diagnostic.inventory.title"),
+                TableTopic::DiagInventory,
+            );
             lines(ui, &inventory_lines(&input.inventory));
 
-            section(ui, icons::CHART_LINE, tr!("diagnostic.activity.title"));
+            section(
+                ui,
+                icons::CHART_LINE,
+                tr!("diagnostic.activity.title"),
+                TableTopic::DiagActivity,
+            );
             cpu_section(ui, &input.system);
             ui.add_space(4.0);
             lines(ui, &memory_lines(&input.system));
@@ -716,16 +730,32 @@ pub fn show(
                 ui,
                 icons::CLIPBOARD_TEXT,
                 tr!("diagnostic.capabilities.title"),
+                TableTopic::DiagCapabilities,
             );
             capabilities_section(ui, &input.capabilities);
 
-            section(ui, icons::HEARTBEAT, tr!("diagnostic.collector.title"));
+            section(
+                ui,
+                icons::HEARTBEAT,
+                tr!("diagnostic.collector.title"),
+                TableTopic::DiagCollector,
+            );
             collector_section(ui, input);
 
-            section(ui, icons::HARD_DRIVES, tr!("diagnostic.db.title"));
+            section(
+                ui,
+                icons::HARD_DRIVES,
+                tr!("diagnostic.db.title"),
+                TableTopic::DiagDatabase,
+            );
             lines(ui, &db_lines(&input.db));
 
-            section(ui, icons::ROBOT, tr!("diagnostic.ai.title"));
+            section(
+                ui,
+                icons::ROBOT,
+                tr!("diagnostic.ai.title"),
+                TableTopic::DiagAi,
+            );
             ai_section(ui, state, settings);
         });
 }

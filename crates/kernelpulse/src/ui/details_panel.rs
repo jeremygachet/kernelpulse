@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, RichText};
 
+use super::columns::ColumnId;
+use super::help::{HelpTopic, TableTopic, help_icon};
 use super::live::Shared;
 use super::theme::{self, Level, Series};
 use super::widgets::{
@@ -32,8 +34,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         .num_columns(2)
         .striped(true)
         .show(ui, |ui| {
-            let mut kv = |k: &str, v: String| {
-                ui.label(RichText::new(k).strong());
+            let mut kv = |k: &str, v: String, topic: TableTopic| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(k).strong());
+                    help_icon(ui, HelpTopic::Table(topic));
+                });
                 ui.add(egui::Label::new(v).wrap());
                 ui.end_row();
             };
@@ -44,18 +49,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                     p.pid,
                     p.ppid.map(|x| x.to_string()).unwrap_or("—".into())
                 ),
+                TableTopic::DetailIds,
             );
             kv(
                 tr!("process.details.user"),
                 p.user.clone().unwrap_or("?".into()),
+                TableTopic::Column(ColumnId::User),
             );
             kv(
                 tr!("process.details.state"),
                 format!("{} ({})", tr!(p.state.label_key()), p.state.letter()),
+                TableTopic::Column(ColumnId::State),
             );
             kv(
                 tr!("process.details.cpu"),
                 tr!("common.percent", n = fmt_num(f64::from(p.cpu), 1)),
+                TableTopic::Column(ColumnId::Cpu),
             );
             kv(
                 tr!("process.details.memory"),
@@ -64,9 +73,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                     rss = fmt_bytes(p.mem),
                     virt = fmt_bytes(p.vmem)
                 ),
+                TableTopic::DetailMemory,
             );
             if let Some(t) = p.threads {
-                kv(tr!("process.details.threads"), t.to_string());
+                kv(
+                    tr!("process.details.threads"),
+                    t.to_string(),
+                    TableTopic::Column(ColumnId::Threads),
+                );
             }
             kv(
                 tr!("process.details.disk"),
@@ -75,17 +89,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
                     read = fmt_rate(p.read_bps),
                     write = fmt_rate(p.write_bps)
                 ),
+                TableTopic::DetailDisk,
             );
             kv(
                 tr!("process.details.started"),
                 super::local_time::format_local(p.start_time as f64, "%Y-%m-%d %H:%M:%S"),
+                TableTopic::DetailStarted,
             );
-            kv(tr!("process.details.duration"), fmt_duration(p.run_time));
+            kv(
+                tr!("process.details.duration"),
+                fmt_duration(p.run_time),
+                TableTopic::DetailDuration,
+            );
             kv(
                 tr!("process.details.exe"),
                 p.exe.clone().unwrap_or("?".into()),
+                TableTopic::DetailExe,
             );
-            kv(tr!("process.details.command"), p.command_line());
+            kv(
+                tr!("process.details.command"),
+                p.command_line(),
+                TableTopic::Column(ColumnId::Command),
+            );
         });
 
     let anomalies: Vec<_> = g.analyzer.for_pid(pid).collect();
@@ -94,15 +119,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         let t = theme::current(ui.ctx());
         for a in anomalies {
             let level = Level::from(a.severity);
-            ui.label(
-                RichText::new(format!(
-                    "{} {} : {}",
-                    level.icon(),
-                    tr!(a.kind.label_key()),
-                    a.message
-                ))
-                .color(level.color(&t)),
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {} : {}",
+                        level.icon(),
+                        tr!(a.kind.label_key()),
+                        a.message
+                    ))
+                    .color(level.color(&t)),
+                );
+                help_icon(ui, HelpTopic::Table(TableTopic::Anomaly(a.kind)));
+            });
         }
     }
 

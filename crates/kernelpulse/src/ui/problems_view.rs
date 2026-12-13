@@ -10,6 +10,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::confirm::destructive_button;
+use super::help::{HelpTopic, TableTopic, help_icon};
 use super::simple::IdentityProvider;
 use super::theme::{self, Level};
 use super::widgets::fmt_duration;
@@ -272,7 +273,10 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_default();
     if !rules.is_empty() {
         egui::Panel::bottom("problems_ignored").show(ui, |ui| {
-            ui.strong(tr!("problems.ignored.title"));
+            ui.horizontal(|ui| {
+                ui.strong(tr!("problems.ignored.title"));
+                help_icon(ui, HelpTopic::Table(TableTopic::Ignore));
+            });
             for (i, rule) in rules.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(describe_rule(rule));
@@ -344,6 +348,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                         });
                         row.col(|ui| {
                             ui.label(tr!(a.kind.label_key()));
+                            help_icon(ui, HelpTopic::Table(TableTopic::Anomaly(a.kind)));
                         });
                         row.col(|ui| {
                             ui.monospace(if a.pid == 0 {
@@ -391,6 +396,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                     }
                                 }
                                 ignore_button(ui, exe.as_ref(), a.kind, &mut ignore);
+                                help_icon(ui, HelpTopic::Table(TableTopic::Ignore));
                             });
                         });
                     });
