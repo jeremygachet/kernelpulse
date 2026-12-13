@@ -14,6 +14,7 @@ use kernelpulse_collector::{
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::platform::console::attach_parent_console;
 use kernelpulse_core::platform::priority::lower_own_priority;
+use kernelpulse_core::platform::session_end;
 use kernelpulse_core::platform::shutdown::{install_handler, mark_complete};
 
 const DEFAULT_LOG_FILTER: &str = "warn,kernelpulse_collector=info,kernelpulse_core=info";
@@ -74,7 +75,13 @@ fn main() -> ExitCode {
     if let Err(e) = install_handler(ctx.shutdown.clone()) {
         log::warn!("cannot watch for stop requests, the history window in memory may be lost: {e}");
     }
+    // Windows: a windowless process learns the end of the session through a hidden window.
+    if let Err(e) = session_end::watch(ctx.shutdown.clone()) {
+        log::warn!("cannot watch for the end of the session, the write buffer may be lost: {e}");
+    }
     let result = run(ctx);
+    // The final write is done (`run` flushes the buffer before it returns): release the
+    // handlers that hold the end of the session back.
     mark_complete();
     finish(result)
 }
