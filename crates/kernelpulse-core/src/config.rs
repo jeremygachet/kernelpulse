@@ -226,6 +226,69 @@ impl FlushPreset {
     }
 }
 
+/// Where the first-launch guided tour stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Offer {
+    /// The tour has not been answered yet: it is offered (once). Also the state of a settings
+    /// file written before the tour existed, and of any value that cannot be read.
+    #[default]
+    Pending,
+    /// The user declined the offer: never offered again (it stays available from the Help menu).
+    Declined,
+    /// The user went through the tour.
+    Done,
+}
+
+impl<'de> Deserialize<'de> for Offer {
+    /// Tolerant: anything but a known name is `Pending`.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("declined") => Self::Declined,
+            Some("done") => Self::Done,
+            _ => Self::Pending,
+        })
+    }
+}
+
+/// The remembered state of the guided tour (`Settings::tutorial`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct TutorialState {
+    /// Highest tour version the user has been through or dismissed (0 = none).
+    pub version_seen: u32,
+    pub offer: Offer,
+}
+
+impl<'de> Deserialize<'de> for TutorialState {
+    /// Tolerant: a missing or unreadable field takes its default, a version beyond `u32` is
+    /// capped. A value that is not an object is an error (the file loader then drops the key).
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            version_seen: serde_json::Value,
+            #[serde(default)]
+            offer: Offer,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(Self {
+            version_seen: wire
+                .version_seen
+                .as_u64()
+                .map_or(0, |v| u32::try_from(v).unwrap_or(u32::MAX)),
+            offer: wire.offer,
+        })
+    }
+}
+
+impl TutorialState {
+    /// The tour must be offered (once): it has not been answered yet.
+    pub fn should_offer(&self) -> bool {
+        self.offer == Offer::Pending
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
     /// Refresh interval of the interface while it is visible (ms).
@@ -264,6 +327,8 @@ pub struct Settings {
     pub flush_interval_secs: u32,
     /// Ceiling of the write buffer (rows), 500 to 50 000. Advanced: not shown in the interface.
     pub flush_max_rows: u32,
+    /// Guided tour: offered once, remembered.
+    pub tutorial: TutorialState,
 }
 
 impl Default for Settings {
@@ -289,6 +354,7 @@ impl Default for Settings {
             not_antivirus_notice_seen: false,
             flush_interval_secs: DEFAULT_FLUSH_INTERVAL_SECS,
             flush_max_rows: DEFAULT_FLUSH_MAX_ROWS,
+            tutorial: TutorialState::default(),
         }
     }
 }
@@ -367,6 +433,7 @@ struct SettingsWire {
     not_antivirus_notice_seen: Option<bool>,
     flush_interval_secs: Option<u32>,
     flush_max_rows: Option<u32>,
+    tutorial: Option<TutorialState>,
     /// Version 1 field: copied into `ai_models[ClaudeApi]` when that entry is missing.
     #[serde(default)]
     ai_model: Option<String>,
@@ -420,6 +487,7 @@ impl Settings {
                 .unwrap_or(d.not_antivirus_notice_seen),
             flush_interval_secs: w.flush_interval_secs.unwrap_or(d.flush_interval_secs),
             flush_max_rows: w.flush_max_rows.unwrap_or(d.flush_max_rows),
+            tutorial: w.tutorial.unwrap_or(d.tutorial),
         }
     }
 }

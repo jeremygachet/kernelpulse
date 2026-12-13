@@ -53,8 +53,8 @@ pub(super) fn normalize_ai_models(s: &mut Settings) {
 /// Colored one-line message of the AI section.
 /// The draft after "Default values": the fields of the tab go back to their defaults, but what
 /// the tab does not edit stays. That is the language (a live choice), the ignore rules (managed
-/// from the problems tab), the interface mode, the first-launch notice flag, the notifications
-/// and the background interval. Saving the draft must not wipe any of them.
+/// from the problems tab), the interface mode, the first-launch notice flag, the notifications,
+/// the background interval and the remembered tour state (so the tour is offered once). Saving the draft must not wipe any of them.
 fn reset_edited_fields(draft: &Settings) -> Settings {
     Settings {
         language: draft.language,
@@ -63,6 +63,7 @@ fn reset_edited_fields(draft: &Settings) -> Settings {
         not_antivirus_notice_seen: draft.not_antivirus_notice_seen,
         notifications: draft.notifications,
         background_interval_ms: draft.background_interval_ms,
+        tutorial: draft.tutorial,
         ..Settings::default()
     }
 }
