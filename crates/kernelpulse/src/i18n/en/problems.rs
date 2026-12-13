@@ -27,7 +27,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "problems.ignore.failed",
-        "Could not ignore this program: {error}",
+        "Could not ignore this program: {error} Check that the settings file can be written to (free disk space, access rights), then try again.",
     ),
     (
         "problems.ignore.no_path",

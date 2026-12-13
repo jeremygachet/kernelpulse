@@ -90,7 +90,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.result.partial",
-        "{failed} of {total} processes could not be reached: {error}",
+        "{failed} of {total} processes could not be reached: {error} Wait a moment and try again on the programs that remain: some of them may have closed, or may belong to another user.",
     ),
     (
         "common.result.sent_many",

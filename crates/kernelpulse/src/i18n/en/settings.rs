@@ -14,7 +14,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.ai_key_delete", "Delete"),
     (
         "settings.ai_key_delete_failed",
-        "Could not delete the key: {error}",
+        "Could not delete the key: {error} Check that your system keyring is unlocked and available, then try again. Until then you can set the key in an environment variable instead.",
     ),
     ("settings.ai_key_deleted", "Key deleted from the keyring"),
     (
@@ -30,7 +30,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.ai_key_save", "Save to keyring"),
     (
         "settings.ai_key_save_failed",
-        "Could not save the key: {error}",
+        "Could not save the key: {error} Check that your system keyring is unlocked and available, then try again. Until then you can set the key in an environment variable instead.",
     ),
     ("settings.ai_key_saved", "Key saved in the keyring"),
     ("settings.ai_key_stored", "A key is stored in the keyring."),
@@ -79,7 +79,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.reset", "Default values"),
     ("settings.retention", "Retention (days)"),
     ("settings.save", "Apply and save"),
-    ("settings.save_failed", "Could not save: {error}"),
+    (
+        "settings.save_failed",
+        "Could not save: {error} Check that the settings file can be written to (free disk space, access rights), then try again.",
+    ),
     ("settings.saved", "Settings saved"),
     ("settings.stuck", "Zombie / stuck I/O after (s)"),
     ("settings.text_size", "Text size"),

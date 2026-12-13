@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.result.partial",
-        "{failed} processus sur {total} n'ont pas pu être atteints : {error}",
+        "{failed} processus sur {total} n'ont pas pu être atteints : {error} Patientez un instant puis réessayez sur les programmes restants : certains se sont peut-être fermés ou appartiennent à un autre utilisateur.",
     ),
     (
         "common.result.sent_many",

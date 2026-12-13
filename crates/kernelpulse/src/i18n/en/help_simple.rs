@@ -100,6 +100,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Free some disk space and check that the history folder can be written to, then restart KernelPulse. The live view still works.",
     ),
     (
+        "help_simple.next.ignore_failed",
+        "Check that the settings file can be written to (free disk space, access rights), then try again.",
+    ),
+    (
+        "help_simple.next.keyring_failed",
+        "Check that your system keyring is unlocked and available, then try again. Until then you can set the key in an environment variable instead.",
+    ),
+    (
+        "help_simple.next.partial_result",
+        "Wait a moment and try again on the programs that remain: some of them may have closed, or may belong to another user.",
+    ),
+    (
+        "help_simple.next.purge_failed",
+        "Check that the history file is not in use by another program and that the disk is not full, then try again.",
+    ),
+    (
+        "help_simple.next.retention_reload_failed",
+        "Restart the collector so it picks up the new settings.",
+    ),
+    (
+        "help_simple.next.settings_save_failed",
+        "Check that the settings file can be written to (free disk space, access rights), then try again.",
+    ),
+    (
         "help_simple.timeline.body",
         "The timeline shows the last hour: processor, memory, disk and network. Click to pick a moment, drag to pick a period, double-click to go back to the whole hour. Hatched bands show when you were away.\n\nThe collector fills it: a small background program that keeps recording even when the window is closed. If the timeline is empty, the collector is probably not running, and the screen tells you how to start it.",
     ),

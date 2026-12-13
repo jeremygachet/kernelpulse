@@ -11,7 +11,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.alerts.ignore", "Ignore in future"),
     (
         "simple.alerts.ignore_failed",
-        "Could not ignore this program: {error}",
+        "Could not ignore this program: {error} Check that the settings file can be written to (free disk space, access rights), then try again.",
     ),
     (
         "simple.alerts.ignore_no_path",

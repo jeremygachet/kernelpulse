@@ -27,7 +27,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "problems.ignore.failed",
-        "Impossible d'ignorer ce programme : {error}",
+        "Impossible d'ignorer ce programme : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
     ),
     (
         "problems.ignore.no_path",

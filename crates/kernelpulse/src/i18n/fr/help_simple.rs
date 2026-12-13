@@ -100,6 +100,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Libérez de l'espace disque et vérifiez que le dossier de l'historique est accessible en écriture, puis relancez KernelPulse. La vue en direct continue de fonctionner.",
     ),
     (
+        "help_simple.next.ignore_failed",
+        "Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
+    ),
+    (
+        "help_simple.next.keyring_failed",
+        "Vérifiez que le trousseau de votre système est déverrouillé et disponible, puis réessayez. En attendant, vous pouvez donner la clé par une variable d'environnement.",
+    ),
+    (
+        "help_simple.next.partial_result",
+        "Patientez un instant puis réessayez sur les programmes restants : certains se sont peut-être fermés ou appartiennent à un autre utilisateur.",
+    ),
+    (
+        "help_simple.next.purge_failed",
+        "Vérifiez que le fichier d'historique n'est pas utilisé par un autre programme et que le disque n'est pas plein, puis réessayez.",
+    ),
+    (
+        "help_simple.next.retention_reload_failed",
+        "Relancez le collecteur pour qu'il prenne en compte les nouveaux réglages.",
+    ),
+    (
+        "help_simple.next.settings_save_failed",
+        "Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
+    ),
+    (
         "help_simple.timeline.body",
         "La ligne de temps montre la dernière heure : processeur, mémoire, disque et réseau. Cliquez pour choisir un instant, faites glisser pour choisir une période, double-cliquez pour revenir à l'heure entière. Les bandes hachurées indiquent les moments où vous étiez absent.\n\nLe collecteur la remplit : un petit programme d'arrière-plan qui continue d'enregistrer même fenêtre fermée. Si la ligne de temps est vide, le collecteur n'est probablement pas lancé, et l'écran vous dit comment le démarrer.",
     ),
