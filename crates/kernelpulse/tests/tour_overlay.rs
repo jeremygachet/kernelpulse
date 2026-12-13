@@ -22,7 +22,7 @@ use kernelpulse::ui::{self, App, Tab};
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
-use kernelpulse_core::config::{Offer, Os, ThemePref, UiMode};
+use kernelpulse_core::config::{Offer, Os, ThemePref, TutorialState, UiMode};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::ProcInfo;
 
@@ -374,7 +374,10 @@ fn index(h: &Harness<'static, App>) -> usize {
 
 #[test]
 fn keyboard_next_back_escape() {
-    let mut h = common::harness(tour_app());
+    let app = tour_app();
+    // The tour offer not answered yet, as on a first launch (the tests freeze it as done).
+    app.settings.write().expect("settings").tutorial = TutorialState::default();
+    let mut h = common::harness(app);
     frames(&mut h, 4, &[]);
     assert_eq!(index(&h), 0);
     h.key_press(Key::ArrowRight);

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Key, RichText};
 
 use super::help::SettingsTopic;
+use super::tour::{steps, tour_anchor_rect};
 use super::{App, icons, local_time, theme, widgets};
 use crate::tr;
 use kernelpulse_core::config::{
@@ -299,7 +300,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     let draft = &mut app.settings_draft;
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
+    let presets = ui.horizontal_wrapped(|ui| {
         ui.label(tr!("retention.preset"));
         for (preset, key) in PRESETS {
             let label = crate::i18n::tr_key(key);
@@ -308,6 +309,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+    tour_anchor_rect(ui, steps::ANCHOR_RETENTION, presets.response.rect);
     if let Some(preset) = picked {
         selected = preset;
         // "Custom" keeps the current values as a starting point.

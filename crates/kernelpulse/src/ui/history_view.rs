@@ -21,6 +21,7 @@ use super::help::next_step::{ErrorKind, next_step};
 use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
 use super::simple::AUTOSTART_COMMAND;
 use super::theme::{self, Level, Series};
+use super::tour::{steps, tour_anchor};
 use super::widgets::{fmt_bytes, fmt_num};
 use super::widgets::{fmt_minutes_axis, time_plot};
 use super::{App, icons};
@@ -351,6 +352,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .small(),
             );
         });
+        tour_anchor(ui, steps::ANCHOR_HISTORY);
         if let Some(e) = &h.open_error {
             ui.label(
                 RichText::new(format!(
