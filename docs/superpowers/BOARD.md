@@ -143,8 +143,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Statut | Nombre |
 |---|---|
 | Backlog | 12 |
-| Prêt | 1 |
-| En cours (agent) | 2 |
+| Prêt | 0 |
+| En cours (agent) | 3 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 0 |
 | Bloqué | 0 |
@@ -172,7 +172,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | W1 | Tampon d'écriture `WriteBuffer` (pur, sans E/S) | Sonnet medium | S | — | En cours (agent) | lot1b-W1-write-buffer | — | 2026-12-13 12:16 | Tests inline ; fichiers : `core/history/buffer.rs`, une ligne dans `core/history/mod.rs` ; renvoie `BufferStatus` (`PendingInfo` est construit par W4, car produit par W3) ; plafond en lignes internes, seuil de vidage à 80 % |
 | W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | Backlog | lot1b-W2-write-batch | — | — | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
 | W3 | Réglages du délai d'écriture + section d'interface « Écriture sur disque » | Sonnet medium | M | — | En cours (agent) | lot1b-W3-flush-settings | — | 2026-12-13 12:16 | Défaut 300 s, bornes 30 à 3 600 ; trait `WriteControl` (porté par `RetentionUi` : `ui/mod.rs` non touché) ; `config.rs` (dont `KERNELPULSE_CONFIG_DIR`), `retention.rs`, `ipc/mod.rs`, vues Rétention et Réglages |
-| U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | Prêt | lot1b-U1-help-foundation | — | 2026-12-13 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
+| U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | En cours (agent) | lot1b-U1-help-foundation | — | 2026-12-13 12:16 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
 
 ### Vague B2
 
@@ -441,3 +441,4 @@ Le plus récent en dernier.
 - 2026-12-13 12:13 — lot 1c : plan corrigé après relecture indépendante (N3 dépend aussi de W1 ; N7 de Z1 ; banc N1 en deux parties ; alertes de sécurité exemptées de la grâce ; identité par processus conservée pour les genres à PID stable ; relecteurs Opus pour N2 et N4) ; compteurs inchangés
 - 2026-12-13 12:16 — W1 : Prêt → En cours (agent)
 - 2026-12-13 12:16 — W3 : Prêt → En cours (agent)
+- 2026-12-13 12:16 — U1 : Prêt → En cours (agent)
