@@ -145,7 +145,7 @@ fn run(app: App) -> Harness<'static, App> {
 
 fn rows() -> Vec<AppRow> {
     let snapshot = snapshot();
-    build_rows(&snapshot.processes, &snapshot.system)
+    build_rows(&snapshot.processes, &snapshot.system, OWN_PID)
 }
 
 fn row<'a>(rows: &'a [AppRow], name: &str) -> &'a AppRow {
@@ -206,7 +206,7 @@ fn descendants_are_counted_once() {
     procs.push(proc(951, 950, "spinner"));
     procs.push(proc(952, 952, "loopy"));
     let snapshot = snapshot_of(procs);
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let loopy = row(&rows, "loopy");
     assert_eq!(loopy.instances, 2);
     assert_eq!(loopy.total, 3, "950, 952 and the spinner 951 below 950");
@@ -215,7 +215,7 @@ fn descendants_are_counted_once() {
 #[test]
 fn row_total_matches_confirmation_count() {
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let list = ProtectedList::empty();
     for row in &rows {
         let planned = plan(
@@ -239,6 +239,39 @@ fn row_total_matches_confirmation_count() {
         assert_eq!(named, row.instances, "{}", row.name);
         assert_eq!(row.total - row.instances, row.subprocesses, "{}", row.name);
     }
+}
+
+#[test]
+fn row_total_excludes_own_processes_like_the_confirmation() {
+    // KernelPulse launched from a terminal: the interface (by PID, under a foreign name) and the
+    // collector (by name) hang under `termhost`.
+    let mut procs = processes();
+    procs.push(proc(960, 1, "termhost"));
+    procs.push(proc(961, 960, "bash"));
+    procs.push(proc(OWN_PID, 961, "ui-under-a-foreign-name"));
+    procs.push(proc(962, 961, "kernelpulse-collector"));
+    procs.push(proc(963, 961, "sleep"));
+    let snapshot = snapshot_of(procs);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
+    let list = ProtectedList::empty();
+    for row in &rows {
+        let planned = plan(
+            Scope::GroupTree,
+            &target_of(row),
+            &snapshot.processes,
+            &list,
+            OWN_PID,
+        );
+        assert_eq!(
+            planned.members.len(),
+            row.total,
+            "the row and the confirmation count {} differently",
+            row.name
+        );
+    }
+    let termhost = row(&rows, "termhost");
+    assert_eq!(termhost.total, 3, "termhost, bash and sleep");
+    assert_eq!(termhost.subprocesses, 2);
 }
 
 #[test]

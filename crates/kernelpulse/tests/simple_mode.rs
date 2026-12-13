@@ -160,7 +160,7 @@ fn text_of(node: &egui_kittest::Node<'_>) -> String {
 #[test]
 fn one_row_per_application() {
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let firefox: Vec<_> = rows.iter().filter(|r| r.name == "firefox").collect();
     assert_eq!(firefox.len(), 1, "three processes, one row");
     assert_eq!(firefox[0].instances, 3);
@@ -190,7 +190,7 @@ fn impact_levels_follow_thresholds() {
 
     // The fixture: rustc runs at 250 % of one core on 8 cores = 31 % of the machine.
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let rustc = rows.iter().find(|r| r.name == "rustc").expect("rustc");
     assert_eq!(rustc.impact, Impact::High);
     let cron = rows.iter().find(|r| r.name == "cron").expect("cron");
@@ -697,7 +697,7 @@ fn snapshot_with_lookalike() -> Snapshot {
 #[test]
 fn group_with_different_executables_has_no_single_identity() {
     let mixed = snapshot_with_lookalike();
-    let rows = build_rows(&mixed.processes, &mixed.system);
+    let rows = build_rows(&mixed.processes, &mixed.system, OWN_PID);
     let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
     assert_eq!(firefox.instances, 4);
     assert_eq!(
@@ -707,7 +707,7 @@ fn group_with_different_executables_has_no_single_identity() {
 
     // Same file everywhere: unchanged.
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
     assert_eq!(firefox.exe.as_deref(), Some(FIREFOX_EXE));
 }
