@@ -10,7 +10,9 @@ authors.workspace = true
 
 [features]
 # Exposes `Store::open_in_memory` and fixtures to the other crates (enabled by their dev-dependencies).
-test-util = []
+# Also turns on `rusqlite/hooks`, which gives `Store::commit_count` its commit hook (no new
+# dependency, never built into the production binaries).
+test-util = ["rusqlite/hooks"]
 
 [dependencies]
 anyhow.workspace = true
