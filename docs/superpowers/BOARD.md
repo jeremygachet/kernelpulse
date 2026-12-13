@@ -144,8 +144,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 3 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 12 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -201,7 +201,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | En cours (agent) | lot1b-W7-write-schema | — | 2026-12-13 21:13 | Ajoutée après le blocage de W6 (décision Jeremy « Applique les 2 ») ; relecteur Opus medium ; migration v3 |
+| W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | En revue (agent neuf) | lot1b-W7-write-schema | efc45cc..8a40918 | 2026-12-13 22:01 | Ajoutée après le blocage de W6 (décision Jeremy « Applique les 2 ») ; relecteur Opus medium ; migration v3 |
 | W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | Backlog | lot1b-W6-write-measurements | — | 2026-12-13 19:40 | Relancée après W7 : nouvelle mesure (avant 961 Mo/j à 5 min), puis révision du budget < 50 Mo/j (décision Jeremy) |
 | U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
 
@@ -517,3 +517,4 @@ Le plus récent en dernier.
 - 2026-12-13 19:10 — N6 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 19:15 — N6 : En revue (agent neuf) → Fusionné (fusion 404dd37)
 - 2026-12-13 21:13 — W7 : Prêt → En cours (agent)
+- 2026-12-13 22:01 — W7 : En cours (agent) → En revue (agent neuf)
