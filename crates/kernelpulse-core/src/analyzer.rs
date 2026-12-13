@@ -165,15 +165,16 @@ fn trailing_duration(samples: &VecDeque<ProcSample>, cond: impl Fn(&ProcSample) 
     last.ts - start
 }
 
-/// Whether an anomaly raised outside the rules is still worth showing: its process is alive, or
-/// (no process) it is recent.
-fn external_is_current(h: &History, a: &Anomaly, now: f64) -> bool {
+/// Whether an anomaly raised outside the rules is still detected: its process is alive (the
+/// same one, not a reused PID), or (no process) it is recent.
+fn external_is_current(h: &History, e: &Episode, now: f64) -> bool {
+    let a = &e.anomaly;
     if a.pid == 0 {
-        return now - a.since < EXTERNAL_PID0_TTL_SECS;
+        return now - e.since < EXTERNAL_PID0_TTL_SECS;
     }
-    h.procs
-        .get(&a.pid)
-        .is_some_and(|s| s.alive && s.name == a.name)
+    h.procs.get(&a.pid).is_some_and(|s| {
+        s.alive && s.name == a.name && (e.start_time == 0 || s.start_time == e.start_time)
+    })
 }
 
 /// Simple linear regression: returns (slope, coefficient of determination R²).
@@ -396,20 +397,129 @@ impl IgnoreRule {
     }
 }
 
-/// Stateful analyzer: keeps the first-detection times and the history of
+/// How long (s) an anomaly that is no longer detected stays listed, flagged as held, before its
+/// episode ends. A detection inside this delay continues the same episode: nothing is new.
+pub const EPISODE_HOLD_SECS: f64 = 300.0;
+
+/// Most episodes tracked at once. Past it the ones that matter least are forgotten: held before
+/// live, oldest first, impersonations last.
+const MAX_EPISODES: usize = 4096;
+
+/// How long an external anomaly of no process (pid 0) counts as detected (s).
+const EXTERNAL_PID0_TTL_SECS: f64 = 600.0;
+
+/// What an episode is about. Per-process kinds follow the process (PID **and** start time, so a
+/// reused PID is another process); kinds that have no stable PID follow the program (name and
+/// executable path); an impersonation is never merged into anything.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum EpisodeKey {
+    Process {
+        pid: Pid,
+        start_time: u64,
+        kind: AnomalyKind,
+    },
+    Program {
+        name: String,
+        exe: Option<String>,
+        kind: AnomalyKind,
+    },
+    /// An episode of its own (R15).
+    Unique(u64),
+}
+
+/// A run of detections of the same thing, from the first one until `EPISODE_HOLD_SECS` after the
+/// last one.
+#[derive(Debug)]
+struct Episode {
+    /// First detection: what the anomaly reports as `since`.
+    since: f64,
+    last_detected: f64,
+    /// Worst severity seen in this episode: only a worse one is new again.
+    peak: Severity,
+    /// The latest detection (what is listed, also while held).
+    anomaly: Anomaly,
+    exe: Option<String>,
+    start_time: u64,
+    /// Raised outside the rules (executable watcher): detected as long as its process lives.
+    external: bool,
+}
+
+/// One detection of one cycle, before it is matched with an episode.
+struct Detection {
+    key: EpisodeKey,
+    pid: Pid,
+    name: String,
+    kind: AnomalyKind,
+    severity: Severity,
+    message: String,
+    exe: Option<String>,
+    start_time: u64,
+    /// Start of the episode if this detection begins one.
+    since: f64,
+}
+
+/// An executable path as part of a program identity: case-insensitive on Windows only.
+fn program_exe(os: Os, exe: Option<&str>) -> Option<String> {
+    exe.map(|e| match os {
+        Os::Windows => e.to_lowercase(),
+        Os::Linux => e.to_string(),
+    })
+}
+
+/// Whether the ignore rules of `rules` cover this anomaly of the program at `exe`. The path is
+/// compared first: no identity is computed unless a rule carries this very path.
+fn ignored_by(
+    identity: &dyn IdentityLookup,
+    os: Os,
+    exe: Option<&str>,
+    kind: AnomalyKind,
+    rules: &[IgnoreRule],
+) -> bool {
+    let Some(exe) = exe else {
+        return false;
+    };
+    rules
+        .iter()
+        .filter(|r| r.covers(kind) && r.path_matches(exe, os))
+        .any(|r| {
+            let path = Path::new(exe);
+            let (publisher, sha256) = match &r.binding {
+                IgnoreBinding::Publisher(_) => (identity.publisher(path), None),
+                IgnoreBinding::Sha256(_) => (None, identity.sha256(path)),
+            };
+            let ctx = IgnoreContext {
+                exe_path: exe,
+                publisher: publisher.as_deref(),
+                sha256: sha256.as_deref(),
+            };
+            r.matches(&ctx, kind, os)
+        })
+}
+
+/// Sort order of the active list: worst first, then oldest.
+fn by_importance(a: &Anomaly, b: &Anomaly) -> std::cmp::Ordering {
+    b.severity
+        .cmp(&a.severity)
+        .then(a.since.total_cmp(&b.since))
+        .then(a.pid.cmp(&b.pid))
+}
+
+/// Stateful analyzer: follows anomaly **episodes** (see [`EPISODE_HOLD_SECS`]) and the history of
 /// quick terminations (crash loops).
 pub struct Analyzer {
-    first_seen: HashMap<(Pid, AnomalyKind), f64>,
-    short_exits: HashMap<String, VecDeque<f64>>,
+    episodes: HashMap<EpisodeKey, Episode>,
+    /// Quick exits by program (name, executable path).
+    short_exits: HashMap<(String, Option<String>), VecDeque<f64>>,
+    /// Name and executable of every live process at the previous cycle: an exit event only
+    /// carries the PID and the name, and the process is gone from the history by then.
+    exes: HashMap<Pid, (String, Option<String>)>,
+    /// Episodes listed in `active` but not detected this cycle: (pid, kind, since bits).
+    held: HashSet<(Pid, AnomalyKind, u64)>,
+    next_unique: u64,
     pub active: Vec<Anomaly>,
-    /// Anomalies raised by the executable watcher (T29): kept while their process lives.
-    external: Vec<Anomaly>,
     identity: Box<dyn IdentityLookup>,
     os: Os,
 }
-
-/// How long an external anomaly of no process (pid 0) stays in the active list (s).
-const EXTERNAL_PID0_TTL_SECS: f64 = 600.0;
 
 impl Default for Analyzer {
     fn default() -> Self {
@@ -420,10 +530,12 @@ impl Default for Analyzer {
 impl Analyzer {
     pub fn new() -> Self {
         Self {
-            first_seen: HashMap::new(),
+            episodes: HashMap::new(),
             short_exits: HashMap::new(),
+            exes: HashMap::new(),
+            held: HashSet::new(),
+            next_unique: 0,
             active: Vec::new(),
-            external: Vec::new(),
             identity: Box::new(BackgroundLookup::new()),
             os: Os::current(),
         }
@@ -435,31 +547,23 @@ impl Analyzer {
         self
     }
 
-    /// Whether an ignore rule of `rules` covers this anomaly of the program `pid`. The path is
-    /// compared first: no identity is computed unless a rule carries this very path.
+    /// Whether an ignore rule of `rules` covers this anomaly of the program `pid`.
     fn is_ignored(&self, h: &History, pid: Pid, kind: AnomalyKind, rules: &[IgnoreRule]) -> bool {
-        let Some(exe) = h.procs.get(&pid).and_then(|s| s.exe.as_deref()) else {
-            return false;
-        };
-        rules
-            .iter()
-            .filter(|r| r.covers(kind) && r.path_matches(exe, self.os))
-            .any(|r| {
-                let path = Path::new(exe);
-                let (publisher, sha256) = match &r.binding {
-                    IgnoreBinding::Publisher(_) => (self.identity.publisher(path), None),
-                    IgnoreBinding::Sha256(_) => (None, self.identity.sha256(path)),
-                };
-                let ctx = IgnoreContext {
-                    exe_path: exe,
-                    publisher: publisher.as_deref(),
-                    sha256: sha256.as_deref(),
-                };
-                r.matches(&ctx, kind, self.os)
-            })
+        let exe = h.procs.get(&pid).and_then(|s| s.exe.as_deref());
+        ignored_by(&*self.identity, self.os, exe, kind, rules)
     }
 
-    /// Analyzes the history and returns the **newly** appeared anomalies.
+    /// Time of the cycle: the latest system sample.
+    fn cycle_time(h: &History) -> f64 {
+        h.system
+            .back()
+            .map(|s| s.ts)
+            .unwrap_or_else(crate::model::now_ts)
+    }
+
+    /// Analyzes the history and returns the **new** anomalies: the start of an episode, or an
+    /// escalation of its severity. An anomaly that is still there, or not detected for less than
+    /// [`EPISODE_HOLD_SECS`], is never new.
     pub fn run(
         &mut self,
         h: &History,
@@ -468,17 +572,27 @@ impl Analyzer {
         cfg: &Settings,
     ) -> Vec<Anomaly> {
         let t = &cfg.thresholds;
-        let now = h
-            .system
-            .back()
-            .map(|s| s.ts)
-            .unwrap_or_else(crate::model::now_ts);
-        let mut found: Vec<(Pid, String, AnomalyKind, Severity, String)> = Vec::new();
+        let now = Self::cycle_time(h);
+        let mut found: Vec<Detection> = Vec::new();
 
         for s in h.procs.values() {
-            let mut add = |k: AnomalyKind, r: Option<(Severity, String)>| {
-                if let Some((sev, msg)) = r {
-                    found.push((s.pid, s.name.clone(), k, sev, msg));
+            let mut add = |kind: AnomalyKind, r: Option<(Severity, String)>| {
+                if let Some((severity, message)) = r {
+                    found.push(Detection {
+                        key: EpisodeKey::Process {
+                            pid: s.pid,
+                            start_time: s.start_time,
+                            kind,
+                        },
+                        pid: s.pid,
+                        name: s.name.clone(),
+                        kind,
+                        severity,
+                        message,
+                        exe: s.exe.clone(),
+                        start_time: s.start_time,
+                        since: now,
+                    });
                 }
             };
             add(AnomalyKind::SustainedCpu, check_sustained_cpu(s, t));
@@ -513,13 +627,18 @@ impl Analyzer {
             );
         }
 
-        // Crash loops: repeated quick terminations of the same program.
+        // Crash loops: repeated quick terminations of the same program (name and executable).
         for e in events
             .iter()
             .filter(|e| e.kind == ProcEventKind::Exited && e.lifetime < 30.0)
         {
+            let exe = self
+                .exes
+                .get(&e.pid)
+                .filter(|(name, _)| *name == e.name)
+                .and_then(|(_, exe)| program_exe(self.os, exe.as_deref()));
             self.short_exits
-                .entry(e.name.clone())
+                .entry((e.name.clone(), exe))
                 .or_default()
                 .push_back(e.ts);
         }
@@ -530,91 +649,204 @@ impl Analyzer {
             }
             !q.is_empty()
         });
-        for (name, q) in &self.short_exits {
-            if q.len() >= t.crash_loop_count {
-                // The program's current PID, if any (otherwise 0).
-                let pid = h
-                    .procs
-                    .values()
-                    .find(|s| &s.name == name)
-                    .map(|s| s.pid)
-                    .unwrap_or(0);
-                found.push((
-                    pid,
-                    name.clone(),
-                    AnomalyKind::CrashLoop,
-                    Severity::Warning,
-                    format!(
-                        "{} quick exits (< 30 s) in {:.0} s",
-                        q.len(),
-                        t.crash_loop_window_secs
-                    ),
-                ));
+        for ((name, exe), q) in &self.short_exits {
+            if q.len() < t.crash_loop_count {
+                continue;
             }
+            // The program's most recent process, if any (otherwise 0).
+            let latest = h
+                .procs
+                .values()
+                .filter(|s| {
+                    s.name == *name
+                        && (exe.is_none() || program_exe(self.os, s.exe.as_deref()) == *exe)
+                })
+                .max_by_key(|s| (s.start_time, s.pid));
+            found.push(Detection {
+                key: EpisodeKey::Program {
+                    name: name.clone(),
+                    exe: exe.clone(),
+                    kind: AnomalyKind::CrashLoop,
+                },
+                pid: latest.map_or(0, |s| s.pid),
+                name: name.clone(),
+                kind: AnomalyKind::CrashLoop,
+                severity: Severity::Warning,
+                message: format!(
+                    "{} quick exits (< 30 s) in {:.0} s",
+                    q.len(),
+                    t.crash_loop_window_secs
+                ),
+                exe: exe.clone().or_else(|| latest.and_then(|s| s.exe.clone())),
+                start_time: latest.map_or(0, |s| s.start_time),
+                since: now,
+            });
         }
 
-        // Programs the user chose to ignore are neither reported nor logged.
+        // Programs the user chose to ignore are neither reported nor logged, nor held.
         if !cfg.ignore.is_empty() {
-            found.retain(|f| !self.is_ignored(h, f.0, f.2, &cfg.ignore));
+            let (identity, os) = (&*self.identity, self.os);
+            found.retain(|d| !ignored_by(identity, os, d.exe.as_deref(), d.kind, &cfg.ignore));
+            self.episodes.retain(|_, e| {
+                !ignored_by(identity, os, e.exe.as_deref(), e.anomaly.kind, &cfg.ignore)
+            });
         }
 
-        // Keep the first-detection time and identify the new anomalies.
-        let keys: HashSet<(Pid, AnomalyKind)> = found.iter().map(|f| (f.0, f.2)).collect();
-        self.first_seen.retain(|k, _| keys.contains(k));
         let mut fresh = Vec::new();
-        let mut active = Vec::with_capacity(found.len());
-        for (pid, name, kind, severity, message) in found {
-            let is_new = !self.first_seen.contains_key(&(pid, kind));
-            let since = *self.first_seen.entry((pid, kind)).or_insert(now);
-            let a = Anomaly {
-                pid,
-                name,
-                kind,
-                severity,
-                message,
-                since,
-            };
-            if is_new {
-                fresh.push(a.clone());
-            }
-            active.push(a);
+        for d in found {
+            fresh.extend(self.record(now, d, false));
         }
-        active.sort_by(|a, b| {
-            b.severity
-                .cmp(&a.severity)
-                .then(a.since.total_cmp(&b.since))
-        });
-        // Anomalies of the executable watcher stay while their process lives.
-        self.external.retain(|a| external_is_current(h, a, now));
-        active.extend(self.external.iter().cloned());
-        active.sort_by(|a, b| {
-            b.severity
-                .cmp(&a.severity)
-                .then(a.since.total_cmp(&b.since))
-        });
-        self.active = active;
+        // Anomalies of the executable watcher count as detected while their process lives.
+        for e in self.episodes.values_mut().filter(|e| e.external) {
+            if external_is_current(h, e, now) {
+                e.last_detected = now;
+            }
+        }
+        self.remember_exes(h);
+        self.settle(now);
         fresh
     }
 
     /// Takes in the anomalies found outside [`Analyzer::run`] (new application, impersonation):
-    /// those an ignore rule covers are dropped, the others join the active list until their
-    /// process ends. Returns the ones kept, to be persisted and notified like fresh anomalies.
+    /// those an ignore rule covers are dropped, the others join the episodes like any other
+    /// anomaly (an impersonation never does: each one stays an alert of its own, R15). Returns
+    /// the ones that are new (start of an episode or escalation), to be persisted and notified.
     pub fn admit(&mut self, h: &History, cfg: &Settings, found: Vec<Anomaly>) -> Vec<Anomaly> {
+        let now = Self::cycle_time(h);
         let mut kept = Vec::new();
         for a in found {
             if !cfg.ignore.is_empty() && self.is_ignored(h, a.pid, a.kind, &cfg.ignore) {
                 continue;
             }
-            self.external.push(a.clone());
-            self.active.push(a.clone());
-            kept.push(a);
+            let series = h.procs.get(&a.pid).filter(|s| s.name == a.name);
+            let start_time = series.map_or(0, |s| s.start_time);
+            let key = if a.kind == AnomalyKind::Impersonation {
+                self.next_unique += 1;
+                EpisodeKey::Unique(self.next_unique)
+            } else if a.pid == 0 {
+                EpisodeKey::Program {
+                    name: a.name.clone(),
+                    exe: None,
+                    kind: a.kind,
+                }
+            } else {
+                EpisodeKey::Process {
+                    pid: a.pid,
+                    start_time,
+                    kind: a.kind,
+                }
+            };
+            let d = Detection {
+                key,
+                pid: a.pid,
+                name: a.name,
+                kind: a.kind,
+                severity: a.severity,
+                message: a.message,
+                exe: series.and_then(|s| s.exe.clone()),
+                start_time,
+                since: a.since,
+            };
+            kept.extend(self.record(now, d, true));
         }
-        self.active.sort_by(|a, b| {
-            b.severity
-                .cmp(&a.severity)
-                .then(a.since.total_cmp(&b.since))
-        });
+        self.settle(now);
         kept
+    }
+
+    /// Matches a detection with its episode. Returns the anomaly when it is new: the episode
+    /// starts, or the severity goes above the worst one of the episode so far.
+    fn record(&mut self, now: f64, d: Detection, external: bool) -> Option<Anomaly> {
+        let anomaly = |since: f64, d: Detection| Anomaly {
+            pid: d.pid,
+            name: d.name,
+            kind: d.kind,
+            severity: d.severity,
+            message: d.message,
+            since,
+        };
+        if let Some(e) = self.episodes.get_mut(&d.key) {
+            e.last_detected = now;
+            let escalated = d.severity > e.peak;
+            e.peak = e.peak.max(d.severity);
+            e.exe.clone_from(&d.exe);
+            e.start_time = d.start_time;
+            e.anomaly = anomaly(e.since, d);
+            return escalated.then(|| e.anomaly.clone());
+        }
+        let key = d.key.clone();
+        let episode = Episode {
+            since: d.since,
+            last_detected: now,
+            peak: d.severity,
+            exe: d.exe.clone(),
+            start_time: d.start_time,
+            external,
+            anomaly: anomaly(d.since, d),
+        };
+        let fresh = episode.anomaly.clone();
+        self.episodes.insert(key, episode);
+        Some(fresh)
+    }
+
+    /// Forgets what the program table of the previous cycle held for processes that are gone
+    /// and learns the new ones.
+    fn remember_exes(&mut self, h: &History) {
+        self.exes.retain(|pid, _| h.procs.contains_key(pid));
+        for s in h.procs.values() {
+            let known = self
+                .exes
+                .get(&s.pid)
+                .is_some_and(|(name, exe)| *name == s.name && *exe == s.exe);
+            if !known {
+                self.exes.insert(s.pid, (s.name.clone(), s.exe.clone()));
+            }
+        }
+    }
+
+    /// Ends the episodes held long enough, keeps the number of episodes bounded and rebuilds
+    /// `active` (held anomalies included, flagged for [`Analyzer::is_held`]).
+    fn settle(&mut self, now: f64) {
+        self.episodes.retain(|_, e| {
+            // A clock that stepped back must not keep an episode alive for ever.
+            e.last_detected = e.last_detected.min(now);
+            now - e.last_detected < EPISODE_HOLD_SECS
+        });
+        if self.episodes.len() > MAX_EPISODES {
+            let excess = self.episodes.len() - MAX_EPISODES;
+            // Forgotten first: held ones, then the oldest; an impersonation goes last.
+            let mut order: Vec<_> = self
+                .episodes
+                .iter()
+                .map(|(k, e)| {
+                    let live = e.last_detected >= now;
+                    let age = if live { e.since } else { e.last_detected };
+                    (
+                        k.clone(),
+                        e.anomaly.kind == AnomalyKind::Impersonation,
+                        live,
+                        age,
+                    )
+                })
+                .collect();
+            order.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.cmp(&b.2)).then(a.3.total_cmp(&b.3)));
+            for (key, ..) in order.into_iter().take(excess) {
+                self.episodes.remove(&key);
+            }
+        }
+        self.active = self.episodes.values().map(|e| e.anomaly.clone()).collect();
+        self.active.sort_by(by_importance);
+        self.held = self
+            .episodes
+            .values()
+            .filter(|e| e.last_detected < now)
+            .map(|e| (e.anomaly.pid, e.anomaly.kind, e.since.to_bits()))
+            .collect();
+    }
+
+    /// Whether `a`, listed in `active`, is held: not detected this cycle, kept for at most
+    /// [`EPISODE_HOLD_SECS`] after its last detection.
+    pub fn is_held(&self, a: &Anomaly) -> bool {
+        self.held.contains(&(a.pid, a.kind, a.since.to_bits()))
     }
 
     pub fn for_pid(&self, pid: Pid) -> impl Iterator<Item = &Anomaly> {
@@ -1450,7 +1682,13 @@ mod tests {
         // Held episodes are forgotten before live ones.
         rig.step(5.0, hogs(10));
         assert!(rig.a.episodes.len() <= 4096);
-        let live = rig.a.active.iter().filter(|a| !rig.a.is_held(a)).count();
+        // (The 4 990 processes that ended also make a crash loop of "hog": not counted here.)
+        let live = rig
+            .a
+            .active
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::MemoryHog && !rig.a.is_held(a))
+            .count();
         assert_eq!(live, 10);
     }
 
