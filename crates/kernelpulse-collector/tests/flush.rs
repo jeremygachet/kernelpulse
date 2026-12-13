@@ -704,7 +704,10 @@ fn flush_interval_longer_than_maintenance_cadence_is_honoured_with_jittered_cycl
         let case = format!("interval {interval} s, cycle {step} s: maintenances {maintenances:?}");
         assert!(maintenances.len() >= 4, "{case}");
         for m in &maintenances {
-            assert!(writes.contains(m), "{case}: maintenance at {m} without a write");
+            assert!(
+                writes.contains(m),
+                "{case}: maintenance at {m} without a write"
+            );
         }
         let every = f64::from(interval.max(600));
         for pair in maintenances.windows(2) {

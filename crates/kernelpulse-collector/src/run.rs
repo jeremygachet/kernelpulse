@@ -375,7 +375,7 @@ impl Collector {
         self.persist(&snap, &events, &fresh, &tuning, interval);
         let maintenance_requested = self.ctx.maintenance_now.swap(false, Ordering::SeqCst);
         let write_point = self.flush_if_due(ts, interval, maintenance_requested);
-        self.maintain(ts, maintenance_requested, write_point);
+        self.maintain(ts, interval, maintenance_requested, write_point);
         self.flusher.publish(ts);
         self.refresh_store_error();
         self.publish(snap, events, interval_ms);
@@ -528,8 +528,10 @@ impl Collector {
     }
 
     /// Runs the maintenance when asked for, or when due at a write point (the first one 60 s
-    /// after the start, then every `max(600 s, flush_interval_secs)`).
-    fn maintain(&mut self, ts: f64, requested: bool, write_point: bool) {
+    /// after the start, then every `max(600 s, flush_interval_secs)`). A periodic one is due
+    /// half a cycle (`interval`, s) early, like the write it follows: otherwise a write a few
+    /// milliseconds short of the due time would push the maintenance to the next write.
+    fn maintain(&mut self, ts: f64, interval: f64, requested: bool, write_point: bool) {
         // A request is taken even when there is nothing to run it on, so that the interface
         // that asked is told instead of waiting.
         if self.store.is_none() {
@@ -543,7 +545,11 @@ impl Collector {
         let due_at = *self
             .next_maintenance
             .get_or_insert(ts + FIRST_MAINTENANCE_DELAY_SECS);
-        let periodic = ts >= due_at && (write_point || !self.maintenance_started);
+        let periodic = if self.maintenance_started {
+            write_point && ts >= due_at - interval / 2.0
+        } else {
+            ts >= due_at
+        };
         if !requested && !periodic {
             return;
         }
