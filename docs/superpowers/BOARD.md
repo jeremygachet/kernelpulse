@@ -221,12 +221,12 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Backlog | 2 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 2 |
-| Fusionné | 4 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 5 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 4 / 8**
+**Fusionné : 5 / 8**
 
 ### Règles du lot 1c
 
@@ -257,7 +257,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | En revue (agent neuf) | lot1c-N5-notify-settings | 91fcc55..73bf5e6 | 2026-12-13 18:08 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
+| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Fusionné | lot1c-N5-notify-settings-int | 91fcc55..5942b16 | 2026-12-13 18:47 | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
 | S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | En revue (agent neuf) | lot1c-S1-simple-rows | 91fcc55..cb56390 | 2026-12-13 17:49 | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
 
 ### Vague C5
@@ -507,3 +507,4 @@ Le plus récent en dernier.
 - 2026-12-13 17:37 — N5 : Prêt → En cours (agent)
 - 2026-12-13 17:49 — S1 : En cours (agent) → En revue (agent neuf)
 - 2026-12-13 18:08 — N5 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 18:47 — N5 : En revue (agent neuf) → Fusionné (fusion 009c425)
