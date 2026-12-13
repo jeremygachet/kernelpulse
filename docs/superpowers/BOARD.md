@@ -1,10 +1,10 @@
-# KernelPulse — Tableau de suivi du lot 1
+# KernelPulse — Tableau de suivi (lots 1, 1b et 1c)
 
-Vue humaine de l'avancement du lot 1, tenue à la main dans ce seul fichier, suivi par git. Le contrôleur d'exécution (superpowers:subagent-driven-development : un agent neuf par tâche dans son worktree `lot1/Txx-…`, relu par un agent neuf avant la tâche suivante, TDD strict, fusion `--no-ff` dans `lot1`, push de `lot1` et `lot1/*` uniquement, jamais `master`) met ce tableau à jour ; son registre interne `.superpowers/sdd/…/progress.md` reste sa carte de reprise.
+Vue humaine de l'avancement du lot 1, du lot 1b et du lot 1c (sections « Lot 1b » et « Lot 1c » plus bas, synthèses et compteurs propres), tenue à la main dans ce seul fichier, suivi par git. Le contrôleur d'exécution (superpowers:subagent-driven-development : un agent neuf par tâche dans son worktree `lot1-Txx-…` (lot 1b : `lot1b-<ID>-<nom>`), relu par un agent neuf avant la tâche suivante, TDD strict, fusion `--no-ff` dans `lot1`, push de `lot1` et des branches de tâche (`lot1-Txx-…`, `lot1b-…`) uniquement, jamais `master`) met ce tableau à jour ; son registre interne `.superpowers/sdd/…/progress.md` reste sa carte de reprise.
 
-Plan : [lot 1](plans/2026-12-06-lot1.md)
+Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md)
 
-Dernière mise à jour : 2026-12-12
+Dernière mise à jour : 2026-12-13
 
 ## Synthèse
 
@@ -134,18 +134,160 @@ Règle d'origine (remplacée le 2026-12-11, voir Journal) : une tâche passe de 
 | T26 | Validation manuelle (vous) | Manuel (Jeremy) | — | T25 | Prêt | — | — | 2026-12-12 11:54 | Pas de taille dans le plan ; porte de publication Windows |
 | T27 | Publication GitHub | Haiku low | S | T26, T32 | Backlog | — | — | — | Exige aussi le feu vert explicite de Jeremy dans le chat |
 
+## Lot 1b
+
+Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) corrige le budget d'écriture disque dépassé par les mesures T25 (587 Mo/jour pour un budget de 50, soit environ x12) en groupant les écritures du collecteur (délai paramétrable), et ajoute des aides d'utilisation et une visite guidée au premier lancement. Préfixes : **W** = écritures groupées ; **U** = aides d'utilisation ; **G** = visite guidée ; **Z** = revue. Synthèse, compteurs et statuts du lot 1b sont propres à cette section : ceux du lot 1 (Synthèse ci-dessus, 36 / 38) ne changent pas.
+
+### Synthèse du lot 1b
+
+| Statut | Nombre |
+|---|---|
+| Backlog | 12 |
+| Prêt | 3 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 0 |
+| Bloqué | 0 |
+| Abandonné | 0 |
+
+**Fusionné : 0 / 15**
+
+### Règles du lot 1b
+
+Mêmes statuts et même procédure de mise à jour que le lot 1 (voir « Statuts » et « Procédure de mise à jour »). Règle d'ordonnancement : une tâche passe à Prêt dès que toutes les tâches de sa colonne Dépend de sont Fusionnées ; les vagues B1 à B6 ne sont qu'un regroupement de lecture. La colonne Dépend de réunit les dépendances de données et l'ordre imposé par les fichiers partagés (« après Xn »). Agent neuf par tâche, relecteur neuf avant la suivante : Sonnet medium (Opus medium pour W4, W5 et Z1) ; le modèle Fable n'est pas utilisé. TDD strict (commit `test:` rouge avant `feat:`), fusion `--no-ff` dans `lot1`, push de `lot1` et des branches `lot1b-*` uniquement, jamais `master`, aucune CI. La colonne Branche donne le nom suggéré, même convention que `lot1-Txx-…` ; le hash de fusion va dans le Journal. Tailles : S < 1 h d'agent, M ≈ 1-3 h.
+
+Parallélisme : B1 = 4 tâches (3 agents d'abord : W1, W3, U1 ; W2 dès que W1 est fusionnée) ; B2 = 5 (4 agents d'abord ; U4 dès que U2 et U3 sont fusionnées) ; B3 = 2 (G2 dès que G1 est fusionnée ; W5 attend W4, U4 et G2) ; B4 = 1 ; B5 = 2 (W6 en parallèle de G3 ; U5 après G3 et W6) ; B6 = 1. Chemin critique : U1 → U2 → U4 → W5 → G3 → U5 → Z1 ; chaîne presque aussi longue : W1 → W2 → W4 → W5 (W3 en parallèle de W1 → W2).
+
+Écarts par rapport au brief du lot 1b (détail dans la « Note de cohérence » du plan) : arête W1 → W2 (type `Batch`), donc **3 tâches Prêtes au départ (W1, W3, U1) et 12 en Backlog** au lieu de 4 et 11 ; U4 après U2 et U3 ; W5 après U4 et G2 ; U5 après W6 ; maintenance périodique à `max(600 s, délai d'écriture)`.
+
+Points ouverts pour Jeremy (détail dans le plan) :
+
+1. Les trois autres budgets dépassés (CPU du collecteur 1,85 % ; CPU 5,4 % et mémoire 115 Mo de l'interface, avec fuite probable) ne font pas partie du lot 1b : décision « optimiser ou relever les budgets » toujours en attente ; recommandation = optimiser, en commençant par la fuite mémoire.
+2. T26 (validation Windows) et T27 (publication) doivent-elles attendre le lot 1b ? Recommandation : oui pour T26 (budgets Windows, visite guidée et vidage à la fermeture de session à valider sur la version finale) ; T27 reste derrière T26 et le feu vert de Jeremy. Les dépendances de T26 et T27 ne changent pas sans son accord.
+
+### Vague B1
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| W1 | Tampon d'écriture `WriteBuffer` (pur, sans E/S) | Sonnet medium | S | — | Prêt | lot1b-W1-write-buffer | — | 2026-12-13 | Tests inline ; fichiers : `core/history/buffer.rs`, une ligne dans `core/history/mod.rs` ; renvoie `BufferStatus` (`PendingInfo` est construit par W4, car produit par W3) ; plafond en lignes internes, seuil de vidage à 80 % |
+| W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | Backlog | lot1b-W2-write-batch | — | — | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
+| W3 | Réglages du délai d'écriture + section d'interface « Écriture sur disque » | Sonnet medium | M | — | Prêt | lot1b-W3-flush-settings | — | 2026-12-13 | Défaut 300 s, bornes 30 à 3 600 ; trait `WriteControl` (porté par `RetentionUi` : `ui/mod.rs` non touché) ; `config.rs` (dont `KERNELPULSE_CONFIG_DIR`), `retention.rs`, `ipc/mod.rs`, vues Rétention et Réglages |
+| U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | Prêt | lot1b-U1-help-foundation | — | 2026-12-13 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
+
+### Vague B2
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | Backlog | lot1b-W4-collector-flush | — | — | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
+| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Backlog | lot1b-U2-help-advanced | — | — | Seuils d'aide lus dans les constantes de l'analyseur |
+| U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Backlog | lot1b-U3-help-settings | — | — | `retention_view.rs` et `settings_view.rs` après W3 |
+| U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | Backlog | lot1b-U4-help-simple | — | — | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
+| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | Backlog | lot1b-G1-tour-model | — | — | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
+
+### Vague B3
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| W5 | IPC : lignes en attente + « Écrire maintenant » + courbes d'historique prolongées | Opus high | M | W4, U1, U4, G2 | Backlog | lot1b-W5-ipc-pending | — | — | Relecteur Opus medium ; `PROTO_VERSION` 1 → 2 (refus strict, bandeau de version) ; fichiers IPC après W3 et W4 ; consomme U1 et `help::next_step` (U4) ; `ui/mod.rs` après G2 |
+| G2 | Visite guidée : surcouche, ancres, clavier, accessibilité | Sonnet high | M | G1, U1 | Backlog | lot1b-G2-tour-overlay | — | — | `gui/ui/mod.rs` après U1 ; navigation entre écrans et restauration ; W5 passe après G2 |
+
+### Vague B4
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| G3 | Visite guidée : contenu FR/EN, déroulé au premier lancement, « Revoir la visite », harnais de mesure | Sonnet medium | M | G2, U2, U3, U4, W5 | Backlog | lot1b-G3-tour-content | — | — | Une ligne `tour_anchor(...)` dans les vues après U2, U3, U4, W5 ; ajoute les vérifications Windows à la checklist T26 (`docs/BUILD{,.fr}.md`, dont une durée de banc d'au moins trois vidages) ; gèle `tutorial` dans les réglages de test |
+
+### Vague B5
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5 | Backlog | lot1b-W6-write-measurements | — | — | Base peuplée ; au moins trois vidages par préréglage ; ventilation par source ; met à jour la ligne de performance des README ; cas d'arrêt : budget d'écriture non tenu au préréglage par défaut → arrêt et rapport à Jeremy, pas de contournement |
+| U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Backlog | lot1b-U5-user-guide | — | — | `col/main.rs` après W4 ; README après W6 |
+
+### Vague B6
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | Backlog | lot1b-Z1-review | — | — | Relecteur Opus medium ; tentatives adverses consignées ; ajoute R10–R14 à QUALITY-STRATEGY § 3 |
+
+## Lot 1c
+
+Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) supprime le déluge d'alertes et de notifications constaté sur cette machine (≈ 800 nouvelles anomalies par heure, dont 98,9 % de « boucle de crash » sur des commandes ordinaires comme `sleep`, alors que l'identité d'une anomalie contenait un PID qui change à chaque cycle) et refait la liste du mode simple à la demande de Jeremy (sous-processus comptés, bouton « Tuer » sur chaque ligne). Préfixes : **N** = bruit des notifications ; **S** = mode simple. Synthèse, compteurs et statuts propres à cette section.
+
+### Synthèse du lot 1c
+
+| Statut | Nombre |
+|---|---|
+| Backlog | 7 |
+| Prêt | 1 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 0 |
+| Bloqué | 0 |
+| Abandonné | 0 |
+
+**Fusionné : 0 / 8**
+
+### Règles du lot 1c
+
+Mêmes statuts, même procédure et même règle d'ordonnancement que le lot 1b (Prêt dès que toutes les dépendances sont Fusionnées ; les vagues C1 à C6 sont un regroupement de lecture). **Les dépendances sur des tâches du lot 1b (W2, W5, G1, G3, U2, U3, U4) sont de vraies dépendances de fichiers partagés** (`run.rs`, `store.rs`, `config.rs`, vues et `simple/`). **N1 et N2 ne touchent aucun fichier du lot 1b** : elles peuvent avancer dès maintenant, en parallèle de W1, W3 et U1 (N3 attend W1 : fichier `history/mod.rs`). Agent neuf par tâche, relecteur neuf avant la suivante. Budgets de bruit B1 à B4 dans le plan. Les branches de tâche `lot1c-*` suivent la même règle de push que `lot1-*` et `lot1b-*` (jamais `master`).
+
+Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications voyez-vous exactement ? (aucune bulle du collecteur en 25 h : zéro anomalie Critique) ; (2) politique par défaut « Équilibré » ; (3) répétition de commande sous un shell en gravité Info ; (4) regroupement des applications nouvelles d'un même dossier ; (5) ordre du lot 1c par rapport au lot 1b ; (6) bouton « Tuer » unique par ligne.
+
+### Vague C1
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| N1 | Banc de rejeu du bruit (scénarios synthétiques, budgets B1–B4) | Sonnet medium | S | — | Prêt | lot1c-N1-noise-replay | — | 2026-12-13 | Fichiers : `core/tests/noise_replay.rs`, `core/tests/support/noise.rs` ; budgets écrits `#[ignore = "red until N2/N3/N4"]`, retirés par leur tâche propriétaire ; démarre en parallèle du lot 1b |
+
+### Vague C2
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| N2 | Épisodes d'anomalie et hystérésis (identité = programme + chemin, plus de PID) | Sonnet high (relecteur Opus medium) | M | N1 | Backlog | lot1c-N2-episodes | — | — | `core/analyzer.rs` ; corrige la cause racine (le PID change à chaque cycle) ; aucun changement de `config.rs` ni du format IPC |
+
+### Vague C3
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| N3 | Précision des règles : boucle de crash, fuite, rafales d'applications nouvelles | Sonnet high | M | N2, W1 | Backlog | lot1c-N3-rule-precision | — | — | `core/analyzer.rs`, `history/mod.rs` (`ProcSeries.ppid`, après W1), `known_exe.rs`, `crates/kernelpulse-core/data/short_lived_tools.json` ; cache borné pid → (exécutable, parent) ; exceptions liées au chemin (R17) ; usurpation jamais regroupée (R15) |
+| N4 | Politique de notification du collecteur (plafond, récapitulatif, état persistant, grâce) | Sonnet high (relecteur Opus medium) | M | N2, W5 | Backlog | lot1c-N4-notify-policy | — | — | `col/notify.rs`, `col/run.rs` (fonction `notify`), `core/history/meta.rs` (nouveau : `meta_get` / `meta_set`) ; après W5 (lot 1b) pour `run.rs` ; alertes de sécurité de démarrage exemptées de la grâce, du plafond et de la suspension |
+
+### Vague C4
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| N5 | Réglages de notification (préréglages, par genre, suspension) + interface | Sonnet medium | M | N4, G1, U3 | Backlog | lot1c-N5-notify-settings | — | — | `core/config.rs` (après G1), `col/run.rs`, `settings_view.rs` (après U3) ; l'interrupteur général reste ; la suspension ne bloque pas les usurpations |
+| S1 | Mode simple : une ligne par programme avec ses sous-processus + bouton « Tuer » sur chaque ligne | Sonnet medium | M | U4, G3 | Backlog | lot1c-S1-simple-rows | — | — | Demande de Jeremy ; `core/actions.rs` (portée groupe + descendants), `simple/{app_list,mod}.rs`, `confirm.rs` ; confirmation, processus protégés (nom saisi) et identité conservés |
+
+### Vague C5
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| N6 | Affichage regroupé (Problèmes, fil d'alertes) et diagnostic des notifications | Sonnet medium | M | N2, N4, U2, U4, W2, S1 | Backlog | lot1c-N6-grouped-display | — | — | `store.rs` (requête groupée), `problems_view.rs`, `diagnostic_view.rs`, `simple/alerts_feed.rs` ; infos masquées par défaut |
+
+### Vague C6
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Backlog | lot1c-N7-review | — | — | Mesure de 2 h avec dossiers de données et de réglages jetables ; budgets B1–B4 ; arrêt et rapport si un budget n'est pas tenu |
+
 ## Procédure de mise à jour
 
 Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans un worktree de tâche (les agents de tâche et de relecture n'y touchent pas : sinon conflits de fusion) et jamais sur `master`. Avant de créer `lot1`, commiter ce fichier sur `master` (`chore(board): initial board`), puis créer `lot1` à partir de là.
 
 À chaque transition d'une tâche :
 
-1. Éditer la ligne de la tâche : Statut, Branche (`lot1/Txx-…`), Commits (`base7..head7` de la branche de tâche ; le hash de fusion va dans le Journal), Mis à jour (`AAAA-MM-JJ HH:MM Europe/Paris`). T26 (manuelle) est déplacée par le contrôleur après validation de Jeremy dans le chat.
+1. Éditer la ligne de la tâche : Statut, Branche (`lot1-Txx-…`), Commits (`base7..head7` de la branche de tâche ; le hash de fusion va dans le Journal), Mis à jour (`AAAA-MM-JJ HH:MM Europe/Paris`). T26 (manuelle) est déplacée par le contrôleur après validation de Jeremy dans le chat.
 2. Recompter la synthèse (nombres par statut et « Fusionné : n / 38 ») et la date de dernière mise à jour ; contrôler chaque nombre avec `grep -c '^| T.* | <Statut> |' BOARD.md` (les 7 statuts, total 38).
 3. Ajouter une ligne au Journal : `- AAAA-MM-JJ HH:MM — Txx : ancien → nouveau statut (raison ou hash de fusion)`.
 4. Quand une tâche devient Fusionné : passer de Backlog à Prêt chaque tâche qui remplit la règle de la section Statuts (dépendances Fusionnées et vagues précédentes terminées).
 5. Commiter chaque transition sur `lot1` (`chore(board): Txx <nouveau statut>`) ; ne pousser `lot1` qu'avec la fusion (commit `chore(board): Txx fusionnée` juste après la fusion `--no-ff`). Jamais `master`.
 6. Bloqué exige une raison dans Note ; il se lève (retour à Prêt ou En cours) une fois la cause résolue, avec une ligne de Journal. Tout passage à Abandonné ou Bloqué est inscrit au Journal. Ne jamais supprimer de ligne (utiliser Abandonné).
+
+Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 15 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 15). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
+
+Lot 1c : même procédure ; la synthèse du lot 1c se recompte à part (« Fusionné : n / 8 ») ; contrôle des nombres avec `grep -c '^| [NS][0-9] | .* | <Statut> |' BOARD.md` (les 7 statuts, total 8).
 
 ## Journal
 
@@ -290,3 +432,10 @@ Le plus récent en dernier.
 - 2026-12-12 10:43 — T25 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-12 11:54 — T25 : Prêt → Fusionné (fusion 65becb1 — budgets non tenus, arrêt pour décision produit)
 - 2026-12-12 11:54 — T26 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 11:55 — lot 1b : 15 tâches ajoutées (W1–W6, U1–U5, G1–G3, Z1 ; vagues B1–B6), plan `plans/2026-12-13-lot1b.md` ; synthèse propre « Fusionné : 0 / 15 » ; compteurs du lot 1 inchangés (36 / 38) ; dépendances de T26 et T27 inchangées (points ouverts 1 et 2 en attente de Jeremy)
+- 2026-12-13 11:55 — W1 : Backlog → Prêt (aucune dépendance)
+- 2026-12-13 11:55 — W2 : reste Backlog (dépend de W1 : type `Batch`, écart par rapport au brief)
+- 2026-12-13 11:55 — W3 : Backlog → Prêt (aucune dépendance)
+- 2026-12-13 11:55 — U1 : Backlog → Prêt (aucune dépendance)
+- 2026-12-13 12:03 — lot 1c : 8 tâches ajoutées (N1–N7, S1 ; vagues C1–C6), plan `plans/2026-12-13-lot1c.md` ; synthèse propre « Fusionné : 0 / 8 » ; N1 : Backlog → Prêt (aucune dépendance) ; compteurs des lots 1 (36 / 38) et 1b (0 / 15) inchangés
+- 2026-12-13 12:13 — lot 1c : plan corrigé après relecture indépendante (N3 dépend aussi de W1 ; N7 de Z1 ; banc N1 en deux parties ; alertes de sécurité exemptées de la grâce ; identité par processus conservée pour les genres à PID stable ; relecteurs Opus pour N2 et N4) ; compteurs inchangés
