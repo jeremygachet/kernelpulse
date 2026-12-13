@@ -144,8 +144,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 4 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 10 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -188,7 +188,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| W5 | IPC : lignes en attente + « Écrire maintenant » + courbes d'historique prolongées | Opus high | M | W4, U1, U4, G2 | En cours (agent) | lot1b-W5-ipc-pending | — | 2026-12-13 15:53 | Relecteur Opus medium ; `PROTO_VERSION` 1 → 2 (refus strict, bandeau de version) ; fichiers IPC après W3 et W4 ; consomme U1 et `help::next_step` (U4) ; `ui/mod.rs` après G2 |
+| W5 | IPC : lignes en attente + « Écrire maintenant » + courbes d'historique prolongées | Opus high | M | W4, U1, U4, G2 | En revue (agent neuf) | lot1b-W5-ipc-pending | 3c55b67..396d2f2 | 2026-12-13 16:24 | Relecteur Opus medium ; `PROTO_VERSION` 1 → 2 (refus strict, bandeau de version) ; fichiers IPC après W3 et W4 ; consomme U1 et `help::next_step` (U4) ; `ui/mod.rs` après G2 |
 | G2 | Visite guidée : surcouche, ancres, clavier, accessibilité | Sonnet high | M | G1, U1 | Fusionné | lot1b-G2-tour-overlay | 4268033..44a5237 | 2026-12-13 15:36 | `gui/ui/mod.rs` après U1 ; navigation entre écrans et restauration ; W5 passe après G2 |
 
 ### Vague B4
@@ -489,3 +489,4 @@ Le plus récent en dernier.
 - 2026-12-13 15:52 — W4 : En revue (agent neuf) → Fusionné (fusion 6a1dd64)
 - 2026-12-13 15:52 — W5 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 15:53 — W5 : Prêt → En cours (agent)
+- 2026-12-13 16:24 — W5 : En cours (agent) → En revue (agent neuf)
