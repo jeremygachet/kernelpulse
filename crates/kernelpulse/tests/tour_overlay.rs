@@ -18,7 +18,7 @@ use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::tour::anchor;
 use kernelpulse::ui::tour::model::{ScreenId, StepModes, Tour, TourStep};
 use kernelpulse::ui::tour::{AnchorId, StepContent, TourUi, tour_anchor_rect};
-use kernelpulse::ui::{App, Tab};
+use kernelpulse::ui::{self, App, Tab};
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
@@ -58,6 +58,16 @@ fn content(step: &TourStep) -> StepContent {
         "three" => StepContent::new("Third stop", "The past is drawn here."),
         _ => StepContent::new("Last stop", "The options are kept here.").anchored(ANCHOR_A),
     }
+}
+
+/// French texts of about 240 characters, as the real content may have.
+fn content_fr(step: &TourStep) -> StepContent {
+    let _ = step;
+    StepContent::new(
+        "Le tableau des processus",
+        "Chaque ligne est un programme en cours d'exécution. Cliquez sur un en-tête pour trier, tapez dans le champ de filtre pour chercher, et ouvrez Colonnes pour choisir ce qui est affiché. Rien n'est modifié sur votre ordinateur depuis cet écran.",
+    )
+    .anchored(ANCHOR_A)
 }
 
 fn app_in(lang: Lang, theme: ThemePref, mode: UiMode) -> App {
@@ -106,19 +116,21 @@ fn tab_after(h: &Harness<'static, App>) -> Tab {
 
 #[test]
 fn inactive_tour_registers_no_anchors_and_requests_no_repaint() {
-    let mut h = Harness::builder().build_ui_state(
-        |ui, tour: &mut TourUi| {
-            let ctx = ui.ctx().clone();
-            let _ = tour.begin_frame(&ctx);
-            tour_anchor_rect(
-                ui,
-                ANCHOR_A,
-                Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(50.0, 20.0)),
-            );
-            let _ = tour.show(&ctx, false);
-        },
-        TourUi::default(),
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(|ctx| ui::init_context(ctx, ThemePref::Dark, 1.0))
+        .build_ui_state(
+            |ui, tour: &mut TourUi| {
+                let ctx = ui.ctx().clone();
+                let _ = tour.begin_frame(&ctx);
+                tour_anchor_rect(
+                    ui,
+                    ANCHOR_A,
+                    Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(50.0, 20.0)),
+                );
+                let _ = tour.show(&ctx, false);
+            },
+            TourUi::default(),
+        );
     for _ in 0..3 {
         h.step();
     }
@@ -270,6 +282,7 @@ fn anchor_is_scrolled_into_view_when_possible() {
     let seen = target_top.clone();
     let mut h = Harness::builder()
         .with_size(Vec2::new(600.0, 300.0))
+        .with_context_setup(|ctx| ui::init_context(ctx, ThemePref::Dark, 1.0))
         .build_ui_state(
             move |ui, tour: &mut TourUi| {
                 let ctx = ui.ctx().clone();
@@ -418,16 +431,16 @@ fn card_has_accessible_name_and_step_counter() {
     let card = h.get(
         By::new()
             .role(Role::Region)
-            .label("Guided tour, step 1 of 4: First stop"),
+            .label("Guided tour, step 1 of 4, First stop"),
     );
-    drop(card);
+    let _ = card;
     h.get_by_label("1/4");
     h.key_press(Key::ArrowRight);
     frames(&mut h, 4, &[]);
     h.get(
         By::new()
             .role(Role::Region)
-            .label("Guided tour, step 2 of 4: Second stop"),
+            .label("Guided tour, step 2 of 4, Second stop"),
     );
     h.get_by_label("2/4");
     // Every control of the card has a name.
@@ -459,7 +472,7 @@ fn no_two_modals_at_once() {
         h.state().pending.is_none(),
         "a confirmation opened over the tour"
     );
-    // A confirmation already open hides the card (one window at a time).
+    // A confirmation already open when the tour starts is dismissed (nothing was confirmed).
     let mut app = app_in(Lang::En, ThemePref::Dark, UiMode::Advanced);
     app.pending = Some(kernelpulse::ui::PendingAction::new(
         801,
@@ -472,10 +485,10 @@ fn no_two_modals_at_once() {
     let mut h = common::harness(app);
     frames(&mut h, 4, &[]);
     assert!(
-        h.query(By::new().role(Role::Region).label_contains("Guided tour"))
-            .is_none(),
-        "the card was drawn over a confirmation"
+        h.state().pending.is_none(),
+        "the confirmation stayed under the card"
     );
+    card_rect(&h);
 }
 
 #[test]
@@ -644,7 +657,12 @@ fn shot(name: &str, theme: ThemePref, lang: Lang) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = app_in(lang, theme, UiMode::Advanced);
-    app.start_tour(Tour::full(&TABLE, UiMode::Advanced), content);
+    let texts: fn(&TourStep) -> StepContent = if lang == Lang::Fr {
+        content_fr
+    } else {
+        content
+    };
+    app.start_tour(Tour::full(&TABLE, UiMode::Advanced), texts);
     let mut h = common::harness(app);
     h.run();
     // The target is a real control: the Processes tab of the top bar.

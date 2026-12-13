@@ -75,6 +75,17 @@ fn maintenance_for(
     }
 }
 
+/// Whether a key of the tour belongs to something else right now: Enter is the focused card
+/// button's own (it clicks it), and Enter and the arrows edit text while a text field has the
+/// focus (`typing`). Escape always leaves the tour.
+fn tour_key_is_not_ours(key: egui::Key, typing: bool, on_card: bool) -> bool {
+    match key {
+        egui::Key::Escape => false,
+        egui::Key::Enter => typing || on_card,
+        _ => typing,
+    }
+}
+
 /// Key under which the height of the meters panel of the Processes tab is stored in the egui
 /// context, so that layout tests can check it.
 const METERS_HEIGHT_KEY: &str = "kernelpulse.meters_panel_height";
@@ -215,6 +226,10 @@ pub struct App {
     about_open: bool,
     /// State of the Help panel and the Help menu.
     pub help: help::HelpUi,
+    /// The guided tour being shown, if any (G2 draws it; G3 decides when it starts).
+    pub tour: tour::TourUi,
+    /// The tab that was shown when the tour started: restored when it ends.
+    tour_origin_tab: Tab,
 }
 
 impl App {
@@ -356,6 +371,8 @@ impl App {
             notice_open: !notice_seen,
             about_open: false,
             help: help::HelpUi::default(),
+            tour: tour::TourUi::default(),
+            tour_origin_tab: Tab::Processes,
         }
     }
 
@@ -414,6 +431,53 @@ impl App {
     /// Chooses the interface mode, effective on the next frame, and remembers it.
     pub fn set_ui_mode(&mut self, mode: UiMode) {
         self.update_settings(|s| s.ui_mode = Some(mode));
+    }
+
+    /// Starts a guided tour. The Help panel and the About window close (the tour never stacks on
+    /// another window) and the current tab is remembered: it comes back when the tour ends.
+    pub fn start_tour(&mut self, tour: crate::ui::tour::model::Tour, content: tour::ContentFn) {
+        if tour.is_empty() {
+            return;
+        }
+        if !self.tour.is_active() {
+            self.tour_origin_tab = self.tab;
+        }
+        self.help.open = false;
+        self.about_open = false;
+        self.pending = None;
+        self.tour.start(tour, content);
+    }
+
+    /// The tab that shows `screen`: the simple mode has one view, shown by the home tab.
+    fn tab_of(screen: tour::model::ScreenId) -> Tab {
+        use tour::model::ScreenId;
+        match screen {
+            ScreenId::Simple | ScreenId::Processes => Tab::Processes,
+            ScreenId::Problems => Tab::Problems,
+            ScreenId::History => Tab::History,
+            ScreenId::Ai => Tab::Ai,
+            ScreenId::Settings => Tab::Settings,
+        }
+    }
+
+    /// Ends the tour and puts the interface back as it was: the tab shown before the tour, and
+    /// the remembered state of the tutorial (finished or skipped).
+    fn end_tour(&mut self, ctx: &egui::Context, finished: bool) {
+        let mut state = self.settings.read().map(|s| s.tutorial).unwrap_or_default();
+        self.tour.end(ctx, finished, &mut state);
+        self.update_settings(|s| s.tutorial = state);
+        self.tab = self.tour_origin_tab;
+    }
+
+    fn run_tour_command(&mut self, ctx: &egui::Context, command: tour::TourCommand) {
+        use tour::TourCommand;
+        match command {
+            TourCommand::Next => self.tour.next(),
+            TourCommand::Previous => self.tour.back(),
+            TourCommand::Skip => self.end_tour(ctx, false),
+            TourCommand::Finish => self.end_tour(ctx, true),
+        }
+        ctx.request_repaint();
     }
 
     /// Remembers that the "not an antivirus" notice was shown.
@@ -532,13 +596,25 @@ impl App {
         }
         // A text field that has the focus owns the keys that edit text.
         let typing = ctx.egui_wants_keyboard_input();
+        let text_focused = ctx.text_edit_focused();
+        let on_card = self.tour.card_has_focus(ctx);
         for (s, _) in help::shortcuts::ALL
             .iter()
             .zip(fired)
             .filter(|(_, fired)| *fired)
         {
-            if self.shortcut_scope_active(s.scope) && !(typing && s.blocked_while_typing) {
-                self.run_shortcut(s.action);
+            if self.shortcut_scope_active(s.scope)
+                && !(typing && s.blocked_while_typing)
+                && !(s.scope == help::shortcuts::ShortcutScope::TourActive
+                    && tour_key_is_not_ours(s.key, text_focused, on_card))
+            {
+                if s.scope == help::shortcuts::ShortcutScope::TourActive
+                    && s.key == egui::Key::Enter
+                {
+                    // Enter moves the tour on: the widget behind the card must not click too.
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                }
+                self.run_shortcut(ctx, s.action);
             }
         }
     }
@@ -551,15 +627,15 @@ impl App {
             ShortcutScope::Advanced => advanced,
             ShortcutScope::Processes => advanced && self.tab == Tab::Processes,
             ShortcutScope::HelpOpen => self.help.open,
-            // The tour gives its keys their behaviour; there is none to run here.
-            ShortcutScope::TourActive => false,
+            ShortcutScope::TourActive => self.tour.is_active(),
         }
     }
 
-    fn run_shortcut(&mut self, action: help::shortcuts::ShortcutAction) {
+    fn run_shortcut(&mut self, ctx: &egui::Context, action: help::shortcuts::ShortcutAction) {
         use help::shortcuts::ShortcutAction;
         match action {
-            ShortcutAction::OpenHelp => self.help.open = true,
+            // Never a second window over a tour card.
+            ShortcutAction::OpenHelp => self.help.open = !self.tour.is_active(),
             ShortcutAction::CloseHelp => self.help.open = false,
             ShortcutAction::FocusSearch => {
                 self.tab = Tab::Processes;
@@ -569,13 +645,15 @@ impl App {
             ShortcutAction::ReverseSort => self.sort_desc = !self.sort_desc,
             ShortcutAction::Terminate => self.request_action(Action::Terminate),
             ShortcutAction::Kill => self.request_action(Action::Kill),
-            ShortcutAction::TourNext | ShortcutAction::TourPrevious | ShortcutAction::TourSkip => {}
+            ShortcutAction::TourNext => self.tour.next(),
+            ShortcutAction::TourPrevious => self.tour.back(),
+            ShortcutAction::TourSkip => self.end_tour(ctx, false),
         }
     }
 
     /// Asks for the confirmation of `action` on the selected process.
     fn request_action(&mut self, action: Action) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.tour.is_active() {
             return;
         }
         let Some(pid) = self.selected else {
@@ -790,6 +868,11 @@ impl eframe::App for App {
         i18n::set_lang(self.current_lang());
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
+        // Tell the views whether a tour runs (they record their anchors), and show the screen of
+        // a step that just came up.
+        if let Some(screen) = self.tour.begin_frame(&ctx) {
+            self.tab = Self::tab_of(screen);
+        }
         self.sync_maintenance();
         retention_view::poll(self);
         let mode = self.ui_mode();
@@ -798,6 +881,12 @@ impl eframe::App for App {
         match mode {
             UiMode::Simple => self.simple_footer(ui),
             UiMode::Advanced => self.status_bar(ui),
+        }
+        if self.tour.is_active() {
+            // One window at a time: the card owns the screen.
+            self.help.open = false;
+            self.about_open = false;
+            self.pending = None;
         }
         confirm::show(self, &ctx);
         about::show_notice(self, &ctx);
@@ -810,6 +899,15 @@ impl eframe::App for App {
             (UiMode::Advanced, Tab::Processes) => process_view::show(self, ui),
             (UiMode::Advanced, Tab::Problems) => problems_view::show_problems(self, ui),
             (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
+        }
+        if self.tour.is_active() {
+            // The views of this frame recorded their anchors; the card goes next to the one of
+            // the current step.
+            self.pending = None;
+            let other_modal = self.notice_open;
+            if let Some(command) = self.tour.show(&ctx, other_modal) {
+                self.run_tour_command(&ctx, command);
+            }
         }
         // Drawn last, over everything, so that it is never hidden by a panel.
         theme::paint_focus_ring(&ctx);
