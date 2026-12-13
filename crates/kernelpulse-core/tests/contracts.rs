@@ -339,6 +339,13 @@ fn settings_defaults_match_contract() {
     assert_eq!(s.background_interval_ms, 5000);
     assert_eq!(s.persist_process_secs, 30);
     assert!(s.notifications);
+    // Notification settings (N5): the balanced preset, nothing muted, no snooze.
+    assert_eq!(
+        s.notification_policy.preset,
+        kernelpulse_core::config::NotifyPreset::Balanced
+    );
+    assert!(s.notification_policy.muted_kinds.is_empty());
+    assert_eq!(s.notifications_snoozed_until, None);
     assert_eq!(s.text_scale, 1.0);
     assert_eq!(s.ui_mode, None);
     assert_eq!(s.language, None);
