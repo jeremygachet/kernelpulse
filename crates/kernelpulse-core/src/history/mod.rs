@@ -366,4 +366,21 @@ mod tests {
         assert!(h.series(10).unwrap().samples.len() <= 6);
         assert!(h.system.len() <= 6);
     }
+
+    #[test]
+    fn series_tracks_the_parent_and_refreshes_it() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![proc(10, 1)]));
+        assert_eq!(h.series(10).unwrap().ppid, Some(1));
+        // Reparented: the series follows.
+        let mut moved = proc(10, 1);
+        moved.ppid = Some(7);
+        h.push(&snap(1.0, vec![moved]));
+        assert_eq!(h.series(10).unwrap().ppid, Some(7));
+        // A process with no known parent has none.
+        let mut orphan = proc(11, 2);
+        orphan.ppid = None;
+        h.push(&snap(2.0, vec![orphan]));
+        assert_eq!(h.series(11).unwrap().ppid, None);
+    }
 }

@@ -895,6 +895,7 @@ mod tests {
             last_seen: samples.last().map(|s| s.ts).unwrap_or(0.0),
             samples: samples.into(),
             alive: true,
+            ppid: None,
         }
     }
 
@@ -1474,7 +1475,7 @@ mod tests {
         let mut rig = Rig::new();
         let mut fresh_loops = 0;
         for i in 0..60 {
-            let procs = vec![short_lived("sleep", "/usr/bin/sleep", 100, i)];
+            let procs = vec![short_lived("flaky", "/opt/flaky/bin/flaky", 100, i)];
             fresh_loops += of_kind(&rig.step(5.0, procs), AnomalyKind::CrashLoop).len();
         }
         assert_eq!(
@@ -1639,7 +1640,10 @@ mod tests {
         // stays the start of the episode, so a live process of the loop started after `since`.
         let mut rig = Rig::new();
         for i in 0..40 {
-            rig.step(5.0, vec![short_lived("sleep", "/usr/bin/sleep", 100, i)]);
+            rig.step(
+                5.0,
+                vec![short_lived("flaky", "/opt/flaky/bin/flaky", 100, i)],
+            );
         }
         let loops = of_kind(&rig.a.active, AnomalyKind::CrashLoop);
         assert_eq!(loops.len(), 1);
@@ -1653,7 +1657,7 @@ mod tests {
         let mut rig = Rig::new();
         let mut fresh_loops = 0;
         for i in 0..9 {
-            let mut p = short_lived("sleep", "/usr/bin/sleep", 100, i);
+            let mut p = short_lived("flaky", "/opt/flaky/bin/flaky", 100, i);
             if i % 2 == 1 {
                 p.exe = None;
             }
@@ -1668,7 +1672,7 @@ mod tests {
         let mut rig = Rig::new();
         let mut fresh_loops = 0;
         for i in 0..20 {
-            let mut p = short_lived("sleep", "/usr/bin/sleep", 100, i);
+            let mut p = short_lived("flaky", "/opt/flaky/bin/flaky", 100, i);
             p.exe = None;
             fresh_loops += of_kind(&rig.step(5.0, vec![p]), AnomalyKind::CrashLoop).len();
         }
@@ -1727,7 +1731,7 @@ mod tests {
         let mut rig = Rig::new();
         let mut first_since = None;
         for i in 0..40 {
-            let procs = vec![short_lived("sleep", "/usr/bin/sleep", 100, i)];
+            let procs = vec![short_lived("flaky", "/opt/flaky/bin/flaky", 100, i)];
             let fresh = rig.step(5.0, procs);
             if let Some(a) = of_kind(&fresh, AnomalyKind::CrashLoop).first() {
                 first_since = Some(a.since);
@@ -1862,5 +1866,607 @@ mod tests {
             Anomaly::impersonation(7, "svchost.exe", "svchost.exe", rig.ts),
         ];
         assert_eq!(rig.a.admit(&rig.h, &rig.cfg, two).len(), 2);
+    }
+
+    // ---- Rule precision (N3) ----
+
+    const SHELL_PID: Pid = 500;
+
+    fn shell() -> ProcInfo {
+        ep_proc(SHELL_PID, "bash", "/usr/bin/bash", 1, CALM_MEM)
+    }
+
+    fn systemd() -> ProcInfo {
+        let mut p = ep_proc(1, "systemd", "/usr/lib/systemd/systemd", 1, CALM_MEM);
+        p.ppid = Some(0);
+        p
+    }
+
+    fn child_of(parent: &ProcInfo, pid: Pid, name: &str, exe: &str, start_time: u64) -> ProcInfo {
+        let mut p = ep_proc(pid, name, exe, start_time, CALM_MEM);
+        p.ppid = Some(parent.pid);
+        p
+    }
+
+    /// A command that `parent` starts again every cycle (a new PID each time) for `cycles`
+    /// cycles. Returns the crash loops that were new.
+    fn command_loop(
+        rig: &mut Rig,
+        parent: &ProcInfo,
+        name: &str,
+        exe: &str,
+        cycles: u32,
+    ) -> Vec<Anomaly> {
+        let mut fresh = Vec::new();
+        for i in 0..cycles {
+            let procs = vec![
+                parent.clone(),
+                child_of(parent, 1000 + i, name, exe, 10_000 + u64::from(i)),
+            ];
+            let new = rig.step(5.0, procs);
+            fresh.extend(of_kind(&new, AnomalyKind::CrashLoop).into_iter().cloned());
+        }
+        fresh
+    }
+
+    #[test]
+    fn shell_loop_of_short_lived_tool_is_not_a_crash_loop() {
+        for (name, exe) in [
+            ("sleep", "/usr/bin/sleep"),
+            ("pgrep", "/usr/bin/pgrep"),
+            ("true", "/bin/true"),
+        ] {
+            let mut rig = Rig::new();
+            let fresh = command_loop(&mut rig, &shell(), name, exe, 40);
+            assert!(fresh.is_empty(), "{name}: {fresh:?}");
+            assert!(
+                of_kind(&rig.a.active, AnomalyKind::CrashLoop).is_empty(),
+                "{name}: {:?}",
+                rig.a.active
+            );
+        }
+        // Whoever starts them: a known short-lived tool is never a crash loop.
+        let mut rig = Rig::new();
+        let fresh = command_loop(&mut rig, &systemd(), "sleep", "/usr/bin/sleep", 40);
+        assert!(fresh.is_empty(), "{fresh:?}");
+    }
+
+    #[test]
+    fn crash_loop_under_shell_parent_is_info_not_warning() {
+        let mut rig = Rig::new();
+        let fresh = command_loop(&mut rig, &shell(), "mytool", "/opt/mytool/bin/mytool", 40);
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Info);
+        let loops = of_kind(&rig.a.active, AnomalyKind::CrashLoop);
+        assert_eq!(loops.len(), 1, "still visible");
+        assert_eq!(loops[0].severity, Severity::Info);
+        // A build tool is a command repeater too.
+        let cargo = ep_proc(600, "cargo", "/usr/bin/cargo", 1, CALM_MEM);
+        let mut rig = Rig::new();
+        let fresh = command_loop(&mut rig, &cargo, "rustc", "/opt/rust/bin/rustc", 40);
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Info);
+    }
+
+    #[test]
+    fn crash_loop_of_tmp_binary_under_shell_stays_warning() {
+        for exe in [
+            "/tmp/build/mytool",
+            "/var/tmp/mytool",
+            "/dev/shm/mytool",
+            "/home/user/Downloads/mytool",
+            // A name in the list of known tools does not excuse another binary (R17).
+            "/tmp/sleep",
+        ] {
+            let name = exe.rsplit('/').next().unwrap();
+            let mut rig = Rig::new();
+            let fresh = command_loop(&mut rig, &shell(), name, exe, 40);
+            assert_eq!(fresh.len(), 1, "{exe}: {fresh:?}");
+            assert_eq!(fresh[0].severity, Severity::Warning, "{exe}");
+        }
+        // Same on Windows: temporary and download folders, any case.
+        for exe in [
+            r"C:\Users\me\AppData\Local\Temp\a.exe",
+            r"c:\users\me\downloads\a.exe",
+        ] {
+            assert_eq!(
+                crash_loop_severity(Os::Windows, Some(exe), Some(700), Some("cmd.exe")),
+                Severity::Warning,
+                "{exe}"
+            );
+        }
+        assert_eq!(
+            crash_loop_severity(
+                Os::Windows,
+                Some(r"C:\Program Files\App\a.exe"),
+                Some(700),
+                Some("cmd.exe")
+            ),
+            Severity::Info
+        );
+        // An executable that cannot be read cannot be shown to be outside those folders.
+        assert_eq!(
+            crash_loop_severity(Os::Linux, None, Some(500), Some("bash")),
+            Severity::Warning
+        );
+    }
+
+    #[test]
+    fn service_manager_restart_loop_is_a_crash_loop() {
+        let mut rig = Rig::new();
+        let fresh = command_loop(&mut rig, &systemd(), "mydaemon", "/opt/my/bin/mydaemon", 40);
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Warning);
+        // PID 1 is the service manager whatever its name; so are the Windows ones.
+        assert_eq!(
+            crash_loop_severity(Os::Linux, Some("/opt/a"), Some(1), Some("bash")),
+            Severity::Warning
+        );
+        for name in ["services.exe", "svchost.exe", "launchd"] {
+            assert_eq!(
+                crash_loop_severity(Os::Windows, Some(r"C:\Apps\a.exe"), Some(700), Some(name)),
+                Severity::Warning,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_parent_stays_warning() {
+        // No parent at all, and a parent that is not in the history.
+        for ppid in [None, Some(9_999)] {
+            let mut rig = Rig::new();
+            let mut fresh = 0;
+            for i in 0..40 {
+                let mut p = short_lived("mydaemon", "/opt/my/bin/mydaemon", 100, i);
+                p.ppid = ppid;
+                fresh += of_kind(&rig.step(5.0, vec![p]), AnomalyKind::CrashLoop).len();
+            }
+            assert_eq!(fresh, 1, "{ppid:?}");
+            let loops = of_kind(&rig.a.active, AnomalyKind::CrashLoop);
+            assert_eq!(loops.len(), 1);
+            assert_eq!(loops[0].severity, Severity::Warning, "{ppid:?}");
+        }
+    }
+
+    #[test]
+    fn browser_helper_parent_stays_warning() {
+        let browser = ep_proc(900, "firefox", "/usr/lib/firefox/firefox", 1, CALM_MEM);
+        let mut rig = Rig::new();
+        let fresh = command_loop(
+            &mut rig,
+            &browser,
+            "Web Content",
+            "/usr/lib/firefox/firefox",
+            40,
+        );
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn true_crash_loop_detected_once_within_window() {
+        // A daemon that a service manager restarts every 7 s, sampled every second.
+        let mut rig = Rig::new();
+        let start = rig.ts;
+        let mut fresh = Vec::new();
+        let mut first_seen_at = None;
+        for i in 0..150u32 {
+            let k = i / 7;
+            let procs = vec![
+                systemd(),
+                child_of(
+                    &systemd(),
+                    2_000 + k,
+                    "mydaemon",
+                    "/opt/my/bin/mydaemon",
+                    20_000 + u64::from(k),
+                ),
+            ];
+            let new = rig.step(1.0, procs);
+            for a in of_kind(&new, AnomalyKind::CrashLoop) {
+                first_seen_at.get_or_insert(rig.ts - start);
+                fresh.push(a.clone());
+            }
+        }
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        assert_eq!(fresh[0].severity, Severity::Warning);
+        let at = first_seen_at.unwrap();
+        assert!(at <= 120.0, "reported after {at:.0} s");
+    }
+
+    #[test]
+    fn parent_cache_is_bounded_and_refreshed() {
+        let mut rig = Rig::new();
+        let procs = |n: u32| -> Vec<ProcInfo> {
+            std::iter::once(shell())
+                .chain(
+                    (0..n).map(|i| child_of(&shell(), 1_000 + i, "w", "/opt/w", 10 + u64::from(i))),
+                )
+                .collect()
+        };
+        rig.step(5.0, procs(200));
+        assert_eq!(rig.a.proc_cache.len(), 201);
+        // The processes that ended leave the cache.
+        rig.step(5.0, procs(3));
+        assert_eq!(rig.a.proc_cache.len(), 4);
+        let meta = &rig.a.proc_cache[&1_000];
+        assert_eq!(meta.exe.as_deref(), Some("/opt/w"));
+        assert_eq!(meta.ppid, Some(SHELL_PID));
+        assert_eq!(meta.parent_name.as_deref(), Some("bash"));
+        // A process that changes parent (reparented to the service manager) is refreshed.
+        let mut moved = child_of(&shell(), 1_000, "w", "/opt/w", 10);
+        moved.ppid = Some(1);
+        rig.step(5.0, vec![shell(), systemd(), moved]);
+        let meta = &rig.a.proc_cache[&1_000];
+        assert_eq!(meta.ppid, Some(1));
+        assert_eq!(meta.parent_name.as_deref(), Some("systemd"));
+        // However many processes there are, the cache keeps a bound.
+        let flood = MAX_PROC_CACHE as u32 + 100;
+        rig.step(5.0, procs(flood));
+        assert!(
+            rig.a.proc_cache.len() <= MAX_PROC_CACHE,
+            "{}",
+            rig.a.proc_cache.len()
+        );
+    }
+
+    #[test]
+    fn allowlist_binds_to_path_not_name() {
+        // The tool at its system path is excused, a binary of the same name elsewhere is not.
+        assert!(is_short_lived_tool(Os::Linux, "/usr/bin/sleep"));
+        assert!(is_short_lived_tool(Os::Linux, "/bin/pgrep"));
+        assert!(!is_short_lived_tool(Os::Linux, "/tmp/sleep"));
+        assert!(!is_short_lived_tool(Os::Linux, "/home/user/bin/sleep"));
+        assert!(!is_short_lived_tool(Os::Linux, "/usr/bin/sleep2"));
+        assert!(!is_short_lived_tool(Os::Linux, "sleep"));
+        // Linux paths are case-sensitive; Windows ones are not.
+        assert!(!is_short_lived_tool(Os::Linux, "/usr/bin/SLEEP"));
+        assert!(is_short_lived_tool(
+            Os::Windows,
+            r"c:\WINDOWS\system32\TIMEOUT.EXE"
+        ));
+        assert!(!is_short_lived_tool(
+            Os::Windows,
+            r"C:\Users\me\timeout.exe"
+        ));
+        // A Linux path is not a Windows one, and conversely.
+        assert!(!is_short_lived_tool(Os::Windows, "/usr/bin/sleep"));
+        assert!(!is_short_lived_tool(
+            Os::Linux,
+            r"C:\Windows\System32\timeout.exe"
+        ));
+        // In the analyzer: the binary called `sleep` in /tmp is a crash loop, the real one is not.
+        let mut rig = Rig::new();
+        let fresh = command_loop(&mut rig, &systemd(), "sleep", "/tmp/sleep", 40);
+        assert_eq!(fresh.len(), 1, "{fresh:?}");
+        let mut rig = Rig::new();
+        let mut count = 0;
+        for i in 0..40u32 {
+            let start = 10_000 + u64::from(i);
+            let procs = vec![
+                systemd(),
+                child_of(&systemd(), 100 + i, "sleep", "/tmp/sleep", start),
+                child_of(&systemd(), 500 + i, "sleep", "/usr/bin/sleep", start),
+            ];
+            count += of_kind(&rig.step(5.0, procs), AnomalyKind::CrashLoop).len();
+        }
+        assert_eq!(count, 1);
+        let loops = of_kind(&rig.a.active, AnomalyKind::CrashLoop);
+        assert_eq!(loops.len(), 1);
+        assert!(loops[0].pid < 500, "the /tmp one: {:?}", loops[0]);
+    }
+
+    #[test]
+    fn short_lived_list_has_absolute_paths_only() {
+        let file = short_lived_file();
+        assert!(file.tools.len() >= 20, "{} tools", file.tools.len());
+        let names: Vec<&str> = file.tools.iter().map(|t| t.name.as_str()).collect();
+        for expected in ["sleep", "pgrep", "true"] {
+            assert!(names.contains(&expected), "{expected} is not in the list");
+        }
+        for tool in &file.tools {
+            assert!(!tool.name.is_empty());
+            assert!(
+                !tool.linux.is_empty() || !tool.windows.is_empty(),
+                "{} has no path",
+                tool.name
+            );
+            for p in &tool.linux {
+                assert!(p.starts_with('/'), "{p} is not absolute");
+                assert!(!p.contains("..") && !p.contains("//"), "{p}");
+                assert_eq!(p.rsplit('/').next(), Some(tool.name.as_str()), "{p}");
+            }
+            for p in &tool.windows {
+                let b = p.as_bytes();
+                assert!(
+                    b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\",
+                    "{p} is not absolute"
+                );
+                assert!(!p.contains("..") && !p.contains("\\\\"), "{p}");
+                assert_eq!(
+                    p.rsplit('\\').next().map(str::to_lowercase),
+                    Some(format!("{}.exe", tool.name)),
+                    "{p}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_lived_list_has_no_duplicates() {
+        let file = short_lived_file();
+        let mut seen = HashSet::new();
+        for tool in &file.tools {
+            for p in &tool.linux {
+                assert!(seen.insert(format!("linux {p}")), "duplicate {p}");
+            }
+            for p in &tool.windows {
+                assert!(
+                    seen.insert(format!("windows {}", p.to_lowercase())),
+                    "duplicate {p}"
+                );
+            }
+        }
+        let names: HashSet<&str> = file.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names.len(), file.tools.len(), "a tool is listed twice");
+    }
+
+    /// `workers` processes of one program under a service manager; the memory of worker `w` at
+    /// cycle `i` is `mem(w, i)`.
+    fn pool_cycle(workers: u32, i: u32, mem: impl Fn(u32, u32) -> u64) -> Vec<ProcInfo> {
+        let mut procs = vec![systemd()];
+        for w in 0..workers {
+            let exe = "/opt/pg/bin/pgworker";
+            let mut p = child_of(&systemd(), 300 + w, "pgworker", exe, 5 + u64::from(w));
+            p.mem = mem(w, i);
+            procs.push(p);
+        }
+        procs
+    }
+
+    #[test]
+    fn fluctuating_worker_pool_is_not_reported_repeatedly() {
+        // Six workers whose memory ramps up for six minutes and falls back, phases spread so
+        // that the pool as a whole stays flat: no process, and not the program, is a leak.
+        const MIB: u64 = 1 << 20;
+        const PERIOD: u32 = 72;
+        let mem = |w: u32, i: u32| {
+            let phase = (i + w * PERIOD / 6) % PERIOD;
+            (100 + 300 * u64::from(phase) / u64::from(PERIOD)) * MIB
+        };
+        let mut rig = Rig::new();
+        let mut leaks = Vec::new();
+        for i in 0..3 * PERIOD {
+            let new = rig.step(5.0, pool_cycle(6, i, mem));
+            leaks.extend(of_kind(&new, AnomalyKind::MemoryLeak).into_iter().cloned());
+        }
+        assert!(leaks.is_empty(), "{leaks:?}");
+        assert!(of_kind(&rig.a.active, AnomalyKind::MemoryLeak).is_empty());
+    }
+
+    #[test]
+    fn aggregate_leak_of_a_pool_is_reported_once() {
+        // The same four workers all grow steadily: one leak, of the program.
+        const MIB: u64 = 1 << 20;
+        let growing = |_: u32, i: u32| (200 + u64::from(i) * 10 / 12) * MIB;
+        let mut rig = Rig::new();
+        let mut leaks = Vec::new();
+        for i in 0..120u32 {
+            let new = rig.step(5.0, pool_cycle(4, i, growing));
+            leaks.extend(of_kind(&new, AnomalyKind::MemoryLeak).into_iter().cloned());
+        }
+        assert_eq!(leaks.len(), 1, "{leaks:?}");
+        assert_eq!(leaks[0].name, "pgworker");
+        assert_eq!(of_kind(&rig.a.active, AnomalyKind::MemoryLeak).len(), 1);
+        // A single process keeps its own leak.
+        let mut rig = Rig::new();
+        let mut count = 0;
+        for i in 0..120u32 {
+            let new = rig.step(5.0, pool_cycle(1, i, growing));
+            count += of_kind(&new, AnomalyKind::MemoryLeak).len();
+        }
+        assert_eq!(count, 1);
+    }
+
+    // -- Bursts of new applications --
+
+    const DEPS: &str = "/home/user/proj/target/debug/deps";
+
+    /// One cycle with `running` alive, then the executable watcher raising `found`.
+    fn admit_new(rig: &mut Rig, running: Vec<ProcInfo>, found: Vec<Anomaly>) -> Vec<Anomaly> {
+        rig.step(5.0, running);
+        rig.a.admit(&rig.h, &rig.cfg, found)
+    }
+
+    fn tool_in(dir: &str, i: u32) -> ProcInfo {
+        ep_proc(
+            100 + i,
+            &format!("tool-{i:03}"),
+            &format!("{dir}/tool-{i:03}"),
+            1 + u64::from(i),
+            CALM_MEM,
+        )
+    }
+
+    fn new_app(p: &ProcInfo, signature: &Signature, since: f64) -> Anomaly {
+        Anomaly::new_application(p.pid, &p.name, signature, since)
+    }
+
+    fn signed() -> Signature {
+        Signature::Verified {
+            signer: "Acme".to_string(),
+        }
+    }
+
+    #[test]
+    fn new_applications_from_one_directory_are_one_episode() {
+        let mut rig = Rig::new();
+        let mut running = Vec::new();
+        let mut fresh = 0;
+        for i in 0..6 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &Signature::Unsigned, rig.ts)];
+            fresh += admit_new(&mut rig, running.clone(), found).len();
+        }
+        assert_eq!(fresh, 1, "one episode for the six programs");
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1, "{apps:?}");
+        let msg = &apps[0].message;
+        assert!(msg.contains("6 new programs"), "{msg}");
+        for i in 0..6 {
+            assert!(msg.contains(&format!("{DEPS}/tool-{i:03}")), "{msg}");
+        }
+        // Another folder is another episode.
+        let other = tool_in("/opt/other", 50);
+        running.push(other.clone());
+        let found = vec![new_app(&other, &Signature::Unsigned, rig.ts)];
+        let kept = admit_new(&mut rig, running.clone(), found);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(of_kind(&rig.a.active, AnomalyKind::NewApplication).len(), 2);
+    }
+
+    #[test]
+    fn members_seen_more_than_ten_minutes_apart_are_separate_episodes() {
+        let mut rig = Rig::new();
+        let first = tool_in(DEPS, 0);
+        let found = vec![new_app(&first, &Signature::Unsigned, rig.ts)];
+        let kept = admit_new(&mut rig, vec![first.clone()], found);
+        assert_eq!(kept.len(), 1);
+        // 11 minutes later (the first one still runs), a new one from the same folder.
+        rig.step(660.0, vec![first.clone()]);
+        let second = tool_in(DEPS, 1);
+        let found = vec![new_app(&second, &Signature::Unsigned, rig.ts + 5.0)];
+        let kept = admit_new(&mut rig, vec![first.clone(), second.clone()], found);
+        assert_eq!(kept.len(), 1, "a new episode");
+        assert_eq!(
+            of_kind(&rig.a.active, AnomalyKind::NewApplication).len(),
+            2,
+            "the first alert is not lost"
+        );
+    }
+
+    #[test]
+    fn coalesced_episode_lists_warning_members_first_then_caps_at_20() {
+        let mut rig = Rig::new();
+        let mut running = Vec::new();
+        // 25 signed programs first, then 5 that are not signed.
+        for i in 0..30 {
+            running.push(tool_in(DEPS, i));
+            let sig = if i < 25 {
+                signed()
+            } else {
+                Signature::Unsigned
+            };
+            let found = vec![new_app(&running[i as usize], &sig, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(
+            apps[0].severity,
+            Severity::Warning,
+            "the highest of the group"
+        );
+        let msg = &apps[0].message;
+        assert!(msg.contains("30 new programs"), "{msg}");
+        let listed: Vec<&str> = msg.lines().filter(|l| l.starts_with('/')).collect();
+        assert_eq!(listed.len(), 20, "{msg}");
+        // Every unsigned program is listed, and before any signed one.
+        for i in 25..30 {
+            assert!(
+                msg.contains(&format!("tool-{i:03}")),
+                "unsigned {i} relegated: {msg}"
+            );
+        }
+        for line in &listed[..5] {
+            let n: u32 = line.rsplit('-').next().unwrap().parse().unwrap();
+            assert!(n >= 25, "a signed program before an unsigned one: {msg}");
+        }
+        assert!(msg.contains("10 more"), "the rest is counted: {msg}");
+    }
+
+    #[test]
+    fn unsigned_new_app_keeps_warning_in_group() {
+        let mut rig = Rig::new();
+        let mut running = vec![tool_in(DEPS, 0)];
+        let found = vec![new_app(&running[0], &signed(), rig.ts)];
+        let kept = admit_new(&mut rig, running.clone(), found);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].severity, Severity::Info);
+        running.push(tool_in(DEPS, 1));
+        let found = vec![new_app(&running[1], &signed(), rig.ts)];
+        let kept = admit_new(&mut rig, running.clone(), found);
+        assert!(kept.is_empty(), "a signed one joins the episode quietly");
+        // An unsigned one raises the group, and that is new again.
+        running.push(tool_in(DEPS, 2));
+        let found = vec![new_app(&running[2], &Signature::Unsigned, rig.ts)];
+        let kept = admit_new(&mut rig, running.clone(), found);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].severity, Severity::Warning);
+        // Signed ones joining afterwards do not lower it.
+        running.push(tool_in(DEPS, 3));
+        let found = vec![new_app(&running[3], &signed(), rig.ts)];
+        let kept = admit_new(&mut rig, running.clone(), found);
+        assert!(kept.is_empty());
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].severity, Severity::Warning);
+        let first_listed = apps[0]
+            .message
+            .lines()
+            .find(|l| l.starts_with('/'))
+            .unwrap();
+        assert!(first_listed.ends_with("tool-002"), "{}", apps[0].message);
+    }
+
+    #[test]
+    fn impersonation_is_never_coalesced() {
+        let mut rig = Rig::new();
+        let dir = "/tmp/.cache";
+        let mut running = Vec::new();
+        for i in 0..3 {
+            let p = ep_proc(
+                700 + i,
+                "svchost.exe",
+                &format!("{dir}/svchost.exe"),
+                1 + u64::from(i),
+                CALM_MEM,
+            );
+            running.push(p.clone());
+            let found = vec![Anomaly::impersonation(
+                p.pid,
+                &p.name,
+                "svchost.exe",
+                rig.ts,
+            )];
+            let kept = admit_new(&mut rig, running.clone(), found);
+            assert_eq!(kept.len(), 1, "every impersonation is an alert of its own");
+            assert_eq!(kept[0].kind, AnomalyKind::Impersonation);
+            assert!(
+                kept[0].message.contains("carries the name of"),
+                "{}",
+                kept[0].message
+            );
+        }
+        // New applications of the same folder form a group that holds no impersonation.
+        let a = tool_in(dir, 10);
+        let b = tool_in(dir, 11);
+        running.extend([a.clone(), b.clone()]);
+        let found = vec![
+            new_app(&a, &Signature::Unsigned, rig.ts),
+            new_app(&b, &Signature::Unsigned, rig.ts),
+        ];
+        admit_new(&mut rig, running.clone(), found);
+        assert_eq!(of_kind(&rig.a.active, AnomalyKind::Impersonation).len(), 3);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(
+            apps[0].message.contains("2 new programs"),
+            "{}",
+            apps[0].message
+        );
+        assert!(!apps[0].message.contains("svchost"), "{}", apps[0].message);
+        assert_eq!(apps[0].severity, Severity::Warning);
     }
 }
