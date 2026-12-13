@@ -58,7 +58,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("problems.kind.stuck_io", "Stuck in I/O"),
     ("problems.kind.sustained_cpu", "Sustained CPU"),
     ("problems.kind.zombie", "Zombie"),
-    ("problems.none", "No active anomaly."),
+    ("problems.none", "No problem detected."),
+    (
+        "problems.none_reminder",
+        "This does not mean your computer is safe: KernelPulse is not an antivirus. Keep yours turned on.",
+    ),
     (
         "problems.rules",
         "Rules: sustained CPU, excessive memory, memory leak (linear regression), zombie, I/O block, I/O storm, crash loop, child process explosion. Thresholds can be adjusted in Settings.",

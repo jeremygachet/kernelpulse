@@ -3,11 +3,11 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.banner.collector_absent",
-        "Collector not running: history is not being recorded.",
+        "Collector not running: history is not being recorded. To start the collector with your session, run kernelpulse-collector --install-autostart in a terminal.",
     ),
     (
         "common.banner.collector_rejected",
-        "Collector refused: unexpected program. Local mode without history.",
+        "Collector refused: unexpected program. Local mode without history. Another program answers where the collector should: close it, or reinstall KernelPulse from its official page, then restart KernelPulse.",
     ),
     ("common.confirm.affected", "Processes affected: {n}"),
     ("common.confirm.cancel", "Cancel"),
@@ -46,7 +46,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.error.unsupported",
         "This action is not available on this system.",
     ),
-    ("common.history_unavailable", "History unavailable: {error}"),
+    (
+        "common.history_unavailable",
+        "History unavailable: {error}. Free some disk space and check that the history folder can be written to, then restart KernelPulse. The live view still works.",
+    ),
     ("common.key.delete", "Del"),
     ("common.key.kill", "Kill"),
     ("common.key.reverse_sort", "Reverse sort"),

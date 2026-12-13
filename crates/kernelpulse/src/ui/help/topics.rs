@@ -143,6 +143,7 @@ impl HelpTopic {
             HelpTopic::General(GeneralTopic::Problems) | HelpTopic::Table(_) => {
                 i18n::format_template(text, &threshold_args(&Thresholds::default()))
             }
+            HelpTopic::Simple(t) => t.body(),
             _ => text.to_string(),
         }
     }

@@ -6,6 +6,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "timeline.chart",
         "Ligne de temps (processeur, mémoire, disque, réseau)",
     ),
+    (
+        "timeline.empty.command",
+        "Pour le lancer avec votre session, copiez cette commande et exécutez-la dans un terminal :",
+    ),
+    ("timeline.empty.copy", "Copier la commande"),
+    (
+        "timeline.empty.title",
+        "Pas encore d'historique : le collecteur n'est pas lancé.",
+    ),
     ("timeline.idle_legend", "Hachuré : utilisateur absent"),
     (
         "timeline.idle_unavailable",
@@ -19,5 +28,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.reset_zoom", "Réinitialiser le zoom"),
     ("timeline.selected_instant", "Sélection : {time}"),
     ("timeline.selected_range", "Sélection : de {from} à {to}"),
+    ("timeline.simple_title", "Dernière heure"),
     ("timeline.tooltip.value", "{metric} : {value}"),
 ];

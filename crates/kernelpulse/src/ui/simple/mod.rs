@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
+use super::live::SourceMode;
+use super::theme::Level;
 use super::timeline::{self, TimelineData, TimelineEnv, TimelineState};
 use super::{App, PendingAction, Tab};
 use crate::tr;
@@ -27,6 +30,10 @@ use kernelpulse_core::diag::activity::idle_capability;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
+
+/// The command that makes the collector start with the user's session. The interface shows it
+/// and copies it; it never runs it (the interface starts no program).
+pub const AUTOSTART_COMMAND: &str = "kernelpulse-collector --install-autostart";
 
 /// Period shown by the timeline of the simple mode.
 const TIMELINE_SECS: f64 = 3600.0;
@@ -318,7 +325,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total) = {
+    let (rows, anomalies, now, mem_total, mode) = {
         let Ok(g) = shared.lock() else { return };
         let rows = build_rows(&g.snapshot.processes, &g.snapshot.system);
         let mut anomalies: Vec<_> = g
@@ -346,6 +353,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             anomalies,
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
+            g.mode,
         )
     };
     app.simple.refresh_timeline(&app.db_path, now, mem_total);
@@ -409,9 +417,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             now,
             top_app: &top_app,
         };
+        ui.horizontal(|ui| {
+            ui.strong(tr!("timeline.simple_title"));
+            help_icon(ui, HelpTopic::Simple(SimpleTopic::Timeline));
+        });
+        let no_history = simple.data.curves.iter().all(Vec::is_empty);
+        if no_history && !matches!(mode, SourceMode::Collector) {
+            empty_history(ui);
+        }
         timeline::show(ui, &mut simple.timeline, &simple.data, &env);
         ui.add_space(8.0);
-        ui.heading(tr!("simple.apps.title"));
+        ui.horizontal(|ui| {
+            ui.heading(tr!("simple.apps.title"));
+            help_icon(ui, HelpTopic::Simple(SimpleTopic::Impact));
+        });
+        if rows.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(tr!("help_simple.empty.apps"));
+                help_icon(ui, HelpTopic::General(GeneralTopic::GettingStarted));
+            });
+        }
         let selected = simple.selected.clone();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -437,6 +462,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.simple.pending_ignore = Some((exe, kind));
     }
     apply_pending_ignore(app, ui.ctx(), lang);
+}
+
+/// Empty timeline while no collector records: what is missing, and the exact command to copy.
+/// Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui) {
+    ui.label(format!(
+        "{} {}",
+        Level::Info.icon(),
+        tr!("timeline.empty.title")
+    ));
+    ui.label(tr!("timeline.empty.command"));
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::Label::new(egui::RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true),
+        );
+        if ui.button(tr!("timeline.empty.copy")).clicked() {
+            ui.ctx().copy_text(AUTOSTART_COMMAND.to_string());
+        }
+    });
+    ui.add_space(4.0);
 }
 
 /// Adds the ignore rule asked for on the feed once the identity of its program is known (the

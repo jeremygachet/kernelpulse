@@ -18,11 +18,11 @@ pub const ROW_HEIGHT: f32 = theme::ROW_SIMPLE;
 const ICON_SIZE: f32 = 28.0;
 
 /// CPU share of the machine (%) from which an application weighs a lot / somewhat.
-const CPU_HIGH: f32 = 25.0;
-const CPU_MEDIUM: f32 = 5.0;
+pub(crate) const CPU_HIGH: f32 = 25.0;
+pub(crate) const CPU_MEDIUM: f32 = 5.0;
 /// Share of the RAM (%) from which an application weighs a lot / somewhat.
-const MEM_HIGH: f32 = 10.0;
-const MEM_MEDIUM: f32 = 3.0;
+pub(crate) const MEM_HIGH: f32 = 10.0;
+pub(crate) const MEM_MEDIUM: f32 = 3.0;
 
 /// How much an application weighs on the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

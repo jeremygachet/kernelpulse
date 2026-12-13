@@ -9,7 +9,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "ai.error.invalid_key",
-        "Le fournisseur a refusé la clé API. Vérifiez-la dans Paramètres, Analyse IA.",
+        "Le fournisseur a refusé la clé API.",
     ),
     (
         "ai.error.malformed",
@@ -18,7 +18,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.error.network", "Erreur réseau : {detail}"),
     (
         "ai.error.no_key",
-        "Aucune clé API n'est disponible pour ce fournisseur. Ajoutez-en une dans Paramètres, Analyse IA.",
+        "Aucune clé API n'est disponible pour ce fournisseur.",
     ),
     (
         "ai.error.not_installed",
@@ -26,7 +26,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "ai.error.rate_limited",
-        "La limite de requêtes du fournisseur est atteinte. Réessayez dans un instant.",
+        "La limite de requêtes du fournisseur est atteinte.",
     ),
     (
         "ai.error.refused",
@@ -37,7 +37,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le fournisseur n'a pas répondu à temps.",
     ),
     ("ai.failed", "Échec de l'analyse : {error}"),
-    ("ai.gone", "Le processus {pid} n'existe plus."),
+    (
+        "ai.gone",
+        "Le processus {pid} n'existe plus. Choisissez un autre processus dans le tableau.",
+    ),
     (
         "ai.intro",
         "Fournisseur : {provider}. Rien n'est envoyé sans votre clic : le dossier transmis est affiché ci-dessous, secrets de la ligne de commande et noms d'utilisateur masqués.",
@@ -72,6 +75,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Préparez d'abord le dossier, et configurez le fournisseur dans Paramètres, Analyse IA.",
     ),
     ("ai.target", "Cible : {label}"),
-    ("ai.thread_stopped", "le thread d'analyse s'est arrêté"),
+    (
+        "ai.thread_stopped",
+        "l'analyse s'est arrêtée de façon inattendue",
+    ),
     ("ai.title", "Analyse IA d'un processus"),
 ];
