@@ -220,8 +220,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 |---|---|
 | Backlog | 7 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 0 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -238,7 +238,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N1 | Banc de rejeu du bruit (scénarios synthétiques, budgets B1–B4) | Sonnet medium | S | — | En cours (agent) | lot1c-N1-noise-replay | — | 2026-12-13 12:16 | Fichiers : `core/tests/noise_replay.rs`, `core/tests/support/noise.rs` ; budgets écrits `#[ignore = "red until N2/N3/N4"]`, retirés par leur tâche propriétaire ; démarre en parallèle du lot 1b |
+| N1 | Banc de rejeu du bruit (scénarios synthétiques, budgets B1–B4) | Sonnet medium | S | — | En revue (agent neuf) | lot1c-N1-noise-replay | 41d3637..59a5b33 | 2026-12-13 12:44 | Fichiers : `core/tests/noise_replay.rs`, `core/tests/support/noise.rs` ; budgets écrits `#[ignore = "red until N2/N3/N4"]`, retirés par leur tâche propriétaire ; démarre en parallèle du lot 1b |
 
 ### Vague C2
 
@@ -444,3 +444,4 @@ Le plus récent en dernier.
 - 2026-12-13 12:16 — U1 : Prêt → En cours (agent)
 - 2026-12-13 12:16 — N1 : Prêt → En cours (agent)
 - 2026-12-13 12:43 — W1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-13 12:44 — N1 : En cours (agent) → En revue (agent neuf)
