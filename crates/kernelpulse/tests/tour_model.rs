@@ -1,7 +1,9 @@
 //! The pure state model of the guided tour (G1) and the remembered tutorial setting.
 //! Everything runs on a fake step table: the real list only exists with G3.
 
-use kernelpulse::ui::tour::model::{ScreenId, StepModes, TOUR_VERSION, Tour, TourStatus, TourStep};
+use kernelpulse::ui::tour::model::{
+    ScreenId, StepModes, TOUR_VERSION, Tour, TourStatus, TourStep, has_news,
+};
 use kernelpulse_core::config::{Offer, Settings, TutorialState, UiMode};
 
 const fn step(id: &'static str, since_version: u32, modes: StepModes) -> TourStep {
@@ -67,7 +69,7 @@ fn skip_marks_declined_and_never_reoffers() {
     assert_eq!(state.offer, Offer::Declined);
     assert_eq!(tour.status(), TourStatus::Skipped);
     assert!(!state.should_offer());
-    assert!(!state.has_news(&TABLE, UiMode::Advanced));
+    assert!(!has_news(&state, &TABLE, UiMode::Advanced));
 }
 
 #[test]
@@ -101,19 +103,19 @@ fn version_bump_offers_only_new_steps() {
     let none = Tour::whats_new(&TABLE, UiMode::Advanced, 2);
     assert!(none.is_empty());
     assert!(none.current().is_none());
-    assert!(done(1).has_news(&TABLE, UiMode::Advanced));
-    assert!(!done(2).has_news(&TABLE, UiMode::Advanced));
+    assert!(has_news(&done(1), &TABLE, UiMode::Advanced));
+    assert!(!has_news(&done(2), &TABLE, UiMode::Advanced));
     // Someone who declined, or never answered, is not shown "what's new".
     let declined = TutorialState {
         version_seen: 1,
         offer: Offer::Declined,
     };
-    assert!(!declined.has_news(&TABLE, UiMode::Advanced));
+    assert!(!has_news(&declined, &TABLE, UiMode::Advanced));
     let pending = TutorialState {
         version_seen: 0,
         offer: Offer::Pending,
     };
-    assert!(!pending.has_news(&TABLE, UiMode::Advanced));
+    assert!(!has_news(&pending, &TABLE, UiMode::Advanced));
 }
 
 #[test]
@@ -180,7 +182,10 @@ fn tutorial_state_out_of_range_values_load_tolerantly() {
     let unknown = load(r#"{"tutorial": {"version_seen": 2, "offer": "maybe"}}"#);
     assert_eq!(unknown.offer, Offer::Pending, "unknown offer is Pending");
     assert_eq!(unknown.version_seen, 2, "the valid sibling is kept");
-    assert_eq!(load(r#"{"tutorial": {"version_seen": -4}}"#).version_seen, 0);
+    assert_eq!(
+        load(r#"{"tutorial": {"version_seen": -4}}"#).version_seen,
+        0
+    );
     assert_eq!(
         load(r#"{"tutorial": {"version_seen": "x"}}"#).version_seen,
         0
