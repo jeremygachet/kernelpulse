@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 
 use super::ai_view::{AiUi, KeyState, Notice, error_text, provider_name};
+use super::help::{HelpTopic, SettingsTopic, help_icon};
 use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
 use super::{App, icons};
 use crate::tr;
@@ -10,6 +11,25 @@ use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings, The
 use kernelpulse_core::lang::Lang;
 
 const MIB: f64 = 1024.0 * 1024.0;
+
+/// A section heading followed by the "?" icon of its help topic. Returns the heading's response.
+pub(super) fn heading_with_help(
+    ui: &mut egui::Ui,
+    text: &str,
+    topic: SettingsTopic,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let heading = ui.heading(text);
+        help_icon(ui, HelpTopic::Settings(topic));
+        heading
+    })
+    .inner
+}
+
+/// The permanent helper of a section: a short static text under its heading.
+pub(super) fn helper(ui: &mut egui::Ui, topic: SettingsTopic) {
+    ui.label(RichText::new(crate::i18n::tr_key(topic.helper_key())).weak());
+}
 
 /// One row of a settings grid: a label and its control, linked for screen readers.
 fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> egui::Response) {
@@ -76,7 +96,8 @@ fn ai_section(ui: &mut egui::Ui, d: &mut Settings, ai: &mut AiUi, lang: Lang) {
     ai.poll_job();
     ai.ensure_status(ui.ctx());
     let t = theme::current(ui.ctx());
-    ui.heading(tr!("settings.ai"));
+    heading_with_help(ui, tr!("settings.ai"), SettingsTopic::Ai);
+    helper(ui, SettingsTopic::Ai);
     let kind = d.ai_provider;
     egui::Grid::new("ai")
         .num_columns(2)
@@ -245,7 +266,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let d = &mut app.settings_draft;
-            ui.heading(tr!("settings.appearance"));
+            heading_with_help(ui, tr!("settings.appearance"), SettingsTopic::Appearance);
+            helper(ui, SettingsTopic::Appearance);
             egui::Grid::new("appearance")
                 .num_columns(2)
                 .spacing([16.0, 6.0])
@@ -295,7 +317,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
 
             ui.add_space(8.0);
-            ui.heading(tr!("settings.collect"));
+            heading_with_help(ui, tr!("settings.collect"), SettingsTopic::Collector);
+            helper(ui, SettingsTopic::Collector);
             egui::Grid::new("collect")
                 .num_columns(2)
                 .spacing([16.0, 6.0])
