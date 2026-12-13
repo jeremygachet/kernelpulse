@@ -679,6 +679,45 @@ fn flush_interval_longer_than_maintenance_cadence_is_honoured() {
 }
 
 #[test]
+fn flush_interval_longer_than_maintenance_cadence_is_honoured_with_jittered_cycles() {
+    // Real cycles land a few milliseconds short of the 5 s cadence, so a write fires up to
+    // half a cycle before its interval is exactly over. The periodic maintenance must still
+    // follow that write instead of waiting for the next one.
+    for (interval, step) in [(300, 4.98), (900, 4.98), (900, 4.998)] {
+        let mut rig = Rig::with_interval(interval);
+        let mut writes = Vec::new();
+        let mut maintenances = Vec::new();
+        let mut seen = 0;
+        let mut last_maintenance = None;
+        while rig.clock.elapsed() < 4000.0 {
+            rig.step(step);
+            if rig.attempts() > seen {
+                seen = rig.attempts();
+                writes.push(rig.clock.elapsed());
+            }
+            let m = rig.ctx.live.read().unwrap().status.last_maintenance_ts;
+            if m != last_maintenance {
+                last_maintenance = m;
+                maintenances.push(rig.clock.elapsed());
+            }
+        }
+        let case = format!("interval {interval} s, cycle {step} s: maintenances {maintenances:?}");
+        assert!(maintenances.len() >= 4, "{case}");
+        for m in &maintenances {
+            assert!(writes.contains(m), "{case}: maintenance at {m} without a write");
+        }
+        let every = f64::from(interval.max(600));
+        for pair in maintenances.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(
+                (gap - every).abs() <= step + 1e-9,
+                "{case}: gap {gap} instead of {every}"
+            );
+        }
+    }
+}
+
+#[test]
 fn poisoned_row_is_dropped_and_rest_is_written() {
     // Straight to the database: a NaN binds as NULL and breaks a NOT NULL constraint.
     let dir = tempfile::tempdir().unwrap();
