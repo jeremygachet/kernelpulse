@@ -262,6 +262,32 @@ fn displayed_errors_carry_their_next_step() {
     }
 }
 
+/// Every failure message that was written before U4 ends with the sentence of its kind (the
+/// catalogs repeat the sentence where the screen that raises the message is not U4's to edit).
+#[test]
+fn every_failure_message_shows_its_next_step() {
+    let messages: [(&str, ErrorKind); 8] = [
+        ("problems.ignore.failed", ErrorKind::IgnoreFailed),
+        ("simple.alerts.ignore_failed", ErrorKind::IgnoreFailed),
+        ("common.result.partial", ErrorKind::PartialResult),
+        ("settings.ai_key_save_failed", ErrorKind::KeyringFailed),
+        ("settings.ai_key_delete_failed", ErrorKind::KeyringFailed),
+        ("settings.save_failed", ErrorKind::SettingsSaveFailed),
+        ("retention.reload_failed", ErrorKind::RetentionReloadFailed),
+        ("retention.purge_failed", ErrorKind::PurgeFailed),
+    ];
+    for lang in LANGS {
+        for (key, kind) in messages {
+            let message = text(lang, key);
+            let sentence = step(lang, kind);
+            assert!(
+                message.contains(&sentence),
+                "{lang:?} {key}: does not carry the sentence of {kind:?}: {sentence}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Empty states
 // ---------------------------------------------------------------------------------------------
