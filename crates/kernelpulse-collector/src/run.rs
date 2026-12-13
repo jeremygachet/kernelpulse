@@ -752,3 +752,122 @@ pub fn run_once(settings: Settings) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use kernelpulse_core::config::Os;
+    use kernelpulse_core::history::known_exe::ExeProbe;
+    use kernelpulse_core::identity::{AppIdentity, Signature};
+    use kernelpulse_core::model::{ProcInfo, ProcState, SystemStats};
+
+    use super::*;
+    use crate::notify::Notifier;
+
+    /// One program, sampled every 5 s.
+    struct OneProgram {
+        ts: f64,
+        exe: String,
+    }
+
+    impl SnapshotSource for OneProgram {
+        fn sample(&mut self) -> Snapshot {
+            self.ts += 5.0;
+            Snapshot {
+                system: SystemStats {
+                    ts: self.ts,
+                    mem_total: 8 << 30,
+                    ..SystemStats::default()
+                },
+                processes: vec![ProcInfo {
+                    pid: 4_242,
+                    ppid: None,
+                    name: "tool".into(),
+                    exe: Some(self.exe.clone()),
+                    cmd: Vec::new(),
+                    user: None,
+                    state: ProcState::Sleeping,
+                    cpu: 0.0,
+                    mem: 1 << 20,
+                    vmem: 0,
+                    threads: None,
+                    read_bps: 0.0,
+                    write_bps: 0.0,
+                    start_time: 1,
+                    run_time: 0,
+                    nice: None,
+                }],
+            }
+        }
+    }
+
+    struct FixedHash;
+
+    impl ExeProbe for FixedHash {
+        fn identify(&self, exe: &Path) -> AppIdentity {
+            AppIdentity {
+                display_name: exe.display().to_string(),
+                publisher: None,
+                signature: Signature::Packaged {
+                    manager: "dpkg".into(),
+                },
+                description: None,
+                icon_key: None,
+                package: None,
+                impersonation: None,
+            }
+        }
+
+        fn sha256(&self, _exe: &Path) -> Result<String> {
+            Ok("cafe".into())
+        }
+    }
+
+    struct Silent;
+
+    impl Notifier for Silent {
+        fn send(&self, _title: &str, _body: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// W7: a computed hash is not written on its own; it goes with the next write of the
+    /// buffer (here the one the first maintenance forces, 60 s after the start).
+    #[test]
+    fn hashes_are_written_with_the_next_buffer_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("tool");
+        std::fs::write(&exe, b"tool").unwrap();
+        let db = dir.path().join("history.sqlite3");
+        let source = OneProgram {
+            ts: 1_700_000_000.0,
+            exe: exe.to_string_lossy().into_owned(),
+        };
+        let mut collector = Collector::new(
+            RunContext::new(Settings::default(), Vec::new()),
+            db.clone(),
+            source,
+        );
+        collector.exe_watcher = ExeWatcher::new(Arc::new(FixedHash), Os::Linux);
+        collector.set_notifier(Box::new(Silent));
+        let unhashed = || {
+            Store::open_read_only(&db)
+                .unwrap()
+                .pending_hashes(10)
+                .unwrap()
+                .len()
+        };
+        // 40 s of cycles: the file is hashed, no write of the buffer is due yet.
+        for _ in 0..8 {
+            collector.cycle();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
+        assert!(!collector.exe_watcher.hashing_in_flight());
+        assert_eq!(unhashed(), 1, "the hash waits for the next write");
+        // The first maintenance writes the buffer, and the hash with it.
+        for _ in 0..6 {
+            collector.cycle();
+        }
+        assert_eq!(unhashed(), 0);
+    }
+}

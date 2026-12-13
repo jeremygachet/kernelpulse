@@ -8,13 +8,19 @@
 //! the frames of that write.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Result;
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind};
+use kernelpulse_core::config::Os;
 use kernelpulse_core::history::buffer::{Batch, PendingRow};
+use kernelpulse_core::history::known_exe::{ExeProbe, ExeWatcher, HASH_BATCH};
 use kernelpulse_core::history::schema::SCHEMA_VERSION;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::{CheckpointOutcome, ProcessRow};
-use kernelpulse_core::model::{ProcEvent, ProcEventKind, SystemStats};
+use kernelpulse_core::identity::{AppIdentity, Signature};
+use kernelpulse_core::model::{ProcEvent, ProcEventKind, ProcInfo, ProcState, SystemStats};
 use rusqlite::{Connection, params};
 
 /// A round "now", far from zero, aligned on a day boundary.
@@ -383,5 +389,236 @@ fn batch_write_on_populated_db_stays_under_page_budget() {
     assert!(
         pages.iter().all(|&p| p > 0 && p <= BATCH_PAGE_BUDGET),
         "pages written per five-minute batch: {pages:?}, budget {BATCH_PAGE_BUDGET}"
+    );
+}
+
+// --------------------------------------------------------- known executables
+
+/// The "hash" of a file is its content: a rewritten binary has another one.
+struct ContentProbe;
+
+impl ExeProbe for ContentProbe {
+    fn identify(&self, exe: &Path) -> AppIdentity {
+        AppIdentity {
+            display_name: exe.display().to_string(),
+            publisher: None,
+            signature: Signature::Packaged {
+                manager: "dpkg".into(),
+            },
+            description: None,
+            icon_key: None,
+            package: None,
+            impersonation: None,
+        }
+    }
+
+    fn sha256(&self, exe: &Path) -> Result<String> {
+        Ok(String::from_utf8_lossy(&std::fs::read(exe)?).into_owned())
+    }
+}
+
+fn process(pid: u32, name: &str, exe: &Path) -> ProcInfo {
+    ProcInfo {
+        pid,
+        ppid: None,
+        name: name.into(),
+        exe: Some(exe.to_string_lossy().into_owned()),
+        cmd: Vec::new(),
+        user: None,
+        state: ProcState::Running,
+        cpu: 0.0,
+        mem: 0,
+        vmem: 0,
+        threads: None,
+        read_bps: 0.0,
+        write_bps: 0.0,
+        start_time: u64::from(pid),
+        run_time: 0,
+        nice: None,
+    }
+}
+
+struct Exes {
+    dir: tempfile::TempDir,
+    store: Store,
+    watcher: ExeWatcher,
+}
+
+impl Exes {
+    /// A database whose first collection (the baseline) saw `count` programs.
+    fn new(count: usize) -> (Self, Vec<ProcInfo>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&db_path(&dir)).unwrap();
+        let watcher = ExeWatcher::new(Arc::new(ContentProbe), Os::Linux);
+        let procs: Vec<ProcInfo> = (0..count)
+            .map(|i| {
+                let exe = dir.path().join(format!("tool{i}"));
+                std::fs::write(&exe, format!("tool {i} version one")).unwrap();
+                process(100 + i as u32, &format!("tool{i}"), &exe)
+            })
+            .collect();
+        let mut exes = Self {
+            dir,
+            store,
+            watcher,
+        };
+        assert!(exes.observe(&procs, 1_000.0).is_empty(), "the baseline");
+        (exes, procs)
+    }
+
+    fn path(&self) -> PathBuf {
+        db_path(&self.dir)
+    }
+
+    fn observe(&mut self, procs: &[ProcInfo], now: f64) -> Vec<Anomaly> {
+        self.watcher.observe(&self.store, procs, now).unwrap()
+    }
+
+    /// Steps the hasher at `now` until the file it started is hashed.
+    fn settle(&mut self, now: f64) -> Vec<Anomaly> {
+        let mut out = Vec::new();
+        for _ in 0..500 {
+            out.extend(self.watcher.hash_step(&self.store, now).unwrap());
+            if !self.watcher.hashing_in_flight() {
+                return out;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the hash worker did not answer");
+    }
+
+    /// Stored hashes, by path order (`None` while not written).
+    fn stored_hashes(&self) -> Vec<Option<String>> {
+        let c = raw(&self.path());
+        let mut stmt = c
+            .prepare("SELECT sha256 FROM known_executables ORDER BY path")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+}
+
+fn wal_frames(path: &Path) -> u64 {
+    let len = std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len());
+    len.saturating_sub(32) / (4_096 + 24)
+}
+
+#[test]
+fn steady_state_cycle_writes_nothing_to_known_executables() {
+    let (mut exes, procs) = Exes::new(3);
+    for i in 0..4 {
+        exes.settle(1_000.0 + 10.0 * f64::from(i));
+    }
+    exes.watcher.write_hashes(&exes.store).unwrap();
+    assert!(exes.stored_hashes().iter().all(Option::is_some));
+
+    // Established installation: the same programs run, stop and start again (new pids of known
+    // executables); the hasher has nothing left to do.
+    reset_wal(&exes.path());
+    for cycle in 0..60_u32 {
+        let now = 2_000.0 + 5.0 * f64::from(cycle);
+        let restarted: Vec<ProcInfo> = procs
+            .iter()
+            .map(|p| ProcInfo {
+                pid: p.pid + 1_000 * (cycle / 10),
+                start_time: u64::from(cycle / 10),
+                ..p.clone()
+            })
+            .collect();
+        assert!(exes.observe(&restarted, now).is_empty());
+        assert!(exes.settle(now).is_empty());
+    }
+    assert_eq!(exes.watcher.write_hashes(&exes.store).unwrap(), 0);
+    assert_eq!(
+        wal_frames(&exes.path()),
+        0,
+        "nothing new seen: nothing written"
+    );
+}
+
+#[cfg(feature = "test-util")]
+#[test]
+fn hashes_are_written_in_one_transaction() {
+    let (mut exes, _procs) = Exes::new(3);
+    let before = exes.store.commit_count();
+    for i in 0..4 {
+        exes.settle(1_000.0 + 10.0 * f64::from(i));
+    }
+    assert_eq!(
+        exes.store.commit_count(),
+        before,
+        "a computed hash waits for the next write"
+    );
+    assert!(exes.stored_hashes().iter().all(Option::is_none));
+
+    assert_eq!(exes.watcher.write_hashes(&exes.store).unwrap(), 3);
+    assert_eq!(exes.store.commit_count(), before + 1, "one transaction");
+    let stored = exes.stored_hashes();
+    assert_eq!(
+        stored,
+        (0..3)
+            .map(|i| Some(format!("tool {i} version one")))
+            .collect::<Vec<_>>()
+    );
+    // Nothing waits any more: no transaction at all.
+    assert_eq!(exes.watcher.write_hashes(&exes.store).unwrap(), 0);
+    assert_eq!(exes.store.commit_count(), before + 1);
+}
+
+#[cfg(feature = "test-util")]
+#[test]
+fn waiting_hashes_are_written_by_batches() {
+    let (mut exes, _procs) = Exes::new(HASH_BATCH + 1);
+    let before = exes.store.commit_count();
+    for i in 0..HASH_BATCH {
+        exes.settle(1_000.0 + 10.0 * i as f64);
+    }
+    // The hashes of a long first collection do not pile up until the next write of the buffer.
+    assert_eq!(exes.store.commit_count(), before + 1);
+    let written = exes.stored_hashes().iter().filter(|h| h.is_some()).count();
+    assert_eq!(written, HASH_BATCH);
+}
+
+#[test]
+fn modified_binary_alert_does_not_wait_for_a_failed_hash_write() {
+    let (mut exes, procs) = Exes::new(1);
+    exes.settle(1_000.0);
+    exes.watcher.write_hashes(&exes.store).unwrap();
+
+    // The binary is rewritten; a new process of it runs.
+    let exe = PathBuf::from(procs[0].exe.clone().unwrap());
+    std::fs::write(&exe, "tool 0 version two, longer").unwrap();
+    let restarted = ProcInfo {
+        pid: 900,
+        start_time: 900,
+        ..procs[0].clone()
+    };
+    assert!(exes.observe(&[restarted], 2_000.0).is_empty());
+    // The writes of hashes fail from now on (a lock held past the busy timeout).
+    raw(&exes.path())
+        .execute_batch(
+            "CREATE TRIGGER sabotage BEFORE UPDATE OF sha256 ON known_executables
+             BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+        )
+        .unwrap();
+    // The alert comes with the hash, before any write.
+    let fresh = exes.settle(2_000.0);
+    assert_eq!(
+        fresh.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        vec![AnomalyKind::NewApplication]
+    );
+    assert_eq!(fresh[0].pid, 900);
+    assert!(exes.watcher.write_hashes(&exes.store).is_err());
+    // Kept for the next write, not hashed again, not alerted twice.
+    assert!(exes.settle(2_010.0).is_empty());
+    raw(&exes.path())
+        .execute_batch("DROP TRIGGER sabotage")
+        .unwrap();
+    assert_eq!(exes.watcher.write_hashes(&exes.store).unwrap(), 1);
+    assert_eq!(
+        exes.stored_hashes(),
+        vec![Some("tool 0 version two, longer".to_string())]
     );
 }
