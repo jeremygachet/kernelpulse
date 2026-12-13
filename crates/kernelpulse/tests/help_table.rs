@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use eframe::egui::{Key, accesskit::Role};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::i18n;
 use kernelpulse::ui::columns::ColumnId;
 use kernelpulse::ui::help::{HelpTopic, TableTopic};
@@ -291,7 +291,7 @@ fn help_icons_are_not_added_to_process_rows() {
     let _guard = lock();
     let mut h = app_harness();
     // Rows are drawn (the fixture has dozens), yet the only icons are the 12 headers.
-    assert!(h.query_by_label_contains("--fixture").is_some());
+    assert!(h.query_all_by_label_contains("--fixture").count() > 5);
     assert_eq!(help_icon_count(&h), ColumnId::ALL.len());
     h.state_mut().group_by_program = true;
     h.run();
