@@ -142,15 +142,15 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 11 |
-| Prêt | 0 |
+| Backlog | 8 |
+| Prêt | 3 |
 | En cours (agent) | 1 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 2 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 3 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 2 / 15**
+**Fusionné : 3 / 15**
 
 ### Règles du lot 1b
 
@@ -172,17 +172,17 @@ Points ouverts pour Jeremy (détail dans le plan) :
 | W1 | Tampon d'écriture `WriteBuffer` (pur, sans E/S) | Sonnet medium | S | — | Fusionné | lot1b-W1-write-buffer | 41d3637..308198f | 2026-12-13 13:04 | Tests inline ; fichiers : `core/history/buffer.rs`, une ligne dans `core/history/mod.rs` ; renvoie `BufferStatus` (`PendingInfo` est construit par W4, car produit par W3) ; plafond en lignes internes, seuil de vidage à 80 % |
 | W2 | Écriture par lots atomique `Store::write_batch` + checkpoint WAL passif | Sonnet high | S | W1 | En cours (agent) | lot1b-W2-write-batch | — | 2026-12-13 13:05 | Après W1 (type `Batch`) ; une seule transaction, tout ou rien ; fichiers : `core/history/store.rs`, `store/persist.rs`, `Cargo.toml` du crate core (`test-util` + `rusqlite/hooks`) |
 | W3 | Réglages du délai d'écriture + section d'interface « Écriture sur disque » | Sonnet medium | M | — | Fusionné | lot1b-W3-flush-settings | 41d3637..cdf162e | 2026-12-13 13:00 | Défaut 300 s, bornes 30 à 3 600 ; trait `WriteControl` (porté par `RetentionUi` : `ui/mod.rs` non touché) ; `config.rs` (dont `KERNELPULSE_CONFIG_DIR`), `retention.rs`, `ipc/mod.rs`, vues Rétention et Réglages |
-| U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | En revue (agent neuf) | lot1b-U1-help-foundation | 41d3637..30221fe | 2026-12-13 13:00 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
+| U1 | Aide : catalogue, icône « ? », panneau Aide (F1), table unique des raccourcis, menu Aide | Sonnet medium | M | — | Fusionné | lot1b-U1-help-foundation | 41d3637..15185a6 | 2026-12-13 13:25 | Seul à éditer `gui/i18n/mod.rs`, les `mod.rs` des catalogues et `gui/ui/icons.rs` ; `HelpTopic` imbriqué (un fichier par tâche suivante, créés vides) ; catalogues `help_*` et `tour` déclarés |
 
 ### Vague B2
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | W4 | Collecteur : tampon, déclencheurs, vidage à l'arrêt | Opus high | M | W1, W2, W3 | Backlog | lot1b-W4-collector-flush | — | — | Relecteur Opus medium ; vidage à la fermeture de session Windows vérifiable seulement sur PC Windows (checklist T26, ajoutée par G3) ; seul bloc `unsafe` du lot, commenté `// SAFETY:` |
-| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Backlog | lot1b-U2-help-advanced | — | — | Seuils d'aide lus dans les constantes de l'analyseur |
-| U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Backlog | lot1b-U3-help-settings | — | — | `retention_view.rs` et `settings_view.rs` après W3 |
+| U2 | Aide contextuelle de la vue avancée (colonnes, détail, problèmes, diagnostic) | Sonnet medium | M | U1 | Prêt | lot1b-U2-help-advanced | — | 2026-12-13 13:25 | Seuils d'aide lus dans les constantes de l'analyseur |
+| U3 | Aide contextuelle des réglages (rétention, écritures, IA, collecteur, apparence) | Sonnet medium | M | U1, W3 | Prêt | lot1b-U3-help-settings | — | 2026-12-13 13:25 | `retention_view.rs` et `settings_view.rs` après W3 |
 | U4 | Aide du mode simple, états vides et messages d'erreur avec issue | Sonnet medium | M | U1, U2, U3 | Backlog | lot1b-U4-help-simple | — | — | Après U2 et U3 (`problems_view`, `diagnostic_view`, `ai_view`) ; fournit `help::next_step` ; chaque état vide et chaque erreur dit quoi faire ensuite |
-| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | Backlog | lot1b-G1-tour-model | — | — | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
+| G1 | Visite guidée : modèle d'état pur + réglage mémorisé | Sonnet medium | S | W3, U1 | Prêt | lot1b-G1-tour-model | — | 2026-12-13 13:25 | `config.rs` après W3 (`TutorialState`) ; `ui/tour/mod.rs` (posé par U1) ; `ui/mod.rs` non touché |
 
 ### Vague B3
 
@@ -454,3 +454,7 @@ Le plus récent en dernier.
 - 2026-12-13 13:04 — W1 : En revue (agent neuf) → Fusionné (fusion 1a5e33e)
 - 2026-12-13 13:04 — W2 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-13 13:05 — W2 : Prêt → En cours (agent)
+- 2026-12-13 13:25 — U1 : En revue (agent neuf) → Fusionné (fusion 6c7abfe)
+- 2026-12-13 13:25 — U2 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 13:25 — U3 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-13 13:25 — G1 : Backlog → Prêt (dépendances fusionnées)
