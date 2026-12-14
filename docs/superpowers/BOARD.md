@@ -144,8 +144,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 0 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 15 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -209,7 +209,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | En cours (agent) | lot1b-Z1-review | — | 2026-12-14 02:53 | Relecteur Opus medium ; tentatives adverses consignées ; ajoute R10–R14 à QUALITY-STRATEGY § 3 |
+| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | En revue (agent neuf) | lot1b-Z1-review | — | 2026-12-14 05:00 | 1 important (borne mémoire du tampon, déjà révisée au plan ?), 6 mineurs ; A/B sans régression ; relecteur Opus medium |
 
 ## Lot 1c
 
@@ -529,3 +529,4 @@ Le plus récent en dernier.
 - 2026-12-14 02:53 — U5 : En revue (agent neuf) → Fusionné (U5 fusionnée (fa880ae) ; Z1 lancée)
 - 2026-12-14 02:53 — Z1 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-14 02:53 — Z1 : Prêt → En cours (agent)
+- 2026-12-14 05:00 — Z1 : En cours (agent) → En revue (agent neuf)
