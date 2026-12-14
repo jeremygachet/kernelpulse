@@ -70,8 +70,8 @@ fn gate_fails_over_budget() {
 #[test]
 fn write_rate_under_budget() {
     let collector = budget_for(Target::Collector);
-    assert!(check_budget(&report(0.1, 10.0, 49.0), &collector).is_empty());
-    assert!(!check_budget(&report(0.1, 10.0, 51.0), &collector).is_empty());
+    assert!(check_budget(&report(0.1, 10.0, 519.0), &collector).is_empty());
+    assert!(!check_budget(&report(0.1, 10.0, 521.0), &collector).is_empty());
 }
 
 #[test]
