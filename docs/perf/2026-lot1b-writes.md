@@ -68,7 +68,7 @@ The share of the maintenance is now 21 % of the total, and the flush 79 %. The f
 
 ### Measured size of a write, and the estimate
 
-`estimate_write_bytes_per_day` (retention.rs) was recalibrated on these figures: fixed part per write 150 pages (about 615 KB: table and index leaf pages touched, WAL frames, checkpoint), 400 bytes per buffered row, 3.5 MB per hourly maintenance, 1.43 process rows per `top_n` slot and 239 000 event rows a day (the event-rich session). It gives 1 985, 410 and 294 MB/day at 30 s, 5 min and 15 min, against 1 985, 410 and 358 measured; the test `estimate_matches_measurement_within_30_percent` keeps it within 30 % of the figures of this document. The estimate shown in the interface is therefore the one of an event-rich session; a calm machine writes about half as much.
+`estimate_write_bytes_per_day` (retention.rs) was recalibrated on these figures: fixed part per write 150 pages (about 615 KB: table and index leaf pages touched, WAL frames, checkpoint), 400 bytes per buffered row, 3.5 MB per hourly maintenance, 1.43 process rows per `top_n` slot and 239 000 event rows a day (the event-rich session). It gives 2 002, 409 and 291 MB/day at 30 s, 5 min and 15 min, against 1 985, 410 and 358 measured; the test `estimate_matches_measurement_within_30_percent` keeps it within 30 % of the figures of this document. The estimate shown in the interface is therefore the one of an event-rich session; a calm machine writes about half as much.
 
 ## Limits of measurement 2
 

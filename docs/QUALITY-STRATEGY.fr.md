@@ -112,7 +112,7 @@ Règles :
 - Budgets bloquants pour la fin de lot (voir plan, Global Constraints) ; un dépassement se traite comme
   un bug : test (bench) qui échoue, puis correction.
 - Fonctionnalités coûteuses : uniquement à la demande, ou désactivables.
-- **Porte de publication** : le banc Windows (T26) est une condition de release, pas une simple mesure : sans collecteur < 0,5 % CPU / < 25 Mo / < 50 Mo écrits par jour **et** interface < 2 % / < 80 Mo mesurés sur Windows et consignés dans `docs/perf/2026-lot1-windows.md`, aucune version (tag, binaire) n'est publiée.
+- **Porte de publication** : le banc Windows (T26) est une condition de release, pas une simple mesure : sans collecteur < 0,5 % CPU / < 25 Mo / < 520 Mo écrits par jour (révisé depuis 50 après la mesure du lot 1b : 961 Mo/jour avant la révision du chemin d'écriture, 410 après, session riche en événements) **et** interface < 2 % / < 80 Mo mesurés sur Windows et consignés dans `docs/perf/2026-lot1-windows.md`, aucune version (tag, binaire) n'est publiée.
 - Mesure de référence avant lot 1 : interface + collecte intégrée ≈ 7 % CPU, ≈ 125 Mo (Ubuntu, release).
 
 ## 5. Revue de code

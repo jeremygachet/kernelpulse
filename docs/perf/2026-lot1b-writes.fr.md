@@ -68,7 +68,7 @@ La maintenance pèse désormais 21 % du total, et le vidage 79 %. Le volume du v
 
 ### Taille mesurée d'une écriture, et estimation
 
-`estimate_write_bytes_per_day` (retention.rs) a été recalibrée sur ces chiffres : partie fixe par écriture 150 pages (environ 615 Ko : pages feuilles de tables et d'index touchées, trames WAL, point de contrôle), 400 octets par ligne tamponnée, 3,5 Mo par maintenance horaire, 1,43 ligne de processus par emplacement `top_n` et 239 000 lignes d'événements par jour (la session riche en événements). Elle donne 1 985, 410 et 294 Mo/jour à 30 s, 5 min et 15 min, contre 1 985, 410 et 358 mesurés ; le test `estimate_matches_measurement_within_30_percent` la garde à moins de 30 % des chiffres de ce document. L'estimation affichée dans l'interface est donc celle d'une session riche en événements ; une machine calme écrit environ moitié moins.
+`estimate_write_bytes_per_day` (retention.rs) a été recalibrée sur ces chiffres : partie fixe par écriture 150 pages (environ 615 Ko : pages feuilles de tables et d'index touchées, trames WAL, point de contrôle), 400 octets par ligne tamponnée, 3,5 Mo par maintenance horaire, 1,43 ligne de processus par emplacement `top_n` et 239 000 lignes d'événements par jour (la session riche en événements). Elle donne 2 002, 409 et 291 Mo/jour à 30 s, 5 min et 15 min, contre 1 985, 410 et 358 mesurés ; le test `estimate_matches_measurement_within_30_percent` la garde à moins de 30 % des chiffres de ce document. L'estimation affichée dans l'interface est donc celle d'une session riche en événements ; une machine calme écrit environ moitié moins.
 
 ## Limites de la mesure 2
 
