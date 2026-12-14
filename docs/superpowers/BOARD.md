@@ -289,6 +289,11 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - mode simple (`gui/ui/simple/app_list.rs`) : à l'inverse, la ligne n'écoute que le survol et seul le bouton du nom sélectionne ; un clic ailleurs sur la ligne (éditeur, badges, description) ne fait rien.
   - Attendu : toute la ligne réagit au clic, nom compris, dans les deux modes ; test d'interface (egui_kittest) qui clique sur le nom.
 - **2026-12-14 — Vue avancée : prendre en compte le CPU et le GPU**, dans l'esprit des onglets CPU / Mémoire / Disque / GPU / Réseau d'AppControl. État actuel : le CPU a déjà ses jauges par cœur, sa courbe et sa colonne ; le GPU n'existe que dans l'onglet Diagnostic (inventaire et capacité « Utilisation du GPU »), sans jauge, courbe ni colonne. À préciser avec Jeremy ce qui manque côté CPU. Côté GPU : jauge et courbe globales, colonne GPU par processus, à étudier selon ce que chaque OS fournit (Windows : compteurs « GPU Engine » ; Linux : `fdinfo` DRM selon le pilote ; `sysinfo` ne donne que l'inventaire) ; budgets de ressources à respecter.
+- **2026-12-14 — Désinstallation propre (Windows et Linux), avec le futur installateur (I6 : MSI / winget, `.deb`, AppImage / Flatpak)**. Constat sur Windows : sans installateur, supprimer le dossier des programmes laisse l'entrée `kernelpulse-collector` de la clé `Run` (lancement d'un fichier absent à chaque session, entrée visible dans les applications de démarrage), les données de `%APPDATA%\kernelpulse\` et la clé d'API du gestionnaire d'identification ; l'ordre manuel actuel est `--uninstall-autostart` d'abord, puis arrêt des deux programmes, puis suppression. Attendu :
+  - la désinstallation arrête le collecteur et l'interface, retire le démarrage automatique (clé `Run` sous Windows, entrée `~/.config/autostart` sous Linux) et l'empreinte enregistrée ;
+  - elle propose, sans l'imposer, de supprimer aussi l'historique, les réglages et les clés d'API du trousseau ; par défaut les données sont conservées ;
+  - KernelPulse apparaît dans « Applications installées » (Windows) ;
+  - procédure manuelle documentée dans `docs/BUILD.md` et `docs/BUILD.fr.md` en attendant l'installateur.
 
 ## Procédure de mise à jour
 
@@ -554,3 +559,4 @@ Le plus récent en dernier.
 - 2026-12-14 07:45 — N7 : En revue (agent neuf) → Fusionné (N7 fusionnée (96526d0), check complet vert ; lots 1b et 1c complets)
 - 2026-12-14 10:25 — Section « À planifier » ajoutée : 4 demandes de Jeremy (analyse IA ; aperçu des consommations, menu par ligne et fiche détail du mode simple, inspirés d'AppControl), sans tâche ni statut ; compteurs inchangés
 - 2026-12-14 10:40 — « À planifier » : 2 demandes de Jeremy ajoutées (clic sur le nom du processus ; CPU et GPU dans la vue avancée) ; compteurs inchangés
+- 2026-12-14 15:20 — « À planifier » : demande de Jeremy ajoutée (désinstallation propre avec le futur installateur) ; compteurs inchangés
