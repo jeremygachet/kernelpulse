@@ -239,4 +239,22 @@ mod tests {
             RetentionPolicy::default()
         );
     }
+    /// Written bytes per day measured by W6 (after W7) on the event-rich session at each write
+    /// delay, steady state: flushes plus the hourly maintenance plus the rest. See
+    /// `docs/perf/2026-lot1b-writes.md`, "Results, event-rich session".
+    const MEASURED_MB_PER_DAY: [(u32, f64); 3] = [(30, 1_985.0), (300, 410.0), (900, 358.0)];
+
+    #[test]
+    fn estimate_matches_measurement_within_30_percent() {
+        let p = RetentionPolicy::default();
+        for (flush_secs, measured_mb) in MEASURED_MB_PER_DAY {
+            let estimate_mb =
+                estimate_write_bytes_per_day(&p, flush_secs, 10.0, 30.0, 30) as f64 / 1e6;
+            let ratio = estimate_mb / measured_mb;
+            assert!(
+                (0.7..=1.3).contains(&ratio),
+                "{flush_secs} s: estimated {estimate_mb:.0} MB/day against {measured_mb:.0} measured (ratio {ratio:.2})"
+            );
+        }
+    }
 }
