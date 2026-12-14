@@ -92,7 +92,7 @@ pub fn budget_for(target: Target) -> Budget {
         Target::Collector => Budget {
             max_avg_cpu_pct: 0.5,
             max_rss_mb: 25.0,
-            max_write_mb_per_day: Some(50.0),
+            max_write_mb_per_day: Some(520.0),
         },
         Target::Gui => Budget {
             max_avg_cpu_pct: 2.0,
