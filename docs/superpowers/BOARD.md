@@ -310,6 +310,13 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - la vue avancée lit l'historique enregistré au-delà de la fenêtre en mémoire ; les périodes longues s'appuient sur les agrégats par minute et par heure ;
   - une période plus longue que la rétention configurée est grisée, avec la raison (lien vers les réglages de rétention) ; pas de palier payant ;
   - coût à mesurer : requêtes bornées en nombre de points, budgets CPU et mémoire de l'interface respectés.
+- **2026-12-14 — Mode simple : icônes d'accès sur chaque ligne de la liste « Applications »** (caméra, micro, position, réseau), à la manière d'AppControl : icône mise en évidence (pastille colorée) quand l'accès est en cours, discrète quand il a servi récemment, absente sinon ; infobulle avec l'heure du dernier usage ; le texte de l'infobulle est aussi lu par le lecteur d'écran (la couleur n'est jamais le seul signal). État actuel : rien de cela n'existe ; le réseau n'est mesuré que par interface (`model.rs`, `SystemInfo.net`), pas par processus. Recoupe deux entrées du catalogue de fonctionnalités, à réaliser d'abord : **M9** (accès caméra, micro, position) et **D3** (connexions réseau par application) ; sources prévues dans `docs/APPCONTROL.md` :
+  - Windows : registre `CapabilityAccessManager\ConsentStore` (webcam, microphone, location ; dates de début et de fin d'usage par application, sans droits administrateur) ; réseau via `GetExtendedTcpTable` / `GetExtendedUdpTable` ;
+  - Linux : micro via PipeWire / PulseAudio, caméra via les `/dev/video*` ouverts, position via GeoClue, réseau via `/proc/net/*` et `sock_diag` ;
+  - une source absente sur un système (pas de GeoClue, pilote sans information) est dite dans l'onglet Diagnostic, jamais affichée comme « aucun accès » ;
+  - coût à mesurer : balayage léger (cadence du collecteur), budgets CPU du collecteur et de l'interface respectés ;
+  - aucun verdict : l'icône dit qu'un accès a lieu, pas s'il est légitime ; la fiche détail reprend le même historique d'accès ;
+  - à articuler avec les en-têtes, le tri et les colonnes adaptatives de la liste (même section).
 
 ## Procédure de mise à jour
 
@@ -578,3 +585,4 @@ Le plus récent en dernier.
 - 2026-12-14 15:20 — « À planifier » : demande de Jeremy ajoutée (désinstallation propre avec le futur installateur) ; compteurs inchangés
 - 2026-12-14 15:55 — « À planifier » : demande de Jeremy ajoutée (en-têtes de colonne et tri dans la liste du mode simple) ; compteurs inchangés
 - 2026-12-14 16:50 — « À planifier » : 2 demandes de Jeremy ajoutées (bouton « Tuer » qui chevauche quand la fenêtre est étroite ; choix de la période affichée en mode simple et avancé) ; compteurs inchangés
+- 2026-12-14 17:05 — « À planifier » : demande de Jeremy ajoutée (icônes d'accès caméra, micro, position, réseau sur chaque ligne du mode simple ; dépend de M9 et D3) ; compteurs inchangés
