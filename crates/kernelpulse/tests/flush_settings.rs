@@ -314,7 +314,7 @@ fn estimate_decreases_with_longer_delay() {
     assert!(at(30) > at(3_600), "the delay must matter");
     let standard = at(300);
     assert!(
-        (5_000_000..=50_000_000).contains(&standard),
+        (200_000_000..=600_000_000).contains(&standard),
         "the Standard estimate is out of the expected order of magnitude: {standard}"
     );
 }

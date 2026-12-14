@@ -126,23 +126,34 @@ pub fn estimate_db_bytes(
     (system + process + events) as u64
 }
 
-/// Factor applied to the useful bytes to account for the indexes of the tables (provisional;
-/// recalibrated by the write measurement, W6).
-const INDEX_FACTOR: f64 = 2.0;
-/// Database pages one write of the buffer touches on average, apart from the rows themselves
-/// (b-tree path, free list, schema counters; provisional, W6).
-const PAGES_PER_FLUSH: f64 = 6.0;
+/// Database pages one write of the buffer touches whatever its size: leaf pages of the tables and
+/// of their indexes, free list, schema counters, each in the WAL and again at the checkpoint.
+/// Measured by W6 (after W7): about 600 KB per write on a populated database.
+const PAGES_PER_FLUSH: f64 = 150.0;
 /// SQLite page size (bytes).
 const PAGE_BYTES: f64 = 4096.0;
-/// Each touched page goes to the journal and then to the file.
-const WRITE_AMPLIFICATION: f64 = 2.0;
+/// Bytes written per buffered row (the row, its index entries, the WAL and the checkpoint),
+/// measured by W6 (after W7).
+const WRITTEN_BYTES_PER_ROW: f64 = 400.0;
+/// Rows written per process window for each of the `top_n` slots (top by CPU and by memory
+/// overlap only partly), measured by W6.
+const PROCESS_ROWS_PER_TOP_N: f64 = 1.43;
+/// Event and anomaly rows buffered per day in the session the estimate and the write budget are
+/// based on: an event-rich one (about 830 rows per 5 minutes, measured by W6). A calm machine
+/// has about a sixth of it.
+const WRITE_EVENT_ROWS_PER_DAY: f64 = 239_000.0;
+/// Bytes one periodic maintenance writes (roll-up, purge, free pages), measured by W6 on the
+/// first hourly run of a populated database.
+const MAINTENANCE_BYTES: f64 = 3_500_000.0;
+/// The periodic maintenance runs at most once an hour (`max(1 h, write delay)`).
+const MAINTENANCE_MIN_EVERY_SECS: f64 = 3_600.0;
 
-/// Rough bytes written to disk per day by the collector: the useful bytes (rows times the
-/// index factor), plus the pages touched by each write of the buffer, journal included. The
-/// longer the delay between two writes, the fewer writes per day: the result never increases
-/// when `flush_secs` grows. The constants are provisional, to be recalibrated by the measurement
-/// on a populated database (W6); the model does not depend on the tiers yet, hence the unused
-/// policy.
+/// Rough bytes written to disk per day by the collector, as measured by W6 on an event-rich
+/// session: a fixed cost per write of the buffer, a cost per buffered row, and the hourly
+/// maintenance. The longer the delay between two writes, the fewer writes (and maintenance
+/// runs) per day: the result never increases when `flush_secs` grows. Calibrated on
+/// `docs/perf/2026-lot1b-writes.md`; a calm machine writes about half as much. The model does
+/// not depend on the tiers, hence the unused policy.
 pub fn estimate_write_bytes_per_day(
     _policy: &RetentionPolicy,
     flush_secs: u32,
@@ -151,12 +162,15 @@ pub fn estimate_write_bytes_per_day(
     top_n: usize,
 ) -> u64 {
     const DAY_S: f64 = 86_400.0;
-    let system = DAY_S / system_interval_s.max(1.0) * SYSTEM_ROW_BYTES;
-    let process = DAY_S / process_interval_s.max(1.0) * top_n as f64 * PROCESS_ROW_BYTES;
-    let events = 2.0 * EVENTS_PER_DAY * EVENT_ROW_BYTES;
-    let useful = (system + process + events) * INDEX_FACTOR;
-    let flushes = DAY_S / f64::from(flush_secs.max(1));
-    (useful + flushes * PAGES_PER_FLUSH * PAGE_BYTES * WRITE_AMPLIFICATION) as u64
+    let delay = f64::from(flush_secs.max(1));
+    let rows = DAY_S / system_interval_s.max(1.0)
+        + DAY_S / process_interval_s.max(1.0) * top_n as f64 * PROCESS_ROWS_PER_TOP_N
+        + WRITE_EVENT_ROWS_PER_DAY;
+    let flushes = DAY_S / delay;
+    let maintenance = DAY_S / delay.max(MAINTENANCE_MIN_EVERY_SECS);
+    (rows * WRITTEN_BYTES_PER_ROW
+        + flushes * PAGES_PER_FLUSH * PAGE_BYTES
+        + maintenance * MAINTENANCE_BYTES) as u64
 }
 
 impl Default for RetentionPolicy {
@@ -238,5 +252,23 @@ mod tests {
             RetentionPolicy::preset(Preset::Custom),
             RetentionPolicy::default()
         );
+    }
+    /// Written bytes per day measured by W6 (after W7) on the event-rich session at each write
+    /// delay, steady state: flushes plus the hourly maintenance plus the rest. See
+    /// `docs/perf/2026-lot1b-writes.md`, "Results, event-rich session".
+    const MEASURED_MB_PER_DAY: [(u32, f64); 3] = [(30, 1_985.0), (300, 410.0), (900, 358.0)];
+
+    #[test]
+    fn estimate_matches_measurement_within_30_percent() {
+        let p = RetentionPolicy::default();
+        for (flush_secs, measured_mb) in MEASURED_MB_PER_DAY {
+            let estimate_mb =
+                estimate_write_bytes_per_day(&p, flush_secs, 10.0, 30.0, 30) as f64 / 1e6;
+            let ratio = estimate_mb / measured_mb;
+            assert!(
+                (0.7..=1.3).contains(&ratio),
+                "{flush_secs} s: estimated {estimate_mb:.0} MB/day against {measured_mb:.0} measured (ratio {ratio:.2})"
+            );
+        }
     }
 }

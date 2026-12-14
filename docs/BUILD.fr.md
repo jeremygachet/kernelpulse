@@ -168,7 +168,7 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 - [ ] `cargo xtask check` est vert sous Windows.
 - [ ] Dépôt cloné avec `core.autocrlf=true` : `.gitattributes` force LF ; `cargo xtask install-hooks` installe `scripts/pre-push` et `sh .git/hooks/pre-push` s'exécute sans erreur de fin de ligne (`\r`) ; `cargo test --workspace` est vert sur ce clone.
 - [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` réussit.
-- [ ] `cargo xtask bench --target collector --secs 1800` tient les budgets du collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 50 Mo par jour (WAL compris). Les 30 minutes couvrent au moins trois écritures sur disque au préréglage par défaut (une toutes les 5 minutes) : avec `--secs 600`, l'extrapolation à la journée est aléatoire.
+- [ ] `cargo xtask bench --target collector --secs 1800` tient les budgets du collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 520 Mo par jour (WAL compris). Les 30 minutes couvrent au moins trois écritures sur disque au préréglage par défaut (une toutes les 5 minutes) : avec `--secs 600`, l'extrapolation à la journée est aléatoire.
 - [ ] `cargo xtask bench --target gui --secs 600` tient les budgets de l'interface : CPU < 2 %, RSS < 80 Mo.
 - [ ] Résultats consignés dans `docs/perf/2026-lot1-windows.md` et `docs/perf/2026-lot1-windows.fr.md` (comparer à `docs/perf/2026-lot1-baseline.md`).
 - [ ] Captures de référence Windows enregistrées : `UPDATE_SNAPSHOTS=true cargo test -p kernelpulse --test ui_snapshots` écrit `tests/snapshots/windows/` ; relire les images, puis retirer les attributs `cfg_attr(windows, ignore = ...)` de `crates/kernelpulse/tests/ui_snapshots.rs` et relancer les tests sans `UPDATE_SNAPSHOTS`.

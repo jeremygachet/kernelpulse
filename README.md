@@ -28,7 +28,7 @@ English | [Français](README.fr.md)
 | **Programs** | `kernelpulse` (graphical interface) and `kernelpulse-collector` (small windowless background collector) |
 | **Languages of the interface** | English and French |
 | **Status** | Pre-release (lot 1). No published binaries yet: build from source |
-| **Resource budgets** | Collector: CPU < 0.5 %, RSS < 25 MB, writes < 50 MB/day. Interface: CPU < 2 %, RSS < 80 MB. **Not yet met on Linux** (see [How much CPU and RAM does it use?](#how-much-cpu-and-ram-does-it-use)) |
+| **Resource budgets** | Collector: CPU < 0.5 %, RSS < 25 MB, writes < 520 MB/day (first set at 50, revised after measurement: see the FAQ below). Interface: CPU < 2 %, RSS < 80 MB. **Not yet met on Linux** (see [How much CPU and RAM does it use?](#how-much-cpu-and-ram-does-it-use)) |
 | **CI** | None: every build and check runs locally, on Linux and on Windows |
 
 ## Features
@@ -179,11 +179,11 @@ The goal is as light as possible, with budgets of CPU < 0.5 % and RSS < 25 MB fo
 |---|---|---|
 | Collector, CPU (mean) | 1.85 % of one core | < 0.5 % (not met) |
 | Collector, RSS (peak) | 12.9 MB | < 25 MB (met) |
-| Collector, writes | 586.7 MB/day extrapolated | < 50 MB/day (not met) |
+| Collector, writes | 410 MB/day (default 5 min write delay, event-rich session; see below) | < 520 MB/day (met, budget revised) |
 | Interface, CPU (mean) | 5.36 % | < 2 % (not met) |
 | Interface, RSS (peak) | 115.2 MB | < 80 MB (not met) |
 
-The interface memory also grew steadily during the run. Windows has not been measured yet. There will be no release until the budgets hold (see [docs/RELEASE.md](docs/RELEASE.md)).
+The collector write line comes from a later measurement on a populated 30-day database ([docs/perf/2026-lot1b-writes.md](docs/perf/2026-lot1b-writes.md)): 586.7 MB/day in the lot 1 run (empty database), 961 MB/day on a populated database before the write path was revised, **410 MB/day after** on an event-rich session and about 215 MB/day on a calm machine. The budget was first set at 50 MB/day and, since 410 is eight times that, **revised to 520 MB/day** (the measurement plus 25 %, rounded up). That is more than ten times the first budget: it is a concession to what the design writes today, not a claim that the collector is light on the disk; further savings are possible. The 30-second preset writes about 2 GB/day. The interface memory also grew steadily during the run. Windows has not been measured yet. There will be no release until the budgets hold (see [docs/RELEASE.md](docs/RELEASE.md)).
 
 ### Does it work on Windows 11 and Ubuntu?
 

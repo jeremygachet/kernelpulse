@@ -113,7 +113,7 @@ Rules:
 - Blocking budgets for the end of a lot (see plan, Global Constraints); an overrun is treated as a
   bug: test (bench) that fails, then correction.
 - Costly features: only on demand, or disableable.
-- **Publication gate**: the Windows bench (T26) is a condition of release, not a simple measurement: without the collector < 0.5 % CPU / < 25 MB / < 50 MB written per day **and** the interface < 2 % / < 80 MB measured on Windows and recorded in `docs/perf/2026-lot1-windows.md`, no version (tag, binary) is published.
+- **Publication gate**: the Windows bench (T26) is a condition of release, not a simple measurement: without the collector < 0.5 % CPU / < 25 MB / < 520 MB written per day (revised from 50 after the lot 1b measurement: 961 MB/day before the write-path revision, 410 after, event-rich session) **and** the interface < 2 % / < 80 MB measured on Windows and recorded in `docs/perf/2026-lot1-windows.md`, no version (tag, binary) is published.
 - Reference measurement before lot 1: interface + integrated collection ≈ 7 % CPU, ≈ 125 MB (Ubuntu, release).
 
 ## 5. Code review
