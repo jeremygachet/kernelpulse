@@ -6,6 +6,8 @@
 
 *Mis à jour le 13 décembre 2026 : le **lot 1b** de suite (écritures groupées, aides d'utilisation, visite guidée ; [plan](superpowers/plans/2026-12-13-lot1b.md)) est spécifié ci-dessous (H11, H16–H18, J9, section L). Toutes les lignes qu'il ajoute sont ⬜ : rien n'est encore implémenté. « Lot 1b » désigne ce lot de suite, pas le sous-lot « 1b — Rétention » de la feuille de route.*
 
+*Mis à jour le 14 décembre 2026 : le **lot 1c** (bruit des alertes et des notifications, lignes du mode simple ; [plan](superpowers/plans/2026-12-13-lot1c.md)) est implémenté et relu ([mesure et revue N7](perf/2026-lot1c-noise.fr.md)) : F11, F19, F20, F21 et M14 sont ✅ (Linux ; Windows compilé, non exécuté).*
+
 Ce rapport recense les fonctionnalités visées pour le gestionnaire de processus, indique pour
 chacune son **état actuel**, l'outil qui l'a inspirée, la **prise en charge Linux / Windows** et une
 **priorité** proposée. Il sert de base pour décider de la suite avant d'écrire de nouveau code.
@@ -54,7 +56,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | C. Actions sur les processus | 2 | 2 | 7 | Signaux et priorité OK ; manquent affinité, ionice, élévation de droits, arbre entier |
 | D. Détail d'un processus | 2 | 0 | 10 | Identité + graphes ; tout le volet « inspection » (fichiers, réseau, DLL, signature) reste à faire |
 | E. Historique | 7 | 0 | 7 | Base solide ; manque surtout la **collecte en arrière-plan** et la relecture temporelle |
-| F. Détection d'anomalies | 9 | 0 | 9 | 8 règles actives ; manquent liste blanche, notifications, règles de sécurité |
+| F. Détection d'anomalies | 13 | 0 | 8 | 8 règles actives, épisodes, politique de notification et précision des règles (lot 1c : F11, F19–F21) ; manquent liste blanche et règles de sécurité |
 | G. Analyse IA | 5 | 1 | 12 | Claude API prêt (non testé en réel) ; manquent Gemini, Claude Code CLI, trousseau, streaming, dialogue |
 | H. Interface | 4 | 1 | 13 | Dont H15 (message « pas un antivirus ») au lot 1 ; H11 et H16–H18 (aide, visite guidée, guide d'utilisation) au lot 1b |
 | I. Plateformes & distribution | 2 | 0 | 9 | Compilation locale Windows jamais faite ; CI abandonnée |
@@ -73,7 +75,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 4. **Windows n'a jamais été compilé** : à faire en local sur le PC Windows, sans CI (section I).
 5. La détection va produire des faux positifs (compilateurs, scripts) tant qu'il n'y a pas de **liste blanche** — liée au binaire (chemin + éditeur ou empreinte), jamais au nom seul.
 6. **KernelPulse n'est pas un antivirus** (directive 9) : il aide à comprendre l'activité de l'ordinateur, il ne remplace pas la protection installée. Une revue « red team » (section N) a ajouté au lot 1 des défenses contre l'injection de prompt, l'usurpation de noms système, les fuites de secrets dans la base, le détournement du démarrage automatique et le faux collecteur.
-7. **Lot 1b (de suite)** : les mesures Linux du lot 1 dépassent 4 budgets sur 5, le pire étant les écritures disque (587 Mo/jour pour un budget de 50). Le lot 1b groupe les écritures en mémoire (J9), ajoute des aides d'utilisation (H11, H17), une visite guidée (H16) et un guide d'utilisation avec `--help` (H18). Les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface) n'en font **pas** partie : décision en attente (point ouvert 11).
+7. **Lot 1b (de suite)** : les mesures Linux du lot 1 dépassent 4 budgets sur 5, le pire étant les écritures disque (587 Mo/jour pour un budget de 50, révisé à 520 après W6). Le lot 1b groupe les écritures en mémoire (J9), ajoute des aides d'utilisation (H11, H17), une visite guidée (H16) et un guide d'utilisation avec `--help` (H18). Les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface) n'en font **pas** partie : décision en attente (point ouvert 11).
 
 ---
 
@@ -178,7 +180,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | F8 | Explosion d'enfants (fork bomb) | ✅ | ✓ | ✓ | — |
 | F9 | Seuils réglables + journalisation en base | ✅ | ✓ | ✓ | — |
 | F10 | **Liste blanche / ignorer** un programme ou une règle (ex. compilateur, encodeur vidéo) — **liée au binaire : chemin + éditeur signé, ou chemin + SHA-256, jamais le nom seul** (un binaire renommé ou remplacé n'hérite pas de l'exemption ; une mise à jour du même éditeur la conserve) ; voir **N3** | ⬜ | | | **P1** |
-| F11 | Notifications bureau sur anomalie critique | ⬜ | | | P1 |
+| F11 | Notifications bureau sur anomalie critique — **avec une politique** (voir F20) : plafond global, récapitulatif, délai persistant par programme, période de grâce, préréglages, suspension | ✅ | ✓ | ✓ | P1 (lot 1c) |
 | F12 | Règles de sécurité : exécutable supprimé du disque, lancé depuis `/tmp` ou `%TEMP%`, parent inattendu, port en écoute inhabituel (**« nom imitant un binaire système » avancé au lot 1 : N2**) | ⬜ | | | P2 |
 | F13 | Comportement de référence appris sur l'historique (écart inhabituel pour **ce** programme) | ⬜ | | | P2 |
 | F14 | Saturation système : swap qui s'emballe, OOM killer (journal du noyau) | ⬜ | | | P2 |
@@ -186,6 +188,9 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | F16 | Règles personnalisées (conditions combinées) | ⬜ | | | P3 |
 | F17 | Score de santé par programme | ⬜ | | | P3 |
 | F18 | Actions automatiques optionnelles (baisser la priorité, tuer) sur règle | ⬜ | | | P3 |
+| F19 | **Épisodes d'anomalie avec hystérésis** : une anomalie est identifiée par le programme (nom + chemin de l'exécutable), pas par un PID, et ne se termine qu'après un délai de calme ; aujourd'hui un PID qui change à chaque cycle crée une « nouvelle » anomalie à chaque cycle (≈ 800 par heure mesurées pour une boucle `sleep` inoffensive) | ✅ | ✓ | ✓ | **P1** (lot 1c, N2) |
+| F20 | **Politique de notification** : ≤ 3 notifications du bureau par 10 min puis un récapitulatif, jamais deux fois pour le même épisode, état conservé entre les redémarrages, 5 min de grâce après démarrage ou reprise de veille, préréglages Silencieux / Équilibré / Détaillé, bascule par genre, suspension ; une alerte d'usurpation n'est jamais retardée, regroupée ni réduite au silence par ces règles | ✅ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
+| F21 | **Précision des règles** : boucle de sorties rapides sous un shell = Info, sous un gestionnaire de services = Attention ; outils éphémères excusés **par chemin**, jamais par nom ; rafales d'applications nouvelles d'un même dossier regroupées en un épisode ; affichage regroupé (onglet Problèmes, fil d'alertes) avec les infos masquées par défaut | ✅ | ⚠ chemins résolus des coreutils en Rust pas encore listés ([N7-01](perf/2026-lot1c-noise.fr.md)) | ✓ | **P1** (lot 1c, N3, N6) |
 
 ## G. Analyse IA
 
@@ -287,6 +292,7 @@ API du système et bibliothèques libres uniquement.
 | M11 | Tableau de bord personnalisable | ⬜ | 3 |
 | M12 | Raccourci clavier global | ⬜ | 3 |
 | M13 | Serveur MCP local en lecture seule (interroger l'historique avec son assistant IA, dont Claude Code) — **durci : voir N11** (désactivé par défaut, jeton d'accès, journal des lectures, même masquage que l'IA) | ⬜ | 3 |
+| M14 | Lignes du mode simple : **nombre de sous-processus** par programme (descendants, tous noms) et **bouton « Tuer »** clair sur chaque ligne (confirmation, programmes protégés : nom saisi ; « Fermer » reste dans la fiche) | ✅ | 1 (lot 1c, S1) |
 
 ## J. Rétention et export des données
 
@@ -304,7 +310,7 @@ Aujourd'hui : une seule durée globale (7 jours), purge toutes les heures, 30 pr
 | J6 | Purge manuelle : tout effacer, effacer une période, effacer / exclure un programme | ⬜ | P2 |
 | J7 | Purge économe : suppressions par petits lots, de préférence quand le PC est peu sollicité, et récupération progressive de l'espace disque (sans bloquer la base) | ⬜ lot 1 : petits lots + récupération progressive ; « quand le PC est peu sollicité » reporté au lot 2 (dépend de la détection d'inactivité) | **P1** |
 
-**Lot 1b — écritures groupées (directive 1).** Mesuré sous Linux (T25, base vide), le collecteur écrit **587 Mo/jour** pour un budget de 50. L'hypothèse de travail est le nombre de transactions (environ 12 000 par jour, une par écriture, chacune réécrivant des pages de 4 Kio de la table et de chaque index dans le WAL, puis une seconde fois au checkpoint), pas le volume de données ; la tâche W6 la vérifie en ventilant les octets par source (vidages du tampon, maintenance, inventaire des exécutables) avant tout recalibrage. Les cadences d'échantillonnage et d'agrégation ne changent pas : elles alimentent un tampon en mémoire au lieu du disque.
+**Lot 1b — écritures groupées (directive 1).** Mesuré sous Linux (T25, base vide), le collecteur écrit **587 Mo/jour** pour un budget de 50. L'hypothèse de travail est le nombre de transactions (environ 12 000 par jour, une par écriture, chacune réécrivant des pages de 4 Kio de la table et de chaque index dans le WAL, puis une seconde fois au checkpoint), pas le volume de données ; la tâche W6 l'a vérifiée en ventilant les octets par source (vidages du tampon, maintenance, inventaire des exécutables) avant tout recalibrage. **Résultat de W6** ([mesures](perf/2026-lot1b-writes.fr.md)) : l'hypothèse n'était qu'en partie juste. Sur une base peuplée, la première mesure a donné 961 Mo/jour au préréglage par défaut, tirés par les pages d'index, un plafond de tampon de 1 Mio qui forçait des écritures précoces, une maintenance toutes les 10 minutes et le calcul des empreintes ; après la révision du chemin d'écriture (W7), la même méthode donne **410 Mo/jour** sur une session riche en événements et environ 215 sur une machine calme, et le budget a été révisé en conséquence (voir « Budgets proposés »). Les cadences d'échantillonnage et d'agrégation ne changent pas : elles alimentent un tampon en mémoire au lieu du disque.
 
 | # | Fonctionnalité | État | Priorité |
 |---|---|---|---|
@@ -313,15 +319,15 @@ Aujourd'hui : une seule durée globale (7 jours), purge toutes les heures, 30 pr
 Déclencheurs de vidage (le tampon est vidé dès que l'un survient) :
 
 1. le délai paramétré est écoulé depuis le dernier vidage ;
-2. plafond du tampon atteint (`flush_max_rows`, 5 000 lignes par défaut, ou environ 1 Mio) ;
+2. plafond du tampon atteint (`flush_max_rows`, 9 000 lignes par défaut, ou environ 6 Mio : dimensionné pour qu'au préréglage 15 min ce soit le délai, et non le plafond, qui déclenche l'écriture au double du débit mesuré par W6 ; un fichier de réglages qui contient encore l'ancienne valeur par défaut de 5 000 lignes reçoit la nouvelle) ;
 3. arrêt propre du collecteur (SIGTERM / SIGINT ; Windows : gestionnaire de console + fenêtre cachée recevant les messages de fin de session) ;
-4. juste avant une maintenance demandée explicitement (« Maintenance maintenant ») et avant la première maintenance du démarrage (les cumuls voient toutes les données) ; la maintenance périodique (toutes les 10 min aujourd'hui) est prise à **`max(10 min, délai d'écriture)`** : elle ne force donc jamais un vidage plus tôt que le délai choisi par l'utilisateur ;
+4. juste avant une maintenance demandée explicitement (« Maintenance maintenant ») et avant la première maintenance du démarrage (les cumuls voient toutes les données) ; la maintenance périodique est prise à **`max(1 h, délai d'écriture)`**, juste après une écriture : elle ne force donc jamais un vidage plus tôt que le délai choisi par l'utilisateur ; une maintenance périodique qui n'a rien à agréger ni à supprimer n'écrit rien, et elle garde une réserve de pages libres (au moins 4 Mio, ou un dixième du fichier) pour les insertions suivantes au lieu de les rendre au système de fichiers à chaque passage (« Maintenance maintenant » les rend toutes) ;
 5. demande explicite « Écrire maintenant » depuis l'interface (IPC) ;
 6. reprise après un trou temporel (mise en veille), détecté avant de reprendre.
 
-L'inventaire des exécutables (`known_executables`, T29 : peu de lignes, relues aussitôt pour détecter les nouvelles applications) et la maintenance restent hors du tampon ; W6 les compte. Politique d'échec : une écriture en échec (disque plein, base verrouillée) conserve le tampon et recommence au cycle suivant (au plus toutes les 10 s) ; une ligne définitivement invalide est isolée, abandonnée et comptée, pour qu'elle ne bloque pas tout le lot ; quand le plafond est atteint, les lignes les plus anciennes sont abandonnées, comptées et signalées par l'avertissement d'état existant ; le collecteur ne bloque jamais. Les secrets sont masqués et les lignes de commande plafonnées à 4 Kio **dès l'entrée dans le tampon** (N4, N10). **Les notifications bureau et le fil d'alertes en direct ne dépendent pas de la base et restent immédiats** : seule la persistance est retardée. **Perte maximale en cas de plantage brutal (coupure de courant, `kill -9`) = un délai d'écriture** (5 min par défaut) ; elle est énoncée dans l'interface, dans cette spécification et dans le guide d'utilisation.
+L'inventaire des exécutables (`known_executables`, T29 : peu de lignes, relues aussitôt pour détecter les nouvelles applications) et la maintenance restent hors du tampon ; W6 les compte. Un nouvel exécutable est enregistré aussitôt ; son SHA-256, calculé plus tard en arrière-plan, est comparé aussitôt (un binaire remplacé est signalé sans attendre) mais écrit avec le vidage suivant, toutes les empreintes en attente dans une seule transaction (W7). Politique d'échec : une écriture en échec (disque plein, base verrouillée) conserve le tampon et recommence au cycle suivant (au plus toutes les 10 s) ; une ligne définitivement invalide est isolée, abandonnée et comptée, pour qu'elle ne bloque pas tout le lot ; quand le plafond est atteint, les lignes les plus anciennes sont abandonnées, comptées et signalées par l'avertissement d'état existant ; le collecteur ne bloque jamais. Les secrets sont masqués et les lignes de commande plafonnées à 4 Kio **dès l'entrée dans le tampon** (N4, N10). **Les notifications bureau et le fil d'alertes en direct ne dépendent pas de la base et restent immédiats** : seule la persistance est retardée. **Perte maximale en cas de plantage brutal (coupure de courant, `kill -9`) = un délai d'écriture** (5 min par défaut) ; elle est énoncée dans l'interface, dans cette spécification et dans le guide d'utilisation.
 
-Effet attendu : environ 290 transactions par jour au lieu d'environ 12 000, d'où une estimation **sous 30 Mo/jour, à confirmer par la tâche W6** (jamais présentée comme acquise avant mesure). Mémoire ajoutée : environ 350 lignes pour 5 minutes, moins de 100 Ko.
+Effet mesuré (W6, base peuplée, session riche en événements, préréglage par défaut) : 288 transactions par jour au lieu d'environ 12 000, et **410 Mo/jour écrits au lieu de 961 avant la révision du chemin d'écriture W7** (machine calme : environ 215) ; l'estimation d'origine, sous 30 Mo/jour, n'a pas été atteinte. Mémoire ajoutée : le tampon ne contient que ce que le débit d'écriture y met, il est donc borné par le plafond de 6 Mio ; au débit mesuré par W6, environ 0,8 Mo à 5 min et environ 2,4 Mo à 15 min (bien moins sur une machine calme).
 
 **Lot 2 — export vers un outil centralisé (directive 3).** Format à choisir au lancement du lot 2 :
 
@@ -362,13 +368,13 @@ Objectif : récupérer l'ensemble des processeurs, de la RAM et des activités d
 ≈ 125 Mo de RAM**. C'est trop pour un outil de surveillance : l'objectif est de diviser ces chiffres par
 5 à 10.
 
-**Mesures Linux du lot 1** (T25, 10 min, base vide, interface ouverte : [mesures Linux du lot 1](perf/2026-lot1-linux.fr.md)) : **4 budgets sur 5 dépassés** — CPU du collecteur 1,85 % (budget 0,5), **écritures disque 587 Mo/jour (budget 50, ×12)**, CPU de l'interface 5,4 % (budget 2), mémoire de l'interface 115 Mo en hausse d'environ 1,5 Mo/min (budget 80, fuite suspectée) ; mémoire du collecteur 12,9 Mo tenue. **Le lot 1b ne traite que le budget d'écriture disque** (J9, levier L5) : la tâche W6 le mesure avec `cargo xtask bench --target collector` aux trois préréglages (30 s, 5 min, 15 min), pendant une durée couvrant **au moins trois vidages par préréglage** (par exemple 600 s, 1 800 s et 2 700 s ; une fenêtre de 600 s ne contiendrait aucun vidage à 15 min), sur une **base peuplée (environ 30 jours de données)**, et pas seulement vide (cas favorable), en comptant transactions par jour et octets écrits (base + WAL + maintenance). **Si le budget n'est toujours pas tenu au préréglage par défaut, le travail s'arrête et il en est rendu compte : pas de contournement.** Les trois autres budgets dépassés ne font pas partie du lot 1b : décision en attente (optimiser ou relever les budgets, point ouvert 11).
+**Mesures Linux du lot 1** (T25, 10 min, base vide, interface ouverte : [mesures Linux du lot 1](perf/2026-lot1-linux.fr.md)) : **4 budgets sur 5 dépassés** — CPU du collecteur 1,85 % (budget 0,5), **écritures disque 587 Mo/jour (budget 50, ×12)**, CPU de l'interface 5,4 % (budget 2), mémoire de l'interface 115 Mo en hausse d'environ 1,5 Mo/min (budget 80, fuite suspectée) ; mémoire du collecteur 12,9 Mo tenue. **Le lot 1b ne traite que le budget d'écriture disque** (J9, levier L5) : la tâche W6 le mesure avec `cargo xtask bench --target collector` aux trois préréglages (30 s, 5 min, 15 min), pendant une durée couvrant **au moins trois vidages par préréglage** (par exemple 600 s, 1 800 s et 2 700 s ; une fenêtre de 600 s ne contiendrait aucun vidage à 15 min), sur une **base peuplée (environ 30 jours de données)**, et pas seulement vide (cas favorable), en comptant transactions par jour et octets écrits (base + WAL + maintenance). **Résultat (W6, puis W6 de nouveau après W7)** : 961 Mo/jour au préréglage par défaut avant W7, **410 Mo/jour après** (session riche en événements ; environ 215 sur une machine calme), contre les 50 Mo/jour proposés d'abord : non tenu. Plutôt que de s'arrêter, le propriétaire du projet a révisé le budget d'après la mesure (règle : mesure au préréglage par défaut + 25 %, arrondie au multiple de 10 Mo supérieur) : **520 Mo/jour**. C'est plus de 10 fois les 50 Mo/jour d'origine et c'est une concession délibérée, pas un objectif de qualité : le principe de performance d'abord reste applicable, et le volume restant (événements, maintenance horaire, coût fixe de chaque écriture) est candidat à une optimisation ultérieure. Le préréglage 30 s écrit toujours environ 2 Go/jour. Les trois autres budgets dépassés ne font pas partie du lot 1b : décision en attente (optimiser ou relever les budgets, point ouvert 11).
 
 **Budgets proposés** (à valider) :
 
 | Composant | CPU moyen | RAM | Disque |
 |---|---|---|---|
-| Collecteur en arrière-plan (intervalle 5 s) | < 0,5 % d'un cœur | < 25 Mo | < 50 Mo écrits / jour (réglage Standard) |
+| Collecteur en arrière-plan (intervalle 5 s) | < 0,5 % d'un cœur | < 25 Mo | < 520 Mo écrits / jour (réglage Standard, délai d'écriture par défaut 5 min, session riche en événements ; proposé d'abord à 50 et révisé après mesure : 961 avant W7, 410 après) |
 | Interface ouverte et visible (1 s) | < 2 % | < 80 Mo | — |
 | Interface réduite / cachée | ≈ 0 % (aucun dessin) | — | — |
 | Démarrage de l'interface | < 1 s | — | — |

@@ -8,16 +8,25 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText};
 
-use super::{App, theme, widgets};
+use super::help::SettingsTopic;
+use super::tour::{steps, tour_anchor_rect};
+use super::{App, icons, local_time, theme, widgets};
 use crate::tr;
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{
+    FlushPreset, MAX_FLUSH_INTERVAL_SECS, MIN_FLUSH_INTERVAL_SECS, Settings, UiMode,
+};
 use kernelpulse_core::history::purge::DirectMaintenance;
 use kernelpulse_core::history::store::Store;
-use kernelpulse_core::ipc::{MaintenanceReport, MaintenanceRunner};
-use kernelpulse_core::retention::{Preset, RetentionPolicy, Tiers, estimate_db_bytes};
+use kernelpulse_core::ipc::{
+    FlushReport, MaintenanceReport, MaintenanceRunner, NoWriteControl, PendingInfo, WriteControl,
+};
+use kernelpulse_core::retention::{
+    Preset, RetentionPolicy, Tiers, estimate_db_bytes, estimate_write_bytes_per_day,
+};
 
 /// Presets offered, in display order, with the key of their label.
 const PRESETS: [(Preset, &str); 4] = [
@@ -27,8 +36,18 @@ const PRESETS: [(Preset, &str); 4] = [
     (Preset::Custom, "retention.preset.custom"),
 ];
 
+/// Flush presets offered, in display order, with the key of their label.
+const FLUSH_PRESETS: [(FlushPreset, &str); 4] = [
+    (FlushPreset::Realtime, "retention.flush.preset.realtime"),
+    (FlushPreset::Balanced, "retention.flush.preset.balanced"),
+    (FlushPreset::DiskSaver, "retention.flush.preset.saver"),
+    (FlushPreset::Custom, "retention.flush.preset.custom"),
+];
+
+/// The write buffer state is asked of the collector at most this often.
+const FLUSH_POLL_EVERY: Duration = Duration::from_secs(10);
+
 /// State of the retention section.
-#[derive(Default)]
 pub struct RetentionUi {
     /// `None` until the first frame, when it is derived from the settings.
     preset: Option<Preset>,
@@ -38,9 +57,62 @@ pub struct RetentionUi {
     size_bytes: Option<Option<u64>>,
     /// The manual purge running on a worker thread.
     purge: Option<Receiver<anyhow::Result<MaintenanceReport>>>,
+    /// Looks at and drives the write buffer of the collector (W5 plugs the IPC one; tests replace
+    /// it with a simulated one). The default says "unavailable".
+    pub write_control: Arc<dyn WriteControl>,
+    /// The "Custom" write delay pill was chosen or the minutes field edited.
+    flush_custom: bool,
+    /// Last answer about the write buffer; `Err` = no collector could answer.
+    pending: Option<Result<PendingInfo, String>>,
+    /// The buffer state being asked of the collector, on a worker thread.
+    pending_rx: Option<Receiver<anyhow::Result<PendingInfo>>>,
+    /// When the buffer state was last asked for.
+    last_poll: Option<Instant>,
+    /// Timestamp of the sample that was current when the state was last asked for.
+    last_sample_ts: Option<f64>,
+    poll_every: Duration,
+    /// The state is asked again at the next frame, whatever the throttle (after a write).
+    refresh_now: bool,
+    /// A write asked for with "Write now", running on a worker thread.
+    flush_rx: Option<Receiver<anyhow::Result<FlushReport>>>,
+    /// How the last "Write now" ended.
+    flush_outcome: Option<Result<FlushReport, String>>,
+    /// The settings screen asked to bring the section into view.
+    scroll_to_flush: bool,
+    /// Write delay (s) of the settings being edited, as of the last frame that drew the section.
+    shown_flush_secs: u32,
+}
+
+impl Default for RetentionUi {
+    fn default() -> Self {
+        Self {
+            preset: None,
+            confirm_purge: false,
+            size_bytes: None,
+            purge: None,
+            write_control: Arc::new(NoWriteControl),
+            flush_custom: false,
+            pending: None,
+            pending_rx: None,
+            last_poll: None,
+            last_sample_ts: None,
+            poll_every: FLUSH_POLL_EVERY,
+            refresh_now: false,
+            flush_rx: None,
+            flush_outcome: None,
+            scroll_to_flush: false,
+            shown_flush_secs: kernelpulse_core::config::DEFAULT_FLUSH_INTERVAL_SECS,
+        }
+    }
 }
 
 impl RetentionUi {
+    /// Closes the purge confirmation without running anything (a guided tour never stacks on
+    /// another window).
+    pub fn dismiss_confirmation(&mut self) {
+        self.confirm_purge = false;
+    }
+
     /// A manual purge is running.
     pub fn purging(&self) -> bool {
         self.purge.is_some()
@@ -49,6 +121,31 @@ impl RetentionUi {
     /// Preset currently selected (`Custom` once any value was edited).
     pub fn preset(&self) -> Preset {
         self.preset.unwrap_or(Preset::Custom)
+    }
+
+    /// Write delay preset currently selected: `Custom` once the pill was chosen or the minutes
+    /// field edited, otherwise the preset whose delay is `secs`.
+    fn flush_preset_for(&self, secs: u32) -> FlushPreset {
+        if self.flush_custom {
+            FlushPreset::Custom
+        } else {
+            FlushPreset::of(secs)
+        }
+    }
+
+    /// Write delay preset shown as selected, for the delay of the settings being edited.
+    pub fn flush_preset(&self) -> FlushPreset {
+        self.flush_preset_for(self.shown_flush_secs)
+    }
+
+    /// Changes how often the write buffer state is asked of the collector (tests).
+    pub fn set_flush_poll_every(&mut self, every: Duration) {
+        self.poll_every = every;
+    }
+
+    /// Brings the "Disk writes" section into view at the next frame.
+    pub fn show_flush_section(&mut self) {
+        self.scroll_to_flush = true;
     }
 }
 
@@ -126,6 +223,7 @@ fn tiers_row(ui: &mut egui::Ui, name: &str, t: &mut Tiers) -> bool {
 /// itself runs on a worker thread (it deletes rows, may compact the file, or waits for the
 /// collector to answer), never in a frame.
 pub fn poll(app: &mut App) {
+    poll_flush(app);
     let Some(rx) = &app.retention_ui.purge else {
         return;
     };
@@ -154,6 +252,36 @@ pub fn poll(app: &mut App) {
     }
 }
 
+/// Collects the answers of the worker threads that ask the collector about its write buffer or
+/// make it write.
+fn poll_flush(app: &mut App) {
+    let ui = &mut app.retention_ui;
+    if let Some(rx) = &ui.pending_rx {
+        match rx.try_recv() {
+            Ok(answer) => {
+                ui.pending = Some(answer.map_err(|e| format!("{e:#}")));
+                ui.pending_rx = None;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                ui.pending = Some(Err("the status thread stopped".to_string()));
+                ui.pending_rx = None;
+            }
+        }
+    }
+    if let Some(rx) = &ui.flush_rx {
+        let outcome = match rx.try_recv() {
+            Ok(done) => done.map_err(|e| format!("{e:#}")),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the write thread stopped".to_string()),
+        };
+        ui.flush_rx = None;
+        ui.flush_outcome = Some(outcome);
+        // What is pending changed: read it again at once, whatever the throttle.
+        ui.refresh_now = true;
+    }
+}
+
 /// Section of the settings tab.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.retention_ui.size_bytes.is_none() {
@@ -166,12 +294,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_else(|| preset_of(&app.settings_draft.retention));
     let mut ask_purge = false;
 
-    ui.heading(tr!("retention.title"));
+    super::settings_view::heading_with_help(ui, tr!("retention.title"), SettingsTopic::Retention);
     ui.label(RichText::new(tr!("retention.intro")).weak());
+    super::settings_view::helper(ui, SettingsTopic::Retention);
 
     let draft = &mut app.settings_draft;
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
+    let presets = ui.horizontal_wrapped(|ui| {
         ui.label(tr!("retention.preset"));
         for (preset, key) in PRESETS {
             let label = crate::i18n::tr_key(key);
@@ -180,6 +309,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+    tour_anchor_rect(ui, steps::ANCHOR_RETENTION, presets.response.rect);
     if let Some(preset) = picked {
         selected = preset;
         // "Custom" keeps the current values as a starting point.
@@ -277,8 +407,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     });
 
+    if app.ui_mode() == UiMode::Advanced {
+        flush_section(app, ui);
+    }
+
     app.retention_ui.preset = Some(selected);
-    if ask_purge {
+    // Never a second window over a guided-tour card.
+    if ask_purge && !app.tour.is_active() {
         app.retention_ui.confirm_purge = true;
     }
     confirm_window(app, ui.ctx());
@@ -324,5 +459,237 @@ fn confirm_window(app: &mut App, ctx: &egui::Context) {
     }
     if close {
         app.retention_ui.confirm_purge = false;
+    }
+}
+
+/// The delay as a short text: whole minutes ("5 min") or seconds ("30 s", "90 s").
+fn fmt_delay(secs: u32) -> String {
+    if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
+}
+
+/// Asks the collector about its write buffer when a new sample arrived (at most every
+/// `poll_every`), on a worker thread. Called only while the section is on screen.
+fn poll_pending_if_due(app: &mut App, ctx: &egui::Context) {
+    let sample_ts = app
+        .collector
+        .shared
+        .lock()
+        .map_or(0.0, |s| s.snapshot.system.ts);
+    let ui = &mut app.retention_ui;
+    if ui.pending_rx.is_some() {
+        return;
+    }
+    let new_sample = ui.last_sample_ts != Some(sample_ts);
+    let throttled = ui.last_poll.is_some_and(|t| t.elapsed() < ui.poll_every);
+    let due = ui.last_poll.is_none() || ui.refresh_now || (new_sample && !throttled);
+    if !due {
+        return;
+    }
+    ui.refresh_now = false;
+    ui.last_poll = Some(Instant::now());
+    ui.last_sample_ts = Some(sample_ts);
+    let control = ui.write_control.clone();
+    let ctx = ctx.clone();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(control.pending());
+        ctx.request_repaint();
+    });
+    ui.pending_rx = Some(rx);
+}
+
+/// Starts "Write now" on a worker thread.
+fn start_flush(app: &mut App, ctx: &egui::Context) {
+    let ui = &mut app.retention_ui;
+    if ui.flush_rx.is_some() {
+        return;
+    }
+    ui.flush_outcome = None;
+    let control = ui.write_control.clone();
+    let ctx = ctx.clone();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(control.flush_now());
+        ctx.request_repaint();
+    });
+    ui.flush_rx = Some(rx);
+}
+
+/// "Disk writes" section (advanced mode): how long measurements stay in memory before they are
+/// written, what waits now, and "Write now". The delay is part of the settings draft; it is
+/// applied by the collector, without a restart, when the settings are saved.
+fn flush_section(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    poll_pending_if_due(app, &ctx);
+    let t = theme::current(&ctx);
+
+    ui.add_space(8.0);
+    // The permanent explanation of this section is `retention.flush.help` below; the "?" icon
+    // only opens the help page that points here.
+    let heading = super::settings_view::heading_with_help(
+        ui,
+        tr!("retention.flush.title"),
+        SettingsTopic::Flush,
+    );
+    if std::mem::take(&mut app.retention_ui.scroll_to_flush) {
+        heading.scroll_to_me(Some(egui::Align::TOP));
+    }
+    ui.label(RichText::new(tr!("retention.flush.intro")).weak());
+
+    // Preset pills, then the value in minutes.
+    let draft = &mut app.settings_draft;
+    let flush_ui = &mut app.retention_ui;
+    let selected = flush_ui.flush_preset_for(draft.flush_interval_secs);
+    ui.horizontal_wrapped(|ui| {
+        for (preset, key) in FLUSH_PRESETS {
+            let label = crate::i18n::tr_key(key);
+            if ui.selectable_label(selected == preset, label).clicked() {
+                match preset.secs() {
+                    Some(secs) => {
+                        draft.flush_interval_secs = secs;
+                        flush_ui.flush_custom = false;
+                    }
+                    // "Custom" keeps the current value as a starting point.
+                    None => flush_ui.flush_custom = true,
+                }
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(tr!("retention.flush.minutes"));
+        let mut minutes = f64::from(draft.flush_interval_secs) / 60.0;
+        let edited = ui
+            .add(
+                egui::DragValue::new(&mut minutes)
+                    .range(
+                        f64::from(MIN_FLUSH_INTERVAL_SECS) / 60.0
+                            ..=f64::from(MAX_FLUSH_INTERVAL_SECS) / 60.0,
+                    )
+                    .max_decimals(1)
+                    .speed(0.1)
+                    .suffix(tr!("retention.flush.unit.min")),
+            )
+            .labelled_by(label.id)
+            .changed();
+        if edited {
+            draft.flush_interval_secs = ((minutes * 60.0).round() as u32)
+                .clamp(MIN_FLUSH_INTERVAL_SECS, MAX_FLUSH_INTERVAL_SECS);
+            flush_ui.flush_custom = true;
+        }
+    });
+    flush_ui.shown_flush_secs = draft.flush_interval_secs;
+
+    // Permanent help: what the delay costs in case of a crash.
+    let delay = fmt_delay(draft.flush_interval_secs);
+    ui.label(RichText::new(tr!("retention.flush.help", delay = delay)).weak());
+    let estimate = estimate_write_bytes_per_day(
+        &draft.retention,
+        draft.flush_interval_secs,
+        draft.persist_every_secs,
+        draft.persist_process_secs as f64,
+        draft.persist_top_n,
+    );
+    ui.label(tr!(
+        "retention.flush.estimate",
+        size = widgets::fmt_bytes(estimate)
+    ));
+
+    // Status: icon and sentence, never the colour alone.
+    let pending = app.retention_ui.pending.clone();
+    let mut write_now = false;
+    let mut copy_path = false;
+    match &pending {
+        None => {}
+        Some(Err(_)) => {
+            ui.label(
+                RichText::new(format!(
+                    "{} {}",
+                    theme::Level::Info.icon(),
+                    tr!("retention.flush.no_collector")
+                ))
+                .color(theme::Level::Info.color(&t)),
+            );
+        }
+        Some(Ok(info)) => {
+            let failing = info.last_error.is_some();
+            if let Some(error) = &info.last_error {
+                let level = theme::Level::Warn;
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}",
+                        level.icon(),
+                        tr!(
+                            "retention.flush.failed",
+                            error = error,
+                            dropped = info.dropped_total
+                        )
+                    ))
+                    .color(level.color(&t)),
+                );
+            } else {
+                // Absolute time, no countdown: nothing is redrawn continuously.
+                let time = local_time::format_local(info.next_flush_ts, "%H:%M");
+                ui.label(format!(
+                    "{} {}",
+                    icons::TIMER,
+                    tr!("retention.flush.pending", count = info.rows, time = time)
+                ));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let busy = app.retention_ui.flush_rx.is_some();
+                let can_write = !busy && info.rows > 0;
+                let text = if busy {
+                    tr!("retention.flush.writing")
+                } else {
+                    tr!("retention.flush.write_now")
+                };
+                let button = ui.add_enabled(can_write, egui::Button::new(text));
+                if button.clicked() {
+                    write_now = true;
+                }
+                if !busy && info.rows == 0 {
+                    button.on_disabled_hover_text(tr!("retention.flush.nothing"));
+                }
+                if failing {
+                    let text = format!("{} {}", icons::COPY, tr!("retention.flush.copy_path"));
+                    if ui.button(text).clicked() {
+                        copy_path = true;
+                    }
+                }
+                match &app.retention_ui.flush_outcome {
+                    Some(Ok(report)) => {
+                        ui.label(tr!(
+                            "retention.flush.written",
+                            time = local_time::format_local(report.at_ts, "%H:%M"),
+                            count = report.rows_written
+                        ));
+                    }
+                    Some(Err(error)) => {
+                        let level = theme::Level::Warn;
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {}",
+                                level.icon(),
+                                tr!("retention.flush.write_error", error = error)
+                            ))
+                            .color(level.color(&t)),
+                        );
+                    }
+                    None => {}
+                }
+            });
+        }
+    }
+    if write_now {
+        start_flush(app, &ctx);
+    }
+    if copy_path {
+        let dir = app.db_path.parent().map(|p| p.display().to_string());
+        ctx.copy_text(dir.unwrap_or_default());
+        app.notify(tr!("retention.flush.path_copied"), false);
     }
 }

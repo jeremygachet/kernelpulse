@@ -11,7 +11,11 @@ use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{
     AutostartRecord, IgnoreBinding, IgnoreRule, Os, ProviderKind, Settings, ThemePref, UiMode,
 };
-use kernelpulse_core::ipc::{CollectorStatus, MaintenanceReport, PROTO_VERSION, Request, Response};
+use kernelpulse_core::history::buffer::PendingRow;
+use kernelpulse_core::history::store::persist::ProcessRow;
+use kernelpulse_core::ipc::{
+    CollectorStatus, FlushReport, MaintenanceReport, PROTO_VERSION, PendingInfo, Request, Response,
+};
 use kernelpulse_core::lang::{Lang, lang_from_locale};
 use kernelpulse_core::model::{
     ProcEvent, ProcEventKind, ProcInfo, ProcState, Snapshot, SystemStats,
@@ -111,7 +115,8 @@ fn sample_status() -> CollectorStatus {
 
 #[test]
 fn ipc_messages_roundtrip_postcard() {
-    assert_eq!(PROTO_VERSION, 1);
+    // Version 2 (W5) adds `Pending` / `FlushNow`; the messages of version 1 are unchanged.
+    assert_eq!(PROTO_VERSION, 2);
 
     let requests = vec![
         Request::Hello {
@@ -160,6 +165,84 @@ fn ipc_messages_roundtrip_postcard() {
         let back: Response = postcard::from_bytes(&bytes).expect("decode response");
         assert_eq!(back, response);
     }
+}
+
+#[test]
+fn ipc_messages_roundtrip_postcard_v2() {
+    let requests = vec![
+        Request::Pending { since_ts: 0.0 },
+        Request::Pending {
+            since_ts: 1_700_000_000.25,
+        },
+        Request::Pending {
+            since_ts: f64::INFINITY,
+        },
+        Request::FlushNow,
+    ];
+    for request in requests {
+        let bytes = postcard::to_stdvec(&request).expect("encode request");
+        let back: Request = postcard::from_bytes(&bytes).expect("decode request");
+        assert_eq!(back, request);
+    }
+
+    let rows = vec![
+        PendingRow::System(SystemStats {
+            ts: 1_700_000_000.0,
+            cpu_total: 12.5,
+            mem_used: 3 << 30,
+            ..SystemStats::default()
+        }),
+        PendingRow::Processes {
+            ts: 1_700_000_005.0,
+            rows: vec![ProcessRow {
+                pid: 42,
+                name: "worker".into(),
+                cpu: 3.5,
+                mem: 1 << 20,
+                read_bps: 1.0,
+                write_bps: 2.0,
+            }],
+        },
+        PendingRow::Event(sample_event()),
+        PendingRow::Anomaly(sample_anomaly()),
+    ];
+    let responses = vec![
+        Response::Pending {
+            info: PendingInfo {
+                rows: 4,
+                bytes: 400,
+                since_ts: 1_700_000_000.0,
+                next_flush_ts: 1_700_000_300.0,
+                dropped_total: 2,
+                last_error: Some("database or disk is full".into()),
+            },
+            rows,
+            truncated: false,
+        },
+        Response::Pending {
+            info: PendingInfo::default(),
+            rows: vec![],
+            truncated: true,
+        },
+        Response::Flushed(FlushReport {
+            rows_written: 312,
+            at_ts: 1_700_000_030.0,
+        }),
+    ];
+    for response in responses {
+        let bytes = postcard::to_stdvec(&response).expect("encode response");
+        let back: Response = postcard::from_bytes(&bytes).expect("decode response");
+        assert_eq!(back, response);
+    }
+
+    // The messages an interface or a collector of version 1 exchanges keep their encoding: the
+    // greeting of an old interface is still understood, and its refusal is still readable.
+    assert_eq!(
+        postcard::to_stdvec(&Request::Hello { proto: 1 }).unwrap(),
+        vec![0, 1]
+    );
+    let refused = Response::Refused { reason: "x".into() };
+    assert_eq!(postcard::to_stdvec(&refused).unwrap(), vec![1, 1, b'x']);
 }
 
 const SETTINGS_V1_JSON: &str = r#"{
@@ -256,6 +339,13 @@ fn settings_defaults_match_contract() {
     assert_eq!(s.background_interval_ms, 5000);
     assert_eq!(s.persist_process_secs, 30);
     assert!(s.notifications);
+    // Notification settings (N5): the balanced preset, nothing muted, no snooze.
+    assert_eq!(
+        s.notification_policy.preset,
+        kernelpulse_core::config::NotifyPreset::Balanced
+    );
+    assert!(s.notification_policy.muted_kinds.is_empty());
+    assert_eq!(s.notifications_snoozed_until, None);
     assert_eq!(s.text_scale, 1.0);
     assert_eq!(s.ui_mode, None);
     assert_eq!(s.language, None);

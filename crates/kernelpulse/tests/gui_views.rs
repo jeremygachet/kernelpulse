@@ -97,7 +97,7 @@ fn history_tab_recovers_after_a_failed_opening() {
 
 #[test]
 fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
-    use kernelpulse_core::config::{IgnoreBinding, IgnoreRule, UiMode};
+    use kernelpulse_core::config::{IgnoreBinding, IgnoreRule, Offer, TutorialState, UiMode};
 
     let mut app = common::test_app(None);
     app.tab = Tab::Settings;
@@ -112,6 +112,10 @@ fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
     app.settings_draft.not_antivirus_notice_seen = true;
     app.settings_draft.notifications = false;
     app.settings_draft.background_interval_ms = 12_345;
+    app.settings_draft.tutorial = TutorialState {
+        version_seen: 1,
+        offer: Offer::Declined,
+    };
     app.settings_draft.refresh_ms = 4_000;
     // The live settings differ from the defaults, so that a save that did not happen shows.
     app.settings.write().unwrap().refresh_ms = 2_000;
@@ -140,6 +144,14 @@ fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
     );
     assert!(!live.notifications, "the notifications choice was wiped");
     assert_eq!(live.background_interval_ms, 12_345);
+    assert_eq!(
+        live.tutorial,
+        TutorialState {
+            version_seen: 1,
+            offer: Offer::Declined
+        },
+        "the tour would be offered again"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -488,6 +500,9 @@ fn signature_check_runs_off_the_ui_thread_and_off_the_lock() {
     app.tab = Tab::Problems;
     let shared = app.collector.shared.clone();
     let mut harness = common::harness(app);
+    // Information alerts are hidden until the chip is clicked.
+    harness.run();
+    harness.get_by_label_contains("info alerts (1)").click();
 
     // The check is stuck: the frame must still be drawn, and the collector lock must be free.
     let started = std::time::Instant::now();
@@ -623,6 +638,7 @@ fn diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
             source: SourceMode::Fixed,
             status: None,
             db: DbInfo::default(),
+            notify: Default::default(),
             now: common::FIXTURE_TS,
         },
         settings: common::test_settings(None),

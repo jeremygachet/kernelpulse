@@ -20,6 +20,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "problems.detail.new_application_unsigned",
         "first time this program is seen on this computer; it carries no valid signature and no package manager owns it",
     ),
+    ("problems.episodes.many", "{n} episodes"),
+    ("problems.episodes.one", "1 episode"),
+    (
+        "problems.group.span",
+        "First detected {first}, last detected {last}",
+    ),
     ("problems.ignore", "Ignore…"),
     (
         "problems.ignore.all_kinds",
@@ -27,7 +33,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "problems.ignore.failed",
-        "Could not ignore this program: {error}",
+        "Could not ignore this program: {error} Check that the settings file can be written to (free disk space, access rights), then try again.",
     ),
     (
         "problems.ignore.no_path",
@@ -48,6 +54,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("problems.ignored.remove", "Stop ignoring"),
     ("problems.ignored.title", "Ignored programs"),
+    ("problems.info.hide", "Hide info alerts ({n})"),
+    ("problems.info.show", "Show info alerts ({n})"),
     ("problems.kind.crash_loop", "Crash / restart loop"),
     ("problems.kind.fork_bomb", "Child process explosion"),
     ("problems.kind.impersonation", "Probable impersonation"),
@@ -58,7 +66,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("problems.kind.stuck_io", "Stuck in I/O"),
     ("problems.kind.sustained_cpu", "Sustained CPU"),
     ("problems.kind.zombie", "Zombie"),
-    ("problems.none", "No active anomaly."),
+    ("problems.none", "No problem detected."),
+    (
+        "problems.none_reminder",
+        "This does not mean your computer is safe: KernelPulse is not an antivirus. Keep yours turned on.",
+    ),
+    (
+        "problems.none_serious",
+        "No warning or critical alert. Information alerts are hidden.",
+    ),
     (
         "problems.rules",
         "Rules: sustained CPU, excessive memory, memory leak (linear regression), zombie, I/O block, I/O storm, crash loop, child process explosion. Thresholds can be adjusted in Settings.",

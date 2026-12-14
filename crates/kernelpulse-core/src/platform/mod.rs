@@ -10,6 +10,7 @@ pub mod peer_cred;
 pub mod pipe_acl;
 pub mod priority;
 pub mod proc_ctl;
+pub mod session_end;
 pub mod shell;
 pub mod shutdown;
 pub mod user;

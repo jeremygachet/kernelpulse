@@ -14,7 +14,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
+use super::live::SourceMode;
+use super::theme::Level;
 use super::timeline::{self, TimelineData, TimelineEnv, TimelineState};
+use super::tour::{steps, tour_anchor_rect};
 use super::{App, PendingAction, Tab};
 use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
@@ -27,6 +31,11 @@ use kernelpulse_core::diag::activity::idle_capability;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::Snapshot;
+
+/// The command that makes the collector start with the user's session. The interface shows it
+/// and copies it; it never runs it (the interface starts no program).
+pub const AUTOSTART_COMMAND: &str = "kernelpulse-collector --install-autostart";
 
 /// Period shown by the timeline of the simple mode.
 const TIMELINE_SECS: f64 = 3600.0;
@@ -235,6 +244,11 @@ pub struct SimpleUi {
     /// Identities are looked up on the calling thread instead of a worker (tests only: it makes
     /// the first frame deterministic). The application always uses the worker.
     pub identity_lookup_inline: bool,
+    /// The rows of the last snapshot, with the fingerprint of the snapshot they come from: the
+    /// rows (and the parent -> children map behind their counts) are built once per collector
+    /// cycle, not once per frame.
+    rows: Option<(u64, Vec<AppRow>)>,
+    rows_builds: usize,
 }
 
 impl SimpleUi {
@@ -249,6 +263,31 @@ impl SimpleUi {
             pending_ignore: None,
             utc_offset_secs: timeline::local_utc_offset_secs(),
             identity_lookup_inline: false,
+            rows: None,
+            rows_builds: 0,
+        }
+    }
+
+    /// How many times the rows were built (once per cycle of the collector).
+    pub fn rows_builds(&self) -> usize {
+        self.rows_builds
+    }
+
+    /// The rows of `snapshot`, rebuilt only when the snapshot changed.
+    fn rows_for(&mut self, snapshot: &Snapshot) -> Vec<AppRow> {
+        let key = snapshot_fingerprint(snapshot);
+        match &self.rows {
+            Some((k, rows)) if *k == key => rows.clone(),
+            _ => {
+                let rows = build_rows(
+                    &snapshot.processes,
+                    &snapshot.system,
+                    super::confirm::own_pid(),
+                );
+                self.rows_builds += 1;
+                self.rows = Some((key, rows.clone()));
+                rows
+            }
         }
     }
 
@@ -307,6 +346,19 @@ impl SimpleUi {
     }
 }
 
+/// A cheap fingerprint of what the rows are made of (one pass, no allocation).
+fn snapshot_fingerprint(snapshot: &Snapshot) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    snapshot.system.ts.to_bits().hash(&mut h);
+    snapshot.system.mem_total.hash(&mut h);
+    snapshot.system.per_core.len().hash(&mut h);
+    for p in &snapshot.processes {
+        (p.pid, p.ppid, p.start_time, p.mem, p.cpu.to_bits()).hash(&mut h);
+    }
+    h.finish()
+}
+
 impl Default for SimpleUi {
     fn default() -> Self {
         Self::new()
@@ -318,9 +370,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total) = {
+    let (rows, anomalies, now, mem_total, mode) = {
         let Ok(g) = shared.lock() else { return };
-        let rows = build_rows(&g.snapshot.processes, &g.snapshot.system);
+        let rows = app.simple.rows_for(&g.snapshot);
         let mut anomalies: Vec<_> = g
             .analyzer
             .active
@@ -346,6 +398,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             anomalies,
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
+            g.mode,
         )
     };
     app.simple.refresh_timeline(&app.db_path, now, mem_total);
@@ -389,11 +442,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app_card::show(ui, row, &identity, lang).map(|a| (a, row.clone()));
                     ui.separator();
                 }
-                feed_action = alerts_feed::show(ui, &alerts);
+                let feed = ui.scope(|ui| alerts_feed::show(ui, &alerts));
+                tour_anchor_rect(ui, steps::ANCHOR_ALERTS, feed.response.rect);
+                feed_action = feed.inner;
             });
         });
 
     let mut clicked: Option<String> = None;
+    let mut kill: Option<AppRow> = None;
     egui::CentralPanel::default().show(ui, |ui| {
         let simple = &mut app.simple;
         let top_app = |range| {
@@ -409,9 +465,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             now,
             top_app: &top_app,
         };
+        let timeline_title = ui.horizontal(|ui| {
+            ui.strong(tr!("timeline.simple_title"));
+            help_icon(ui, HelpTopic::Simple(SimpleTopic::Timeline));
+        });
+        tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
+        let no_history = simple.data.curves.iter().all(Vec::is_empty);
+        if no_history && !matches!(mode, SourceMode::Collector) {
+            empty_history(ui);
+        }
         timeline::show(ui, &mut simple.timeline, &simple.data, &env);
         ui.add_space(8.0);
-        ui.heading(tr!("simple.apps.title"));
+        let apps_title = ui.horizontal(|ui| {
+            ui.heading(tr!("simple.apps.title"));
+            help_icon(ui, HelpTopic::Simple(SimpleTopic::Impact));
+        });
+        tour_anchor_rect(ui, steps::ANCHOR_APPS, apps_title.response.rect);
+        if rows.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(tr!("help_simple.empty.apps"));
+                help_icon(ui, HelpTopic::General(GeneralTopic::GettingStarted));
+            });
+        }
         let selected = simple.selected.clone();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -420,8 +495,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let identity =
                         simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
-                    if app_list::show_row(ui, row, &identity, lang, is_selected) {
+                    let response = app_list::show_row(ui, row, &identity, lang, is_selected);
+                    if response.clicked {
                         clicked = Some(row.name.clone());
+                    }
+                    if response.kill {
+                        kill = Some(row.clone());
                     }
                 }
             });
@@ -430,6 +509,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(name) = clicked {
         app.simple.selected = Some(name);
     }
+    if let Some(row) = kill
+        && app.pending.is_none()
+    {
+        // The program and everything it started, after a confirmation that counts them.
+        app.pending = Some(PendingAction::new(
+            row.rep_pid,
+            row.name.clone(),
+            row.rep_start_time,
+            Action::Kill,
+            Scope::GroupTree,
+        ));
+    }
     if let Some((action, row)) = card_action {
         apply_card_action(app, action, &row);
     }
@@ -437,6 +528,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.simple.pending_ignore = Some((exe, kind));
     }
     apply_pending_ignore(app, ui.ctx(), lang);
+}
+
+/// Empty timeline while no collector records: what is missing, and the exact command to copy.
+/// Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui) {
+    ui.label(format!(
+        "{} {}",
+        Level::Info.icon(),
+        tr!("timeline.empty.title")
+    ));
+    ui.label(tr!("timeline.empty.command"));
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::Label::new(egui::RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true),
+        );
+        if ui.button(tr!("timeline.empty.copy")).clicked() {
+            ui.ctx().copy_text(AUTOSTART_COMMAND.to_string());
+        }
+    });
+    ui.add_space(4.0);
 }
 
 /// Adds the ignore rule asked for on the feed once the identity of its program is known (the

@@ -10,8 +10,10 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::confirm::destructive_button;
+use super::help::{GeneralTopic, HelpTopic, TableTopic, help_icon};
 use super::simple::IdentityProvider;
 use super::theme::{self, Level};
+use super::tour::{steps, tour_anchor};
 use super::widgets::fmt_duration;
 use super::{App, PendingAction, Tab};
 use crate::tr;
@@ -106,6 +108,110 @@ struct Row {
     /// Name and start time of the process that has the pid of the anomaly now, when it is the
     /// one that was flagged (see [`is_flagged_process`]).
     current: Option<(String, u64)>,
+}
+
+/// Identity of a line of the list: one per program and kind of anomaly. The program is its
+/// executable when known (two binaries sharing a name are two lines), else its name.
+pub(super) type GroupKey<'a> = (&'a str, Option<&'a Path>, AnomalyKind);
+
+/// What a grouped line shows about the episodes behind it.
+pub(super) struct Span {
+    /// Number of active episodes of the group.
+    pub count: usize,
+    /// First detection of the oldest episode (Unix seconds).
+    pub first: f64,
+    /// First detection of the most recent episode (Unix seconds).
+    pub last: f64,
+}
+
+/// Groups `items` by [`GroupKey`], keeping the order of first appearance. The line acts on the
+/// worst episode of the group (the most recent one among equals).
+pub(super) fn group_by_program_and_kind<'a, T>(
+    items: impl IntoIterator<Item = &'a T>,
+    key: impl Fn(&'a T) -> GroupKey<'a>,
+    anomaly: impl Fn(&'a T) -> &'a Anomaly,
+) -> Vec<(&'a T, Span)> {
+    let mut order: Vec<GroupKey<'a>> = Vec::new();
+    let mut groups: HashMap<GroupKey<'a>, (&'a T, Span)> = HashMap::new();
+    for item in items {
+        let k = key(item);
+        let a = anomaly(item);
+        match groups.get_mut(&k) {
+            None => {
+                order.push(k);
+                let span = Span {
+                    count: 1,
+                    first: a.since,
+                    last: a.since,
+                };
+                groups.insert(k, (item, span));
+            }
+            Some((rep, span)) => {
+                span.count += 1;
+                span.first = span.first.min(a.since);
+                span.last = span.last.max(a.since);
+                let r = anomaly(rep);
+                if a.severity > r.severity || (a.severity == r.severity && a.since > r.since) {
+                    *rep = item;
+                }
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|k| groups.remove(&k))
+        .collect()
+}
+
+/// "N episodes", in the language of the interface.
+pub(super) fn episodes_text(n: usize) -> String {
+    if n == 1 {
+        tr!("problems.episodes.one").to_string()
+    } else {
+        tr!("problems.episodes.many", n = n)
+    }
+}
+
+/// "First detected …, last …" of a group of several episodes.
+pub(super) fn span_text(span: &Span) -> String {
+    let when = |ts: f64| super::local_time::format_local(ts, "%Y-%m-%d %H:%M");
+    tr!(
+        "problems.group.span",
+        first = when(span.first),
+        last = when(span.last)
+    )
+}
+
+/// The chip that hides or shows the information alerts (hidden by default), drawn when there
+/// are `count` of them. Returns whether they are shown. The choice lives in the interface
+/// memory under `id`: it is not a setting.
+pub(super) fn info_chip(ui: &mut egui::Ui, id: &'static str, count: usize) -> bool {
+    let key = egui::Id::unique(id);
+    let mut shown = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    if count > 0 {
+        let label = if shown {
+            tr!("problems.info.hide", n = count)
+        } else {
+            tr!("problems.info.show", n = count)
+        };
+        if ui.small_button(label).clicked() {
+            shown = !shown;
+            ui.data_mut(|d| d.insert_temp(key, shown));
+        }
+    }
+    shown
+}
+
+/// What the tab counter counts: the active warning and critical episodes (information alerts
+/// are hidden by default and never counted), and whether one of them is critical.
+pub fn counted_problems(active: &[Anomaly]) -> (usize, bool) {
+    let counted = active.iter().filter(|a| a.severity >= Severity::Warning);
+    (
+        counted.clone().count(),
+        counted
+            .into_iter()
+            .any(|a| a.severity == Severity::Critical),
+    )
 }
 
 /// An "Ignore…" choice made in a row of the table.
@@ -272,7 +378,10 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_default();
     if !rules.is_empty() {
         egui::Panel::bottom("problems_ignored").show(ui, |ui| {
-            ui.strong(tr!("problems.ignored.title"));
+            ui.horizontal(|ui| {
+                ui.strong(tr!("problems.ignored.title"));
+                help_icon(ui, HelpTopic::Table(TableTopic::Ignore));
+            });
             for (i, rule) in rules.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(describe_rule(rule));
@@ -288,13 +397,37 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         ui.heading(tr!("problems.title"));
         ui.label(RichText::new(tr!("problems.rules")).weak());
         ui.label(RichText::new(tr!("safety.footer")).weak());
+        tour_anchor(ui, steps::ANCHOR_PROBLEMS);
         ui.separator();
-        if rows.is_empty() {
+        // Information alerts are hidden by default: a chip says how many there are.
+        let info_count = rows
+            .iter()
+            .filter(|r| r.anomaly.severity == Severity::Info)
+            .count();
+        let show_info = info_chip(ui, "problems_show_info", info_count);
+        let groups = group_by_program_and_kind(
+            rows.iter()
+                .filter(|r| show_info || r.anomaly.severity != Severity::Info),
+            |r| (r.anomaly.name.as_str(), r.exe.as_deref(), r.anomaly.kind),
+            |r| &r.anomaly,
+        );
+        if groups.is_empty() {
+            // Hidden information alerts are not "no problem": the chip above is the answer.
+            let none = if info_count > 0 {
+                tr!("problems.none_serious")
+            } else {
+                tr!("problems.none")
+            };
             ui.label(
-                RichText::new(format!("{} {}", Level::Ok.icon(), tr!("problems.none")))
+                RichText::new(format!("{} {none}", Level::Ok.icon()))
                     .color(t.ok)
                     .size(16.0),
             );
+            // Nothing detected is not a clean bill of health: say so, and point to the page.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr!("problems.none_reminder")).weak());
+                help_icon(ui, HelpTopic::General(GeneralTopic::NotAntivirus));
+            });
             return;
         }
         TableBuilder::new(ui)
@@ -323,11 +456,14 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 }
             })
             .body(|mut body| {
-                for Row {
-                    anomaly: a,
-                    exe,
-                    current,
-                } in &rows
+                for (
+                    Row {
+                        anomaly: a,
+                        exe,
+                        current,
+                    },
+                    span,
+                ) in groups
                 {
                     // An unverified program is the one to have scanned by an antivirus.
                     let scan_hint = match a.kind {
@@ -337,13 +473,15 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                             .is_none_or(|e| !checks.is_verified(ui_ctx, &provider, e, lang)),
                         _ => false,
                     };
-                    let height = if scan_hint { 40.0 } else { 22.0 };
+                    let lines = 1 + usize::from(scan_hint) + usize::from(span.count > 1);
+                    let height = if lines > 1 { 20.0 * lines as f32 } else { 22.0 };
                     body.row(height, |mut row| {
                         row.col(|ui| {
                             theme::badge(ui, Level::from(a.severity), tr!(a.severity.label_key()));
                         });
                         row.col(|ui| {
                             ui.label(tr!(a.kind.label_key()));
+                            help_icon(ui, HelpTopic::Table(TableTopic::Anomaly(a.kind)));
                         });
                         row.col(|ui| {
                             ui.monospace(if a.pid == 0 {
@@ -356,11 +494,19 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                             ui.label(&a.name);
                         });
                         row.col(|ui| {
-                            ui.monospace(fmt_duration((now - a.since).max(0.0) as u64));
+                            ui.monospace(fmt_duration((now - span.first).max(0.0) as u64));
                         });
                         row.col(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(detail_text(a));
+                                // The count is text, never only a colour or an icon.
+                                ui.label(format!(
+                                    "{} - {}",
+                                    episodes_text(span.count),
+                                    detail_text(a)
+                                ));
+                                if span.count > 1 {
+                                    ui.label(RichText::new(span_text(&span)).weak());
+                                }
                                 if scan_hint {
                                     ui.label(RichText::new(tr!("safety.scan_hint")).weak());
                                 }
@@ -391,6 +537,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                     }
                                 }
                                 ignore_button(ui, exe.as_ref(), a.kind, &mut ignore);
+                                help_icon(ui, HelpTopic::Table(TableTopic::Ignore));
                             });
                         });
                     });

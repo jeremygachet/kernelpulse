@@ -3,17 +3,29 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.banner.collector_absent",
-        "Collector not running: history is not being recorded.",
+        "Collector not running: history is not being recorded. To start the collector with your session, run kernelpulse-collector --install-autostart in a terminal.",
     ),
     (
         "common.banner.collector_rejected",
-        "Collector refused: unexpected program. Local mode without history.",
+        "Collector refused: unexpected program. Local mode without history. Another program answers where the collector should: close it, or reinstall KernelPulse from its official page, then restart KernelPulse.",
+    ),
+    (
+        "common.banner.version_mismatch",
+        "The collector running is from another version of KernelPulse: local mode, history curves from the database only.",
     ),
     ("common.confirm.affected", "Processes affected: {n}"),
     ("common.confirm.cancel", "Cancel"),
     (
         "common.confirm.title_group",
         "{verb} all instances of {name}?",
+    ),
+    (
+        "common.confirm.title_group_tree",
+        "{verb} {name} and its {n} subprocesses?",
+    ),
+    (
+        "common.confirm.title_group_tree_one",
+        "{verb} {name} and its subprocess?",
     ),
     ("common.confirm.title_single", "{verb} {name}?"),
     (
@@ -24,6 +36,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.confirm.type_name",
         "Type the exact process name to confirm:",
     ),
+    ("common.confirm.unsaved", "Unsaved data will be lost."),
     (
         "common.confirm.windows_note",
         "On Windows, Terminate and Kill both stop the process immediately.",
@@ -46,7 +59,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.error.unsupported",
         "This action is not available on this system.",
     ),
-    ("common.history_unavailable", "History unavailable: {error}"),
+    (
+        "common.history_unavailable",
+        "History unavailable: {error}. Free some disk space and check that the history folder can be written to, then restart KernelPulse. The live view still works.",
+    ),
     ("common.key.delete", "Del"),
     ("common.key.kill", "Kill"),
     ("common.key.reverse_sort", "Reverse sort"),
@@ -65,6 +81,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.menu.terminate_tree",
         "Terminate process and its children",
+    ),
+    (
+        "common.next.collector_version",
+        "Restart the collector so that both are of the same version: close your session and open it again, or stop kernelpulse-collector and start it again.",
+    ),
+    (
+        "common.next.disk_full",
+        "Free some disk space: the measurements wait in memory and are written as soon as there is room again.",
+    ),
+    (
+        "common.next.flush_failed",
+        "The measurements stay in memory and the collector tries again by itself. If it keeps failing, check that the history folder can be written to.",
     ),
     ("common.pause", "Pause"),
     ("common.pause_tooltip", "Freeze the display (htop: Z)"),
@@ -87,7 +115,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.result.partial",
-        "{failed} of {total} processes could not be reached: {error}",
+        "{failed} of {total} processes could not be reached: {error} Wait a moment and try again on the programs that remain: some of them may have closed, or may belong to another user.",
     ),
     (
         "common.result.sent_many",

@@ -13,11 +13,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
-use rusqlite::{Connection, ErrorCode, OpenFlags, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, params, params_from_iter};
 
+use super::buffer::PendingRow;
 use super::schema;
 use crate::analyzer::Anomaly;
-use crate::ipc::MaintenanceReport;
+use crate::ipc::{MAX_PENDING_ROWS, MaintenanceReport};
 use crate::model::{ProcEvent, Snapshot};
 use crate::platform::fs_perms::{is_writable_by_others, restrict_to_owner};
 use crate::redact::redact_for_storage;
@@ -32,6 +33,22 @@ const JOURNAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 /// `PRAGMA auto_vacuum` value of the incremental mode.
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
+/// Free pages (4 MiB) the periodic maintenance keeps for the next inserts, or a tenth of the
+/// file when that is more (see [`Store::periodic_maintenance`]).
+const FREE_PAGES_KEPT: u32 = 1_024;
+
+/// CPU / memory curve of a program: `?1` start of the period, `?2` bucket width, `?3` name.
+const PROGRAM_CURVE_SQL: &str = "WITH u(ts, cpu, mem, w) AS (
+         SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
+         WHERE ts >= ?1 AND name = ?3 GROUP BY ts
+         UNION ALL
+         SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
+         UNION ALL
+         SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
+     )
+     SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+            SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+     FROM u GROUP BY b ORDER BY b";
 
 /// Reports the free disk space (bytes) where a path lives, `None` when unknown.
 type FreeSpaceProbe<'a> = dyn Fn(&Path) -> Option<u64> + 'a;
@@ -40,6 +57,9 @@ pub struct Store {
     pub(super) conn: Connection,
     /// File of the database; `None` for an in-memory one.
     path: Option<PathBuf>,
+    /// Test instrumentation (commit counter, checkpoint failure injection).
+    #[cfg(feature = "test-util")]
+    probe: persist::TestProbe,
 }
 
 /// Aggregated consumption of a program over a period.
@@ -75,6 +95,20 @@ pub struct StoredAnomaly {
     pub kind: String,
     pub severity: String,
     pub message: String,
+}
+
+/// Past anomalies of one program and kind, counted (see [`Store::recent_anomalies_grouped`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupedAnomaly {
+    pub name: String,
+    /// Catalog key of the kind, as stored.
+    pub kind: String,
+    /// Catalog key of the worst severity of the group, as stored.
+    pub severity: String,
+    /// Number of stored rows (episodes) in the group.
+    pub count: u64,
+    pub first_ts: f64,
+    pub last_ts: f64,
 }
 
 pub fn default_db_path() -> PathBuf {
@@ -230,11 +264,12 @@ impl Store {
 
     /// Same as [`Store::open`], with the free-space probe injected (tests).
     ///
-    /// A v1 database (the prototype's, `user_version` 0) is migrated to v2 in one transaction,
-    /// then converted to `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole
-    /// file: it is blocking and may need up to twice the size of the database in free disk
-    /// space, so it runs only if `free_space(path)` reports at least that much. Otherwise it is
-    /// postponed (and logged) to a later opening.
+    /// An older database (the prototype's v1, `user_version` 0, or a v2) is migrated to the
+    /// current schema in one transaction. A v1 one is then converted to
+    /// `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole file: it is
+    /// blocking and may need up to twice the size of the database in free disk space, so it runs
+    /// only if `free_space(path)` reports at least that much. Otherwise it is postponed (and
+    /// logged) to a later opening.
     pub fn open_with_free_space(
         path: &Path,
         free_space: &dyn Fn(&Path) -> Option<u64>,
@@ -265,15 +300,13 @@ impl Store {
         if let Some(free_space) = free_space {
             convert_to_incremental_vacuum(&conn, path, free_space);
         }
-        Ok(Self {
-            conn,
-            path: Some(path.to_path_buf()),
-        })
+        Ok(Self::new(conn, Some(path.to_path_buf())))
     }
 
     /// Opens an existing database without write access. Fails if the file does not exist.
     ///
-    /// A database older than schema v2 is migrated first, through a short write opening. That
+    /// A database older than the current schema is migrated first, through a short write
+    /// opening (v2 to v3 drops one index: no row is copied). That
     /// opening never runs the one-off `VACUUM` of the incremental auto-vacuum conversion (a
     /// blocking pass over the whole file, unacceptable on the interface thread): the collector's
     /// own opening does it.
@@ -288,10 +321,20 @@ impl Store {
         }
         let conn = open()?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        Ok(Self {
+        Ok(Self::new(conn, Some(path.to_path_buf())))
+    }
+
+    fn new(conn: Connection, path: Option<PathBuf>) -> Self {
+        #[cfg(feature = "test-util")]
+        let mut conn = conn;
+        #[cfg(feature = "test-util")]
+        let probe = persist::TestProbe::install(&mut conn);
+        Self {
             conn,
-            path: Some(path.to_path_buf()),
-        })
+            path,
+            #[cfg(feature = "test-util")]
+            probe,
+        }
     }
 
     /// In-memory database, for tests (also exposed to other crates by the `test-util` feature).
@@ -300,7 +343,7 @@ impl Store {
         let conn = Connection::open_in_memory()?;
         schema::create_tables(&conn)?;
         conn.pragma_update(None, "user_version", schema::SCHEMA_VERSION)?;
-        Ok(Self { conn, path: None })
+        Ok(Self::new(conn, None))
     }
 
     /// Records a sample: the system + the `top_n` most resource-hungry processes
@@ -309,8 +352,15 @@ impl Store {
         let s = &snap.system;
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO system_samples (ts, cpu, mem_used, mem_total, swap_used, load1) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![s.ts, s.cpu_total, s.mem_used as i64, s.mem_total as i64, s.swap_used as i64, s.load[0]],
+            persist::INSERT_SYSTEM,
+            params![
+                s.ts,
+                s.cpu_total,
+                s.mem_used as i64,
+                s.mem_total as i64,
+                s.swap_used as i64,
+                s.load[0]
+            ],
         )?;
 
         let mut by_cpu: Vec<_> = snap.processes.iter().collect();
@@ -319,9 +369,7 @@ impl Store {
         by_mem.sort_by_key(|p| std::cmp::Reverse(p.mem));
         let mut selected = std::collections::HashSet::new();
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO process_samples (ts, pid, name, cpu, mem, read_bps, write_bps) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )?;
+            let mut stmt = tx.prepare_cached(persist::INSERT_PROCESS)?;
             for p in by_cpu.iter().take(top_n).chain(by_mem.iter().take(top_n)) {
                 if !selected.insert(p.pid) {
                     continue;
@@ -348,9 +396,7 @@ impl Store {
         }
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
+            let mut stmt = tx.prepare_cached(persist::INSERT_EVENT)?;
             for e in events {
                 stmt.execute(params![
                     e.ts,
@@ -372,9 +418,7 @@ impl Store {
         }
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO anomalies (ts, pid, name, kind, severity, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
+            let mut stmt = tx.prepare_cached(persist::INSERT_ANOMALY)?;
             for a in anomalies {
                 stmt.execute(params![
                     a.since,
@@ -390,24 +434,69 @@ impl Store {
         Ok(())
     }
 
-    /// Periodic maintenance of the database, called by the collector every 10 minutes and by
-    /// `DirectMaintenance`: roll-ups, purge of what is expired, size ceiling, then a bounded
-    /// recovery of the free pages. The time of the run is stored in `meta`
-    /// (see [`Store::last_maintenance_ts`]).
+    /// Maintenance asked for ("Maintenance now", and `DirectMaintenance` when no collector
+    /// runs): roll-ups, purge of what is expired, size ceiling, then a bounded recovery of the
+    /// free pages. The time of the run is stored in `meta` (see [`Store::last_maintenance_ts`]).
     pub fn maintenance(&mut self, now: f64, policy: &RetentionPolicy) -> Result<MaintenanceReport> {
+        let purged = self.expire(now, policy)?;
+        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        self.record_maintenance(now)?;
+        Ok(MaintenanceReport {
+            purged_rows: purged,
+            size_bytes: self.size_bytes()?,
+        })
+    }
+
+    /// The collector's hourly maintenance: the same steps, but it writes only what has to be.
+    /// The free pages a purge leaves are kept for the next inserts (giving them back to the
+    /// file system moves the pages at the end of the file into the holes, hundreds of pages
+    /// every run); only a reserve over [`FREE_PAGES_KEPT`] pages or a tenth of the file, or a
+    /// file over its size ceiling, is given back. A run that changed nothing does not record
+    /// its time either: an idle run writes nothing.
+    pub fn periodic_maintenance(
+        &mut self,
+        now: f64,
+        policy: &RetentionPolicy,
+    ) -> Result<MaintenanceReport> {
+        let before = self.conn.total_changes();
+        let purged = self.expire(now, policy)?;
+        let (free, pages): (i64, i64) = self.conn.query_row(
+            "SELECT freelist_count, page_count FROM pragma_freelist_count(), pragma_page_count()",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let kept = (pages / 10).max(i64::from(FREE_PAGES_KEPT));
+        let over_ceiling = self.size_bytes()? > u64::from(policy.max_db_mb) * 1024 * 1024;
+        let excess = if over_ceiling { free } else { free - kept };
+        let reclaimed = excess > 0;
+        if reclaimed {
+            let max_pages = excess.min(i64::from(super::purge::VACUUM_PAGES_PER_RUN));
+            self.reclaim_free_pages(max_pages as u32)?;
+        }
+        if reclaimed || self.conn.total_changes() != before {
+            self.record_maintenance(now)?;
+        }
+        Ok(MaintenanceReport {
+            purged_rows: purged,
+            size_bytes: self.size_bytes()?,
+        })
+    }
+
+    /// Roll-ups, purge and size ceiling; returns the number of rows deleted.
+    fn expire(&mut self, now: f64, policy: &RetentionPolicy) -> Result<u64> {
         self.rollup(now, policy)?;
         let purged = self.purge(now, policy)?;
         let capped = self.enforce_size_cap(u64::from(policy.max_db_mb) * 1024 * 1024)?;
-        self.reclaim_free_pages(super::purge::VACUUM_PAGES_PER_RUN)?;
+        Ok((purged + capped) as u64)
+    }
+
+    fn record_maintenance(&self, now: f64) -> Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![META_LAST_MAINTENANCE, now.to_string()],
         )?;
-        Ok(MaintenanceReport {
-            purged_rows: (purged + capped) as u64,
-            size_bytes: self.size_bytes()?,
-        })
+        Ok(())
     }
 
     /// Time (epoch seconds) of the last complete maintenance run, if any.
@@ -517,20 +606,124 @@ impl Store {
     ) -> Result<Vec<(f64, f64, f64)>> {
         let until = crate::model::now_ts();
         let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let mut stmt = self.conn.prepare(
-            "WITH u(ts, cpu, mem, w) AS (
+        let mut stmt = self.conn.prepare(PROGRAM_CURVE_SQL)?;
+        let rows = stmt.query_map(params![since, width, name], |r| {
+            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// [`Store::system_curve`] extended with the rows still waiting in the collector's write
+    /// buffer: they are one more source of the weighted mean (weight 1, like a raw sample),
+    /// except those whose timestamp is already in `system_samples` (written between the moment
+    /// they were received and this read), which are counted once, from the database. Rows that
+    /// are not system rows are ignored. Reads only.
+    pub fn system_curve_with_pending(
+        &self,
+        since: f64,
+        until: f64,
+        buckets: usize,
+        pending: &[PendingRow],
+    ) -> Result<Vec<(f64, f64, f64)>> {
+        let points = newest(
+            pending
+                .iter()
+                .filter_map(|row| match row {
+                    PendingRow::System(s) => {
+                        Some((s.ts, f64::from(s.cpu_total), s.mem_used as f64))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        );
+        if points.is_empty() {
+            return self.system_curve(since, until, buckets);
+        }
+        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
+        let sql = format!(
+            "WITH p(ts, cpu, mem) AS ({}),
+             u(ts, cpu, mem, w) AS (
+                 SELECT ts, cpu, mem_used, 1 FROM system_samples WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_minute WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_hour WHERE ts >= ?1 AND ts <= ?3
+                 UNION ALL
+                 SELECT ts, cpu, mem, 1 FROM p WHERE ts >= ?1 AND ts <= ?3
+                     AND NOT EXISTS (SELECT 1 FROM system_samples s WHERE s.ts = p.ts)
+             )
+             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
+                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
+             FROM u GROUP BY b ORDER BY b",
+            values_clause(points.len(), 4)
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let values = [since, width, until]
+            .into_iter()
+            .chain(points.iter().flat_map(|&(t, c, m)| [t, c, m]));
+        let rows = stmt.query_map(params_from_iter(values), |r| {
+            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// [`Store::program_curve`] extended with the per-process windows still waiting in the
+    /// collector's write buffer (the instances of the program added, as in the database), except
+    /// the windows whose timestamp is already in `process_samples`. Reads only.
+    pub fn program_curve_with_pending(
+        &self,
+        name: &str,
+        since: f64,
+        buckets: usize,
+        pending: &[PendingRow],
+    ) -> Result<Vec<(f64, f64, f64)>> {
+        let points = newest(
+            pending
+                .iter()
+                .filter_map(|row| match row {
+                    PendingRow::Processes { ts, rows } => {
+                        let mine = rows.iter().filter(|r| r.name == name);
+                        let (n, cpu, mem) = mine.fold((0, 0.0, 0.0), |(n, c, m), r| {
+                            (n + 1, c + f64::from(r.cpu), m + r.mem as f64)
+                        });
+                        (n > 0).then_some((*ts, cpu, mem))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        );
+        if points.is_empty() {
+            return self.program_curve(name, since, buckets);
+        }
+        let until = crate::model::now_ts();
+        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
+        let sql = format!(
+            "WITH p(ts, cpu, mem) AS ({}),
+             u(ts, cpu, mem, w) AS (
                  SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
                  WHERE ts >= ?1 AND name = ?3 GROUP BY ts
                  UNION ALL
                  SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
                  UNION ALL
                  SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
+                 UNION ALL
+                 SELECT ts, cpu, mem, 1 FROM p WHERE ts >= ?1
+                     AND NOT EXISTS (SELECT 1 FROM process_samples s WHERE s.ts = p.ts)
              )
              SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
                     SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
              FROM u GROUP BY b ORDER BY b",
-        )?;
-        let rows = stmt.query_map(params![since, width, name], |r| {
+            values_clause(points.len(), 4)
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut values: Vec<rusqlite::types::Value> =
+            vec![since.into(), width.into(), name.to_string().into()];
+        values.extend(
+            points
+                .iter()
+                .flat_map(|&(t, c, m)| [t.into(), c.into(), m.into()]),
+        );
+        let rows = stmt.query_map(params_from_iter(values), |r| {
             Ok((r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -569,6 +762,41 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The anomalies of the period, one line per (name, kind), most recently detected first.
+    /// The `anomalies` table keeps no executable path, so the grouping is by name: a limit
+    /// the history accepts, unlike the live analyzer, whose episodes are keyed by path. The
+    /// history is written by batches, so the newest rows can be late by the write delay.
+    pub fn recent_anomalies_grouped(
+        &self,
+        since: f64,
+        limit: usize,
+    ) -> Result<Vec<GroupedAnomaly>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, kind, COUNT(*), MIN(ts), MAX(ts), MAX(CASE severity \
+                 WHEN 'problems.severity.critical' THEN 2 \
+                 WHEN 'problems.severity.warning' THEN 1 ELSE 0 END) \
+             FROM anomalies WHERE ts >= ?1 GROUP BY name, kind \
+             ORDER BY MAX(ts) DESC, name, kind LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![since, limit as i64], |r| {
+            let rank: i64 = r.get(5)?;
+            Ok(GroupedAnomaly {
+                name: r.get(0)?,
+                kind: r.get(1)?,
+                count: r.get::<_, i64>(2)? as u64,
+                first_ts: r.get(3)?,
+                last_ts: r.get(4)?,
+                severity: match rank {
+                    2 => "problems.severity.critical",
+                    1 => "problems.severity.warning",
+                    _ => "problems.severity.info",
+                }
+                .to_string(),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Past anomalies of a given program (useful for the AI analysis context).
     pub fn anomalies_for(&self, name: &str, limit: usize) -> Result<Vec<StoredAnomaly>> {
         let mut stmt = self.conn.prepare(
@@ -597,12 +825,34 @@ impl Store {
     }
 }
 
+/// The newest [`MAX_PENDING_ROWS`] points at most (the most a collector sends at once): the
+/// number of bound parameters of a curve query stays far below SQLite's limit.
+fn newest(mut points: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
+    let excess = points.len().saturating_sub(MAX_PENDING_ROWS);
+    points.drain(..excess);
+    points
+}
+
+/// `VALUES (?first, ?first+1, ?first+2), ...` for `n` rows of three values.
+fn values_clause(n: usize, first: usize) -> String {
+    let mut sql = String::from("VALUES ");
+    for i in 0..n {
+        let p = first + 3 * i;
+        if i > 0 {
+            sql.push_str(", ");
+        }
+        sql.push_str(&format!("(?{}, ?{}, ?{})", p, p + 1, p + 2));
+    }
+    sql
+}
+
 /// Separate write paths of the collector (added by T04).
 pub mod persist;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyzer::AnomalyKind;
     use crate::model::{ProcInfo, ProcState, SystemStats};
     use crate::retention::Tiers;
 
@@ -750,5 +1000,94 @@ mod tests {
         prepare_location_in(&foreign.join("history.sqlite3"), &own).unwrap();
         assert_eq!(mode_of(&foreign), 0o775);
         assert_eq!(mode_of(&foreign.join("history.sqlite3")), 0o600);
+    }
+
+    fn stored_anomaly(
+        name: &str,
+        kind: AnomalyKind,
+        severity: crate::analyzer::Severity,
+        ts: f64,
+    ) -> Anomaly {
+        Anomaly {
+            pid: 100,
+            name: name.into(),
+            kind,
+            severity,
+            message: "synthetic".into(),
+            since: ts,
+        }
+    }
+
+    /// Plan of `sql` with three parameters bound, one line per step.
+    fn query_plan(store: &Store, sql: &str) -> Vec<String> {
+        let mut stmt = store
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params![0.0, 60.0, "firefox"], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// W7: the per-program curve reads the raw samples of the period through the time index,
+    /// the only index of `process_samples` (schema v3): never a full scan of the table.
+    #[test]
+    fn per_process_curve_query_uses_an_index() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = query_plan(&store, PROGRAM_CURVE_SQL);
+        let raw: Vec<&String> = plan
+            .iter()
+            .filter(|l| l.contains("process_samples"))
+            .collect();
+        assert!(!raw.is_empty(), "{plan:?}");
+        for line in raw {
+            assert!(
+                line.starts_with("SEARCH process_samples USING INDEX idx_proc_ts (ts>?)"),
+                "the raw tier must be searched by time, plan: {plan:?}"
+            );
+        }
+    }
+
+    /// N6: the grouped history has one line per (name, kind); the counts add up to the rows.
+    #[test]
+    fn grouped_query_matches_the_row_counts() {
+        use crate::analyzer::Severity;
+        let mut store = Store::open_in_memory().unwrap();
+        store
+            .record_anomalies(&[
+                stored_anomaly("alpha", AnomalyKind::MemoryHog, Severity::Info, 1000.0),
+                stored_anomaly("alpha", AnomalyKind::MemoryHog, Severity::Critical, 1300.0),
+                stored_anomaly("alpha", AnomalyKind::MemoryHog, Severity::Warning, 1200.0),
+                stored_anomaly("alpha", AnomalyKind::Zombie, Severity::Info, 1100.0),
+                stored_anomaly("beta", AnomalyKind::MemoryHog, Severity::Warning, 1400.0),
+                stored_anomaly("old", AnomalyKind::MemoryHog, Severity::Warning, 10.0),
+            ])
+            .unwrap();
+        let rows = store.recent_anomalies(500.0, 100).unwrap();
+        let groups = store.recent_anomalies_grouped(500.0, 100).unwrap();
+        assert_eq!(groups.len(), 3, "{groups:?}");
+        assert_eq!(
+            groups.iter().map(|g| g.count as usize).sum::<usize>(),
+            rows.len(),
+            "every row of the period is in exactly one group"
+        );
+        // Most recent group first.
+        assert_eq!(groups[0].name, "beta");
+        let alpha = groups
+            .iter()
+            .find(|g| g.name == "alpha" && g.kind == AnomalyKind::MemoryHog.label_key())
+            .unwrap();
+        assert_eq!(alpha.count, 3);
+        assert_eq!(alpha.first_ts, 1000.0);
+        assert_eq!(alpha.last_ts, 1300.0);
+        assert_eq!(
+            alpha.severity,
+            Severity::Critical.label_key(),
+            "the worst one"
+        );
+        // The limit applies to groups, not to rows.
+        let limited = store.recent_anomalies_grouped(500.0, 2).unwrap();
+        assert_eq!(limited.len(), 2);
     }
 }

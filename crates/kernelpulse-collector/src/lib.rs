@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 pub mod autostart;
+pub mod cli;
+pub mod flush;
 pub mod lock;
 pub mod notify;
 pub mod run;
@@ -16,37 +18,17 @@ use std::path::{Path, PathBuf};
 
 pub use run::{Collector, RunContext, SnapshotSource, run, run_once, run_with};
 
-/// Text printed for an unknown argument.
-pub const USAGE: &str = "\
-Usage: kernelpulse-collector [--foreground] [--once]
-       kernelpulse-collector --install-autostart | --uninstall-autostart | --autostart-status
+/// Program name shown by `--help` and `--version`.
+pub const PROGRAM: &str = "kernelpulse-collector";
 
-  --foreground          Stay attached to the terminal (Linux: log to stderr; Windows has no
-                        console, the log always goes to collector.log in the data directory).
-  --once                Take one sample, write it to the history and exit.
-  --install-autostart   Start the collector with your session (refused from a temporary or
-                        downloads folder), then exit.
-  --uninstall-autostart Remove the automatic start, then exit.
-  --autostart-status    Tell whether the automatic start is installed and the binary unchanged.";
+/// Version of the program (the workspace version).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Command line of the collector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Cli {
     pub foreground: bool,
     pub once: bool,
-}
-
-/// Parses the arguments that follow the program name. Unknown arguments are an error.
-pub fn parse_args(args: &[String]) -> Result<Cli, String> {
-    let mut cli = Cli::default();
-    for arg in args {
-        match arg.as_str() {
-            "--foreground" => cli.foreground = true,
-            "--once" => cli.once = true,
-            other => return Err(format!("unknown argument `{other}`")),
-        }
-    }
-    Ok(cli)
 }
 
 /// Environment variable that moves the data directory (database, log). Used by tests, which

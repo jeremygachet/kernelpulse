@@ -6,6 +6,8 @@ English | [Français](FEATURES.fr.md)
 
 *Updated 13 December 2026: the follow-up **lot 1b** (batched writes, usage help, guided tour; [plan](superpowers/plans/2026-12-13-lot1b.md)) is specified below (H11, H16–H18, J9, section L). Every line it adds is ⬜: nothing is implemented yet. “Lot 1b” designates this follow-up lot, not the sub-lot “1b — Retention” of the roadmap.*
 
+*Updated 14 December 2026: the **lot 1c** (alert and notification noise, simple-mode rows; [plan](superpowers/plans/2026-12-13-lot1c.md)) is implemented and reviewed ([N7 measurement and review](perf/2026-lot1c-noise.md)): F11, F19, F20, F21 and M14 are ✅ (Linux; Windows compiled, not run).*
+
 This report lists the features planned for the process manager, states for each one its **current status**, the tool that inspired it, the **Linux / Windows support** and a suggested **priority**. It serves as the basis for deciding what comes next before writing new code.
 The comparative study of existing tools is in [ANALYSIS.md](ANALYSIS.md); the visual identity, theme and components are defined in the [design guide](DESIGN-GUIDE.md).
 
@@ -52,7 +54,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | C. Actions on processes | 2 | 2 | 7 | Signals and priority OK; affinity, ionice, privilege elevation, whole tree missing |
 | D. Process detail | 2 | 0 | 10 | Identity + graphs; the whole "inspection" part (files, network, DLL, signature) still to do |
 | E. History | 7 | 0 | 7 | Solid database; mainly missing the **background collection** and temporal replay |
-| F. Anomaly detection | 9 | 0 | 9 | 8 active rules; allowlist, notifications, security rules missing |
+| F. Anomaly detection | 13 | 0 | 8 | 8 active rules, episodes, notification policy and rule precision (lot 1c: F11, F19–F21); allowlist and security rules missing |
 | G. AI analysis | 5 | 1 | 12 | Claude API ready (not tested live); Gemini, Claude Code CLI, keychain, streaming, dialogue missing |
 | H. Interface | 4 | 1 | 13 | Including H15 ("not an antivirus" message) in lot 1; H11 and H16–H18 (help, guided tour, user guide) in lot 1b |
 | I. Platforms & distribution | 2 | 0 | 9 | Local Windows compilation never done; CI abandoned |
@@ -71,7 +73,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 4. **Windows has never been compiled**: to be done locally on the Windows PC, without CI (section I).
 5. Detection will produce false positives (compilers, scripts) until there is an **allowlist** — tied to the binary (path + publisher or fingerprint), never to the name alone.
 6. **KernelPulse is not an antivirus** (directive 9): it helps understand the computer's activity, it does not replace the installed protection. A "red team" review (section N) added to lot 1 defences against prompt injection, system-name impersonation, secret leaks in the database, hijacking of automatic startup and the fake collector.
-7. **Lot 1b (follow-up)**: the Linux measurements of lot 1 exceed 4 budgets out of 5, the worst being disk writes (587 MB/day against 50). Lot 1b groups the writes in memory (J9), adds usage help (H11, H17), a guided tour (H16) and a user guide with `--help` (H18). The three other exceeded budgets (collector CPU, interface CPU and memory) are **not** part of it: decision pending (open point 11).
+7. **Lot 1b (follow-up)**: the Linux measurements of lot 1 exceed 4 budgets out of 5, the worst being disk writes (587 MB/day against 50, revised to 520 after W6). Lot 1b groups the writes in memory (J9), adds usage help (H11, H17), a guided tour (H16) and a user guide with `--help` (H18). The three other exceeded budgets (collector CPU, interface CPU and memory) are **not** part of it: decision pending (open point 11).
 
 ---
 
@@ -176,7 +178,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F8 | Child explosion (fork bomb) | ✅ | ✓ | ✓ | — |
 | F9 | Adjustable thresholds + logging in the database | ✅ | ✓ | ✓ | — |
 | F10 | **Allowlist / ignore** a program or a rule (e.g. compiler, video encoder) — **tied to the binary: path + signed publisher, or path + SHA-256, never the name alone** (a renamed or replaced binary does not inherit the exemption; an update from the same publisher keeps it); see **N3** | ⬜ | | | **P1** |
-| F11 | Desktop notifications on critical anomaly | ⬜ | | | P1 |
+| F11 | Desktop notifications on critical anomaly — **with a policy** (see F20): global cap, digest, persistent per-program cooldown, grace period, presets, snooze | ✅ | ✓ | ✓ | P1 (lot 1c) |
 | F12 | Security rules: executable deleted from disk, launched from `/tmp` or `%TEMP%`, unexpected parent, unusual listening port (**"name imitating a system binary" brought forward to lot 1: N2**) | ⬜ | | | P2 |
 | F13 | Reference behaviour learned from history (unusual deviation for **this** program) | ⬜ | | | P2 |
 | F14 | System saturation: runaway swap, OOM killer (kernel log) | ⬜ | | | P2 |
@@ -184,6 +186,9 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F16 | Custom rules (combined conditions) | ⬜ | | | P3 |
 | F17 | Health score per program | ⬜ | | | P3 |
 | F18 | Optional automatic actions (lower priority, kill) on rule | ⬜ | | | P3 |
+| F19 | **Anomaly episodes with hysteresis**: an anomaly is identified by program (name + executable path), not by PID, and ends only after a quiet delay; today a PID that changes every cycle makes a "new" anomaly every cycle (≈ 800 per hour measured for a harmless `sleep` loop) | ✅ | ✓ | ✓ | **P1** (lot 1c, N2) |
+| F20 | **Notification policy**: ≤ 3 desktop notifications per 10 min then one digest, never twice for the same episode, state kept across restarts, 5 min grace after start / resume, presets Silent / Balanced / Detailed, per-kind switches, snooze; an impersonation alert is never delayed, grouped or silenced by these rules | ✅ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
+| F21 | **Rule precision**: quick-exit loops under a shell are Info, under a service manager Warning; short-lived tools excused **by path**, never by name; bursts of new applications from one folder grouped in one episode; grouped display (Problems tab, alert feed) with Info hidden by default | ✅ | ⚠ resolved Rust-coreutils paths not yet listed ([N7-01](perf/2026-lot1c-noise.md)) | ✓ | **P1** (lot 1c, N3, N6) |
 
 ## G. AI analysis
 
@@ -284,6 +289,7 @@ user; full comparison and design: [APPCONTROL.md](APPCONTROL.md). Everything is 
 | M11 | Customisable dashboard | ⬜ | 3 |
 | M12 | Global keyboard shortcut | ⬜ | 3 |
 | M13 | Local read-only MCP server (query the history with your AI assistant, including Claude Code) — **hardened: see N11** (disabled by default, access token, read log, same masking as for the AI) | ⬜ | 3 |
+| M14 | Simple mode rows: **sub-process count** per program (descendants of any name) and a clear **Kill** button on every row (confirmation, protected programs need the typed name; "Close" stays in the sheet) | ✅ | 1 (lot 1c, S1) |
 
 ## J. Retention and data export
 
@@ -301,7 +307,7 @@ Today: a single global duration (7 days), purge every hour, 30 processes per cri
 | J6 | Manual purge: erase everything, erase a period, erase / exclude a program | ⬜ | P2 |
 | J7 | Economical purge: deletions in small batches, preferably when the PC is little used, and progressive recovery of disk space (without blocking the database) | ⬜ lot 1: small batches + progressive recovery; "when the PC is little used" postponed to lot 2 (depends on idle detection) | **P1** |
 
-**Lot 1b — batched writes (directive 1).** Measured on Linux (T25, empty database), the collector writes **587 MB/day** against a budget of 50. The working hypothesis is the number of transactions (about 12,000 a day, one per write, each rewriting 4 KiB pages of the table and of every index in the WAL, then again at the checkpoint), not the volume of data; task W6 checks it by breaking the bytes down by source (buffer flushes, maintenance, executable inventory) before recalibrating anything. Sampling and aggregation cadences do not change: they feed an in-memory buffer instead of the disk.
+**Lot 1b — batched writes (directive 1).** Measured on Linux (T25, empty database), the collector writes **587 MB/day** against a budget of 50. The working hypothesis is the number of transactions (about 12,000 a day, one per write, each rewriting 4 KiB pages of the table and of every index in the WAL, then again at the checkpoint), not the volume of data; task W6 checked it by breaking the bytes down by source (buffer flushes, maintenance, executable inventory) before recalibrating anything. **W6 result** ([measurements](perf/2026-lot1b-writes.md)): the hypothesis was only partly right. On a populated database the first measurement gave 961 MB/day at the default preset, driven by index pages, a 1 MiB buffer cap that forced early writes, a 10-minute maintenance and executable hashing; after the write-path revision (W7) the same method gives **410 MB/day** on an event-rich session and about 215 on a calm machine, and the budget was revised accordingly (see "Proposed budgets"). Sampling and aggregation cadences do not change: they feed an in-memory buffer instead of the disk.
 
 | # | Feature | Status | Priority |
 |---|---|---|---|
@@ -310,15 +316,15 @@ Today: a single global duration (7 days), purge every hour, 30 processes per cri
 Flush triggers (the buffer is flushed as soon as one occurs):
 
 1. the configured delay has elapsed since the last flush;
-2. buffer cap reached (`flush_max_rows`, default 5,000 rows, or about 1 MiB);
+2. buffer cap reached (`flush_max_rows`, default 9,000 rows, or about 6 MiB: sized so that at the 15 min preset the delay, not the cap, triggers the write at twice the rate measured by W6; a settings file that still holds the former default of 5,000 rows gets the new default);
 3. clean shutdown of the collector (SIGTERM / SIGINT; Windows: console handler + hidden window receiving the session-end messages);
-4. just before an explicitly requested maintenance (“Run maintenance now”) and before the first start-up maintenance (roll-ups see all the data); the periodic maintenance (every 10 min today) runs at **`max(10 min, write delay)`**, so it never forces a flush earlier than the delay the user chose;
+4. just before an explicitly requested maintenance (“Run maintenance now”) and before the first start-up maintenance (roll-ups see all the data); the periodic maintenance runs at **`max(1 h, write delay)`**, right after a write, so it never forces a flush earlier than the delay the user chose; a periodic maintenance with nothing to roll up or delete writes nothing, and it keeps a reserve of free pages (at least 4 MiB, or a tenth of the file) for the next inserts instead of giving them back to the file system at every run (“Run maintenance now” still gives them all back);
 5. explicit “Write now” request from the interface (IPC);
 6. resumption after a time gap (sleep / suspend), detected before resuming.
 
-The executable inventory (`known_executables`, T29: few rows, read back at once to detect new applications) and the maintenance stay outside the buffer; W6 counts them. Failure policy: a failed write (disk full, locked database) keeps the buffer and retries at the next cycle (at most every 10 s); a permanently invalid row is isolated, dropped and counted so that it cannot block the whole batch; when the cap is reached the oldest rows are dropped, counted and reported through the existing status warning; the collector never blocks. Secrets are masked and command lines capped at 4 KiB **on entry into the buffer** (N4, N10). **Desktop notifications and the live alert feed do not depend on the database and stay immediate**: only persistence is delayed. **Maximum loss on a hard crash (power cut, `kill -9`) = one write delay** (5 min by default); it is stated in the interface, in this specification and in the user guide.
+The executable inventory (`known_executables`, T29: few rows, read back at once to detect new applications) and the maintenance stay outside the buffer; W6 counts them. A new executable is registered at once; its SHA-256, computed later in the background, is compared at once (a replaced binary is reported without waiting) but written with the next flush, all waiting hashes in one transaction (W7). Failure policy: a failed write (disk full, locked database) keeps the buffer and retries at the next cycle (at most every 10 s); a permanently invalid row is isolated, dropped and counted so that it cannot block the whole batch; when the cap is reached the oldest rows are dropped, counted and reported through the existing status warning; the collector never blocks. Secrets are masked and command lines capped at 4 KiB **on entry into the buffer** (N4, N10). **Desktop notifications and the live alert feed do not depend on the database and stay immediate**: only persistence is delayed. **Maximum loss on a hard crash (power cut, `kill -9`) = one write delay** (5 min by default); it is stated in the interface, in this specification and in the user guide.
 
-Expected effect: about 290 transactions a day instead of about 12,000, hence an estimate of **under 30 MB/day, to be confirmed by task W6** (never presented as achieved before measurement). Added memory: about 350 rows for 5 minutes, under 100 KB.
+Measured effect (W6, populated database, event-rich session, default preset): 288 transactions a day instead of about 12,000, and **410 MB/day written instead of 961 before the W7 write-path revision** (calm machine: about 215); the original estimate of under 30 MB/day was not reached. Added memory: the buffer holds only what the write rate puts in it, so it is bounded by the 6 MiB cap; at the rate measured by W6 about 0.8 MB at 5 min and about 2.4 MB at 15 min (far less on a calm machine).
 
 **Lot 2 — export to a centralised tool (directive 3).** Format to be chosen at the start of lot 2:
 
@@ -359,13 +365,13 @@ to the user that collection is complete (or say what is missing and why).
 ≈ 125 MB of RAM**. This is too much for a monitoring tool: the goal is to divide these figures by
 5 to 10.
 
-**Linux measurements of lot 1** (T25, 10 min, empty database, interface open: [lot 1 Linux measurements](perf/2026-lot1-linux.md)): **4 budgets out of 5 exceeded** — collector CPU 1.85 % (budget 0.5), **disk writes 587 MB/day (budget 50, ×12)**, interface CPU 5.4 % (budget 2), interface memory 115 MB and rising by about 1.5 MB/min (budget 80, suspected leak); collector memory 12.9 MB within budget. **Lot 1b addresses only the disk-write budget** (J9, lever L5): task W6 measures it with `cargo xtask bench --target collector` at the three presets (30 s, 5 min, 15 min), for a duration covering **at least three flushes per preset** (for example 600 s, 1,800 s and 2,700 s; a 600 s window would hold no flush at 15 min), on a **populated database (about 30 days of data)**, not only an empty one (the favourable case), counting transactions per day and bytes written (database + WAL + maintenance). **If the budget is still not met at the default preset, work stops and is reported: no workaround.** The three other exceeded budgets are not part of lot 1b: decision pending (optimise or raise the budgets, open point 11).
+**Linux measurements of lot 1** (T25, 10 min, empty database, interface open: [lot 1 Linux measurements](perf/2026-lot1-linux.md)): **4 budgets out of 5 exceeded** — collector CPU 1.85 % (budget 0.5), **disk writes 587 MB/day (budget 50, ×12)**, interface CPU 5.4 % (budget 2), interface memory 115 MB and rising by about 1.5 MB/min (budget 80, suspected leak); collector memory 12.9 MB within budget. **Lot 1b addresses only the disk-write budget** (J9, lever L5): task W6 measures it with `cargo xtask bench --target collector` at the three presets (30 s, 5 min, 15 min), for a duration covering **at least three flushes per preset** (for example 600 s, 1,800 s and 2,700 s; a 600 s window would hold no flush at 15 min), on a **populated database (about 30 days of data)**, not only an empty one (the favourable case), counting transactions per day and bytes written (database + WAL + maintenance). **Result (W6, then W6 again after W7)**: 961 MB/day at the default preset before W7, **410 MB/day after** (event-rich session; about 215 on a calm machine), against the 50 MB/day first proposed: not met. Rather than stop, the project owner revised the budget from the measurement (rule: measurement at the default preset + 25 %, rounded up to the next 10 MB): **520 MB/day**. This is more than 10 times the original 50 MB/day and is a deliberate concession, not a quality target: the performance-first principle still applies, and the remaining volume (events, hourly maintenance, fixed cost of each write) is a candidate for a later optimisation. The 30 s preset still writes about 2 GB/day. The three other exceeded budgets are not part of lot 1b: decision pending (optimise or raise the budgets, open point 11).
 
 **Proposed budgets** (to be validated):
 
 | Component | Average CPU | RAM | Disk |
 |---|---|---|---|
-| Background collector (5 s interval) | < 0.5 % of a core | < 25 MB | < 50 MB written / day (Standard setting) |
+| Background collector (5 s interval) | < 0.5 % of a core | < 25 MB | < 520 MB written / day (Standard setting, default 5 min write delay, event-rich session; first proposed at 50 and revised after measurement: 961 before W7, 410 after) |
 | Interface open and visible (1 s) | < 2 % | < 80 MB | — |
 | Interface reduced / hidden | ≈ 0 % (no drawing) | — | — |
 | Interface start-up | < 1 s | — | — |

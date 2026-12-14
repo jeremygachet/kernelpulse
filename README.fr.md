@@ -28,7 +28,7 @@
 | **Programmes** | `kernelpulse` (interface graphique) et `kernelpulse-collector` (petit collecteur d'arrière-plan sans fenêtre) |
 | **Langues de l'interface** | Anglais et français |
 | **État** | Pré-version (lot 1). Aucun binaire publié pour l'instant : compilation depuis les sources |
-| **Budgets de ressources** | Collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 50 Mo/jour. Interface : CPU < 2 %, RSS < 80 Mo. **Pas encore tenus sous Linux** (voir [Quelle charge CPU et RAM ?](#quelle-charge-cpu-et-ram-)) |
+| **Budgets de ressources** | Collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 520 Mo/jour (fixé d'abord à 50, révisé après mesure : voir la FAQ ci-dessous). Interface : CPU < 2 %, RSS < 80 Mo. **Pas encore tenus sous Linux** (voir [Quelle charge CPU et RAM ?](#quelle-charge-cpu-et-ram-)) |
 | **CI** | Aucune : chaque compilation et chaque contrôle s'exécute en local, sous Linux et sous Windows |
 
 ## Fonctionnalités
@@ -61,7 +61,9 @@
 - **Actions** : terminer, tuer, interrompre, recharger (SIGHUP), suspendre et reprendre ; changement de priorité (`nice` sous Linux, classe de priorité sous Windows) ; un arbre de processus entier ou toutes les instances d'un programme. Chaque action demande confirmation (nom à saisir pour les programmes protégés), et la cible est revérifiée pour ne jamais atteindre un PID réutilisé.
 - **Interface** : anglais et français, thème sombre, clair ou système, taille de texte réglable.
 
-Raccourcis : `F3` / `Ctrl+F` recherche, `F5` arbre, `F6` inverser le tri, `Suppr` terminer, `F9` tuer, clic droit sur une ligne pour le menu d'actions. La liste complète des fonctionnalités et leur état se trouvent dans [docs/FEATURES.fr.md](docs/FEATURES.fr.md).
+Raccourcis : `F1` aide, `F3` / `Ctrl+F` recherche, `F5` arbre, `F6` inverser le tri, `Suppr` terminer, `F9` tuer.
+
+Clic droit sur une ligne pour le menu d'actions. L'utilisation de KernelPulse, pas à pas, est décrite dans le [guide d'utilisation](docs/USER-GUIDE.fr.md) ; les deux programmes répondent à `--help` et `--version`. La liste complète des fonctionnalités et leur état se trouvent dans [docs/FEATURES.fr.md](docs/FEATURES.fr.md).
 
 ## Comparaison
 
@@ -179,11 +181,11 @@ L'objectif est d'être aussi léger que possible, avec des budgets de CPU < 0,5 
 |---|---|---|
 | Collecteur, CPU (moyenne) | 1,85 % d'un cœur | < 0,5 % (non tenu) |
 | Collecteur, RSS (pic) | 12,9 Mo | < 25 Mo (tenu) |
-| Collecteur, écritures | 586,7 Mo/jour extrapolés | < 50 Mo/jour (non tenu) |
+| Collecteur, écritures | 410 Mo/jour (délai d'écriture par défaut 5 min, session riche en événements ; voir ci-dessous) | < 520 Mo/jour (tenu, budget révisé) |
 | Interface, CPU (moyenne) | 5,36 % | < 2 % (non tenu) |
 | Interface, RSS (pic) | 115,2 Mo | < 80 Mo (non tenu) |
 
-La mémoire de l'interface a aussi augmenté régulièrement pendant la mesure. Windows n'a pas encore été mesuré. Il n'y aura pas de version publiée tant que les budgets ne sont pas tenus (voir [docs/RELEASE.fr.md](docs/RELEASE.fr.md)).
+La ligne des écritures du collecteur vient d'une mesure ultérieure sur une base peuplée de 30 jours ([docs/perf/2026-lot1b-writes.fr.md](docs/perf/2026-lot1b-writes.fr.md)) : 586,7 Mo/jour dans la mesure du lot 1 (base vide), 961 Mo/jour sur base peuplée avant la révision du chemin d'écriture, **410 Mo/jour après** sur une session riche en événements et environ 215 Mo/jour sur une machine calme. Le budget avait d'abord été fixé à 50 Mo/jour ; 410 en étant huit fois plus, il a été **révisé à 520 Mo/jour** (la mesure plus 25 %, arrondie au-dessus). C'est plus de dix fois le premier budget : c'est une concession à ce que la conception écrit aujourd'hui, pas l'affirmation que le collecteur est léger pour le disque ; des économies supplémentaires sont possibles. Le préréglage 30 secondes écrit environ 2 Go/jour. La mémoire de l'interface a aussi augmenté régulièrement pendant la mesure. Windows n'a pas encore été mesuré. Il n'y aura pas de version publiée tant que les budgets ne sont pas tenus (voir [docs/RELEASE.fr.md](docs/RELEASE.fr.md)).
 
 ### Fonctionne-t-il sous Windows 11 et Ubuntu ?
 

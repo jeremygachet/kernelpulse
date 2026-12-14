@@ -55,7 +55,11 @@ cargo build --release -p kernelpulse -p kernelpulse-collector
 # Resource benchmark: one target at a time, sampled for --secs seconds (default 60).
 # It builds the release binary, writes target/bench/<target>-<date>.json and exits non-zero
 # when a budget is exceeded (--no-gate only reports). --binary <path> benchmarks another binary.
-cargo xtask bench --target collector --secs 600
+# The benchmark uses a throw-away configuration folder (the guided tour is marked as done there):
+# your real settings are never read or changed. The collector needs --secs 1800 (at least three
+# writes to disk at the default preset, one every 5 minutes), otherwise the write rate per day is
+# extrapolated from too few writes.
+cargo xtask bench --target collector --secs 1800
 cargo xtask bench --target gui --secs 600
 ```
 
@@ -163,7 +167,7 @@ only proves that the code builds). Before any Windows release, check on a real W
 - [ ] `cargo xtask check` is green on Windows.
 - [ ] Checkout made with `core.autocrlf=true`: `.gitattributes` forces LF; `cargo xtask install-hooks` installs `scripts/pre-push` and `sh .git/hooks/pre-push` runs without a line-ending (`\r`) error; `cargo test --workspace` is green on that checkout.
 - [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` succeeds.
-- [ ] `cargo xtask bench --target collector --secs 600` meets the collector budgets: CPU < 0.5 %, RSS < 25 MB, writes < 50 MB per day (WAL included).
+- [ ] `cargo xtask bench --target collector --secs 1800` meets the collector budgets: CPU < 0.5 %, RSS < 25 MB, writes < 520 MB per day (WAL included). The 30 minutes cover at least three writes to disk at the default preset (one every 5 minutes): with `--secs 600` the extrapolation to a day is a matter of chance.
 - [ ] `cargo xtask bench --target gui --secs 600` meets the interface budgets: CPU < 2 %, RSS < 80 MB.
 - [ ] Results written to `docs/perf/2026-lot1-windows.md` and `docs/perf/2026-lot1-windows.fr.md` (compare with `docs/perf/2026-lot1-baseline.md`).
 - [ ] Windows reference screenshots recorded: `UPDATE_SNAPSHOTS=true cargo test -p kernelpulse --test ui_snapshots` writes `tests/snapshots/windows/`; review the images, then remove the `cfg_attr(windows, ignore = ...)` attributes in `crates/kernelpulse/tests/ui_snapshots.rs` and run the tests again without `UPDATE_SNAPSHOTS`.
@@ -199,6 +203,13 @@ only proves that the code builds). Before any Windows release, check on a real W
 - [ ] Desktop notifications appear for a detected problem. **CR20** (known, skipped): the toast sender label shows “Windows PowerShell” instead of KernelPulse because no application identifier (AUMID) is registered; record what you see, it is not a blocker.
 - [ ] Timeline: the inactivity band (hatched, “user away”) is drawn correctly.
 - [ ] Full diagnostic: the Diagnostic tab shows the system state and the collector warnings.
+
+### Guided tour and session end
+
+- [ ] The guided tour is readable on a high-density display (150 % and 200 % scaling): the card is not clipped, its text wraps, the outline follows the element.
+- [ ] With a screen reader (Narrator or NVDA): the card is announced with its step ("Guided tour, step N of M, <title>"), its three buttons are named, and the keyboard (arrows, Enter, Escape) moves through the tour.
+- [ ] **Session end (W4)**: with the collector running and measurements waiting in memory, sign out or restart Windows. After signing back in, the last measurements before the session end are in the history (nothing older than one write delay is missing).
+- [ ] The tour card is not hidden by the taskbar, whatever its position (bottom, top, side) and in auto-hide mode.
 
 ### AI and secrets
 

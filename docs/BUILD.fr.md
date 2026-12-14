@@ -55,7 +55,11 @@ cargo build --release -p kernelpulse -p kernelpulse-collector
 # Benchmark des ressources : une cible à la fois, échantillonnée pendant --secs secondes (60 par défaut).
 # Il compile le binaire release, écrit target/bench/<cible>-<date>.json et sort en erreur si un budget
 # est dépassé (--no-gate se contente de rapporter). --binary <chemin> mesure un autre binaire.
-cargo xtask bench --target collector --secs 600
+# Le benchmark utilise un dossier de configuration jetable (la visite guidée y est marquée comme
+# terminée) : vos vrais réglages ne sont jamais lus ni modifiés. Le collecteur demande --secs 1800
+# (au moins trois écritures sur disque au préréglage par défaut, une toutes les 5 minutes), sinon
+# le débit d'écriture par jour est extrapolé à partir de trop peu d'écritures.
+cargo xtask bench --target collector --secs 1800
 cargo xtask bench --target gui --secs 600
 ```
 
@@ -164,7 +168,7 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 - [ ] `cargo xtask check` est vert sous Windows.
 - [ ] Dépôt cloné avec `core.autocrlf=true` : `.gitattributes` force LF ; `cargo xtask install-hooks` installe `scripts/pre-push` et `sh .git/hooks/pre-push` s'exécute sans erreur de fin de ligne (`\r`) ; `cargo test --workspace` est vert sur ce clone.
 - [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` réussit.
-- [ ] `cargo xtask bench --target collector --secs 600` tient les budgets du collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 50 Mo par jour (WAL compris).
+- [ ] `cargo xtask bench --target collector --secs 1800` tient les budgets du collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 520 Mo par jour (WAL compris). Les 30 minutes couvrent au moins trois écritures sur disque au préréglage par défaut (une toutes les 5 minutes) : avec `--secs 600`, l'extrapolation à la journée est aléatoire.
 - [ ] `cargo xtask bench --target gui --secs 600` tient les budgets de l'interface : CPU < 2 %, RSS < 80 Mo.
 - [ ] Résultats consignés dans `docs/perf/2026-lot1-windows.md` et `docs/perf/2026-lot1-windows.fr.md` (comparer à `docs/perf/2026-lot1-baseline.md`).
 - [ ] Captures de référence Windows enregistrées : `UPDATE_SNAPSHOTS=true cargo test -p kernelpulse --test ui_snapshots` écrit `tests/snapshots/windows/` ; relire les images, puis retirer les attributs `cfg_attr(windows, ignore = ...)` de `crates/kernelpulse/tests/ui_snapshots.rs` et relancer les tests sans `UPDATE_SNAPSHOTS`.
@@ -200,6 +204,13 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 - [ ] Des notifications de bureau apparaissent pour un problème détecté. **CR20** (connu, non traité) : l'étiquette de l'expéditeur du toast affiche « Windows PowerShell » au lieu de KernelPulse, faute d'identifiant d'application (AUMID) enregistré ; notez ce que vous voyez, ce n'est pas bloquant.
 - [ ] Ligne de temps : la bande d'inactivité (hachurée, « utilisateur absent ») s'affiche correctement.
 - [ ] Diagnostic complet : l'onglet Diagnostic montre l'état du système et les avertissements du collecteur.
+
+### Visite guidée et fin de session
+
+- [ ] La visite guidée est lisible en haute densité d'affichage (échelle 150 % et 200 %) : la carte n'est pas coupée, son texte passe à la ligne, le contour suit l'élément.
+- [ ] Avec un lecteur d'écran (Narrateur ou NVDA) : la carte est annoncée avec son étape (« Visite guidée, étape N sur M, <titre> »), ses trois boutons ont un nom, et le clavier (flèches, Entrée, Échap) fait avancer la visite.
+- [ ] **Vidage à la fermeture de session (W4)** : collecteur lancé et des mesures en attente en mémoire, fermez la session ou redémarrez Windows. À la réouverture, les dernières mesures avant la fermeture sont dans l'historique (rien de plus ancien qu'un délai d'écriture ne manque).
+- [ ] La carte de la visite n'est pas masquée par la barre des tâches, quelle que soit sa position (bas, haut, côté) et en masquage automatique.
 
 ### IA et secrets
 

@@ -7,10 +7,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ai.error.cli_failed",
         "The Claude Code command failed: {detail}",
     ),
-    (
-        "ai.error.invalid_key",
-        "The provider rejected the API key. Check it in Settings, AI analysis.",
-    ),
+    ("ai.error.invalid_key", "The provider rejected the API key."),
     (
         "ai.error.malformed",
         "The provider sent an unexpected answer: {detail}",
@@ -18,7 +15,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.error.network", "Network error: {detail}"),
     (
         "ai.error.no_key",
-        "No API key is available for this provider. Add one in Settings, AI analysis.",
+        "No API key is available for this provider.",
     ),
     (
         "ai.error.not_installed",
@@ -26,7 +23,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "ai.error.rate_limited",
-        "The provider's rate limit was reached. Try again in a moment.",
+        "The provider's rate limit was reached.",
     ),
     (
         "ai.error.refused",
@@ -34,7 +31,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("ai.error.timeout", "The provider did not answer in time."),
     ("ai.failed", "Analysis failed: {error}"),
-    ("ai.gone", "Process {pid} no longer exists."),
+    (
+        "ai.gone",
+        "Process {pid} no longer exists. Pick another process in the table.",
+    ),
     (
         "ai.intro",
         "Provider: {provider}. Nothing is sent without your click: the dossier sent is shown below, with command-line secrets and user names masked.",
@@ -69,6 +69,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Prepare the dossier first, and set the provider up in Settings, AI analysis.",
     ),
     ("ai.target", "Target: {label}"),
-    ("ai.thread_stopped", "the analysis thread stopped"),
+    ("ai.thread_stopped", "the analysis stopped unexpectedly"),
     ("ai.title", "AI analysis of a process"),
 ];

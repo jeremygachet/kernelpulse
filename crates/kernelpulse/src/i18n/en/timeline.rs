@@ -3,6 +3,15 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.caused_by", "caused by {app} ({pct})"),
     ("timeline.chart", "Timeline (CPU, memory, disk, network)"),
+    (
+        "timeline.empty.command",
+        "To start it with your session, copy this command and run it in a terminal:",
+    ),
+    ("timeline.empty.copy", "Copy the command"),
+    (
+        "timeline.empty.title",
+        "No history yet: the collector is not running.",
+    ),
     ("timeline.idle_legend", "Hatched: user away"),
     (
         "timeline.idle_unavailable",
@@ -16,5 +25,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.reset_zoom", "Reset zoom"),
     ("timeline.selected_instant", "Selected: {time}"),
     ("timeline.selected_range", "Selected: {from} to {to}"),
+    ("timeline.simple_title", "Last hour"),
     ("timeline.tooltip.value", "{metric}: {value}"),
 ];

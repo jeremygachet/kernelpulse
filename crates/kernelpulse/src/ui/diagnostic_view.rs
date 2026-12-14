@@ -14,6 +14,8 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 
 use super::ai_view::{error_text, provider_name};
+use super::help::next_step::{ErrorKind, next_step, with_next_step};
+use super::help::{HelpTopic, TableTopic, help_icon};
 use super::{icons, theme, widgets};
 use crate::i18n;
 use crate::tr;
@@ -67,6 +69,83 @@ pub fn read_db_info(path: &Path) -> DbInfo {
     }
 }
 
+/// Most bytes of the stored statistics that are parsed (a larger value is not ours).
+const MAX_NOTIFY_STATS_BYTES: usize = 64 * 1024;
+
+/// What the notification policy did, as the collector wrote it to the database (`notify_stats`
+/// in `meta`, refreshed once an hour). Totals since `since`, not a sliding window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotifyStats {
+    /// When the counters started (Unix seconds).
+    pub since: f64,
+    /// When they were written (Unix seconds).
+    pub updated: f64,
+    /// Messages shown, digests included.
+    pub sent: u64,
+    /// Problems that went to a summary instead of a message of their own.
+    pub grouped: u64,
+    /// Critical anomalies put aside during a grace period.
+    pub deferred: u64,
+    /// Anomalies not notified, by reason, in a stable order.
+    pub suppressed: Vec<(String, u64)>,
+}
+
+/// The notification statistics, when the collector has written some.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotifyInfo {
+    pub stats: Option<NotifyStats>,
+}
+
+impl NotifyInfo {
+    /// Reads the JSON the collector stores. Anything that is too large, not JSON or not the
+    /// expected shape is treated as absent, never as an error.
+    pub fn parse(json: &str) -> Option<Self> {
+        if json.len() > MAX_NOTIFY_STATS_BYTES {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let count = |key: &str| v.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let time = |key: &str| {
+            v.get(key)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0)
+        };
+        let mut suppressed: Vec<(String, u64)> = v
+            .get("suppressed")
+            .and_then(serde_json::Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, n)| Some((k.clone(), n.as_u64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        suppressed.sort();
+        Some(Self {
+            stats: Some(NotifyStats {
+                since: time("since"),
+                updated: time("updated"),
+                sent: count("sent"),
+                grouped: count("grouped"),
+                deferred: count("deferred"),
+                suppressed,
+            }),
+        })
+    }
+}
+
+/// Reads the notification statistics of the database at `path`, read only. Does a bit of disk
+/// work: call it now and then, not on every frame.
+pub fn read_notify_info(path: &Path) -> NotifyInfo {
+    if !path.exists() {
+        return NotifyInfo::default();
+    }
+    Store::open_read_only(path)
+        .ok()
+        .and_then(|store| store.meta_get("notify_stats").ok().flatten())
+        .and_then(|json| NotifyInfo::parse(&json))
+        .unwrap_or_default()
+}
+
 /// Everything the screen shows, gathered by the caller.
 #[derive(Debug, Clone)]
 pub struct DiagnosticInput {
@@ -77,6 +156,8 @@ pub struct DiagnosticInput {
     /// Health reported by the collector, when one is connected.
     pub status: Option<CollectorStatus>,
     pub db: DbInfo,
+    /// What the notification policy did, as the collector wrote it.
+    pub notify: NotifyInfo,
     /// Current time (Unix seconds), injected so that the ages shown are deterministic.
     pub now: f64,
 }
@@ -460,11 +541,24 @@ fn collector_headline(input: &DiagnosticInput) -> (theme::Level, String) {
         }
         SourceMode::InProcess(FallbackReason::NoCollector) => (
             theme::Level::Warn,
-            tr!("diagnostic.collector.absent").to_string(),
+            with_next_step(
+                tr!("diagnostic.collector.absent"),
+                ErrorKind::CollectorAbsent,
+            ),
         ),
         SourceMode::InProcess(FallbackReason::PeerRejected) => (
             theme::Level::Crit,
-            tr!("diagnostic.collector.refused").to_string(),
+            with_next_step(
+                tr!("diagnostic.collector.refused"),
+                ErrorKind::CollectorRejected,
+            ),
+        ),
+        SourceMode::InProcess(FallbackReason::VersionMismatch) => (
+            theme::Level::Warn,
+            with_next_step(
+                tr!("common.banner.version_mismatch"),
+                ErrorKind::CollectorVersion,
+            ),
         ),
         SourceMode::Connecting => (
             theme::Level::Info,
@@ -500,7 +594,10 @@ fn collector_lines(input: &DiagnosticInput) -> Vec<String> {
         ),
     ];
     if let Some(e) = &s.store_error {
-        lines.push(tr!("diagnostic.collector.store_error", error = e));
+        lines.push(with_next_step(
+            &tr!("diagnostic.collector.store_error", error = e),
+            ErrorKind::HistoryUnavailable,
+        ));
     }
     lines
 }
@@ -518,6 +615,44 @@ fn db_lines(db: &DbInfo) -> Vec<String> {
         tr!("diagnostic.db.size", size = size),
         tr!("diagnostic.db.last_purge", when = when),
     ]
+}
+
+/// Lines of the notifications block: the counters, then the suppressed ones by reason, or the
+/// explanation of why there is nothing yet.
+fn notify_lines(info: &NotifyInfo) -> Vec<String> {
+    let Some(s) = &info.stats else {
+        return vec![tr!("diagnostic.notify.empty").to_string()];
+    };
+    let total: u64 = s.suppressed.iter().map(|(_, n)| n).sum();
+    let mut lines = vec![
+        tr!("diagnostic.notify.sent", n = s.sent),
+        tr!("diagnostic.notify.grouped", n = s.grouped),
+        tr!("diagnostic.notify.deferred", n = s.deferred),
+        tr!("diagnostic.notify.suppressed", n = total),
+    ];
+    for (reason, n) in &s.suppressed {
+        lines.push(format!(
+            "    - {}",
+            tr!(
+                "diagnostic.notify.reason_line",
+                reason = translate_key(
+                    "diagnostic.notify.reason",
+                    reason,
+                    "diagnostic.notify.reason.unknown"
+                ),
+                n = n
+            )
+        ));
+    }
+    lines.push(
+        tr!(
+            "diagnostic.notify.period",
+            since = fmt_when(s.since),
+            updated = fmt_when(s.updated)
+        )
+        .to_string(),
+    );
+    lines
 }
 
 /// State of the AI provider as a sentence.
@@ -570,6 +705,7 @@ pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
     }
     section("diagnostic.collector.title", collector);
     section("diagnostic.db.title", db_lines(&input.db));
+    section("diagnostic.notify.title", notify_lines(&input.notify));
     section("diagnostic.ai.title", vec![ai_text(ai)]);
     out.join("\n")
 }
@@ -588,9 +724,12 @@ fn level_line(ui: &mut egui::Ui, level: theme::Level, text: &str) {
     ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
 }
 
-fn section(ui: &mut egui::Ui, icon: &str, title: &str) {
+fn section(ui: &mut egui::Ui, icon: &str, title: &str, topic: TableTopic) {
     ui.add_space(8.0);
-    ui.label(theme::semibold(format!("{icon} {title}")).size(16.0));
+    ui.horizontal(|ui| {
+        ui.label(theme::semibold(format!("{icon} {title}")).size(16.0));
+        help_icon(ui, HelpTopic::Table(topic));
+    });
     ui.separator();
 }
 
@@ -632,6 +771,10 @@ fn capabilities_section(ui: &mut egui::Ui, caps: &[Capability]) {
                 ui.end_row();
             }
         });
+    // A partial diagnostic says what to do about it.
+    if caps.iter().any(|c| c.status != CapStatus::Available) {
+        ui.label(RichText::new(next_step(ErrorKind::DiagnosticPartial)).weak());
+    }
 }
 
 fn collector_section(ui: &mut egui::Ui, input: &DiagnosticInput) {
@@ -700,10 +843,20 @@ pub fn show(
                 }
             });
 
-            section(ui, icons::CPU, tr!("diagnostic.inventory.title"));
+            section(
+                ui,
+                icons::CPU,
+                tr!("diagnostic.inventory.title"),
+                TableTopic::DiagInventory,
+            );
             lines(ui, &inventory_lines(&input.inventory));
 
-            section(ui, icons::CHART_LINE, tr!("diagnostic.activity.title"));
+            section(
+                ui,
+                icons::CHART_LINE,
+                tr!("diagnostic.activity.title"),
+                TableTopic::DiagActivity,
+            );
             cpu_section(ui, &input.system);
             ui.add_space(4.0);
             lines(ui, &memory_lines(&input.system));
@@ -716,16 +869,40 @@ pub fn show(
                 ui,
                 icons::CLIPBOARD_TEXT,
                 tr!("diagnostic.capabilities.title"),
+                TableTopic::DiagCapabilities,
             );
             capabilities_section(ui, &input.capabilities);
 
-            section(ui, icons::HEARTBEAT, tr!("diagnostic.collector.title"));
+            section(
+                ui,
+                icons::HEARTBEAT,
+                tr!("diagnostic.collector.title"),
+                TableTopic::DiagCollector,
+            );
             collector_section(ui, input);
 
-            section(ui, icons::HARD_DRIVES, tr!("diagnostic.db.title"));
+            section(
+                ui,
+                icons::HARD_DRIVES,
+                tr!("diagnostic.db.title"),
+                TableTopic::DiagDatabase,
+            );
             lines(ui, &db_lines(&input.db));
 
-            section(ui, icons::ROBOT, tr!("diagnostic.ai.title"));
+            section(
+                ui,
+                icons::BELL,
+                tr!("diagnostic.notify.title"),
+                TableTopic::DiagNotifications,
+            );
+            lines(ui, &notify_lines(&input.notify));
+
+            section(
+                ui,
+                icons::ROBOT,
+                tr!("diagnostic.ai.title"),
+                TableTopic::DiagAi,
+            );
             ai_section(ui, state, settings);
         });
 }

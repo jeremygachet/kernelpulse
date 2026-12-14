@@ -11,7 +11,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.alerts.ignore", "Ignorer à l'avenir"),
     (
         "simple.alerts.ignore_failed",
-        "Impossible d'ignorer ce programme : {error}",
+        "Impossible d'ignorer ce programme : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
     ),
     (
         "simple.alerts.ignore_no_path",
@@ -19,8 +19,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("simple.alerts.none", "Rien ne demande votre attention"),
     ("simple.alerts.title", "Alertes"),
+    ("simple.apps.including_one", "dont 1 sous-processus"),
+    ("simple.apps.including_other", "dont {n} sous-processus"),
     ("simple.apps.instances_one", "1 processus"),
     ("simple.apps.instances_other", "{n} processus"),
+    ("simple.apps.kill_label_none", "Tuer {name}"),
+    (
+        "simple.apps.kill_label_one",
+        "Tuer {name} et son sous-processus",
+    ),
+    (
+        "simple.apps.kill_label_other",
+        "Tuer {name} et ses {n} sous-processus",
+    ),
     ("simple.apps.title", "Applications"),
     ("simple.apps.unknown_publisher", "Éditeur inconnu"),
     ("simple.badge.packaged", "Via paquet"),

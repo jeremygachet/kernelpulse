@@ -18,12 +18,15 @@ use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::simple::IdentityProvider;
 use kernelpulse::ui::simple::app_list::{Impact, build_rows};
 use kernelpulse::ui::theme::Level;
+use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
-use kernelpulse_core::config::{IgnoreBinding, Os, Settings, ThemePref, UiMode};
+use kernelpulse_core::config::{
+    IgnoreBinding, Offer, Os, Settings, ThemePref, TutorialState, UiMode,
+};
 use kernelpulse_core::identity::{AppIdentity, LocalizedText, Signature};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{ProcInfo, Snapshot};
@@ -76,6 +79,11 @@ fn settings(mode: Option<UiMode>, lang: Lang, theme: ThemePref) -> Settings {
         language: Some(lang),
         theme,
         not_antivirus_notice_seen: true,
+        // Frozen as done: the tour offer card would appear in every test and every screenshot.
+        tutorial: TutorialState {
+            version_seen: TOUR_VERSION,
+            offer: Offer::Done,
+        },
         ..Settings::default()
     }
 }
@@ -152,7 +160,7 @@ fn text_of(node: &egui_kittest::Node<'_>) -> String {
 #[test]
 fn one_row_per_application() {
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let firefox: Vec<_> = rows.iter().filter(|r| r.name == "firefox").collect();
     assert_eq!(firefox.len(), 1, "three processes, one row");
     assert_eq!(firefox[0].instances, 3);
@@ -161,7 +169,7 @@ fn one_row_per_application() {
     // And on screen: one name, and the count of instances.
     let harness = run(default_app(verified()));
     assert_eq!(harness.query_all_by_label("Firefox").count(), 1);
-    harness.get_by_label("3 processes");
+    harness.get_by_label("6 processes");
 }
 
 #[test]
@@ -182,7 +190,7 @@ fn impact_levels_follow_thresholds() {
 
     // The fixture: rustc runs at 250 % of one core on 8 cores = 31 % of the machine.
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let rustc = rows.iter().find(|r| r.name == "rustc").expect("rustc");
     assert_eq!(rustc.impact, Impact::High);
     let cron = rows.iter().find(|r| r.name == "cron").expect("cron");
@@ -431,6 +439,37 @@ fn ignore_in_feed_adds_whitelist_rule() {
     let expected = kernelpulse_core::identity::sha256(&exe).expect("hash");
     assert_eq!(added[0].binding, IgnoreBinding::Sha256(expected));
     let _ = std::fs::remove_file(&exe);
+}
+
+#[test]
+fn feed_groups_repeated_alerts() {
+    let app = default_app(verified());
+    inject(
+        &app,
+        vec![
+            anomaly(801, "firefox", AnomalyKind::MemoryHog, Severity::Warning),
+            anomaly(802, "firefox", AnomalyKind::MemoryHog, Severity::Warning),
+            anomaly(803, "firefox", AnomalyKind::MemoryHog, Severity::Warning),
+            anomaly(802, "firefox", AnomalyKind::Zombie, Severity::Warning),
+            anomaly(803, "quietapp", AnomalyKind::Zombie, Severity::Info),
+        ],
+    );
+    let mut harness = run(app);
+    // One card per (program, kind): two cards for firefox, with the count of the first.
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, "Ignore in future")
+            .count(),
+        2
+    );
+    harness.get_by_label_contains("3 episodes");
+    // The information alert is hidden behind a chip that says how many there are.
+    assert!(harness.query_by_label_contains("quietapp").is_none());
+    harness
+        .get_by_label_contains("Show info alerts (1)")
+        .click();
+    harness.run();
+    harness.get_by_label_contains("quietapp");
 }
 
 #[test]
@@ -689,7 +728,7 @@ fn snapshot_with_lookalike() -> Snapshot {
 #[test]
 fn group_with_different_executables_has_no_single_identity() {
     let mixed = snapshot_with_lookalike();
-    let rows = build_rows(&mixed.processes, &mixed.system);
+    let rows = build_rows(&mixed.processes, &mixed.system, OWN_PID);
     let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
     assert_eq!(firefox.instances, 4);
     assert_eq!(
@@ -699,7 +738,7 @@ fn group_with_different_executables_has_no_single_identity() {
 
     // Same file everywhere: unchanged.
     let snapshot = snapshot();
-    let rows = build_rows(&snapshot.processes, &snapshot.system);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
     let firefox = rows.iter().find(|r| r.name == "firefox").expect("firefox");
     assert_eq!(firefox.exe.as_deref(), Some(FIREFOX_EXE));
 }
@@ -807,7 +846,7 @@ fn identities_are_resolved_off_the_ui_thread() {
         0,
         "the plain identity is shown until the lookup lands"
     );
-    harness.get_by_label("3 processes");
+    harness.get_by_label("6 processes");
 
     released.store(true, std::sync::atomic::Ordering::SeqCst);
     run_until(&mut harness, "the publisher to appear", |h| {

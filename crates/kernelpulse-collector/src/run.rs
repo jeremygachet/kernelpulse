@@ -3,7 +3,10 @@
 //!
 //! Persistence cadence (what keeps the database small): system rows every
 //! `persist_every_secs`; per-process rows are aggregated in memory (mean CPU, peak memory, mean
-//! I/O rates) and written every `persist_process_secs`, not at every cycle.
+//! I/O rates) every `persist_process_secs`, not at every cycle. These rows, the process events
+//! and the anomalies go to the write buffer, written in one transaction every
+//! `flush_interval_secs` or on another trigger (see [`crate::flush`]). Notifications and the
+//! live state never wait for the buffer.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,17 +17,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
 use kernelpulse_core::config::Settings;
+use kernelpulse_core::history::buffer::PendingRow;
 use kernelpulse_core::history::known_exe::ExeWatcher;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
-use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, ServerConfig};
+use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
 use kernelpulse_core::model::{Pid, ProcEvent, Snapshot};
 use kernelpulse_core::sampler::Sampler;
 
 use crate::data_dir_with_env;
-use crate::notify::{Notifications, resolve_lang};
+use crate::flush::{FlushHandle, FlushReason, FlushStep, Flusher};
+use crate::notify::{Notifications, Notifier, resolve_lang};
 
 /// Everything shared between the collector loop, its IPC server and the process entry point.
 pub struct RunContext {
@@ -40,6 +45,9 @@ pub struct RunContext {
     /// Outcome of the maintenance runs that were asked for, read by the IPC server to answer
     /// the interface that asked.
     pub maintenance_log: Arc<MaintenanceLog>,
+    /// The write buffer and its controls ("Write now", what is pending), also read by the IPC
+    /// server.
+    pub flush: Arc<FlushHandle>,
     /// Stable warning keys found at startup (for example `autostart_hash_changed`).
     pub startup_warnings: Vec<String>,
 }
@@ -48,6 +56,7 @@ impl RunContext {
     /// A context for `settings`, with the cadence set to the background interval.
     pub fn new(settings: Settings, startup_warnings: Vec<String>) -> Self {
         let cadence = clamp_interval_ms(settings.background_interval_ms);
+        let flush = Arc::new(FlushHandle::new(&settings));
         Self {
             settings: Arc::new(RwLock::new(settings)),
             shutdown: Arc::new(AtomicBool::new(false)),
@@ -55,12 +64,14 @@ impl RunContext {
             live: Arc::new(RwLock::new(LiveState::default())),
             maintenance_now: Arc::new(AtomicBool::new(false)),
             maintenance_log: Arc::new(MaintenanceLog::default()),
+            flush,
             startup_warnings,
         }
     }
 
     /// The configuration of the IPC server that serves this collector: it shares the live
-    /// state, the cadence, the settings and the maintenance request of the context.
+    /// state, the cadence, the settings, the maintenance request and the write buffer of the
+    /// context.
     pub fn ipc_config(&self) -> ServerConfig {
         let mut config = ServerConfig::new(
             self.live.clone(),
@@ -69,7 +80,21 @@ impl RunContext {
             self.maintenance_now.clone(),
         );
         config.maintenance_log = self.maintenance_log.clone();
+        config.write_buffer = Some(self.flush.clone());
         config
+    }
+}
+
+/// The IPC server reads the waiting rows of the buffer (`Request::Pending`) under its lock: the
+/// server copies at most a bounded number of them and lets go (see `ipc::server`).
+impl PendingSource for FlushHandle {
+    fn visit_rows(&self, visit: &mut dyn FnMut(&PendingRow) -> bool) {
+        let buffer = self.buffer();
+        for row in buffer.iter() {
+            if !visit(row) {
+                break;
+            }
+        }
     }
 }
 
@@ -81,9 +106,13 @@ const MAX_INTERVAL_MS: u32 = 3_600_000;
 const FIRST_SAMPLE_DELAY: Duration = Duration::from_millis(500);
 /// The loop sleeps in slices so that it notices a shutdown or a new cadence quickly.
 const SLEEP_SLICE: Duration = Duration::from_millis(250);
-/// First maintenance this long after the start (not during the startup burst), then periodically.
+/// First maintenance this long after the start (not during the startup burst), then periodically,
+/// right after a write, every [`maintenance_every_secs`]: a periodic maintenance never forces a
+/// write of its own.
 const FIRST_MAINTENANCE_DELAY_SECS: f64 = 60.0;
-const MAINTENANCE_EVERY_SECS: f64 = 600.0;
+/// The roll-ups and the purge work by the minute and the hour, and the views read every tier,
+/// so running them more often only spreads the same writes over more transactions.
+const MAINTENANCE_EVERY_SECS: f64 = 3_600.0;
 /// A database that could not be opened is tried again this often.
 const STORE_RETRY_SECS: f64 = 60.0;
 
@@ -198,44 +227,8 @@ struct Tuning {
     persist_process_secs: f64,
     top_n: usize,
     window_secs: f64,
-}
-
-/// The kinds of rows the collector writes; each keeps its own failure state.
-#[derive(Clone, Copy)]
-enum WriteKind {
-    Events,
-    Anomalies,
-    System,
-    Processes,
-}
-
-const WRITE_KINDS: usize = 4;
-
-/// What the writes of one cycle did, per kind: `None` when nothing was written (an empty batch
-/// or a write that is not due proves nothing about the database), `Some(None)` when a write
-/// succeeded, `Some(Some(error))` when it failed.
-#[derive(Default)]
-struct WriteOutcome {
-    kinds: [Option<Option<String>>; WRITE_KINDS],
-}
-
-/// Records the result of a write. `attempted` is false for an empty batch, which only counts
-/// when it fails. A failure stays recorded even if a later write of the same kind succeeds.
-fn note<T>(outcome: &mut WriteOutcome, kind: WriteKind, attempted: bool, result: Result<T>) {
-    let slot = &mut outcome.kinds[kind as usize];
-    match result {
-        Err(e) => {
-            if !matches!(slot, Some(Some(_))) {
-                *slot = Some(Some(format!("{e:#}")));
-            }
-        }
-        Ok(_) if attempted => {
-            if slot.is_none() {
-                *slot = Some(None);
-            }
-        }
-        Ok(_) => {}
-    }
+    flush_interval_secs: u32,
+    flush_max_rows: u32,
 }
 
 /// Where a cycle gets its snapshot from. The real source is the [`Sampler`]; tests inject a
@@ -261,20 +254,23 @@ pub struct Collector {
     notifications: Notifications,
     db_path: PathBuf,
     store: Option<Store>,
-    /// Published storage error: the open, write or maintenance failure, in that order.
+    /// Published storage error: the open, write and maintenance failures and the dropped rows,
+    /// in that order.
     store_error: Option<String>,
     open_error: Option<String>,
-    /// Per kind of rows; each is cleared only by a write of that kind that really succeeds, so a
-    /// cycle that attempts no write (or writes another kind) does not hide a failure.
-    write_errors: [Option<String>; WRITE_KINDS],
     /// Cleared only by a maintenance that succeeds.
     maintenance_error: Option<String>,
+    /// The write buffer: decides the writes and keeps the write failure until a write works.
+    flusher: Flusher,
     /// Wall time of the next attempt to open the database, while it is closed.
     next_store_retry: Option<f64>,
     agg: ProcessAggregator,
     last_system_write: Option<f64>,
     next_maintenance: Option<f64>,
+    /// True once a maintenance was started (the first one forces a write before it).
+    maintenance_started: bool,
     last_maintenance_ts: Option<f64>,
+    /// Read when the database opens and after each write or maintenance, not at every cycle.
     store_bytes: u64,
     pid: u32,
 }
@@ -284,6 +280,7 @@ impl Collector {
     /// is not fatal: the error is published in the status and the opening is retried later.
     pub fn new(ctx: RunContext, db_path: PathBuf, source: impl SnapshotSource + 'static) -> Self {
         let window = read_lock(&ctx.settings).memory_window_secs;
+        let flusher = Flusher::new(ctx.flush.clone());
         let mut collector = Self {
             ctx,
             source: Box::new(source),
@@ -296,12 +293,13 @@ impl Collector {
             store: None,
             store_error: None,
             open_error: None,
-            write_errors: Default::default(),
             maintenance_error: None,
+            flusher,
             next_store_retry: None,
             agg: ProcessAggregator::default(),
             last_system_write: None,
             next_maintenance: None,
+            maintenance_started: false,
             last_maintenance_ts: None,
             store_bytes: 0,
             pid: std::process::id(),
@@ -316,6 +314,11 @@ impl Collector {
         self.watch_executables_enabled = false;
     }
 
+    /// Replaces the desktop notification back-end (tests observe what would be shown).
+    pub fn set_notifier(&mut self, notifier: Box<dyn Notifier>) {
+        self.notifications = Notifications::new(notifier);
+    }
+
     fn open_store(&mut self) {
         match Store::open(&self.db_path) {
             Ok(store) => {
@@ -328,13 +331,19 @@ impl Collector {
         self.refresh_store_error();
     }
 
-    /// Publishes the most relevant storage error, logging only when it changes.
+    /// Publishes the storage errors (open, write, maintenance, dropped rows: every one that
+    /// holds, in that order), logging only when they change.
     fn refresh_store_error(&mut self) {
-        let error = self
-            .open_error
-            .clone()
-            .or_else(|| self.write_errors.iter().flatten().next().cloned())
-            .or_else(|| self.maintenance_error.clone());
+        let parts: Vec<String> = [
+            self.open_error.clone(),
+            self.flusher.error().map(str::to_string),
+            self.maintenance_error.clone(),
+            self.flusher.drop_notice(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let error = (!parts.is_empty()).then(|| parts.join("; "));
         if error != self.store_error {
             match &error {
                 Some(e) => log::warn!("history storage problem: {e}"),
@@ -351,6 +360,8 @@ impl Collector {
             persist_process_secs: s.persist_process_secs as f64,
             top_n: s.persist_top_n,
             window_secs: s.memory_window_secs,
+            flush_interval_secs: s.flush_interval_secs,
+            flush_max_rows: s.flush_max_rows,
         }
     }
 
@@ -376,9 +387,14 @@ impl Collector {
             fresh
         };
 
+        // Notifications first: they never wait for the write buffer.
         self.notify(&fresh, ts);
         self.persist(&snap, &events, &fresh, &tuning, interval);
-        self.maintain(ts);
+        let maintenance_requested = self.ctx.maintenance_now.swap(false, Ordering::SeqCst);
+        let write_point = self.flush_if_due(ts, interval, maintenance_requested);
+        self.maintain(ts, interval, maintenance_requested, write_point);
+        self.flusher.publish(ts);
+        self.refresh_store_error();
         self.publish(snap, events, interval_ms);
     }
 
@@ -404,18 +420,44 @@ impl Collector {
         self.analyzer.admit(&self.history, cfg, found)
     }
 
-    /// Desktop notifications: the startup warnings (once) and the new critical anomalies.
+    /// Desktop notifications: the startup warnings (once) and the new critical anomalies, under
+    /// the policy of [`Notifications`]. The delays it keeps are read from the database before the
+    /// first decision and written back when they change.
     fn notify(&mut self, fresh: &[Anomaly], now: f64) {
+        // The settings are read at every cycle: a reload (or a snooze) applies without a restart.
         let (enabled, lang) = {
             let s = read_lock(&self.ctx.settings);
+            self.notifications.apply_settings(&s, now);
             (s.notifications, s.language)
         };
         let lang = resolve_lang(lang);
+        let interval = f64::from(clamp_interval_ms(self.ctx.cadence.load(Ordering::Relaxed)));
+        self.notifications.set_expected_interval(interval / 1000.0);
+        if let Some(store) = &self.store {
+            self.notifications.load_from(store, now);
+        }
         self.notifications
             .on_startup(&self.ctx.startup_warnings, enabled, lang);
-        self.notifications.on_anomalies(fresh, now, enabled, lang);
+        // An anomaly put aside during a grace period is notified only if its episode is still
+        // detected (listed and not merely held) when the grace period ends.
+        let analyzer = &self.analyzer;
+        let still_active = |a: &Anomaly| {
+            !analyzer.is_held(a)
+                && analyzer
+                    .active
+                    .iter()
+                    .any(|x| x.pid == a.pid && x.kind == a.kind && x.since == a.since)
+        };
+        self.notifications
+            .on_anomalies(fresh, &still_active, now, enabled, lang);
+        if let Some(store) = &self.store {
+            self.notifications.save_to(store, now);
+        }
     }
 
+    /// Puts the rows of the cycle in the write buffer: events and anomalies at once, system
+    /// rows every `persist_every_secs`, per-process windows every `persist_process_secs`. After
+    /// a time gap (the machine slept), what was gathered before it is written first.
     fn persist(
         &mut self,
         snap: &Snapshot,
@@ -426,7 +468,6 @@ impl Collector {
     ) {
         let ts = snap.system.ts;
         if self.store.is_none() {
-            self.agg = ProcessAggregator::default();
             match self.next_store_retry {
                 None => self.next_store_retry = Some(ts + STORE_RETRY_SECS),
                 Some(at) if ts >= at => {
@@ -436,64 +477,117 @@ impl Collector {
                 Some(_) => {}
             }
         }
-        let Some(store) = self.store.as_mut() else {
-            return;
-        };
-        let mut out = WriteOutcome::default();
-        note(
-            &mut out,
-            WriteKind::Events,
-            !events.is_empty(),
-            store.record_events(events),
-        );
-        note(
-            &mut out,
-            WriteKind::Anomalies,
-            !fresh.is_empty(),
-            store.record_anomalies(fresh),
-        );
+        self.flusher
+            .configure(tuning.flush_interval_secs, tuning.flush_max_rows);
 
+        // The flusher checks every cycle; the aggregator's own check holds while it has a
+        // window. Both use the same rule.
+        let max_step = gap_threshold(interval);
+        let resumed = self.flusher.resumes_after_gap(ts, max_step);
+        if resumed || self.agg.is_stale(ts, max_step) {
+            self.take_process_window(tuning.top_n);
+            self.flush(ts, FlushReason::TimeGap);
+        }
+
+        let mut rows: Vec<PendingRow> = Vec::with_capacity(events.len() + fresh.len() + 1);
+        rows.extend(events.iter().cloned().map(PendingRow::Event));
+        rows.extend(fresh.iter().cloned().map(PendingRow::Anomaly));
         let system_due = self
             .last_system_write
             .is_none_or(|last| cadence_reached(ts - last, tuning.persist_every_secs, interval));
         if system_due {
             self.last_system_write = Some(ts);
-            note(
-                &mut out,
-                WriteKind::System,
-                true,
-                store.record_system(&snap.system),
-            );
-            if let Ok(bytes) = store.size_bytes() {
-                self.store_bytes = bytes;
-            }
+            rows.push(PendingRow::System(snap.system.clone()));
         }
+        self.flusher.push(rows);
 
-        // A window cut by a gap is written before the new samples join it.
-        if self.agg.is_stale(ts, gap_threshold(interval)) {
-            flush_processes(store, &mut self.agg, tuning.top_n, &mut out);
-        }
         self.agg.add(snap);
         if cadence_reached(
             self.agg.covered_secs(interval),
             tuning.persist_process_secs,
             interval,
         ) {
-            flush_processes(store, &mut self.agg, tuning.top_n, &mut out);
+            self.take_process_window(tuning.top_n);
         }
-        // A cycle that wrote nothing says nothing about the database: keep the last verdict.
-        for (slot, result) in self.write_errors.iter_mut().zip(out.kinds) {
-            if let Some(result) = result {
-                *slot = result;
-            }
-        }
-        self.refresh_store_error();
     }
 
-    fn maintain(&mut self, ts: f64) {
+    /// Moves the current per-process window, if any, to the write buffer.
+    fn take_process_window(&mut self, top_n: usize) {
+        if self.agg.is_empty() {
+            return;
+        }
+        let (ts, rows) = self.agg.take(top_n);
+        self.flusher.push([PendingRow::Processes { ts, rows }]);
+    }
+
+    /// Writes the buffer, after the hashes of executables computed since the last write (their
+    /// own transaction: a failure keeps them for the next write and does not hold the buffer
+    /// back). The size of the database is read again after a write.
+    fn flush(&mut self, ts: f64, reason: FlushReason) -> FlushStep {
+        if let Some(store) = &self.store
+            && let Err(e) = self.exe_watcher.write_hashes(store)
+        {
+            log::warn!("cannot write the hashes of executables, kept for the next write: {e:#}");
+        }
+        let step = self.flusher.flush(self.store.as_mut(), ts, reason);
+        if matches!(step, FlushStep::Done { .. })
+            && let Some(bytes) = self.store.as_ref().and_then(|s| s.size_bytes().ok())
+        {
+            self.store_bytes = bytes;
+        }
+        step
+    }
+
+    /// Applies the write triggers of the end of a cycle ("Write now", maintenance about to
+    /// run, nearly full buffer, interval elapsed, retry of a failed write). Returns true at a
+    /// write point (a write was tried or the interval elapsed), which the periodic maintenance
+    /// follows.
+    fn flush_if_due(&mut self, ts: f64, interval: f64, maintenance_requested: bool) -> bool {
+        let requested = self.ctx.flush.take_request();
+        let first_maintenance = self.store.is_some()
+            && !self.maintenance_started
+            && ts
+                >= *self
+                    .next_maintenance
+                    .get_or_insert(ts + FIRST_MAINTENANCE_DELAY_SECS);
+        let interval_due = self.flusher.interval_elapsed(ts, interval);
+        let reason = if requested {
+            Some(FlushReason::Request)
+        } else if maintenance_requested {
+            Some(FlushReason::MaintenanceNow)
+        } else if first_maintenance {
+            Some(FlushReason::Maintenance)
+        } else if self.flusher.is_full() {
+            Some(FlushReason::Cap)
+        } else if interval_due {
+            Some(FlushReason::Interval)
+        } else if self.flusher.retry_pending() {
+            Some(FlushReason::Retry)
+        } else {
+            None
+        };
+        let step = reason.map(|reason| self.flush(ts, reason));
+        if requested {
+            let step = step.unwrap_or(FlushStep::Skipped);
+            self.flusher.answer_request(step, ts, self.store.is_some());
+        }
+        interval_due || step.is_some_and(|step| step != FlushStep::Skipped)
+    }
+
+    /// Runs the maintenance when asked for, or when due at a write point (the first one 60 s
+    /// after the start, then every [`maintenance_every_secs`]). The periodic one writes only
+    /// what changed ([`Store::periodic_maintenance`]); the one asked for is the full one.
+    ///
+    /// A periodic one is due half a cycle (`interval`, s) early per write of its period: each
+    /// write may fire up to half a cycle before its own interval is over, so after an hour of
+    /// 5 min writes the write that should carry the maintenance can be that much early;
+    /// otherwise it would push the maintenance to the next write. Writes are never closer than
+    /// one cycle, and the allowance never exceeds half the time between two writes: past that,
+    /// the next write is the nearer one (a slow cycle with the 30 s preset would otherwise run
+    /// the maintenance at every write).
+    fn maintain(&mut self, ts: f64, interval: f64, requested: bool, write_point: bool) {
         // A request is taken even when there is nothing to run it on, so that the interface
         // that asked is told instead of waiting.
-        let requested = self.ctx.maintenance_now.swap(false, Ordering::SeqCst);
         if self.store.is_none() {
             if requested {
                 self.ctx
@@ -505,15 +599,30 @@ impl Collector {
         let due_at = *self
             .next_maintenance
             .get_or_insert(ts + FIRST_MAINTENANCE_DELAY_SECS);
-        if !requested && ts < due_at {
+        let flush_every = self.flusher.interval_secs();
+        let every = maintenance_every_secs(flush_every);
+        let periodic = if self.maintenance_started {
+            let write_every = flush_every.max(interval);
+            let writes = (every / write_every).round().max(1.0);
+            let early = (writes * interval / 2.0).min(write_every / 2.0);
+            write_point && ts >= due_at - early
+        } else {
+            ts >= due_at
+        };
+        if !requested && !periodic {
             return;
         }
-        self.next_maintenance = Some(ts + MAINTENANCE_EVERY_SECS);
+        self.maintenance_started = true;
+        self.next_maintenance = Some(ts + every);
         let policy = read_lock(&self.ctx.settings).retention.clone();
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        let outcome = store.maintenance(ts, &policy);
+        let outcome = if requested {
+            store.maintenance(ts, &policy)
+        } else {
+            store.periodic_maintenance(ts, &policy)
+        };
         match &outcome {
             Ok(report) => {
                 self.last_maintenance_ts = Some(ts);
@@ -527,7 +636,6 @@ impl Collector {
                 .maintenance_log
                 .record(outcome.map_err(|e| format!("maintenance failed: {e:#}")));
         }
-        self.refresh_store_error();
     }
 
     /// Replaces the live state: the new snapshot, every active anomaly, the events detected by
@@ -556,17 +664,24 @@ impl Collector {
         live.status = status;
     }
 
-    /// Writes what is still held in memory. Call it when the loop ends.
+    /// Writes what is still held in memory (the per-process window and the write buffer).
+    /// Call it when the loop ends; `--once` calls it after its single cycle.
     pub fn finish(&mut self) {
         let top_n = self.tuning().top_n;
-        let Some(store) = self.store.as_mut() else {
-            return;
-        };
-        let mut out = WriteOutcome::default();
-        flush_processes(store, &mut self.agg, top_n, &mut out);
-        if let Some(e) = out.kinds.into_iter().flatten().flatten().next() {
-            log::warn!("final write failed: {e}");
+        self.take_process_window(top_n);
+        let ts = self.flusher.last_cycle().unwrap_or(0.0);
+        self.flush(ts, FlushReason::Shutdown);
+        let left = self.ctx.flush.buffer().len();
+        if left > 0 {
+            log::warn!("{left} history rows could not be written before stopping");
         }
+        self.refresh_store_error();
+        self.ctx
+            .live
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status
+            .store_error = self.store_error.clone();
     }
 }
 
@@ -575,25 +690,6 @@ impl Collector {
 /// short of an exact multiple; comparing exactly would push the write to the next cycle.
 fn cadence_reached(elapsed: f64, every: f64, interval: f64) -> bool {
     elapsed >= every - interval / 2.0
-}
-
-/// Writes the current window of the aggregator, if it holds anything.
-fn flush_processes(
-    store: &mut Store,
-    agg: &mut ProcessAggregator,
-    top_n: usize,
-    out: &mut WriteOutcome,
-) {
-    if agg.is_empty() {
-        return;
-    }
-    let (ts, rows) = agg.take(top_n);
-    note(
-        out,
-        WriteKind::Processes,
-        !rows.is_empty(),
-        store.record_process_rows(ts, &rows),
-    );
 }
 
 /// Sleeps until `until`, in slices, returning early (false) when asked to shut down. The
@@ -666,6 +762,11 @@ pub fn run_with(
     Ok(())
 }
 
+/// Time between two periodic maintenances: one hour, or the write interval when it is longer.
+fn maintenance_every_secs(flush_interval_secs: f64) -> f64 {
+    MAINTENANCE_EVERY_SECS.max(flush_interval_secs)
+}
+
 /// Takes one sample, writes it to the default database and returns (`--once`).
 pub fn run_once(settings: Settings) -> Result<()> {
     let ctx = RunContext::new(settings, Vec::new());
@@ -679,4 +780,154 @@ pub fn run_once(settings: Settings) -> Result<()> {
         bail!("the sample could not be stored: {e}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use kernelpulse_core::config::Os;
+    use kernelpulse_core::history::known_exe::ExeProbe;
+    use kernelpulse_core::identity::{AppIdentity, Signature};
+    use kernelpulse_core::model::{ProcInfo, ProcState, SystemStats};
+
+    use super::*;
+    use crate::notify::Notifier;
+
+    /// One program, sampled every 5 s.
+    struct OneProgram {
+        ts: f64,
+        exe: String,
+    }
+
+    impl SnapshotSource for OneProgram {
+        fn sample(&mut self) -> Snapshot {
+            self.ts += 5.0;
+            Snapshot {
+                system: SystemStats {
+                    ts: self.ts,
+                    mem_total: 8 << 30,
+                    ..SystemStats::default()
+                },
+                processes: vec![ProcInfo {
+                    pid: 4_242,
+                    ppid: None,
+                    name: "tool".into(),
+                    exe: Some(self.exe.clone()),
+                    cmd: Vec::new(),
+                    user: None,
+                    state: ProcState::Sleeping,
+                    cpu: 0.0,
+                    mem: 1 << 20,
+                    vmem: 0,
+                    threads: None,
+                    read_bps: 0.0,
+                    write_bps: 0.0,
+                    start_time: 1,
+                    run_time: 0,
+                    nice: None,
+                }],
+            }
+        }
+    }
+
+    struct FixedHash;
+
+    impl ExeProbe for FixedHash {
+        fn identify(&self, exe: &Path) -> AppIdentity {
+            AppIdentity {
+                display_name: exe.display().to_string(),
+                publisher: None,
+                signature: Signature::Packaged {
+                    manager: "dpkg".into(),
+                },
+                description: None,
+                icon_key: None,
+                package: None,
+                impersonation: None,
+            }
+        }
+
+        fn sha256(&self, _exe: &Path) -> Result<String> {
+            Ok("cafe".into())
+        }
+    }
+
+    struct Silent;
+
+    impl Notifier for Silent {
+        fn send(&self, _title: &str, _body: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// W7: the periodic maintenance runs every hour, or at each write when they are rarer.
+    #[test]
+    fn maintenance_cadence_is_hourly_or_flush_interval() {
+        for (flush, every) in [
+            (30.0, 3_600.0),
+            (300.0, 3_600.0),
+            (900.0, 3_600.0),
+            (3_600.0, 3_600.0),
+            (7_200.0, 7_200.0),
+        ] {
+            assert_eq!(
+                maintenance_every_secs(flush),
+                every,
+                "flush every {flush} s"
+            );
+        }
+    }
+
+    /// W7: a computed hash is not written on its own; it goes with the next write of the
+    /// buffer (here the one the first maintenance forces, 60 s after the start).
+    #[test]
+    fn hashes_are_written_with_the_next_buffer_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("tool");
+        std::fs::write(&exe, b"tool").unwrap();
+        let db = dir.path().join("history.sqlite3");
+        let source = OneProgram {
+            ts: 1_700_000_000.0,
+            exe: exe.to_string_lossy().into_owned(),
+        };
+        let mut collector = Collector::new(
+            RunContext::new(Settings::default(), Vec::new()),
+            db.clone(),
+            source,
+        );
+        collector.exe_watcher = ExeWatcher::new(Arc::new(FixedHash), Os::Linux);
+        collector.set_notifier(Box::new(Silent));
+        let unhashed = || {
+            Store::open_read_only(&db)
+                .unwrap()
+                .pending_hashes(10)
+                .unwrap()
+                .len()
+        };
+        // The first cycle sees the program and starts its hash; the hash is collected at the
+        // same instant, however long the worker takes (bounded wait, no time passes for the
+        // collector).
+        collector.cycle();
+        assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
+        let now = 1_700_000_005.0;
+        for _ in 0..2_000 {
+            let store = collector.store.as_ref().unwrap();
+            collector.exe_watcher.hash_step(store, now).unwrap();
+            if !collector.exe_watcher.hashing_in_flight() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // 40 s of cycles: no write of the buffer is due yet.
+        for _ in 0..7 {
+            collector.cycle();
+        }
+        assert_eq!(collector.exe_watcher.hash_jobs_submitted(), 1);
+        assert!(!collector.exe_watcher.hashing_in_flight());
+        assert_eq!(unhashed(), 1, "the hash waits for the next write");
+        // The first maintenance writes the buffer, and the hash with it.
+        for _ in 0..6 {
+            collector.cycle();
+        }
+        assert_eq!(unhashed(), 0);
+    }
 }

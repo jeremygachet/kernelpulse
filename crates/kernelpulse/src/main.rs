@@ -3,9 +3,43 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-use kernelpulse::ui;
+use std::process::ExitCode;
 
-fn main() -> eframe::Result<()> {
+use kernelpulse::cli::{self, Parsed};
+use kernelpulse::ui;
+use kernelpulse_core::platform::console::attach_parent_console;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        // Windows: no console in this build; output is for the terminal that ran the command.
+        attach_parent_console();
+    }
+    match cli::parse(&args) {
+        Ok(Parsed::Run) => {}
+        Ok(Parsed::Help) => {
+            print!("{}", cli::usage(cli::system_lang()));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Parsed::Version) => {
+            println!("{}", cli::version_line());
+            return ExitCode::SUCCESS;
+        }
+        Err(message) => {
+            eprintln!("error: {message}\n\n{}", cli::usage(cli::system_lang()));
+            return ExitCode::from(2);
+        }
+    }
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> eframe::Result<()> {
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("warn,kernelpulse=info"),
     )

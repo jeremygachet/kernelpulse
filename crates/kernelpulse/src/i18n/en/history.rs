@@ -17,9 +17,23 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("history.col.severity", "Severity"),
     ("history.col.type", "Type"),
     ("history.database", "Database: {path}"),
+    (
+        "history.db_only",
+        "Curves from the database only: the measurements the collector has not written yet are missing.",
+    ),
+    (
+        "history.empty.command",
+        "The collector records it. If it is not running, start it with your session: copy this command and run it in a terminal:",
+    ),
+    ("history.empty.copy", "Copy the command"),
+    ("history.empty.title", "No history yet."),
     ("history.event.end", "end"),
     ("history.event.start", "start"),
     ("history.open_error", "Cannot open the history: {error}"),
+    (
+        "history.pending_note",
+        "The last {n} min are not written to the database yet: the curves show them, the lists below do not.",
+    ),
     ("history.period.day", "24 h"),
     ("history.period.hour", "1 h"),
     ("history.period.six_hours", "6 h"),
@@ -32,4 +46,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("history.sub.events", "Starts / exits ({n})"),
     ("history.system_plot", "System (horizontal axis in minutes)"),
     ("history.title", "History"),
+    (
+        "history.write_failing",
+        "The measurements cannot be written: {error}. {next}",
+    ),
 ];

@@ -9,8 +9,10 @@ use egui_extras::{Column, TableBuilder};
 
 use super::columns::ColumnId;
 use super::confirm::destructive_button;
+use super::help::{HelpTopic, TableTopic, help_icon};
 use super::live::Shared;
 use super::theme::{self, Level};
+use super::tour::{steps, tour_anchor, tour_anchor_rect};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
 use super::{App, PendingAction, SortKey, Tab, icons};
 use crate::tr;
@@ -312,7 +314,9 @@ fn action_bar(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         .and_then(|pid| g.snapshot.processes.iter().find(|p| p.pid == pid));
     ui.horizontal(|ui| {
         let label = format!("{} {}", icons::STOP, tr!(Action::Terminate.verb_key()));
-        if destructive_button(ui, label, selected.is_some()).clicked()
+        let terminate = destructive_button(ui, label, selected.is_some());
+        tour_anchor_rect(ui, steps::ANCHOR_KILL, terminate.rect);
+        if terminate.clicked()
             && let Some(p) = selected
             && app.pending.is_none()
         {
@@ -331,6 +335,8 @@ fn action_bar(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
+    // What is drawn so far is the filter bar: the table step points at it.
+    tour_anchor(ui, steps::ANCHOR_TABLE);
     action_bar(app, ui, g);
     let expanded: ExpandedGroups = ui
         .ctx()
@@ -392,8 +398,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                 let label = tr!(id.label_key());
                 let key = id.sort_key();
                 h.col(|ui| {
+                    // One icon per header, never one per row: the rows cost nothing more.
+                    let topic = HelpTopic::Table(TableTopic::Column(*id));
                     let Some(key) = key else {
                         ui.strong(label);
+                        help_icon(ui, topic);
                         return;
                     };
                     let arrow = if app.sort == key {
@@ -421,6 +430,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                                 !matches!(key, SortKey::Pid | SortKey::Name | SortKey::User);
                         }
                     }
+                    help_icon(ui, topic);
                 });
             }
         })

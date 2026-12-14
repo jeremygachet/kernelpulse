@@ -5,8 +5,9 @@
 mod bench;
 
 use bench::{
-    BenchReport, BenchSample, Target, budget_for, check_budget, elapsed_secs,
-    executable_from_cargo_messages, exited_early, is_display_server, sample_command, summarize,
+    BenchReport, BenchSample, Target, bench_profile_settings_json, budget_for, check_budget,
+    elapsed_secs, executable_from_cargo_messages, exited_early, is_display_server,
+    prepare_bench_profile, sample_command, sample_command_with_env, summarize,
     target_directory_from_metadata,
 };
 
@@ -69,8 +70,8 @@ fn gate_fails_over_budget() {
 #[test]
 fn write_rate_under_budget() {
     let collector = budget_for(Target::Collector);
-    assert!(check_budget(&report(0.1, 10.0, 49.0), &collector).is_empty());
-    assert!(!check_budget(&report(0.1, 10.0, 51.0), &collector).is_empty());
+    assert!(check_budget(&report(0.1, 10.0, 519.0), &collector).is_empty());
+    assert!(!check_budget(&report(0.1, 10.0, 521.0), &collector).is_empty());
 }
 
 #[test]
@@ -191,4 +192,50 @@ fn target_directory_is_read_from_cargo_metadata() {
         Some(std::path::PathBuf::from("/custom/target"))
     );
     assert_eq!(target_directory_from_metadata("{}"), None);
+}
+
+#[test]
+fn bench_profile_starts_with_tour_done() {
+    let json: serde_json::Value =
+        serde_json::from_str(&bench_profile_settings_json()).expect("valid JSON");
+    assert_eq!(json["tutorial"]["offer"], "done");
+    // The "what's new" tour is not offered either, whatever the tour version is.
+    assert!(json["tutorial"]["version_seen"].as_u64().unwrap_or(0) >= 1);
+    // The "not an antivirus" notice would be an open window during the whole measurement.
+    assert_eq!(json["not_antivirus_notice_seen"], true);
+}
+
+#[test]
+fn bench_profile_uses_a_throwaway_config_dir_and_never_the_real_settings() {
+    let parent = tempfile::tempdir().expect("temp dir");
+    let dir = prepare_bench_profile(parent.path()).expect("profile");
+    // A fresh folder under the one given, never the user's own configuration folder.
+    assert!(dir.starts_with(parent.path()));
+    assert_ne!(dir, parent.path());
+    let written = std::fs::read_to_string(dir.join("settings.json")).expect("settings.json");
+    assert_eq!(written, bench_profile_settings_json());
+    // Two profiles never share a folder (two benchmarks at once).
+    let other = prepare_bench_profile(parent.path()).expect("second profile");
+    assert_ne!(dir, other);
+
+    // The child receives the folder through KERNELPULSE_CONFIG_DIR, and nothing else is changed
+    // in its environment.
+    #[cfg(unix)]
+    {
+        let out = parent.path().join("seen.txt");
+        let script = format!(
+            "printf %s \"$KERNELPULSE_CONFIG_DIR\" > '{}'; sleep 60",
+            out.display()
+        );
+        let args = vec!["-c".to_string(), script];
+        let env = vec![(
+            "KERNELPULSE_CONFIG_DIR".to_string(),
+            dir.display().to_string(),
+        )];
+        sample_command_with_env(std::path::Path::new("sh"), &args, &env, 2, 1000).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&out).expect("the child ran"),
+            dir.display().to_string()
+        );
+    }
 }

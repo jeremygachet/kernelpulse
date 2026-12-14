@@ -6,11 +6,15 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use kernelpulse_collector::cli::{Parsed, parse};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
-use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env, parse_args};
+use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
+use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
+use kernelpulse_core::ipc::transport::Endpoint;
+use kernelpulse_core::ipc::{Request, Response};
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
 use kernelpulse_core::sampler::Clock;
 
@@ -97,11 +101,19 @@ impl SnapshotSource for FixedSource {
 }
 
 fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, TestClock) {
+    collector_with(db, Settings::default(), warnings)
+}
+
+fn collector_with(
+    db: PathBuf,
+    settings: Settings,
+    warnings: Vec<String>,
+) -> (Collector, RunContext, TestClock) {
     let clock = TestClock::new();
     let source = FixedSource {
         clock: clock.clone(),
     };
-    let ctx = RunContext::new(Settings::default(), warnings);
+    let ctx = RunContext::new(settings, warnings);
     // The collector shares the context's `Arc`s: keep a second handle for the assertions.
     let observer = RunContext {
         settings: ctx.settings.clone(),
@@ -110,6 +122,7 @@ fn collector_on(db: PathBuf, warnings: Vec<String>) -> (Collector, RunContext, T
         live: ctx.live.clone(),
         maintenance_now: ctx.maintenance_now.clone(),
         maintenance_log: ctx.maintenance_log.clone(),
+        flush: ctx.flush.clone(),
         startup_warnings: ctx.startup_warnings.clone(),
     };
     let mut collector = Collector::new(ctx, db, source);
@@ -185,7 +198,10 @@ fn usage_lists_the_autostart_actions() {
         "--uninstall-autostart",
         "--autostart-status",
     ] {
-        assert!(kernelpulse_collector::USAGE.contains(flag), "{flag}");
+        assert!(
+            kernelpulse_collector::cli::usage(kernelpulse_core::lang::Lang::En).contains(flag),
+            "{flag}"
+        );
     }
 }
 
@@ -205,19 +221,33 @@ fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
         .spawn()
         .expect("the collector binary starts");
 
-    // Wait for the first cycle: one system row is written at once, the process rows stay in
-    // memory for 30 s.
+    // Wait for the first cycle, asked over IPC: the rows stay in the write buffer (5 min by
+    // default), so the database says nothing yet.
+    let runtime = dir.path().join("runtime").to_string_lossy().into_owned();
+    let endpoint = Endpoint::for_user(&|k| (k == "XDG_RUNTIME_DIR").then(|| runtime.clone()));
+    let policy =
+        PeerPolicy::path_only([PathBuf::from(env!("CARGO_BIN_EXE_kernelpulse-collector"))]);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let rows = Store::open_read_only(&db)
-            .and_then(|s| s.sample_counts())
-            .map_or(0, |c| c.system_rows);
-        if rows > 0 {
+        let sampled = IpcClient::connect(&endpoint, &policy)
+            .ok()
+            .and_then(|mut client| client.request(&Request::Status).ok())
+            .is_some_and(|r| matches!(r, Response::Status(s) if s.last_sample_ts > 0.0));
+        if sampled {
             break;
         }
         assert!(Instant::now() < deadline, "the collector never sampled");
         std::thread::sleep(Duration::from_millis(100));
     }
+    assert_eq!(
+        Store::open_read_only(&db)
+            .unwrap()
+            .sample_counts()
+            .unwrap()
+            .system_rows,
+        0,
+        "the first rows wait in the buffer"
+    );
 
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
@@ -243,6 +273,10 @@ fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
         "a clean stop exits with code 0, not by signal: {status}"
     );
     let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
+    assert!(
+        counts.system_rows >= 1,
+        "the buffered rows are flushed on the way out"
+    );
     assert!(
         counts.process_writes >= 1,
         "the pending process rows are flushed on the way out"
@@ -340,24 +374,31 @@ fn rename_table(db: &Path, from: &str, to: &str) {
 fn write_failure_is_kept_until_a_write_succeeds() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("history.sqlite3");
-    let (mut collector, observer, clock) = collector_on(db.clone(), vec![]);
+    let settings = Settings {
+        flush_interval_secs: 30,
+        ..Settings::default()
+    };
+    let (mut collector, observer, clock) = collector_with(db.clone(), settings, vec![]);
     let error = || observer.live.read().unwrap().status.store_error.clone();
 
-    // Cycle 1 writes the system row (first write of the run) and works.
+    // Cycle 1 (5 s) buffers its rows and works.
     clock.advance(5.0);
     collector.cycle();
     assert_eq!(error(), None);
 
     rename_table(&db, "system_samples", "system_samples_away");
-    // Cycle 2 attempts no write (system rows every 10 s, processes every 30 s): nothing to report.
-    clock.advance(5.0);
-    collector.cycle();
-    assert_eq!(error(), None);
-    // Cycle 3 writes the system row and fails.
+    // Up to 30 s no write is attempted (the buffer is written 30 s after the first cycle).
+    for _ in 0..5 {
+        clock.advance(5.0);
+        collector.cycle();
+        assert_eq!(error(), None);
+    }
+    // 35 s: the buffer is written and fails.
     clock.advance(5.0);
     collector.cycle();
     assert!(error().is_some(), "the failed write is reported");
-    // Cycle 4 attempts no write: the failure must not be cleared by the mere absence of a write.
+    // 40 s: no new try yet (at most one every 10 s): the failure must not be cleared by the
+    // mere absence of a write.
     clock.advance(5.0);
     collector.cycle();
     assert!(
@@ -366,10 +407,18 @@ fn write_failure_is_kept_until_a_write_succeeds() {
     );
 
     rename_table(&db, "system_samples_away", "system_samples");
-    // Cycle 5 writes the system row again: the error clears.
+    // 45 s: the write is tried again and works: the error clears.
     clock.advance(5.0);
     collector.cycle();
     assert_eq!(error(), None, "a successful write clears the error");
+    assert!(
+        Store::open_read_only(&db)
+            .unwrap()
+            .sample_counts()
+            .unwrap()
+            .system_rows
+            >= 4
+    );
 }
 
 #[test]
@@ -414,6 +463,8 @@ fn process_rows_written_every_30s_not_every_cycle() {
         clock.advance(5.0);
         collector.cycle();
     }
+    // The rows wait in the write buffer (300 s by default): write them before counting.
+    collector.finish();
     let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
     assert_eq!(counts.system_rows, 30, "one system row every 10 s");
     assert_eq!(counts.process_writes, 10, "one process write every 30 s");
@@ -433,6 +484,7 @@ fn persist_cadence_tolerates_timestamp_jitter() {
         clock.advance(4.98);
         collector.cycle();
     }
+    collector.finish();
     let counts = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
     assert_eq!(
         counts.system_rows, 30,
@@ -496,6 +548,10 @@ fn maintenance_runs_on_request_and_is_reported() {
         "maintenance ran at the second cycle"
     );
     assert!(
+        observer.flush.buffer().is_empty(),
+        "the buffer is written before the maintenance"
+    );
+    assert!(
         !observer.maintenance_now.load(Ordering::SeqCst),
         "flag consumed"
     );
@@ -520,9 +576,11 @@ fn finish_flushes_the_pending_process_rows() {
     collector.cycle();
     let before = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
     assert_eq!(before.process_writes, 0, "nothing is due after one cycle");
+    assert_eq!(before.system_rows, 0, "the system row waits in the buffer");
     collector.finish();
     let after = Store::open_read_only(&db).unwrap().sample_counts().unwrap();
     assert_eq!(after.process_writes, 1);
+    assert_eq!(after.system_rows, 1);
 }
 
 #[cfg(target_os = "linux")]
@@ -571,15 +629,15 @@ fn no_gui_dependency() {
 #[test]
 fn arguments_are_parsed_strictly() {
     let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(parse_args(&args(&[])), Ok(Cli::default()));
+    assert_eq!(parse(&args(&[])), Ok(Parsed::Run(Cli::default())));
     assert_eq!(
-        parse_args(&args(&["--foreground", "--once"])),
-        Ok(Cli {
+        parse(&args(&["--foreground", "--once"])),
+        Ok(Parsed::Run(Cli {
             foreground: true,
             once: true
-        })
+        }))
     );
-    assert!(parse_args(&args(&["--bogus"])).is_err());
+    assert!(parse(&args(&["--bogus"])).is_err());
 }
 
 #[test]

@@ -16,7 +16,10 @@ use std::time::Instant;
 
 use eframe::egui::{self, RichText};
 
+use super::help::SettingsTopic;
+use super::help::next_step::{ErrorKind, with_next_step};
 use super::theme::{self, Level};
+use super::tour::{steps, tour_anchor};
 use super::widgets::markdown;
 use super::{App, icons};
 use crate::tr;
@@ -411,11 +414,12 @@ impl AiUi {
     }
 }
 
-/// Text of an error of the AI code in the current language. Known errors are recognized with
-/// `downcast_ref`; anything else is shown as its own text.
+/// Text of an error of the AI code in the current language, followed by the sentence that says
+/// what to do. Known errors are recognized with `downcast_ref`; anything else is shown as its
+/// own text.
 pub(super) fn error_text(e: &anyhow::Error) -> String {
     if let Some(ai) = e.downcast_ref::<AiError>() {
-        return match ai {
+        let message = match ai {
             AiError::InvalidKey => tr!("ai.error.invalid_key").to_string(),
             AiError::RateLimited => tr!("ai.error.rate_limited").to_string(),
             AiError::Timeout => tr!("ai.error.timeout").to_string(),
@@ -425,12 +429,13 @@ pub(super) fn error_text(e: &anyhow::Error) -> String {
             AiError::NotInstalled => tr!("ai.error.not_installed").to_string(),
             AiError::CliFailed(d) => tr!("ai.error.cli_failed", detail = d),
         };
+        return with_next_step(&message, ErrorKind::from_ai(ai));
     }
     if e.downcast_ref::<KeyError>().is_some() {
-        return tr!("ai.error.no_key").to_string();
+        return with_next_step(tr!("ai.error.no_key"), ErrorKind::AiNoKey);
     }
     if e.downcast_ref::<ThreadStopped>().is_some() {
-        return tr!("ai.thread_stopped").to_string();
+        return with_next_step(tr!("ai.thread_stopped"), ErrorKind::AiThreadStopped);
     }
     format!("{e:#}")
 }
@@ -556,8 +561,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.heading(tr!("ai.title"));
+        super::settings_view::heading_with_help(ui, tr!("ai.title"), SettingsTopic::Ai);
         ui.label(RichText::new(tr!("ai.intro", provider = provider_summary(&settings))).weak());
+        super::settings_view::helper(ui, SettingsTopic::Ai);
         if ready == Some(false) {
             let hint = if kind == ProviderKind::ClaudeCodeCli {
                 tr!("ai.no_cli")
@@ -566,6 +572,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             };
             ui.label(RichText::new(format!("{} {hint}", Level::Warn.icon())).color(t.warn));
         }
+        tour_anchor(ui, steps::ANCHOR_AI);
         ui.separator();
 
         let Some(pid) = app.ai.target else {

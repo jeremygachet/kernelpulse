@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText};
 use super::columns::{ColumnConfig, ColumnId};
 use super::live::Shared;
 use super::theme::{self, Series};
+use super::tour::{steps, tour_anchor};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_seconds_axis, meter, time_plot};
 use super::{App, details_panel, icons, process_table};
 use crate::tr;
@@ -152,6 +153,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     let meters = egui::Panel::top("meters").resizable(false).show(ui, |ui| {
         header_meters(ui, &g);
+        tour_anchor(ui, steps::ANCHOR_METERS);
         ui.add_space(2.0);
     });
     super::store_meters_panel_height(ui.ctx(), meters.response.rect.height());

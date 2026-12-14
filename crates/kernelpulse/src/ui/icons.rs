@@ -47,6 +47,8 @@ icon_set!(
     FUNNEL,
     ROCKET_LAUNCH,
     CLIPBOARD_TEXT,
+    ARROW_SQUARE_OUT,
+    QUESTION,
     // Structure
     LIST_BULLETS,
     TREE_STRUCTURE,

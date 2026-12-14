@@ -3,17 +3,29 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.banner.collector_absent",
-        "Collecteur absent : historique non enregistré.",
+        "Collecteur absent : historique non enregistré. Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
     ),
     (
         "common.banner.collector_rejected",
-        "Collecteur refusé : programme inattendu. Mode local sans historique.",
+        "Collecteur refusé : programme inattendu. Mode local sans historique. Un autre programme répond à la place du collecteur : fermez-le, ou réinstallez KernelPulse depuis sa page officielle, puis relancez KernelPulse.",
+    ),
+    (
+        "common.banner.version_mismatch",
+        "Le collecteur en cours d'exécution est d'une autre version de KernelPulse : mode local, courbes d'historique issues de la base seule.",
     ),
     ("common.confirm.affected", "Processus concernés : {n}"),
     ("common.confirm.cancel", "Annuler"),
     (
         "common.confirm.title_group",
         "{verb} toutes les instances de {name} ?",
+    ),
+    (
+        "common.confirm.title_group_tree",
+        "{verb} {name} et ses {n} sous-processus ?",
+    ),
+    (
+        "common.confirm.title_group_tree_one",
+        "{verb} {name} et son sous-processus ?",
     ),
     ("common.confirm.title_single", "{verb} {name} ?"),
     (
@@ -23,6 +35,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.confirm.type_name",
         "Saisissez le nom exact du processus pour confirmer :",
+    ),
+    (
+        "common.confirm.unsaved",
+        "Les données non enregistrées seront perdues.",
     ),
     (
         "common.confirm.windows_note",
@@ -48,7 +64,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.history_unavailable",
-        "Historique indisponible : {error}",
+        "Historique indisponible : {error}. Libérez de l'espace disque et vérifiez que le dossier de l'historique est accessible en écriture, puis relancez KernelPulse. La vue en direct continue de fonctionner.",
     ),
     ("common.key.delete", "Suppr"),
     ("common.key.kill", "Tuer"),
@@ -72,6 +88,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.menu.terminate_tree",
         "Terminer le processus et ses enfants",
     ),
+    (
+        "common.next.collector_version",
+        "Redémarrez le collecteur pour que les deux soient de la même version : fermez votre session puis rouvrez-la, ou arrêtez kernelpulse-collector puis relancez-le.",
+    ),
+    (
+        "common.next.disk_full",
+        "Libérez de l'espace disque : les mesures attendent en mémoire et sont écrites dès qu'il y a de nouveau de la place.",
+    ),
+    (
+        "common.next.flush_failed",
+        "Les mesures restent en mémoire et le collecteur réessaie de lui-même. Si l'échec persiste, vérifiez que le dossier de l'historique est accessible en écriture.",
+    ),
     ("common.pause", "Pause"),
     ("common.pause_tooltip", "Geler l'affichage (htop : Z)"),
     ("common.percent", "{n} %"),
@@ -93,7 +121,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.result.partial",
-        "{failed} processus sur {total} n'ont pas pu être atteints : {error}",
+        "{failed} processus sur {total} n'ont pas pu être atteints : {error} Patientez un instant puis réessayez sur les programmes restants : certains se sont peut-être fermés ou appartiennent à un autre utilisateur.",
     ),
     (
         "common.result.sent_many",
