@@ -144,8 +144,8 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 14 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -203,7 +203,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 |---|---|---|---|---|---|---|---|---|---|
 | W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | Fusionné | lot1b-W7-write-schema | efc45cc..ad57a57 | 2026-12-13 22:21 | fusion 264b3da |
 | W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | Fusionné | lot1b-W6-write-measurements | fusion a5e8994 | 2026-12-14 02:19 | 410 Mo/j à 5 min (961 avant W7) ; budget révisé 50 → 520 Mo/j (>10× l'objectif initial) ; gate bench et BUILD alignés |
-| U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | En cours (agent) | lot1b-U5-user-guide | — | 2026-12-14 02:19 | `col/main.rs` après W4 ; README après W6 |
+| U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | En revue (agent neuf) | lot1b-U5-user-guide | — | 2026-12-14 02:44 | guide FR/EN + --help/--version ; relecture en cours |
 
 ### Vague B6
 
@@ -525,3 +525,4 @@ Le plus récent en dernier.
 - 2026-12-14 02:19 — W6 : En revue (agent neuf) → Fusionné (W6 fusionnée (a5e8994), check complet vert ; budget d'écriture révisé à 520 Mo/jour)
 - 2026-12-14 02:19 — U5 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-14 02:19 — U5 : Prêt → En cours (agent)
+- 2026-12-14 02:44 — U5 : En cours (agent) → En revue (agent neuf)
