@@ -61,7 +61,9 @@ English | [Français](README.fr.md)
 - **Actions**: end, kill, interrupt, reload (SIGHUP), suspend and resume; priority change (`nice` on Linux, priority class on Windows); a whole process tree or all instances of a program. Every action asks for confirmation (a typed name for protected programs), and the target is checked again so a reused PID is never hit.
 - **Interface**: English and French, dark, light or system theme, adjustable text size.
 
-Shortcuts: `F3` / `Ctrl+F` search, `F5` tree, `F6` reverse sort, `Delete` end, `F9` kill, right-click a row for the action menu. The full feature list and its status is in [docs/FEATURES.md](docs/FEATURES.md).
+Shortcuts: `F1` help, `F3` / `Ctrl+F` search, `F5` tree, `F6` reverse sort, `Del` end, `F9` kill.
+
+Right-click a row for the action menu. How to use KernelPulse, step by step, is in the [user guide](docs/USER-GUIDE.md); both programs answer `--help` and `--version`. The full feature list and its status is in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## How it compares
 
