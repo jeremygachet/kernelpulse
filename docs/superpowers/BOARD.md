@@ -273,6 +273,23 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 |---|---|---|---|---|---|---|---|---|---|
 | N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Fusionné | lot1c-N7-review | fusion 96526d0 | 2026-12-14 07:45 | B1–B4 tenus ; 821/h → 7–23/h (≈19 000/j → 168–360/j) ; 1 important N7-02 (fausse usurpation pipewire-pulse, bloque une publication, antérieur au lot 1c), 6 mineurs ; dérive mémoire collecteur ≈0,9 Mo/h rattachée au point ouvert 11 |
 
+## À planifier
+
+Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, hors des compteurs. Chacune deviendra une ou plusieurs tâches d'un prochain lot, avec son plan.
+
+- **2026-12-14 — Analyse IA : revoir l'affichage et simplifier le retour** (`gui/ui/ai_view.rs`, `ai/prompt.rs`). Constaté sur Windows avec Claude API (cible `msedge.exe`) :
+  - le rapport est trop long pour la question posée (« qu'est-ce qui utilise ce process ? ») : viser une réponse courte en tête, le détail repliable ;
+  - les titres de section restent en anglais dans un rapport en français (« 3. Risks », « 4. Recommended actions ») : ils viennent du prompt ;
+  - rendu Markdown : espaces parasites autour du gras (« Disque   : »), puces de niveaux différents mal alignées, commandes PowerShell affichées en texte courant au lieu de blocs de code copiables.
+- **2026-12-14 — Mode simple : aperçu des consommations sur chaque ligne de la liste des programmes**, inspiré d'AppControl : mini-courbe de l'historique récent et valeur actuelle mise en évidence (pastille colorée quand elle est élevée), triables par ressource (CPU, mémoire, disque, réseau). Voir [APPCONTROL.md](../APPCONTROL.md).
+- **2026-12-14 — Mode simple : menu par ligne**, inspiré d'AppControl : un bouton sur chaque ligne ouvre un menu d'actions (Tuer, Priorité, Événements…, Détails…), les actions indisponibles grisées. À articuler avec le bouton « Tuer » ajouté par S1.
+- **2026-12-14 — Mode simple : revoir la fiche détail**, inspirée d'AppControl : boutons d'action en tête, tuiles de consommation (CPU, mémoire, disque, téléchargement, envoi), bloc « À propos » (description en langage clair), bloc « Fichier » (nom, version, dates de création et de modification, première apparition, éditeur, pays, lien vers les propriétés système).
+- **2026-12-14 — Clics sur une ligne : qu'ils se déclenchent aussi sur le nom du processus** (sélection au clic gauche, menu au clic droit). Constaté par Jeremy, cause à confirmer à la planification :
+  - vue avancée (`gui/ui/process_table.rs`) : le clic est lu sur la réponse de la ligne, mais le nom (et les autres cellules) est dessiné avec `ui.label` ; un label egui sélectionnable par défaut peut capter le clic à la place de la ligne ;
+  - mode simple (`gui/ui/simple/app_list.rs`) : à l'inverse, la ligne n'écoute que le survol et seul le bouton du nom sélectionne ; un clic ailleurs sur la ligne (éditeur, badges, description) ne fait rien.
+  - Attendu : toute la ligne réagit au clic, nom compris, dans les deux modes ; test d'interface (egui_kittest) qui clique sur le nom.
+- **2026-12-14 — Vue avancée : prendre en compte le CPU et le GPU**, dans l'esprit des onglets CPU / Mémoire / Disque / GPU / Réseau d'AppControl. État actuel : le CPU a déjà ses jauges par cœur, sa courbe et sa colonne ; le GPU n'existe que dans l'onglet Diagnostic (inventaire et capacité « Utilisation du GPU »), sans jauge, courbe ni colonne. À préciser avec Jeremy ce qui manque côté CPU. Côté GPU : jauge et courbe globales, colonne GPU par processus, à étudier selon ce que chaque OS fournit (Windows : compteurs « GPU Engine » ; Linux : `fdinfo` DRM selon le pilote ; `sysinfo` ne donne que l'inventaire) ; budgets de ressources à respecter.
+
 ## Procédure de mise à jour
 
 Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans un worktree de tâche (les agents de tâche et de relecture n'y touchent pas : sinon conflits de fusion) et jamais sur `master`. Avant de créer `lot1`, commiter ce fichier sur `master` (`chore(board): initial board`), puis créer `lot1` à partir de là.
@@ -535,3 +552,5 @@ Le plus récent en dernier.
 - 2026-12-14 05:12 — N7 : Prêt → En cours (agent)
 - 2026-12-14 07:34 — N7 : En cours (agent) → En revue (agent neuf)
 - 2026-12-14 07:45 — N7 : En revue (agent neuf) → Fusionné (N7 fusionnée (96526d0), check complet vert ; lots 1b et 1c complets)
+- 2026-12-14 10:25 — Section « À planifier » ajoutée : 4 demandes de Jeremy (analyse IA ; aperçu des consommations, menu par ligne et fiche détail du mode simple, inspirés d'AppControl), sans tâche ni statut ; compteurs inchangés
+- 2026-12-14 10:40 — « À planifier » : 2 demandes de Jeremy ajoutées (clic sur le nom du processus ; CPU et GPU dans la vue avancée) ; compteurs inchangés
