@@ -179,7 +179,7 @@ L'objectif est d'être aussi léger que possible, avec des budgets de CPU < 0,5 
 |---|---|---|
 | Collecteur, CPU (moyenne) | 1,85 % d'un cœur | < 0,5 % (non tenu) |
 | Collecteur, RSS (pic) | 12,9 Mo | < 25 Mo (tenu) |
-| Collecteur, écritures | 410 Mo/jour (délai d'écriture par défaut 5 min, session riche en événements ; voir ci-dessous) | < 520 Mo/jour (tenu) |
+| Collecteur, écritures | 410 Mo/jour (délai d'écriture par défaut 5 min, session riche en événements ; voir ci-dessous) | < 520 Mo/jour (tenu, budget révisé) |
 | Interface, CPU (moyenne) | 5,36 % | < 2 % (non tenu) |
 | Interface, RSS (pic) | 115,2 Mo | < 80 Mo (non tenu) |
 

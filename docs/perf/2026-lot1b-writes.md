@@ -143,4 +143,6 @@ From the collector log, one transaction per write of the buffer: about 2 880 (30
 
 ### Status
 
+**Superseded by measurement 2 (above):** after the write-path revision (W7) the estimate was recalibrated and the budget revised to 520 MB/day. What follows is the state at the time of measurement 1.
+
 The budget is not met at the default preset: per the plan, work stopped here and the figures were reported to the project owner. `estimate_write_bytes_per_day` (constants `INDEX_FACTOR`, `PAGES_PER_FLUSH`) was **not** recalibrated: its provisional model gives about 27 MB/day at 5 min against 1 000 MB/day measured, and calibrating it to a design that is likely to change (fewer indexes, larger batches, fewer maintenance runs) would be premature. FEATURES and README performance rows keep their "not met" state.

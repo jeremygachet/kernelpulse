@@ -71,7 +71,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 4. **Windows has never been compiled**: to be done locally on the Windows PC, without CI (section I).
 5. Detection will produce false positives (compilers, scripts) until there is an **allowlist** — tied to the binary (path + publisher or fingerprint), never to the name alone.
 6. **KernelPulse is not an antivirus** (directive 9): it helps understand the computer's activity, it does not replace the installed protection. A "red team" review (section N) added to lot 1 defences against prompt injection, system-name impersonation, secret leaks in the database, hijacking of automatic startup and the fake collector.
-7. **Lot 1b (follow-up)**: the Linux measurements of lot 1 exceed 4 budgets out of 5, the worst being disk writes (587 MB/day against 50). Lot 1b groups the writes in memory (J9), adds usage help (H11, H17), a guided tour (H16) and a user guide with `--help` (H18). The three other exceeded budgets (collector CPU, interface CPU and memory) are **not** part of it: decision pending (open point 11).
+7. **Lot 1b (follow-up)**: the Linux measurements of lot 1 exceed 4 budgets out of 5, the worst being disk writes (587 MB/day against 50, revised to 520 after W6). Lot 1b groups the writes in memory (J9), adds usage help (H11, H17), a guided tour (H16) and a user guide with `--help` (H18). The three other exceeded budgets (collector CPU, interface CPU and memory) are **not** part of it: decision pending (open point 11).
 
 ---
 

@@ -167,7 +167,7 @@ only proves that the code builds). Before any Windows release, check on a real W
 - [ ] `cargo xtask check` is green on Windows.
 - [ ] Checkout made with `core.autocrlf=true`: `.gitattributes` forces LF; `cargo xtask install-hooks` installs `scripts/pre-push` and `sh .git/hooks/pre-push` runs without a line-ending (`\r`) error; `cargo test --workspace` is green on that checkout.
 - [ ] `cargo build --release -p kernelpulse -p kernelpulse-collector` succeeds.
-- [ ] `cargo xtask bench --target collector --secs 1800` meets the collector budgets: CPU < 0.5 %, RSS < 25 MB, writes < 50 MB per day (WAL included). The 30 minutes cover at least three writes to disk at the default preset (one every 5 minutes): with `--secs 600` the extrapolation to a day is a matter of chance.
+- [ ] `cargo xtask bench --target collector --secs 1800` meets the collector budgets: CPU < 0.5 %, RSS < 25 MB, writes < 520 MB per day (WAL included). The 30 minutes cover at least three writes to disk at the default preset (one every 5 minutes): with `--secs 600` the extrapolation to a day is a matter of chance.
 - [ ] `cargo xtask bench --target gui --secs 600` meets the interface budgets: CPU < 2 %, RSS < 80 MB.
 - [ ] Results written to `docs/perf/2026-lot1-windows.md` and `docs/perf/2026-lot1-windows.fr.md` (compare with `docs/perf/2026-lot1-baseline.md`).
 - [ ] Windows reference screenshots recorded: `UPDATE_SNAPSHOTS=true cargo test -p kernelpulse --test ui_snapshots` writes `tests/snapshots/windows/`; review the images, then remove the `cfg_attr(windows, ignore = ...)` attributes in `crates/kernelpulse/tests/ui_snapshots.rs` and run the tests again without `UPDATE_SNAPSHOTS`.

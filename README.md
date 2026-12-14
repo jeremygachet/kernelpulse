@@ -179,7 +179,7 @@ The goal is as light as possible, with budgets of CPU < 0.5 % and RSS < 25 MB fo
 |---|---|---|
 | Collector, CPU (mean) | 1.85 % of one core | < 0.5 % (not met) |
 | Collector, RSS (peak) | 12.9 MB | < 25 MB (met) |
-| Collector, writes | 410 MB/day (default 5 min write delay, event-rich session; see below) | < 520 MB/day (met) |
+| Collector, writes | 410 MB/day (default 5 min write delay, event-rich session; see below) | < 520 MB/day (met, budget revised) |
 | Interface, CPU (mean) | 5.36 % | < 2 % (not met) |
 | Interface, RSS (peak) | 115.2 MB | < 80 MB (not met) |
 

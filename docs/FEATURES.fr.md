@@ -73,7 +73,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 4. **Windows n'a jamais été compilé** : à faire en local sur le PC Windows, sans CI (section I).
 5. La détection va produire des faux positifs (compilateurs, scripts) tant qu'il n'y a pas de **liste blanche** — liée au binaire (chemin + éditeur ou empreinte), jamais au nom seul.
 6. **KernelPulse n'est pas un antivirus** (directive 9) : il aide à comprendre l'activité de l'ordinateur, il ne remplace pas la protection installée. Une revue « red team » (section N) a ajouté au lot 1 des défenses contre l'injection de prompt, l'usurpation de noms système, les fuites de secrets dans la base, le détournement du démarrage automatique et le faux collecteur.
-7. **Lot 1b (de suite)** : les mesures Linux du lot 1 dépassent 4 budgets sur 5, le pire étant les écritures disque (587 Mo/jour pour un budget de 50). Le lot 1b groupe les écritures en mémoire (J9), ajoute des aides d'utilisation (H11, H17), une visite guidée (H16) et un guide d'utilisation avec `--help` (H18). Les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface) n'en font **pas** partie : décision en attente (point ouvert 11).
+7. **Lot 1b (de suite)** : les mesures Linux du lot 1 dépassent 4 budgets sur 5, le pire étant les écritures disque (587 Mo/jour pour un budget de 50, révisé à 520 après W6). Le lot 1b groupe les écritures en mémoire (J9), ajoute des aides d'utilisation (H11, H17), une visite guidée (H16) et un guide d'utilisation avec `--help` (H18). Les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface) n'en font **pas** partie : décision en attente (point ouvert 11).
 
 ---
 

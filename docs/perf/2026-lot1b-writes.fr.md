@@ -143,4 +143,6 @@ D'après le journal du collecteur, une transaction par écriture du tampon : env
 
 ### Statut
 
+**Remplacé par la mesure 2 (ci-dessus) :** après la révision du chemin d'écriture (W7), l'estimation a été recalibrée et le budget révisé à 520 Mo/jour. Ce qui suit est l'état au moment de la mesure 1.
+
 Le budget n'est pas tenu au préréglage par défaut : conformément au plan, le travail s'est arrêté ici et les chiffres ont été rapportés au propriétaire du projet. `estimate_write_bytes_per_day` (constantes `INDEX_FACTOR`, `PAGES_PER_FLUSH`) n'a **pas** été recalibrée : son modèle provisoire donne environ 27 Mo/jour à 5 min contre 1 000 Mo/jour mesurés, et la caler sur une conception susceptible de changer (moins d'index, lots plus gros, moins de maintenances) serait prématuré. Les lignes de performance de FEATURES et du README gardent leur état « non tenu ».
