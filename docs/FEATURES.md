@@ -188,7 +188,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F18 | Optional automatic actions (lower priority, kill) on rule | ⬜ | | | P3 |
 | F19 | **Anomaly episodes with hysteresis**: an anomaly is identified by program (name + executable path), not by PID, and ends only after a quiet delay; today a PID that changes every cycle makes a "new" anomaly every cycle (≈ 800 per hour measured for a harmless `sleep` loop) | ✅ | ✓ | ✓ | **P1** (lot 1c, N2) |
 | F20 | **Notification policy**: ≤ 3 desktop notifications per 10 min then one digest, never twice for the same episode, state kept across restarts, 5 min grace after start / resume, presets Silent / Balanced / Detailed, per-kind switches, snooze; an impersonation alert is never delayed, grouped or silenced by these rules | ✅ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
-| F21 | **Rule precision**: quick-exit loops under a shell are Info, under a service manager Warning; short-lived tools excused **by path**, never by name; bursts of new applications from one folder grouped in one episode; grouped display (Problems tab, alert feed) with Info hidden by default | ✅ | ✓ | ✓ | **P1** (lot 1c, N3, N6) |
+| F21 | **Rule precision**: quick-exit loops under a shell are Info, under a service manager Warning; short-lived tools excused **by path**, never by name; bursts of new applications from one folder grouped in one episode; grouped display (Problems tab, alert feed) with Info hidden by default | ✅ | ⚠ resolved Rust-coreutils paths not yet listed ([N7-01](perf/2026-lot1c-noise.md)) | ✓ | **P1** (lot 1c, N3, N6) |
 
 ## G. AI analysis
 
