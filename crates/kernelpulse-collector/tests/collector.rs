@@ -197,7 +197,10 @@ fn usage_lists_the_autostart_actions() {
         "--uninstall-autostart",
         "--autostart-status",
     ] {
-        assert!(kernelpulse_collector::USAGE.contains(flag), "{flag}");
+        assert!(
+            kernelpulse_collector::cli::usage(kernelpulse_core::lang::Lang::En).contains(flag),
+            "{flag}"
+        );
     }
 }
 
