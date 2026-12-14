@@ -6,10 +6,10 @@
 use std::process::ExitCode;
 
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
+use kernelpulse_collector::cli::{self, Kind, Parsed};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::{
-    CappedLog, Cli, LOG_CAP_BYTES, RunContext, USAGE, data_dir_warnings, data_dir_with_env,
-    parse_args, run, run_once,
+    CappedLog, Cli, LOG_CAP_BYTES, RunContext, data_dir_warnings, data_dir_with_env, run, run_once,
 };
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::platform::console::attach_parent_console;
@@ -25,15 +25,19 @@ fn main() -> ExitCode {
         // Windows: no console in this build; output is for the terminal that ran the command.
         attach_parent_console();
     }
-    if let [flag] = args.as_slice()
-        && let Some(code) = autostart_command(flag)
-    {
-        return code;
-    }
-    let cli = match parse_args(&args) {
-        Ok(cli) => cli,
+    let cli = match cli::parse(&args) {
+        Ok(Parsed::Run(cli)) => cli,
+        Ok(Parsed::Autostart(kind)) => return autostart_command(kind),
+        Ok(Parsed::Help) => {
+            print!("{}", cli::usage(cli::system_lang()));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Parsed::Version) => {
+            println!("{}", cli::version_line());
+            return ExitCode::SUCCESS;
+        }
         Err(message) => {
-            eprintln!("{message}\n\n{USAGE}");
+            eprintln!("error: {message}\n\n{}", cli::usage(cli::system_lang()));
             return ExitCode::from(2);
         }
     };
@@ -99,23 +103,16 @@ fn autostart_for_current_exe() -> Option<Autostart> {
 }
 
 /// `--install-autostart`, `--uninstall-autostart`, `--autostart-status`: one action, then exit.
-/// Returns `None` for any other argument.
-fn autostart_command(flag: &str) -> Option<ExitCode> {
-    if !matches!(
-        flag,
-        "--install-autostart" | "--uninstall-autostart" | "--autostart-status"
-    ) {
-        return None;
-    }
+fn autostart_command(kind: Kind) -> ExitCode {
     let Some(autostart) = autostart_for_current_exe() else {
         eprintln!("error: cannot determine the configuration directory or the executable path");
-        return Some(ExitCode::FAILURE);
+        return ExitCode::FAILURE;
     };
-    let result = match flag {
-        "--install-autostart" => autostart
+    let result = match kind {
+        Kind::InstallAutostart => autostart
             .install()
             .map(|()| println!("autostart installed")),
-        "--uninstall-autostart" => autostart
+        Kind::UninstallAutostart => autostart
             .uninstall()
             .map(|()| println!("autostart removed")),
         _ => {
@@ -128,13 +125,13 @@ fn autostart_command(flag: &str) -> Option<ExitCode> {
             Ok(())
         }
     };
-    Some(match result {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
-    })
+    }
 }
 
 fn finish(result: anyhow::Result<()>) -> ExitCode {
