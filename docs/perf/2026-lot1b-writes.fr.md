@@ -1,8 +1,93 @@
 # Mesures d'écriture du lot 1b (3 préréglages, base peuplée), Linux
 
+Deux mesures sur la même machine, avec la même méthode, avant et après la révision du chemin d'écriture (W7). **Mesure 1 (avant W7)** : le budget d'écriture de 50 Mo/jour était dépassé d'un facteur 20. **Mesure 2 (après W7)** : environ 410 Mo/jour au préréglage par défaut sur une session riche en événements, environ 215 Mo/jour sur une machine calme. Le budget de 50 Mo/jour n'est toujours pas tenu, d'un facteur 8 (riche en événements) à 4 (calme). Le propriétaire du projet a donc décidé de **réviser le budget à partir de la mesure** (règle : mesure au préréglage par défaut + 25 %, arrondie au multiple de 10 Mo supérieur) : **520 Mo/jour** pour le préréglage par défaut, sur la session riche en événements. C'est plus de 10 fois les 50 Mo/jour d'origine ; les documents le disent.
+
+Résumé des chiffres (Mo/jour, régime établi, session riche en événements, préréglage par défaut en gras) :
+
+| Préréglage | Avant W7 (mesure 1) | Après W7 (mesure 2) | Machine calme, après W7 |
+|---|---|---|---|
+| Fréquent, 30 s | 2 415 | 1 985 | 1 409 |
+| **Équilibré, 5 min (défaut)** | **961** | **410** | **216** |
+| Économe, 15 min | 783 | 358 | 157 |
+
+## Mesure 2 (après W7), méthode et conditions
+
+- Machine : Intel Core i7-8665U (4 cœurs / 8 threads), 31 Go de RAM, Ubuntu, noyau 7.0.0-48, profil release de Rust. Branche `lot1b-W6-write-measurements` = `lot1` à `f86cb5a` (écritures par lots W4, IPC W5 et schéma d'écriture W7 fusionnés).
+- Même base de départ peuplée que la mesure 1 (environ 30 jours de données synthétiques, 93 Mo ; schéma désormais v3 puisque la base de départ est créée par le nouveau collecteur), copiée pour chaque exécution. Mêmes dossiers jetables de données, de configuration et de `XDG_RUNTIME_DIR` ; les vraies données et les vrais réglages n'ont jamais été touchés.
+- **Changement d'outil, imposé** : `cargo xtask bench --target collector` fabrique désormais sa propre configuration jetable (visite déjà faite) et remplace `KERNELPULSE_CONFIG_DIR` : il ne peut plus porter le délai d'écriture. La mesure 2 lance donc le collecteur directement, avec `timeout -s TERM <secondes>`, et lit `write_bytes` de `/proc/<pid>/io` toutes les 0,2 s (l'échantillonneur de la mesure 1, qui concordait avec le banc à 5 % près). `xtask` n'a pas été modifié. Le CPU et le RSS ne sont pas mesurés cette fois.
+- Durées : 900 s à 30 s (30 écritures), 4 000 s à 5 min (14 écritures) et à 15 min (5 écritures). 4 000 s couvrent aussi la première maintenance **horaire** (la nouvelle cadence, `max(1 h, délai)`) de chaque exécution. Au moins trois écritures par préréglage dans tous les cas. L'écriture d'arrêt a lieu après que l'échantillonneur a perdu le processus : elle **n'est pas comptée** (c'est une écriture du tampon de plus, de la taille d'une écriture à chaud).
+- **Deux situations de charge**, sur la même machine, en deux séries successives (les trois préréglages d'une série ont tourné en parallèle, un collecteur chacun, dossiers séparés) :
+  - **Riche en événements (« chargée »)** : reproduit la mesure 1. Un générateur jetable lance environ 1,2 processus éphémère par seconde (100 noms distincts, ligne de commande d'environ 650 octets, durée de vie 12 s). Résultat : environ 819 événements et 4,2 lignes tamponnées par seconde, soit environ 1 290 lignes par 5 minutes, contre 710 événements et 3,96 lignes/s dans la mesure 1.
+  - **Calme** : pas de générateur. Environ 130 événements par 5 minutes (l'activité de fond de la machine), 1,95 ligne/s, environ 590 lignes par 5 minutes.
+- **Laquelle sert au budget, et pourquoi** : la situation **riche en événements**. Elle reproduit la charge de la mesure qui avait échoué (comparaison avant/après à charge égale), c'est le cas pessimiste, et un budget tenu dans ce cas l'est aussi sur une machine calme (qui écrit environ moitié moins). Les chiffres calmes sont donnés comme cas typique au repos ; ils ne fixent pas le budget.
+- **Charge** : 0,5 à 0,7 au départ de chaque série (sous la règle de 1,5), 0,2 à 0,4 à la fin. La concurrence n'a pas fait dépasser la règle, les préréglages ont donc tourné en parallèle. Les octets écrits ne dépendent de toute façon pas de la charge CPU.
+- Outils (jetables, hors dépôt, conservés avec le rapport de mesure) : `populate.py` (base de départ), `gen.py` (événements), `sampler.py` (échantillonneur d'E/S), `run2.sh`, `analyze3.py`.
+- Les données sont synthétiques (noms aléatoires dans un lot de 160) ; les événements générés sont de courts processus Python ; les chiffres sont ceux de cette machine.
+
+### Construction des chiffres
+
+`write_bytes` compte les octets que le processus a salis (pages de 4 Kio ; WAL et point de contrôle vers le fichier principal compris). Comme dans la mesure 1, les octets sont attribués par fenêtre de temps : une écriture du tampon est la seconde du journal de -0,7 s à +1,7 s autour de sa ligne (« history write: N rows in 1 transaction »). La maintenance n'a pas de ligne de journal et s'exécute à un point d'écriture : ses octets sont donc dans les fenêtres d'écriture, et elle est mesurée **par différence** avec les écritures à chaud de la même exécution, sur l'écriture qui l'a portée et la suivante (le point de contrôle des pages de la maintenance a lieu à l'écriture suivante).
+
+- **Par écriture (à chaud)** : moyenne des écritures hors maintenance après les 25 premières minutes (les premières minutes sont plus lourdes : cache froid, premier point de contrôle de la base de départ). 7 écritures à 5 min, 2 à 15 min, 16 à 30 s (à partir de 400 s).
+- **Vidages par jour** = octets par écriture x écritures par jour (86 400 / délai).
+- **Maintenance par exécution** = excédent de l'exécution horaire sur la base à chaud, mesuré une fois par situation au préréglage 5 min (14 écritures, exécution à 3 660 s) : 3,2 Mo calme, 3,5 Mo riche en événements. Appliqué à tous les préréglages (la maintenance ne dépend du délai que par sa cadence ; à 15 min, l'exécution n'a été vue que dans sa première moitié, environ 1,0 Mo, avant l'arrêt du processus). La première maintenance de chaque exécution, 60 s après le démarrage, est une maintenance de démarrage sur la base de départ (1,1 Mo calme, 3,0 Mo riche en événements avec son point de contrôle) et n'est pas un chiffre de régime établi. **24 exécutions par jour** à tous les préréglages (cadence horaire).
+- **Autres** (tout ce qui est hors des fenêtres d'écriture : inventaire des exécutables, socket, fichier de journal) : 1 à 4 Mo/jour, et non plus les 4 Kio toutes les 10 s de la mesure 1 (c'était le transitoire de calcul des empreintes, que W7 a supprimé).
+
+### Résultats, session riche en événements (fixe le budget)
+
+| Préréglage | Écriture à chaud | Lignes par écriture | Écritures / jour | Vidages Mo/jour | Maintenance Mo/jour (24 x 3,5) | Autres | **Total Mo/jour** | Extrapolation brute de la fenêtre |
+|---|---|---|---|---|---|---|---|---|
+| Fréquent, 30 s | 643 Kio | 130 | 2 880 | 1 896 | 85 | 4 | **1 985** | 2 361 |
+| **Équilibré, 5 min** | **1 097 Kio** | **1 286** | **288** | **323** | **85** | **2** | **410** | **553** |
+| Économe, 15 min | 2 748 Kio | 3 863 | 96 | 270 | 85 | 3 | **358** | 391 |
+
+### Résultats, machine calme
+
+| Préréglage | Écriture à chaud | Lignes par écriture | Écritures / jour | Vidages Mo/jour | Maintenance Mo/jour (24 x 3,2) | Autres | **Total Mo/jour** | Extrapolation brute de la fenêtre |
+|---|---|---|---|---|---|---|---|---|
+| Fréquent, 30 s | 450 Kio | 60 | 2 880 | 1 329 | 79 | 1 | **1 409** | 1 401 |
+| **Équilibré, 5 min** | **457 Kio** | **587** | **288** | **135** | **79** | **2** | **216** | **265** |
+| Économe, 15 min | 764 Kio | 1 764 | 96 | 75 | 79 | 3 | **157** | 134 |
+
+« Extrapolation brute de la fenêtre » = total des octets écrits dans la fenêtre ramené à un jour (la méthode de `xtask bench`). Elle inclut les transitoires de démarrage et une seule maintenance horaire en 4 000 s : elle n'est donc pas retenue comme résultat ; elle est donnée pour comparer à la mesure 1, qui l'utilisait.
+
+### Transactions par jour
+
+Une transaction par écriture du tampon : 2 880 (30 s), 288 (5 min), 96 (15 min). Les écritures d'empreintes et la maintenance ont leurs propres transactions, non comptées (environ 24 exécutions de maintenance par jour).
+
+### Ce qui change par rapport à la mesure 1, par source (riche en événements, préréglage par défaut)
+
+| Source | Avant (Mo/jour) | Après (Mo/jour) | Pourquoi |
+|---|---|---|---|
+| Écritures du tampon | 882 (environ 330 écritures de 2,4 Mo, 3 sur 5 déclenchées par le plafond de 1 Mio) | 323 (288 écritures de 1,1 Mo, toutes par le délai) | index sur le nom supprimé, plafond relevé à 6 Mio |
+| Maintenance | environ 150 (144 exécutions d'environ 1,0 Mo, une observation) | 85 (24 exécutions de 3,5 Mo) | cadence horaire ; chaque exécution est plus lourde que l'ancienne toutes les 10 min (plus de données à agréger par exécution) |
+| Autres (`known_executables`) | 126 | 2 | empreintes écrites avec le vidage, rien d'écrit en régime établi |
+| **Total** | **1 008 (échantillonneur), 961 (banc)** | **410** | |
+
+La maintenance pèse désormais 21 % du total, et le vidage 79 %. Le volume du vidage vient surtout des événements : 830 des 1 290 lignes d'une écriture de 5 minutes.
+
+### Taille mesurée d'une écriture, et estimation
+
+`estimate_write_bytes_per_day` (retention.rs) a été recalibrée sur ces chiffres : partie fixe par écriture 150 pages (environ 615 Ko : pages feuilles de tables et d'index touchées, trames WAL, point de contrôle), 400 octets par ligne tamponnée, 3,5 Mo par maintenance horaire, 1,43 ligne de processus par emplacement `top_n` et 239 000 lignes d'événements par jour (la session riche en événements). Elle donne 1 985, 410 et 294 Mo/jour à 30 s, 5 min et 15 min, contre 1 985, 410 et 358 mesurés ; le test `estimate_matches_measurement_within_30_percent` la garde à moins de 30 % des chiffres de ce document. L'estimation affichée dans l'interface est donc celle d'une session riche en événements ; une machine calme écrit environ moitié moins.
+
+## Limites de la mesure 2
+
+- Une machine, une exécution par préréglage et par situation, trois collecteurs concurrents sur le même disque (les octets n'en dépendent pas), une base synthétique, un générateur d'événements synthétique.
+- Des fenêtres de 15 et 67 minutes extrapolées à un jour. Les chiffres à chaud sont des moyennes de 2 à 16 écritures avec une dispersion de ±20 % et une lente dérive à la baisse pendant la première heure : le vrai régime établi peut être un peu plus bas. Le chiffre à 15 minutes repose sur deux écritures à chaud.
+- La maintenance est vue une fois par situation (à 5 min) et appliquée aux autres préréglages ; l'exécution à 15 min n'a montré que sa première moitié. Le coût d'une maintenance dépend de la quantité de données à agréger et à purger (riche en événements : 3,5 Mo, calme : 3,2 Mo).
+- L'écriture d'arrêt et les premières minutes ne sont pas dans les chiffres.
+- Le préréglage 30 s écrit toujours environ 2 Go/jour : avec un petit lot toutes les 30 s, la partie fixe d'une écriture (environ 600 Ko) domine. Ce n'est pas un préréglage pour une machine soucieuse de ses écritures ; son coût est affiché dans l'interface.
+- `write_bytes` est le décompte du noyau côté disque (granularité de page, point de contrôle compris). Les appels `write` du collecteur lui-même sont environ 1,3 fois plus petits (880 Kio contre 1 097 Kio par écriture à 5 min, riche en événements).
+- Pas d'exécution d'une journée entière ; pas de mesure Windows (T26) ; CPU et RSS non mesurés.
+
+## Mesure 1 (avant W7), conservée telle que mesurée
+
+Le texte ci-dessous est la première mesure, inchangée hormis ses niveaux de titre. Elle a arrêté le travail sur le budget d'origine ; la révision du budget de cette tâche remplace cet arrêt.
+
+
 Mesure seule : aucun code, budget ou seuil n'a été modifié pour obtenir ces chiffres. Verdict : **le budget d'écriture (< 50 Mo/jour) n'est tenu à aucun des trois préréglages de délai d'écriture sur une base peuplée**, préréglage par défaut (Équilibré, 5 min) compris. Mesuré : environ 1 000 Mo/jour à 5 min, soit 20 fois le budget. Le recalibrage de `estimate_write_bytes_per_day` n'a donc pas été fait (voir « Statut »).
 
-## Machine et conditions
+### Machine et conditions
 
 - Intel Core i7-8665U (4 cœurs / 8 threads), 31 Go de RAM, Ubuntu, noyau 7.0.0-48. Profil release de Rust. Branche `lot1` à `daa2853` (écritures par lots W4 et IPC W5 fusionnées).
 - Chaque exécution a utilisé un dossier de données jetable, un dossier de configuration jetable ne contenant que `{"flush_interval_secs": N}` et un `XDG_RUNTIME_DIR` jetable (le verrou d'instance et le socket IPC ne rencontrent donc pas le collecteur que l'utilisateur fait déjà tourner). Les vraies données et les vrais réglages n'ont jamais été touchés.
@@ -10,7 +95,7 @@ Mesure seule : aucun code, budget ou seuil n'a été modifié pour obtenir ces c
 - Les trois exécutions ont tourné **en parallèle** (un collecteur par préréglage, dossiers séparés) pour tenir en une heure. Elles ne partagent aucun fichier ; elles partagent le disque et le processeur.
 - Les fenêtres du banc ont duré plus longtemps que demandé en temps réel (échantillonnage ralenti par la charge) : 805 s, 2 413 s et 3 590 s de vie du collecteur au lieu de 600, 1 800 et 2 700 s. Les chiffres ci-dessous utilisent la vraie fenêtre.
 
-## Méthode (reproductible)
+### Méthode (reproductible)
 
 1. Compiler : `cargo build --release -p kernelpulse-collector`.
 2. Amorce : lancer une fois le collecteur sur un dossier de données jetable vide (il crée le schéma), l'arrêter par SIGTERM.
@@ -22,7 +107,7 @@ Mesure seule : aucun code, budget ou seuil n'a été modifié pour obtenir ces c
 
 `write_bytes` compte les octets que le processus a salis (granularité de page, 4 Kio), WAL et point de contrôle vers le fichier principal compris. Une page salie deux fois avant d'atteindre le disque compte une fois.
 
-## Résultats
+### Résultats
 
 | Préréglage | Fenêtre | `xtask bench` (Mo/jour) | Échantillonneur, total (Mo/jour) | Écritures du tampon | Autres | Budget |
 |---|---|---|---|---|---|---|
@@ -48,7 +133,7 @@ Référence : T25 avait mesuré 586,7 Mo/jour sur base **vide** avec une écritu
 
 D'après le journal du collecteur, une transaction par écriture du tampon : environ 2 880 (30 s), 330 (5 min), 260 (15 min). Les transactions de la maintenance et de `known_executables` ne sont pas journalisées et ne sont pas comptées ici.
 
-## Limites
+### Limites
 
 - Une machine, une exécution par préréglage, exécutions simultanées, charge supérieure à 1,5 pendant les exécutions (les octets ne dépendent pas de la charge, mais un nouveau passage séquentiel propre n'a pas été fait).
 - La base est synthétique (noms tirés d'un lot de 160, valeurs aléatoires) : la dispersion des pages d'index peut différer d'un vrai historique. Une vraie base de 86 Mo existe sur cette machine et n'a volontairement pas été utilisée.
@@ -56,6 +141,6 @@ D'après le journal du collecteur, une transaction par écriture du tampon : env
 - Pas de passage d'une journée entière ; pas de mesure Windows (T26).
 - Le CPU et le RSS affichés par le banc (3,4 à 13,6 % de CPU, 52 à 85 Mo de RSS au pic) ont été pris sous charge et ne sont pas des résultats valides ; le RSS très supérieur au budget de 25 Mo mérite sa propre mesure propre.
 
-## Statut
+### Statut
 
 Le budget n'est pas tenu au préréglage par défaut : conformément au plan, le travail s'est arrêté ici et les chiffres ont été rapportés au propriétaire du projet. `estimate_write_bytes_per_day` (constantes `INDEX_FACTOR`, `PAGES_PER_FLUSH`) n'a **pas** été recalibrée : son modèle provisoire donne environ 27 Mo/jour à 5 min contre 1 000 Mo/jour mesurés, et la caler sur une conception susceptible de changer (moins d'index, lots plus gros, moins de maintenances) serait prématuré. Les lignes de performance de FEATURES et du README gardent leur état « non tenu ».
