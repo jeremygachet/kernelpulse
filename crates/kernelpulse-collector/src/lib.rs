@@ -31,16 +31,6 @@ pub struct Cli {
     pub once: bool,
 }
 
-/// Parses the arguments of a normal run (the options that start the collector). Unknown
-/// arguments, and options that do not start it (help, version, autostart actions), are an
-/// error. The table of [`cli::OPTIONS`] drives the parsing: see [`cli::parse`].
-pub fn parse_args(args: &[String]) -> Result<Cli, String> {
-    match cli::parse(args)? {
-        cli::Parsed::Run(cli) => Ok(cli),
-        _ => Err("this option cannot start the collector".to_string()),
-    }
-}
-
 /// Environment variable that moves the data directory (database, log). Used by tests, which
 /// must never touch the data of the real user.
 pub const DATA_DIR_ENV: &str = "KERNELPULSE_DATA_DIR";
