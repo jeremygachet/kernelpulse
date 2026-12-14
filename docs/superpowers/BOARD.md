@@ -220,8 +220,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Statut | Nombre |
 |---|---|
 | Backlog | 0 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 7 |
 | Bloqué | 0 |
@@ -271,7 +271,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Prêt | lot1c-N7-review | — | 2026-12-14 05:12 | Mesure de 2 h avec dossiers de données et de réglages jetables ; budgets B1–B4 ; arrêt et rapport si un budget n'est pas tenu |
+| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | En cours (agent) | lot1c-N7-review | — | 2026-12-14 05:12 | Mesure de 2 h avec dossiers de données et de réglages jetables ; budgets B1–B4 ; arrêt et rapport si un budget n'est pas tenu |
 
 ## Procédure de mise à jour
 
@@ -532,3 +532,4 @@ Le plus récent en dernier.
 - 2026-12-14 05:00 — Z1 : En cours (agent) → En revue (agent neuf)
 - 2026-12-14 05:12 — Z1 : En revue (agent neuf) → Fusionné (Z1 fusionnée (548ce1f), check complet vert ; lot 1b complet ; N7 lancée)
 - 2026-12-14 05:12 — N7 : Backlog → Prêt (dépendances fusionnées)
+- 2026-12-14 05:12 — N7 : Prêt → En cours (agent)
