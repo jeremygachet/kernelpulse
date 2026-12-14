@@ -300,6 +300,16 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - tri stable (départage par nom) et mémorisé entre deux lancements ; l'ordre actuel reste le défaut ;
   - accessibilité : en-têtes au clavier, sens du tri annoncé au lecteur d'écran ; reprendre si possible le modèle de tri de la vue avancée (`SortKey`, `process_table.rs`) ;
   - à articuler avec l'aperçu des consommations par ligne (même section) : ses colonnes CPU, mémoire, disque et réseau seront triables aussi.
+- **2026-12-14 — Mode simple : le bouton « Tuer » chevauche les colonnes quand la fenêtre est étroite** (`gui/ui/simple/app_list.rs`). Constaté sur Windows (capture : « Tuer » posé sur le badge d'impact). Cause trouvée à la lecture du code, à confirmer par un test : `column()` place chaque cellule à `next_widget_position().x` avec une largeur fixe (icône 28 + 200 + 170 + 130 + 100 px) sans tenir compte de la zone allouée au contenu, donc les cellules débordent sous le bouton, qui est réservé à droite (`KILL_WIDTH` 96 px). Avec la fenêtre minimale (900 px) moins le panneau latéral (360 px par défaut, redimensionnable), il reste environ 540 px, pour un besoin d'environ 760 px. Attendu :
+  - le bouton « Tuer » n'est jamais recouvert ni ne recouvre une cellule, à toute largeur ;
+  - colonnes adaptatives : la description disparaît d'abord, puis les badges passent en icône seule (texte en infobulle et pour le lecteur d'écran), puis le nom et l'éditeur se tronquent avec « … » ; sinon défilement horizontal ;
+  - test d'interface (egui_kittest) à 900 px avec le panneau latéral ouvert : rectangles des cellules et du bouton disjoints ;
+  - à faire en même temps que les en-têtes de colonne (même section), qui devront suivre les mêmes largeurs.
+- **2026-12-14 — Choix de la période affichée, en mode simple comme en mode avancé**, à la manière d'AppControl (liste 5 min / 3 h / 1 jour / 3 jours / 14 jours / 30 jours et bandeau d'aperçu pour déplacer la fenêtre). État actuel : mode simple, ligne de temps fixe sur la dernière heure (`simple/mod.rs`, `TIMELINE_SECS` = 3 600, 240 points), avec zoom à la souris seulement ; vue avancée, courbes limitées à l'historique en mémoire (`memory_window_secs`, 10 min par défaut), sans choix ; seul l'onglet Historique propose une période (1 h, 6 h, 1 jour, 1 semaine). Attendu :
+  - un sélecteur de période commun aux deux modes (même composant, choix mémorisé), avec un bandeau d'aperçu pour déplacer et redimensionner la fenêtre affichée ;
+  - la vue avancée lit l'historique enregistré au-delà de la fenêtre en mémoire ; les périodes longues s'appuient sur les agrégats par minute et par heure ;
+  - une période plus longue que la rétention configurée est grisée, avec la raison (lien vers les réglages de rétention) ; pas de palier payant ;
+  - coût à mesurer : requêtes bornées en nombre de points, budgets CPU et mémoire de l'interface respectés.
 
 ## Procédure de mise à jour
 
@@ -567,3 +577,4 @@ Le plus récent en dernier.
 - 2026-12-14 10:40 — « À planifier » : 2 demandes de Jeremy ajoutées (clic sur le nom du processus ; CPU et GPU dans la vue avancée) ; compteurs inchangés
 - 2026-12-14 15:20 — « À planifier » : demande de Jeremy ajoutée (désinstallation propre avec le futur installateur) ; compteurs inchangés
 - 2026-12-14 15:55 — « À planifier » : demande de Jeremy ajoutée (en-têtes de colonne et tri dans la liste du mode simple) ; compteurs inchangés
+- 2026-12-14 16:50 — « À planifier » : 2 demandes de Jeremy ajoutées (bouton « Tuer » qui chevauche quand la fenêtre est étroite ; choix de la période affichée en mode simple et avancé) ; compteurs inchangés
