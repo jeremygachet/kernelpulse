@@ -14,7 +14,7 @@ KernelPulse se compose de deux programmes :
 - **`kernelpulse`** : la fenêtre. Elle affiche la vue en direct et lit l'historique enregistré par le collecteur.
 
 1. Lancez le collecteur avec votre session, une fois pour toutes : exécutez `kernelpulse-collector --install-autostart` dans un terminal. (`--autostart-status` dit s'il est installé, `--uninstall-autostart` le retire.) Sans collecteur, la fenêtre fonctionne mais rien n'est enregistré : un bandeau vous le dit.
-2. Lancez `kernelpulse`. Au premier lancement, il affiche l'avis « n'est pas un antivirus », puis propose une **visite guidée** d'environ deux minutes (« Faire la visite guidée » / « Plus tard » / « Ne plus proposer »). Vous pouvez la rejouer à tout moment depuis le menu **Aide**.
+2. Lancez `kernelpulse`. Au premier lancement, il affiche l'avis n'est pas un antivirus, puis propose une **visite guidée** d'environ deux minutes (« Faire la visite guidée (2 min) » / « Plus tard » / « Ne plus proposer »). Vous pouvez la rejouer à tout moment depuis le menu **Aide**.
 3. Choisissez la langue (français ou anglais) et le mode (Simple ou Avancé) dans la barre du haut. Les deux se changent en un clic, quand vous voulez.
 
 Appuyez sur `F1` à tout moment pour ouvrir l'aide. Les icônes `?` à côté des titres et des colonnes expliquent chaque partie de l'écran.
@@ -41,7 +41,7 @@ Les noms, chemins et lignes de commande viennent des programmes eux-mêmes. Kern
 
 ## Fermer un processus sans risque
 
-Clic droit sur une ligne pour le menu d'actions, ou `Suppr` (terminer, demande polie) et `F9` (tuer, immédiat) dans l'onglet Processus. En mode Simple, chaque fiche d'application a un bouton « Tuer ».
+Clic droit sur une ligne pour le menu d'actions, ou `Suppr` (terminer, demande polie) et `F9` (tuer, immédiat) dans l'onglet Processus. En mode Simple, chaque fiche d'application a un bouton Tuer.
 
 - **Chaque action demande une confirmation** et dit ce qui va se passer. **Terminer** demande au programme de se fermer lui-même et lui laisse le temps d'enregistrer son travail ; **Tuer** l'arrête tout de suite et le travail non enregistré est perdu. Essayez d'abord Terminer.
 - Les **programmes protégés** (programmes système essentiels) demandent de **taper leur nom** pour confirmer, afin qu'un clic malheureux ne puisse pas les arrêter.
@@ -71,7 +71,7 @@ Ce que cela change pour vous :
 - **Les listes de l'Historique, la ligne de temps du mode Simple et l'analyse IA lisent la base** : elles peuvent avoir jusqu'à un délai d'écriture de retard sur ce qui vient de se passer. La vue Historique le dit. Les courbes de l'historique montrent aussi les mesures encore en mémoire : elles sont à jour.
 - **Les notifications et les alertes ne sont pas retardées.** Seul l'enregistrement attend.
 
-## Problèmes et « Ignorer »
+## Problèmes et « Ignorer à l'avenir »
 
 L'onglet Problèmes (et le fil d'alertes du mode Simple) liste ce qui a semblé inhabituel : un programme qui consomme beaucoup de processeur ou de mémoire longtemps, une mémoire qui grossit sans cesse, un processus bloqué ou zombie, une forte activité disque, un programme qui redémarre en boucle, un programme qui lance beaucoup de sous-processus, un programme vu pour la première fois sur cet ordinateur, ou un programme qui porte le nom d'un programme connu mais ne s'exécute pas depuis son emplacement habituel ou n'est pas signé par son éditeur habituel. L'icône `?` de chaque problème donne la règle et son seuil, et ce qu'il faut faire.
 
@@ -143,9 +143,9 @@ Une option inconnue affiche l'aide et se termine par une erreur.
 
 ## Dépannage
 
-- **Bandeau « Collecteur absent »** : lancez-le avec `kernelpulse-collector --install-autostart`, puis fermez et rouvrez votre session, ou exécutez une fois `kernelpulse-collector`.
-- **« Le collecteur en cours est d'une autre version » (versions différentes)** : la fenêtre et le collecteur doivent être de la même version. Redémarrez le collecteur : fermez votre session et rouvrez-la, ou arrêtez `kernelpulse-collector` et relancez-le. En attendant, la fenêtre fonctionne seule et les courbes viennent de la base uniquement.
-- **« Collecteur refusé : programme inattendu »** : un autre programme répond là où le collecteur devrait. Fermez-le, ou réinstallez KernelPulse depuis sa page officielle, puis relancez KernelPulse.
+- **Bandeau disant que le collecteur est absent** : lancez-le avec `kernelpulse-collector --install-autostart`, puis fermez et rouvrez votre session, ou exécutez une fois `kernelpulse-collector`.
+- **Bandeau « Le collecteur en cours d'exécution est d'une autre version de KernelPulse : mode local, courbes d'historique issues de la base seule. » (versions différentes)** : la fenêtre et le collecteur doivent être de la même version. Redémarrez le collecteur : fermez votre session et rouvrez-la, ou arrêtez `kernelpulse-collector` et relancez-le. En attendant, la fenêtre fonctionne seule et les courbes viennent de la base uniquement.
+- **Bandeau disant que le collecteur est refusé comme programme inattendu** : un autre programme répond là où le collecteur devrait. Fermez-le, ou réinstallez KernelPulse depuis sa page officielle, puis relancez KernelPulse.
 - **Un processus ne se ferme pas** : vous n'avez peut-être pas les droits (programme d'un autre utilisateur ou du système). La confirmation ou la fenêtre d'erreur le dit ; ne lancez pas KernelPulse avec plus de droits que nécessaire.
 - **L'écriture sur disque échoue** : les mesures restent en mémoire et le collecteur réessaie seul. Libérez de l'espace disque, vérifiez que le dossier d'historique est accessible en écriture, ou appuyez sur **Écrire maintenant** une fois le problème réglé.
 - **L'analyse IA échoue** : vérifiez le fournisseur et la clé dans Réglages, « Analyse IA », votre connexion réseau, et que `claude` est installé si vous utilisez Claude Code.

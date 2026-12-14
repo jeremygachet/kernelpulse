@@ -14,7 +14,7 @@ KernelPulse is made of two programs:
 - **`kernelpulse`**: the window. It shows the live view and reads the history recorded by the collector.
 
 1. Start the collector with your session, once: run `kernelpulse-collector --install-autostart` in a terminal. (`--autostart-status` tells whether it is installed, `--uninstall-autostart` removes it.) Without a collector the window still works, but nothing is recorded: a banner tells you so.
-2. Start `kernelpulse`. At first launch it shows the "not an antivirus" notice, then offers a **guided tour** of about two minutes ("Take the guided tour" / "Later" / "Don't offer again"). You can replay it at any time from the **Help** menu.
+2. Start `kernelpulse`. At first launch it shows the not-an-antivirus notice, then offers a **guided tour** of about two minutes ("Take the guided tour (2 min)" / "Later" / "Don't offer again"). You can replay it at any time from the **Help** menu.
 3. Pick a language (English or French) and a mode (Simple or Advanced) in the top bar. Both can be changed in one click, whenever you like.
 
 Press `F1` at any time to open the help. The `?` icons next to titles and columns explain each part of the screen.
@@ -41,7 +41,7 @@ Names, paths and command lines come from the programs themselves. KernelPulse sh
 
 ## Closing a process safely
 
-Right-click a row for the action menu, or use `Del` (end, polite request) and `F9` (kill, immediate) on the Processes tab. In simple mode each application card has a "Kill" button.
+Right-click a row for the action menu, or use `Del` (end, polite request) and `F9` (kill, immediate) on the Processes tab. In simple mode each application card has a Kill button.
 
 - **Every action asks for confirmation** and says what will happen. **Terminate** asks the program to close itself and lets it save its work; **Kill** stops it at once and unsaved work is lost. Try Terminate first.
 - **Protected programs** (essential system programs) need you to **type the name** of the program to confirm, so that a stray click cannot stop them.
@@ -143,9 +143,9 @@ An unknown option prints the help and exits with an error.
 
 ## Troubleshooting
 
-- **"Collector not running" banner**: start it with `kernelpulse-collector --install-autostart`, then close and reopen your session, or run `kernelpulse-collector` once.
-- **"The collector running is from another version" (version mismatch)**: the window and the collector must be the same version. Restart the collector: close your session and open it again, or stop `kernelpulse-collector` and start it again. Meanwhile the window works on its own and the curves come from the database only.
-- **"Collector refused: unexpected program"**: another program answers where the collector should. Close it, or reinstall KernelPulse from its official page, then restart KernelPulse.
+- **Banner saying that the collector is not running**: start it with `kernelpulse-collector --install-autostart`, then close and reopen your session, or run `kernelpulse-collector` once.
+- **Banner "The collector running is from another version of KernelPulse: local mode, history curves from the database only." (version mismatch)**: the window and the collector must be the same version. Restart the collector: close your session and open it again, or stop `kernelpulse-collector` and start it again. Meanwhile the window works on its own and the curves come from the database only.
+- **Banner saying that the collector was refused as an unexpected program**: another program answers where the collector should. Close it, or reinstall KernelPulse from its official page, then restart KernelPulse.
 - **A process cannot be closed**: you may lack the rights (a program of another user or of the system). The confirmation or the error window says so; do not run KernelPulse with more rights than needed.
 - **Writing to disk fails**: the measurements stay in memory and the collector retries by itself. Free some disk space, check that the history folder can be written to, or press **Write now** once it is fixed.
 - **AI analysis fails**: check the provider and the key in Settings, "AI analysis", your network connection, and that `claude` is installed if you use Claude Code.
