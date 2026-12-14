@@ -6,6 +6,8 @@ English | [Français](FEATURES.fr.md)
 
 *Updated 13 December 2026: the follow-up **lot 1b** (batched writes, usage help, guided tour; [plan](superpowers/plans/2026-12-13-lot1b.md)) is specified below (H11, H16–H18, J9, section L). Every line it adds is ⬜: nothing is implemented yet. “Lot 1b” designates this follow-up lot, not the sub-lot “1b — Retention” of the roadmap.*
 
+*Updated 14 December 2026: the **lot 1c** (alert and notification noise, simple-mode rows; [plan](superpowers/plans/2026-12-13-lot1c.md)) is implemented and reviewed ([N7 measurement and review](perf/2026-lot1c-noise.md)): F11, F19, F20, F21 and M14 are ✅ (Linux; Windows compiled, not run).*
+
 This report lists the features planned for the process manager, states for each one its **current status**, the tool that inspired it, the **Linux / Windows support** and a suggested **priority**. It serves as the basis for deciding what comes next before writing new code.
 The comparative study of existing tools is in [ANALYSIS.md](ANALYSIS.md); the visual identity, theme and components are defined in the [design guide](DESIGN-GUIDE.md).
 
@@ -52,7 +54,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | C. Actions on processes | 2 | 2 | 7 | Signals and priority OK; affinity, ionice, privilege elevation, whole tree missing |
 | D. Process detail | 2 | 0 | 10 | Identity + graphs; the whole "inspection" part (files, network, DLL, signature) still to do |
 | E. History | 7 | 0 | 7 | Solid database; mainly missing the **background collection** and temporal replay |
-| F. Anomaly detection | 9 | 0 | 12 | 8 active rules; allowlist, notifications, security rules missing; F19–F21 (episodes, notification policy, rule precision) in lot 1c |
+| F. Anomaly detection | 13 | 0 | 8 | 8 active rules, episodes, notification policy and rule precision (lot 1c: F11, F19–F21); allowlist and security rules missing |
 | G. AI analysis | 5 | 1 | 12 | Claude API ready (not tested live); Gemini, Claude Code CLI, keychain, streaming, dialogue missing |
 | H. Interface | 4 | 1 | 13 | Including H15 ("not an antivirus" message) in lot 1; H11 and H16–H18 (help, guided tour, user guide) in lot 1b |
 | I. Platforms & distribution | 2 | 0 | 9 | Local Windows compilation never done; CI abandoned |
@@ -176,7 +178,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F8 | Child explosion (fork bomb) | ✅ | ✓ | ✓ | — |
 | F9 | Adjustable thresholds + logging in the database | ✅ | ✓ | ✓ | — |
 | F10 | **Allowlist / ignore** a program or a rule (e.g. compiler, video encoder) — **tied to the binary: path + signed publisher, or path + SHA-256, never the name alone** (a renamed or replaced binary does not inherit the exemption; an update from the same publisher keeps it); see **N3** | ⬜ | | | **P1** |
-| F11 | Desktop notifications on critical anomaly — **with a policy** (see F20): global cap, digest, persistent per-program cooldown, grace period, presets, snooze | ⬜ (basic version done in T20) | | | P1 (lot 1c) |
+| F11 | Desktop notifications on critical anomaly — **with a policy** (see F20): global cap, digest, persistent per-program cooldown, grace period, presets, snooze | ✅ | ✓ | ✓ | P1 (lot 1c) |
 | F12 | Security rules: executable deleted from disk, launched from `/tmp` or `%TEMP%`, unexpected parent, unusual listening port (**"name imitating a system binary" brought forward to lot 1: N2**) | ⬜ | | | P2 |
 | F13 | Reference behaviour learned from history (unusual deviation for **this** program) | ⬜ | | | P2 |
 | F14 | System saturation: runaway swap, OOM killer (kernel log) | ⬜ | | | P2 |
@@ -184,9 +186,9 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F16 | Custom rules (combined conditions) | ⬜ | | | P3 |
 | F17 | Health score per program | ⬜ | | | P3 |
 | F18 | Optional automatic actions (lower priority, kill) on rule | ⬜ | | | P3 |
-| F19 | **Anomaly episodes with hysteresis**: an anomaly is identified by program (name + executable path), not by PID, and ends only after a quiet delay; today a PID that changes every cycle makes a "new" anomaly every cycle (≈ 800 per hour measured for a harmless `sleep` loop) | ⬜ | ✓ | ✓ | **P1** (lot 1c, N2) |
-| F20 | **Notification policy**: ≤ 3 desktop notifications per 10 min then one digest, never twice for the same episode, state kept across restarts, 5 min grace after start / resume, presets Silent / Balanced / Detailed, per-kind switches, snooze; an impersonation alert is never delayed, grouped or silenced by these rules | ⬜ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
-| F21 | **Rule precision**: quick-exit loops under a shell are Info, under a service manager Warning; short-lived tools excused **by path**, never by name; bursts of new applications from one folder grouped in one episode; grouped display (Problems tab, alert feed) with Info hidden by default | ⬜ | ✓ | ✓ | **P1** (lot 1c, N3, N6) |
+| F19 | **Anomaly episodes with hysteresis**: an anomaly is identified by program (name + executable path), not by PID, and ends only after a quiet delay; today a PID that changes every cycle makes a "new" anomaly every cycle (≈ 800 per hour measured for a harmless `sleep` loop) | ✅ | ✓ | ✓ | **P1** (lot 1c, N2) |
+| F20 | **Notification policy**: ≤ 3 desktop notifications per 10 min then one digest, never twice for the same episode, state kept across restarts, 5 min grace after start / resume, presets Silent / Balanced / Detailed, per-kind switches, snooze; an impersonation alert is never delayed, grouped or silenced by these rules | ✅ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
+| F21 | **Rule precision**: quick-exit loops under a shell are Info, under a service manager Warning; short-lived tools excused **by path**, never by name; bursts of new applications from one folder grouped in one episode; grouped display (Problems tab, alert feed) with Info hidden by default | ✅ | ✓ | ✓ | **P1** (lot 1c, N3, N6) |
 
 ## G. AI analysis
 
@@ -287,7 +289,7 @@ user; full comparison and design: [APPCONTROL.md](APPCONTROL.md). Everything is 
 | M11 | Customisable dashboard | ⬜ | 3 |
 | M12 | Global keyboard shortcut | ⬜ | 3 |
 | M13 | Local read-only MCP server (query the history with your AI assistant, including Claude Code) — **hardened: see N11** (disabled by default, access token, read log, same masking as for the AI) | ⬜ | 3 |
-| M14 | Simple mode rows: **sub-process count** per program (descendants of any name) and a clear **Kill** button on every row (confirmation, protected programs need the typed name; "Close" stays in the sheet) | ⬜ | 1 (lot 1c, S1) |
+| M14 | Simple mode rows: **sub-process count** per program (descendants of any name) and a clear **Kill** button on every row (confirmation, protected programs need the typed name; "Close" stays in the sheet) | ✅ | 1 (lot 1c, S1) |
 
 ## J. Retention and data export
 
