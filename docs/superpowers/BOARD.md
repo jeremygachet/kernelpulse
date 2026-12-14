@@ -142,15 +142,15 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 1 |
-| Prêt | 0 |
+| Backlog | 0 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 14 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 15 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 14 / 16**
+**Fusionné : 15 / 16**
 
 ### Règles du lot 1b
 
@@ -203,13 +203,13 @@ Points ouverts pour Jeremy (détail dans le plan) :
 |---|---|---|---|---|---|---|---|---|---|
 | W7 | Révision du schéma d'écriture (index, plafond du tampon, `known_executables`, maintenance) | Opus high | M | W4, W5 | Fusionné | lot1b-W7-write-schema | efc45cc..ad57a57 | 2026-12-13 22:21 | fusion 264b3da |
 | W6 | Mesure des écritures (3 préréglages), recalibrage de l'estimation, mise à jour de la documentation | Sonnet low | S | W4, W5, W7 | Fusionné | lot1b-W6-write-measurements | fusion a5e8994 | 2026-12-14 02:19 | 410 Mo/j à 5 min (961 avant W7) ; budget révisé 50 → 520 Mo/j (>10× l'objectif initial) ; gate bench et BUILD alignés |
-| U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | En revue (agent neuf) | lot1b-U5-user-guide | — | 2026-12-14 02:44 | guide FR/EN + --help/--version ; relecture en cours |
+| U5 | Guide d'utilisation FR/EN + `--help` / `--version` des deux binaires | Sonnet low | S | G3, W4, W6 | Fusionné | lot1b-U5-user-guide | fusion fa880ae | 2026-12-14 02:53 | guide FR/EN + --help/--version (-h/-V) ; check complet vert |
 
 ### Vague B6
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | Backlog | lot1b-Z1-review | — | — | Relecteur Opus medium ; tentatives adverses consignées ; ajoute R10–R14 à QUALITY-STRATEGY § 3 |
+| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | Prêt | lot1b-Z1-review | — | 2026-12-14 02:53 | Relecteur Opus medium ; tentatives adverses consignées ; ajoute R10–R14 à QUALITY-STRATEGY § 3 |
 
 ## Lot 1c
 
@@ -526,3 +526,5 @@ Le plus récent en dernier.
 - 2026-12-14 02:19 — U5 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-14 02:19 — U5 : Prêt → En cours (agent)
 - 2026-12-14 02:44 — U5 : En cours (agent) → En revue (agent neuf)
+- 2026-12-14 02:53 — U5 : En revue (agent neuf) → Fusionné (U5 fusionnée (fa880ae) ; Z1 lancée)
+- 2026-12-14 02:53 — Z1 : Backlog → Prêt (dépendances fusionnées)
