@@ -61,7 +61,9 @@
 - **Actions** : terminer, tuer, interrompre, recharger (SIGHUP), suspendre et reprendre ; changement de priorité (`nice` sous Linux, classe de priorité sous Windows) ; un arbre de processus entier ou toutes les instances d'un programme. Chaque action demande confirmation (nom à saisir pour les programmes protégés), et la cible est revérifiée pour ne jamais atteindre un PID réutilisé.
 - **Interface** : anglais et français, thème sombre, clair ou système, taille de texte réglable.
 
-Raccourcis : `F3` / `Ctrl+F` recherche, `F5` arbre, `F6` inverser le tri, `Suppr` terminer, `F9` tuer, clic droit sur une ligne pour le menu d'actions. La liste complète des fonctionnalités et leur état se trouvent dans [docs/FEATURES.fr.md](docs/FEATURES.fr.md).
+Raccourcis : `F1` aide, `F3` / `Ctrl+F` recherche, `F5` arbre, `F6` inverser le tri, `Suppr` terminer, `F9` tuer.
+
+Clic droit sur une ligne pour le menu d'actions. L'utilisation de KernelPulse, pas à pas, est décrite dans le [guide d'utilisation](docs/USER-GUIDE.fr.md) ; les deux programmes répondent à `--help` et `--version`. La liste complète des fonctionnalités et leur état se trouvent dans [docs/FEATURES.fr.md](docs/FEATURES.fr.md).
 
 ## Comparaison
 

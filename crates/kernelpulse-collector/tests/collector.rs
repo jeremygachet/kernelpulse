@@ -6,9 +6,10 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use kernelpulse_collector::cli::{Parsed, parse};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
-use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env, parse_args};
+use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
@@ -197,7 +198,10 @@ fn usage_lists_the_autostart_actions() {
         "--uninstall-autostart",
         "--autostart-status",
     ] {
-        assert!(kernelpulse_collector::USAGE.contains(flag), "{flag}");
+        assert!(
+            kernelpulse_collector::cli::usage(kernelpulse_core::lang::Lang::En).contains(flag),
+            "{flag}"
+        );
     }
 }
 
@@ -625,15 +629,15 @@ fn no_gui_dependency() {
 #[test]
 fn arguments_are_parsed_strictly() {
     let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(parse_args(&args(&[])), Ok(Cli::default()));
+    assert_eq!(parse(&args(&[])), Ok(Parsed::Run(Cli::default())));
     assert_eq!(
-        parse_args(&args(&["--foreground", "--once"])),
-        Ok(Cli {
+        parse(&args(&["--foreground", "--once"])),
+        Ok(Parsed::Run(Cli {
             foreground: true,
             once: true
-        })
+        }))
     );
-    assert!(parse_args(&args(&["--bogus"])).is_err());
+    assert!(parse(&args(&["--bogus"])).is_err());
 }
 
 #[test]
