@@ -294,6 +294,12 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - elle propose, sans l'imposer, de supprimer aussi l'historique, les réglages et les clés d'API du trousseau ; par défaut les données sont conservées ;
   - KernelPulse apparaît dans « Applications installées » (Windows) ;
   - procédure manuelle documentée dans `docs/BUILD.md` et `docs/BUILD.fr.md` en attendant l'installateur.
+- **2026-12-14 — Mode simple : en-têtes de colonne et tri par colonne dans la liste « Applications »** (`gui/ui/simple/app_list.rs`, `simple/mod.rs`). Constat : la liste n'a pas d'en-têtes (Application et éditeur, Processus, Signature, Impact, Description, action « Tuer ») et son ordre est fixe (impact, puis CPU, puis mémoire, puis nom ; `app_list.rs`, `rows.sort_by`). Attendu :
+  - une ligne d'en-têtes alignée sur les colonnes, qui reste visible au défilement ;
+  - clic sur un en-tête = tri par cette colonne, second clic = ordre inverse, indicateur de sens (flèche) ; colonnes triables : nom, nombre de processus, signature, impact ; la description et « Tuer » ne trient pas ;
+  - tri stable (départage par nom) et mémorisé entre deux lancements ; l'ordre actuel reste le défaut ;
+  - accessibilité : en-têtes au clavier, sens du tri annoncé au lecteur d'écran ; reprendre si possible le modèle de tri de la vue avancée (`SortKey`, `process_table.rs`) ;
+  - à articuler avec l'aperçu des consommations par ligne (même section) : ses colonnes CPU, mémoire, disque et réseau seront triables aussi.
 
 ## Procédure de mise à jour
 
@@ -560,3 +566,4 @@ Le plus récent en dernier.
 - 2026-12-14 10:25 — Section « À planifier » ajoutée : 4 demandes de Jeremy (analyse IA ; aperçu des consommations, menu par ligne et fiche détail du mode simple, inspirés d'AppControl), sans tâche ni statut ; compteurs inchangés
 - 2026-12-14 10:40 — « À planifier » : 2 demandes de Jeremy ajoutées (clic sur le nom du processus ; CPU et GPU dans la vue avancée) ; compteurs inchangés
 - 2026-12-14 15:20 — « À planifier » : demande de Jeremy ajoutée (désinstallation propre avec le futur installateur) ; compteurs inchangés
+- 2026-12-14 15:55 — « À planifier » : demande de Jeremy ajoutée (en-têtes de colonne et tri dans la liste du mode simple) ; compteurs inchangés
