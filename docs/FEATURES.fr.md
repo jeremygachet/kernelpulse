@@ -6,6 +6,8 @@
 
 *Mis à jour le 13 décembre 2026 : le **lot 1b** de suite (écritures groupées, aides d'utilisation, visite guidée ; [plan](superpowers/plans/2026-12-13-lot1b.md)) est spécifié ci-dessous (H11, H16–H18, J9, section L). Toutes les lignes qu'il ajoute sont ⬜ : rien n'est encore implémenté. « Lot 1b » désigne ce lot de suite, pas le sous-lot « 1b — Rétention » de la feuille de route.*
 
+*Mis à jour le 14 décembre 2026 : le **lot 1c** (bruit des alertes et des notifications, lignes du mode simple ; [plan](superpowers/plans/2026-12-13-lot1c.md)) est implémenté et relu ([mesure et revue N7](perf/2026-lot1c-noise.fr.md)) : F11, F19, F20, F21 et M14 sont ✅ (Linux ; Windows compilé, non exécuté).*
+
 Ce rapport recense les fonctionnalités visées pour le gestionnaire de processus, indique pour
 chacune son **état actuel**, l'outil qui l'a inspirée, la **prise en charge Linux / Windows** et une
 **priorité** proposée. Il sert de base pour décider de la suite avant d'écrire de nouveau code.
@@ -54,7 +56,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | C. Actions sur les processus | 2 | 2 | 7 | Signaux et priorité OK ; manquent affinité, ionice, élévation de droits, arbre entier |
 | D. Détail d'un processus | 2 | 0 | 10 | Identité + graphes ; tout le volet « inspection » (fichiers, réseau, DLL, signature) reste à faire |
 | E. Historique | 7 | 0 | 7 | Base solide ; manque surtout la **collecte en arrière-plan** et la relecture temporelle |
-| F. Détection d'anomalies | 9 | 0 | 12 | 8 règles actives ; manquent liste blanche, notifications, règles de sécurité ; F19–F21 (épisodes, politique de notification, précision des règles) au lot 1c |
+| F. Détection d'anomalies | 13 | 0 | 8 | 8 règles actives, épisodes, politique de notification et précision des règles (lot 1c : F11, F19–F21) ; manquent liste blanche et règles de sécurité |
 | G. Analyse IA | 5 | 1 | 12 | Claude API prêt (non testé en réel) ; manquent Gemini, Claude Code CLI, trousseau, streaming, dialogue |
 | H. Interface | 4 | 1 | 13 | Dont H15 (message « pas un antivirus ») au lot 1 ; H11 et H16–H18 (aide, visite guidée, guide d'utilisation) au lot 1b |
 | I. Plateformes & distribution | 2 | 0 | 9 | Compilation locale Windows jamais faite ; CI abandonnée |
@@ -178,7 +180,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | F8 | Explosion d'enfants (fork bomb) | ✅ | ✓ | ✓ | — |
 | F9 | Seuils réglables + journalisation en base | ✅ | ✓ | ✓ | — |
 | F10 | **Liste blanche / ignorer** un programme ou une règle (ex. compilateur, encodeur vidéo) — **liée au binaire : chemin + éditeur signé, ou chemin + SHA-256, jamais le nom seul** (un binaire renommé ou remplacé n'hérite pas de l'exemption ; une mise à jour du même éditeur la conserve) ; voir **N3** | ⬜ | | | **P1** |
-| F11 | Notifications bureau sur anomalie critique — **avec une politique** (voir F20) : plafond global, récapitulatif, délai persistant par programme, période de grâce, préréglages, suspension | ⬜ (version de base faite en T20) | | | P1 (lot 1c) |
+| F11 | Notifications bureau sur anomalie critique — **avec une politique** (voir F20) : plafond global, récapitulatif, délai persistant par programme, période de grâce, préréglages, suspension | ✅ | ✓ | ✓ | P1 (lot 1c) |
 | F12 | Règles de sécurité : exécutable supprimé du disque, lancé depuis `/tmp` ou `%TEMP%`, parent inattendu, port en écoute inhabituel (**« nom imitant un binaire système » avancé au lot 1 : N2**) | ⬜ | | | P2 |
 | F13 | Comportement de référence appris sur l'historique (écart inhabituel pour **ce** programme) | ⬜ | | | P2 |
 | F14 | Saturation système : swap qui s'emballe, OOM killer (journal du noyau) | ⬜ | | | P2 |
@@ -186,9 +188,9 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | F16 | Règles personnalisées (conditions combinées) | ⬜ | | | P3 |
 | F17 | Score de santé par programme | ⬜ | | | P3 |
 | F18 | Actions automatiques optionnelles (baisser la priorité, tuer) sur règle | ⬜ | | | P3 |
-| F19 | **Épisodes d'anomalie avec hystérésis** : une anomalie est identifiée par le programme (nom + chemin de l'exécutable), pas par un PID, et ne se termine qu'après un délai de calme ; aujourd'hui un PID qui change à chaque cycle crée une « nouvelle » anomalie à chaque cycle (≈ 800 par heure mesurées pour une boucle `sleep` inoffensive) | ⬜ | ✓ | ✓ | **P1** (lot 1c, N2) |
-| F20 | **Politique de notification** : ≤ 3 notifications du bureau par 10 min puis un récapitulatif, jamais deux fois pour le même épisode, état conservé entre les redémarrages, 5 min de grâce après démarrage ou reprise de veille, préréglages Silencieux / Équilibré / Détaillé, bascule par genre, suspension ; une alerte d'usurpation n'est jamais retardée, regroupée ni réduite au silence par ces règles | ⬜ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
-| F21 | **Précision des règles** : boucle de sorties rapides sous un shell = Info, sous un gestionnaire de services = Attention ; outils éphémères excusés **par chemin**, jamais par nom ; rafales d'applications nouvelles d'un même dossier regroupées en un épisode ; affichage regroupé (onglet Problèmes, fil d'alertes) avec les infos masquées par défaut | ⬜ | ✓ | ✓ | **P1** (lot 1c, N3, N6) |
+| F19 | **Épisodes d'anomalie avec hystérésis** : une anomalie est identifiée par le programme (nom + chemin de l'exécutable), pas par un PID, et ne se termine qu'après un délai de calme ; aujourd'hui un PID qui change à chaque cycle crée une « nouvelle » anomalie à chaque cycle (≈ 800 par heure mesurées pour une boucle `sleep` inoffensive) | ✅ | ✓ | ✓ | **P1** (lot 1c, N2) |
+| F20 | **Politique de notification** : ≤ 3 notifications du bureau par 10 min puis un récapitulatif, jamais deux fois pour le même épisode, état conservé entre les redémarrages, 5 min de grâce après démarrage ou reprise de veille, préréglages Silencieux / Équilibré / Détaillé, bascule par genre, suspension ; une alerte d'usurpation n'est jamais retardée, regroupée ni réduite au silence par ces règles | ✅ | ✓ | ✓ | **P1** (lot 1c, N4, N5) |
+| F21 | **Précision des règles** : boucle de sorties rapides sous un shell = Info, sous un gestionnaire de services = Attention ; outils éphémères excusés **par chemin**, jamais par nom ; rafales d'applications nouvelles d'un même dossier regroupées en un épisode ; affichage regroupé (onglet Problèmes, fil d'alertes) avec les infos masquées par défaut | ✅ | ⚠ chemins résolus des coreutils en Rust pas encore listés ([N7-01](perf/2026-lot1c-noise.fr.md)) | ✓ | **P1** (lot 1c, N3, N6) |
 
 ## G. Analyse IA
 
@@ -290,7 +292,7 @@ API du système et bibliothèques libres uniquement.
 | M11 | Tableau de bord personnalisable | ⬜ | 3 |
 | M12 | Raccourci clavier global | ⬜ | 3 |
 | M13 | Serveur MCP local en lecture seule (interroger l'historique avec son assistant IA, dont Claude Code) — **durci : voir N11** (désactivé par défaut, jeton d'accès, journal des lectures, même masquage que l'IA) | ⬜ | 3 |
-| M14 | Lignes du mode simple : **nombre de sous-processus** par programme (descendants, tous noms) et **bouton « Tuer »** clair sur chaque ligne (confirmation, programmes protégés : nom saisi ; « Fermer » reste dans la fiche) | ⬜ | 1 (lot 1c, S1) |
+| M14 | Lignes du mode simple : **nombre de sous-processus** par programme (descendants, tous noms) et **bouton « Tuer »** clair sur chaque ligne (confirmation, programmes protégés : nom saisi ; « Fermer » reste dans la fiche) | ✅ | 1 (lot 1c, S1) |
 
 ## J. Rétention et export des données
 
