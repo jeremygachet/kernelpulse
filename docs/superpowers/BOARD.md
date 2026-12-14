@@ -145,12 +145,12 @@ Plan : [lot 1b](plans/2026-12-13-lot1b.md). Le lot 1b (15 tâches : 5 S + 10 M) 
 | Backlog | 0 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 15 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 16 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 15 / 16**
+**Fusionné : 16 / 16**
 
 ### Règles du lot 1b
 
@@ -209,7 +209,7 @@ Points ouverts pour Jeremy (détail dans le plan) :
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | En revue (agent neuf) | lot1b-Z1-review | — | 2026-12-14 05:00 | 1 important (borne mémoire du tampon, déjà révisée au plan ?), 6 mineurs ; A/B sans régression ; relecteur Opus medium |
+| Z1 | Revue du lot 1b : sécurité, globale, non-régression des budgets | Opus high | M | toutes les autres (W1–W6, U1–U5, G1–G3) | Fusionné | lot1b-Z1-review | fusion 548ce1f | 2026-12-14 05:12 | 0 critique, 0 important, 7 mineurs + 3 mineurs de relecture (B1–B3, doc) ; A/B collecteur sans régression ; A/B interface fenêtre visible à refaire (FU-Z1-08, session verrouillée) ; gitleaks à traiter avant T27 (Z1-04) |
 
 ## Lot 1c
 
@@ -219,8 +219,8 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 1 |
-| Prêt | 0 |
+| Backlog | 0 |
+| Prêt | 1 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 7 |
@@ -271,7 +271,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Backlog | lot1c-N7-review | — | — | Mesure de 2 h avec dossiers de données et de réglages jetables ; budgets B1–B4 ; arrêt et rapport si un budget n'est pas tenu |
+| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Prêt | lot1c-N7-review | — | 2026-12-14 05:12 | Mesure de 2 h avec dossiers de données et de réglages jetables ; budgets B1–B4 ; arrêt et rapport si un budget n'est pas tenu |
 
 ## Procédure de mise à jour
 
@@ -530,3 +530,5 @@ Le plus récent en dernier.
 - 2026-12-14 02:53 — Z1 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-14 02:53 — Z1 : Prêt → En cours (agent)
 - 2026-12-14 05:00 — Z1 : En cours (agent) → En revue (agent neuf)
+- 2026-12-14 05:12 — Z1 : En revue (agent neuf) → Fusionné (Z1 fusionnée (548ce1f), check complet vert ; lot 1b complet ; N7 lancée)
+- 2026-12-14 05:12 — N7 : Backlog → Prêt (dépendances fusionnées)
