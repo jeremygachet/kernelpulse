@@ -222,12 +222,12 @@ Plan : [lot 1c](plans/2026-12-13-lot1c.md). Le lot 1c (8 tâches : 1 S + 7 M) su
 | Backlog | 0 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 7 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 8 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 7 / 8**
+**Fusionné : 8 / 8**
 
 ### Règles du lot 1c
 
@@ -271,7 +271,7 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | En revue (agent neuf) | lot1c-N7-review | — | 2026-12-14 07:34 | B1–B4 tenus ; 821/h → 7–23/h ; 7 mineurs ; relecteur Opus medium |
+| N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Fusionné | lot1c-N7-review | fusion 96526d0 | 2026-12-14 07:45 | B1–B4 tenus ; 821/h → 7–23/h (≈19 000/j → 168–360/j) ; 1 important N7-02 (fausse usurpation pipewire-pulse, bloque une publication, antérieur au lot 1c), 6 mineurs ; dérive mémoire collecteur ≈0,9 Mo/h rattachée au point ouvert 11 |
 
 ## Procédure de mise à jour
 
@@ -534,3 +534,4 @@ Le plus récent en dernier.
 - 2026-12-14 05:12 — N7 : Backlog → Prêt (dépendances fusionnées)
 - 2026-12-14 05:12 — N7 : Prêt → En cours (agent)
 - 2026-12-14 07:34 — N7 : En cours (agent) → En revue (agent neuf)
+- 2026-12-14 07:45 — N7 : En revue (agent neuf) → Fusionné (N7 fusionnée (96526d0), check complet vert ; lots 1b et 1c complets)
