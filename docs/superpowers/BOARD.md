@@ -317,6 +317,14 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - coût à mesurer : balayage léger (cadence du collecteur), budgets CPU du collecteur et de l'interface respectés ;
   - aucun verdict : l'icône dit qu'un accès a lieu, pas s'il est légitime ; la fiche détail reprend le même historique d'accès ;
   - à articuler avec les en-têtes, le tri et les colonnes adaptatives de la liste (même section).
+- **2026-12-15 — Vue avancée, mode groupé : montrer les valeurs des instances dans les premières colonnes** (`gui/ui/process_table.rs`, `group_programs`, `group_row`). Constaté sur Windows (capture : lignes `msedgewebview2.exe (14)`, `claude.exe (12)`, `chrome.exe (58)`) : sur la ligne d'un programme, les colonnes PID, Utilisateur, NI et S restent vides ; `group_row` ne remplit que CPU, mémoire, threads, lecture, écriture et durée. Attendu :
+  - chaque cellule PID, Utilisateur, NI et S de la ligne groupée concatène les valeurs de ses instances, séparées par des virgules et sans doublon : un utilisateur commun aux 58 instances ne s'affiche qu'une fois. Les PID sont triés par ordre croissant ; les autres valeurs suivent l'ordre du premier PID qui les porte. Une valeur inconnue (utilisateur ou priorité non lus) est ignorée, et la cellule reste vide si aucune n'est connue ;
+  - 5 valeurs au plus. Au-delà, la cellule montre les 5 premières suivies de « … » (ex. `1204, 1288, 1302, 1410, 1502, …`). La cellule est aussi coupée par « … » quand sa largeur ne suffit pas ;
+  - après un survol d'au moins 1 s sur une cellule coupée (par le nombre de valeurs ou par la largeur), une infobulle affiche toutes ses valeurs, à la ligne, avec leur nombre en tête (« 58 PID »). Ce délai d'1 s ne s'applique qu'à ces cellules : le délai global d'egui (`style.interaction.tooltip_delay`) reste celui des autres infobulles. Il faut donc chronométrer le survol de chaque cellule, ou vérifier à la planification si egui 0.38 permet un délai par réponse. Le même contenu s'affiche au focus clavier et sert de libellé au lecteur d'écran, comme pour `help_icon` ;
+  - la colonne Commande reste vide : concaténées, des lignes de commande longues seraient illisibles. À confirmer avec Jeremy ;
+  - le calcul (valeurs distinctes, limite, texte affiché, texte complet) se fait dans une fonction pure, testée sans interface. Il est fait une fois à la construction du groupe (`group_programs`), pas à chaque image, pour respecter le budget CPU de l'interface ;
+  - le tri ne change pas (`compare_groups`) : PID trie par le plus petit PID, et Utilisateur, NI et S trient par nom de programme ;
+  - les textes (séparateur, en-tête de l'infobulle) sont traduits en français et en anglais dans les catalogues.
 
 ## Procédure de mise à jour
 
@@ -586,3 +594,4 @@ Le plus récent en dernier.
 - 2026-12-14 15:55 — « À planifier » : demande de Jeremy ajoutée (en-têtes de colonne et tri dans la liste du mode simple) ; compteurs inchangés
 - 2026-12-14 16:50 — « À planifier » : 2 demandes de Jeremy ajoutées (bouton « Tuer » qui chevauche quand la fenêtre est étroite ; choix de la période affichée en mode simple et avancé) ; compteurs inchangés
 - 2026-12-14 17:05 — « À planifier » : demande de Jeremy ajoutée (icônes d'accès caméra, micro, position, réseau sur chaque ligne du mode simple ; dépend de M9 et D3) ; compteurs inchangés
+- 2026-12-15 09:24 — « À planifier » : demande de Jeremy ajoutée (valeurs des instances concaténées dans les premières colonnes du mode groupé de la vue avancée, 5 au plus, infobulle complète après 1 s de survol) ; compteurs inchangés
