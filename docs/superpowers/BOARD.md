@@ -325,6 +325,21 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - le calcul (valeurs distinctes, limite, texte affiché, texte complet) se fait dans une fonction pure, testée sans interface. Il est fait une fois à la construction du groupe (`group_programs`), pas à chaque image, pour respecter le budget CPU de l'interface ;
   - le tri ne change pas (`compare_groups`) : PID trie par le plus petit PID, et Utilisateur, NI et S trient par nom de programme ;
   - les textes (séparateur, en-tête de l'infobulle) sont traduits en français et en anglais dans les catalogues.
+- **2026-12-17 — Réglages : appliquer chaque réglage au clic, revoir la présentation, un mode simple et un mode avancé par partie** (`gui/ui/settings_view.rs`, `retention_view.rs`, `ui/mod.rs` `sync_theme`). Constaté sur Windows : choisir « Sombre » ne change pas le thème. Cause trouvée à la lecture du code : la page modifie un brouillon (`App::settings_draft`), appliqué seulement par le bouton « Appliquer et enregistrer », placé tout en bas sous l'Analyse IA et donc invisible ; `sync_theme` ne lit que les réglages appliqués. Seules la langue et la mise en pause des notifications s'appliquent tout de suite ; tout le reste attend ce bouton (thème, taille du texte, collecte, conservation, écriture sur disque, seuils, notifications, IA). Proposition validée par Jeremy pour la todo :
+  - **application immédiate** : chaque contrôle applique et enregistre le réglage (fichier de réglages et rechargement par le collecteur, `reload_settings`) dès qu'il change ; les curseurs au relâchement (pas pendant le glissement : le texte changerait de taille sous la souris et le fichier serait réécrit à chaque image) ; les champs de saisie à la validation ou à la perte du focus. Le bouton « Appliquer et enregistrer » disparaît ; un retour discret confirme l'enregistrement, et une erreur d'écriture est signalée. La clé d'API garde son bouton « Enregistrer » (secret) ;
+  - **confirmation pour ce qui supprime des données** : raccourcir une durée de conservation ou baisser le plafond de taille ouvre une fenêtre qui dit ce qui sera supprimé au prochain nettoyage, avec Annuler ; « Purger maintenant » garde sa confirmation ;
+  - **« Valeurs par défaut »** devient un « Rétablir les valeurs par défaut » par partie ;
+  - **présentation** : liste des parties à gauche, une carte par partie à droite (titre, une phrase d'explication, réglages simples) ; en bas de chaque carte, « Réglages avancés ▾ » déplie le détail ; ce volet est ouvert par défaut quand l'application est en mode avancé, et son état ouvert ou fermé est retenu ;
+  - **regroupement** (simple → avancé) :
+    - Apparence : thème, langue, taille du texte → aucun réglage avancé ;
+    - Collecte : préréglage « Réactivité » (Économe / Équilibré / Réactif, qui fixe `refresh_ms`, `persist_every_secs`, `memory_window_secs`) → actualisation, durée des graphes, une mesure toutes les…, processus par mesure ;
+    - Historique (Conservation et Écriture sur disque réunies) : préréglage Léger / Standard / Long terme, taille actuelle et estimée, Purger maintenant → tableau des durées, événements, anomalies, plafond de taille, délai d'écriture sur disque ;
+    - Alertes (les seuils) : préréglage « Sensibilité » (Faible / Normale / Élevée) → les 12 seuils rangés en CPU, mémoire, disque, processus ;
+    - Notifications : activer, préréglage, pause → types d'alertes ;
+    - Analyse IA : fournisseur, clé → modèle, programme en ligne de commande ;
+    - « Réactivité » et « Sensibilité » n'existent pas encore : les valeurs de chaque cran sont à définir à la planification (le cran du milieu reprend les valeurs par défaut actuelles) ; quand des valeurs avancées ne correspondent à aucun cran, le préréglage affiche « Personnalisé », comme pour la conservation ;
+  - **libellés à clarifier** : « Écriture de l'historique toutes les (s) » (`persist_every_secs`) désigne la fréquence d'une mesure enregistrée, pas l'écriture sur disque (`flush_interval_secs`, « Délai d'écriture ») ; à renommer, par exemple « Une mesure enregistrée toutes les… ». « Rafraîchissement (ms) » passe en secondes ;
+  - tests : chaque réglage modifié est appliqué sans action supplémentaire (thème sombre compris), une durée raccourcie demande confirmation et Annuler ne change rien, les préréglages retombent sur « Personnalisé » ; textes en français et en anglais.
 
 ## Procédure de mise à jour
 
@@ -595,3 +610,4 @@ Le plus récent en dernier.
 - 2026-12-14 16:50 — « À planifier » : 2 demandes de Jeremy ajoutées (bouton « Tuer » qui chevauche quand la fenêtre est étroite ; choix de la période affichée en mode simple et avancé) ; compteurs inchangés
 - 2026-12-14 17:05 — « À planifier » : demande de Jeremy ajoutée (icônes d'accès caméra, micro, position, réseau sur chaque ligne du mode simple ; dépend de M9 et D3) ; compteurs inchangés
 - 2026-12-15 09:24 — « À planifier » : demande de Jeremy ajoutée (valeurs des instances concaténées dans les premières colonnes du mode groupé de la vue avancée, 5 au plus, infobulle complète après 1 s de survol) ; compteurs inchangés
+- 2026-12-17 14:19 — « À planifier » : demande de Jeremy ajoutée (réglages appliqués au clic, thème sombre compris ; nouvelle présentation ; mode simple et avancé par partie) ; compteurs inchangés
