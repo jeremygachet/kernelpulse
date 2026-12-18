@@ -247,6 +247,16 @@ impl App {
 
     /// Removes the ignore rule at `index`: its program is reported again.
     pub fn remove_ignore_rule(&mut self, index: usize) {
+        let removed = self
+            .settings
+            .read()
+            .ok()
+            .and_then(|s| s.ignore.get(index).cloned());
+        if let Some(rule) = removed
+            && let Ok(mut g) = self.collector.shared.lock()
+        {
+            g.remove_ignore_rule(&rule);
+        }
         self.update_ignore_rules(|rules| {
             if index < rules.len() {
                 rules.remove(index);

@@ -796,14 +796,22 @@ impl Group {
         } else {
             self.total += 1;
             if self.members.len() >= MAX_GROUP_MEMBERS {
-                // The latest member is always remembered: it is the one the alert shows. It
-                // takes the place of the oldest signed program, or else of the oldest one.
-                let at = self
+                // The newcomer takes the place of the oldest signed program. With none, an
+                // unsigned newcomer takes the oldest slot; a signed one is only counted: an
+                // unsigned program is never pushed out by a signed one.
+                match self
                     .members
                     .iter()
                     .position(|m| m.severity < Severity::Warning)
-                    .unwrap_or(0);
-                self.members.remove(at);
+                {
+                    Some(at) => {
+                        self.members.remove(at);
+                    }
+                    None if member.severity >= Severity::Warning => {
+                        self.members.remove(0);
+                    }
+                    None => return,
+                }
             }
         }
         self.members.push(member);
@@ -833,6 +841,14 @@ impl Group {
             e.start_time = last.start_time;
             e.anomaly.pid = last.pid;
             e.anomaly.name = last.name.clone();
+        } else {
+            // Only counted programs are left: the alert stands for none that is known, so it
+            // carries the identity of none (least of all an ignored one). Their severity may be
+            // a warning, so the group stays rather than hide an unsigned program.
+            e.exe = None;
+            e.start_time = 0;
+            e.anomaly.pid = 0;
+            e.anomaly.name.clone_from(&self.dir);
         }
         e.anomaly.severity = self.worst;
         e.anomaly.message = match self.members.last() {
@@ -1038,15 +1054,23 @@ impl Analyzer {
     /// lone program is dropped.
     pub fn hide_program(&mut self, h: &History, rule: &IgnoreRule) {
         let os = self.os;
+        // The groups as the alerts show them, to find them again once recomputed.
+        let groups: Vec<(EpisodeKey, Pid, AnomalyKind, f64)> = self
+            .episodes
+            .iter()
+            .filter(|(_, e)| e.group.is_some())
+            .map(|(k, e)| (k.clone(), e.anomaly.pid, e.anomaly.kind, e.since))
+            .collect();
         Self::prune(&mut self.episodes, |exe, kind| {
             exe.is_some_and(|p| rule.path_matches(p, os)) && rule.covers(kind)
         });
         let episodes = &self.episodes;
         self.active.retain_mut(|a| {
-            if let Some(e) = episodes
-                .values()
-                .find(|e| e.group.is_some() && e.anomaly.kind == a.kind && e.since == a.since)
-            {
+            let group = groups
+                .iter()
+                .find(|(_, pid, kind, since)| *pid == a.pid && *kind == a.kind && *since == a.since)
+                .and_then(|(key, ..)| episodes.get(key));
+            if let Some(e) = group {
                 *a = e.anomaly.clone();
                 return true;
             }
@@ -3330,11 +3354,20 @@ mod tests {
         let mut running = Vec::new();
         for i in 0..70 {
             running.push(tool_in(DEPS, i));
-            let sig = if i < 64 { Signature::Unsigned } else { signed() };
+            let sig = if i < 64 {
+                Signature::Unsigned
+            } else {
+                signed()
+            };
             let found = vec![new_app(&running[i as usize], &sig, rig.ts)];
             admit_new(&mut rig, running.clone(), found);
         }
-        let g = rig.a.episodes.values().find_map(|e| e.group.as_ref()).unwrap();
+        let g = rig
+            .a
+            .episodes
+            .values()
+            .find_map(|e| e.group.as_ref())
+            .unwrap();
         assert_eq!(g.total, 70);
         assert!(g.members.iter().all(|m| m.severity == Severity::Warning));
         assert_eq!(g.worst, Severity::Warning);

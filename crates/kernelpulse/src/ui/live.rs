@@ -437,6 +437,11 @@ impl Shared {
         }
     }
 
+    /// Stops hiding for the rule the user just removed.
+    pub fn remove_ignore_rule(&mut self, rule: &IgnoreRule) {
+        self.recent_ignores.retain(|(r, _)| r != rule);
+    }
+
     /// Hides at once what the new ignore rule `rule` covers, and keeps hiding it for
     /// [`IGNORE_GRACE`] from `now` when the collector's alerts are applied.
     pub fn hide_program(&mut self, rule: &IgnoreRule, now: Instant) {
@@ -461,9 +466,8 @@ impl Shared {
         match view.anomalies {
             Some(active) => {
                 self.analyzer.active = active;
-                // A rule the user removed meanwhile, or one past its delay, hides nothing.
-                self.recent_ignores
-                    .retain(|(rule, until)| *until > now && cfg.ignore.contains(rule));
+                // `cfg` may predate the click: a rule is forgotten by its removal or its delay.
+                self.recent_ignores.retain(|(_, until)| *until > now);
                 for (rule, _) in &self.recent_ignores {
                     self.analyzer.hide_program(&self.history, rule);
                 }
