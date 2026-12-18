@@ -59,7 +59,7 @@ fn text_of<'t>(node: &impl NodeT<'t>) -> String {
 }
 
 fn show_ai_section(h: &mut Harness<'static, App>) {
-    h.run();
+    common::wait_for_settings(h);
     h.get_by_label("Provider").scroll_to_me();
     h.run();
 }
@@ -359,7 +359,7 @@ fn blank_model_falls_back_to_default_on_save() {
         .ai_models
         .insert(ProviderKind::GeminiApi, String::new());
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
     harness
         .get_by_label_contains("Apply and save")
         .scroll_to_me();

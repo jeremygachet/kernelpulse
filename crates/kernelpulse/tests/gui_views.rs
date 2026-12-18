@@ -120,7 +120,7 @@ fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
     // The live settings differ from the defaults, so that a save that did not happen shows.
     app.settings.write().unwrap().refresh_ms = 2_000;
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
 
     harness
         .get_by_label_contains("Default values")
@@ -674,7 +674,7 @@ fn manual_purge_does_not_block_the_frame() {
     });
     app.maintenance = runner.clone();
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
 
     harness.get_by_label_contains("Purge now").click();
     harness.run();
