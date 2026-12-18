@@ -736,11 +736,17 @@ mod tests {
         // Long after, the collector is the authority again.
         shared.apply_at(both(), &cfg, now + IGNORE_GRACE + Duration::from_secs(1));
         assert_eq!(kinds(&shared).len(), 2);
-        // A rule the user removed meanwhile hides nothing.
+        // The message was read with the settings from before the click: still hidden.
         let mut shared = Shared::new(600.0);
         shared.apply_at(both(), &cfg, now);
         shared.hide_program(&rule(), now);
         shared.apply_at(both(), &Settings::default(), now + Duration::from_secs(5));
+        assert_eq!(kinds(&shared), vec![AnomalyKind::Impersonation]);
+        shared.apply_at(both(), &cfg, now + Duration::from_secs(6));
+        assert_eq!(kinds(&shared), vec![AnomalyKind::Impersonation]);
+        // A rule the user removes hides nothing at the next message.
+        shared.remove_ignore_rule(&rule());
+        shared.apply_at(both(), &Settings::default(), now + Duration::from_secs(7));
         assert_eq!(kinds(&shared).len(), 2);
     }
 }

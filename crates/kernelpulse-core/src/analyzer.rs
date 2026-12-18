@@ -3324,6 +3324,60 @@ mod tests {
     }
 
     #[test]
+    fn signed_newcomers_never_push_out_unsigned_members_of_a_full_group() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..70 {
+            running.push(tool_in(DEPS, i));
+            let sig = if i < 64 { Signature::Unsigned } else { signed() };
+            let found = vec![new_app(&running[i as usize], &sig, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let g = rig.a.episodes.values().find_map(|e| e.group.as_ref()).unwrap();
+        assert_eq!(g.total, 70);
+        assert!(g.members.iter().all(|m| m.severity == Severity::Warning));
+        assert_eq!(g.worst, Severity::Warning);
+    }
+
+    #[test]
+    fn a_count_only_alert_names_no_ignored_program() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..70 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &Signature::Unsigned, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let rules: Vec<_> = rig
+            .a
+            .episodes
+            .values()
+            .flat_map(|e| e.group.iter().flat_map(|g| g.members.iter()))
+            .map(|m| rule(&m.path, IgnoreBinding::Publisher("x".into()), None))
+            .collect();
+        rig.cfg = settings_with(rules);
+        rig.step(5.0, running);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].pid, 0);
+        assert!(!apps[0].name.starts_with("tool-"), "{}", apps[0].name);
+        assert_eq!(apps[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn hide_program_recomputes_the_group_it_shows_even_when_the_shown_member_goes() {
+        let (mut rig, running) = group_of_three();
+        let r = ignore_tool(2).ignore.remove(0);
+        rig.a.hide_program(&rig.h, &r);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert_ne!(apps[0].pid, running[2].pid);
+        assert!(apps[0].message.contains("2 new programs"));
+    }
+
+    #[test]
     fn members_seen_more_than_ten_minutes_apart_are_separate_episodes() {
         let mut rig = Rig::new();
         let first = tool_in(DEPS, 0);
