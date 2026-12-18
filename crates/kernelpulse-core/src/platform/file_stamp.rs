@@ -79,7 +79,7 @@ mod imp {
         }
         // SAFETY: both structures are plain data that the calls fill in; `handle` is valid and
         // closed exactly once below.
-        let result = unsafe {
+        unsafe {
             let mut basic: FILE_BASIC_INFO = std::mem::zeroed();
             let basic_ok = GetFileInformationByHandleEx(
                 handle,
@@ -97,8 +97,7 @@ mod imp {
                     (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
                 )),
             )
-        };
-        result
+        }
     }
 }
 

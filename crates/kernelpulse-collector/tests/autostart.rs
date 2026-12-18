@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 /// "temp" folder that the injected policy declares dangerous.
 struct Fixture {
     _root: tempfile::TempDir,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     safe: PathBuf,
     bad: PathBuf,
     config: PathBuf,
@@ -59,6 +60,7 @@ impl Fixture {
         self.autostart_for(&self.exe)
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn desktop_file(&self) -> PathBuf {
         self.desktop.join("kernelpulse-collector.desktop")
     }
@@ -68,6 +70,7 @@ impl Fixture {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn exec_line(path: &Path) -> String {
     fs::read_to_string(path)
         .expect("read desktop file")
@@ -101,7 +104,18 @@ fn uninstall_removes_entry() {
     a.uninstall().expect("second uninstall");
 }
 
-#[cfg(target_os = "linux")]
+/// The entry goes to the injected folder on every system: on Windows these tests must never reach
+/// the real `Run` key, which belongs to the collector installed on the machine.
+#[test]
+fn the_entry_goes_to_the_injected_folder() {
+    let f = Fixture::new();
+    let entries = || fs::read_dir(&f.desktop).unwrap().count();
+    f.autostart().install().expect("install");
+    assert_eq!(entries(), 1);
+    f.autostart().uninstall().expect("uninstall");
+    assert_eq!(entries(), 0);
+}
+
 #[test]
 fn status_reports_state() {
     let f = Fixture::new();
