@@ -44,13 +44,21 @@ for name in kernelpulse kernelpulse-collector; do
 #!/bin/sh
 case ${1-} in
 --version) echo "kernelpulse-collector 9.8.7"; exit 0 ;;
---autostart-status) echo "autostart: ${KP_TEST_STATUS:-not installed}"; exit 0 ;;
+'') set -- started ;;
 esac
 echo "$*" >>"$KP_TEST_LOG"
 exit "${KP_TEST_EXIT:-0}"
 FAKE
     chmod 755 "$src/$name"
 done
+newer="$root/newer"
+mkdir -p "$newer"
+for name in kernelpulse kernelpulse-collector; do
+    sed 's/9\.8\.7/9.9.0/' "$src/$name" >"$newer/$name"
+    chmod 755 "$newer/$name"
+done
+# Everything an update can change.
+state() { find "$prefix" -type f -exec cksum {} + | sort; }
 # A running program is recognised by its executable: a copy of the shell, waiting. Sets started.
 start() {
     cat /bin/sh >"$1.new"
@@ -82,19 +90,70 @@ run '' "$here/install.sh" --source "$src"
 check "install: $(cat "$root/out")" [ "$code" -eq 0 ]
 check "  the programs are there" [ -x "$prefix/bin/kernelpulse-collector" ]
 check "  so is the menu entry" grep -qF "Exec=\"$prefix/bin/kernelpulse\"" "$prefix/share/applications/kernelpulse.desktop"
-check "  the automatic start is left alone" [ ! -s "$KP_TEST_LOG" ]
+check "  the automatic start is left alone" [ "$(calls)" = "--refresh-autostart," ]
+
+# Updates that fail.
+before=$(state)
+mkdir "$prefix/bin/kernelpulse.new"
+run '' "$here/install.sh" --source "$newer"
+check "an obstacle is reported: $(cat "$root/out")" grep -q "Nothing was changed" "$root/out"
+rmdir "$prefix/bin/kernelpulse.new"
+start "$prefix/bin/kernelpulse-collector"
+mine=$started
+running=$(state)
+# A disk that fills up at the second copy.
+mkdir "$root/tools"
+cat >"$root/tools/cp" <<'CP'
+#!/bin/sh
+case $2 in */kernelpulse-collector.new) echo "No space left on device" >&2; exit 1 ;; esac
+exec /bin/cp "$@"
+CP
+chmod 755 "$root/tools/cp"
+saved=$PATH
+PATH="$root/tools:$PATH"
+run '' "$here/install.sh" --source "$newer"
+PATH=$saved
+check "a full disk is reported: $(cat "$root/out")" grep -q "Nothing was updated" "$root/out"
+check "  nothing was stopped" runs_from "$mine" "$prefix/bin/kernelpulse-collector"
+check "  the previous version is intact" [ "$(state)" = "$running" ]
+export KP_TEST_EXIT=1
+run '' "$here/install.sh" --source "$newer" --autostart
+unset KP_TEST_EXIT
+check "an automatic start that fails is reported: $(cat "$root/out")" [ "$code" -ne 0 ]
+check "  with the version in place" grep -q "Nothing was updated: .* is still in place" "$root/out"
+check "  the previous version is intact" [ "$(state)" = "$running" ]
+check "  its collector is started again" grep -q "collector started again" "$root/out"
+cp "$src/kernelpulse-collector" "$prefix/bin/kernelpulse-collector.new"
+mv -f "$prefix/bin/kernelpulse-collector.new" "$prefix/bin/kernelpulse-collector"
+check "  (back to the first version)" [ "$(state)" = "$before" ]
+
+# A first installation that fails leaves nothing.
+export KP_TEST_EXIT=1
+run '' "$here/install.sh" --source "$src" --prefix "$root/fresh"
+unset KP_TEST_EXIT
+check "a first installation that fails is reported" grep -q "Nothing was installed" "$root/out"
+check "  and leaves no file" [ -z "$(find "$root/fresh" -type f)" ]
+
+# The leftovers of an installation that the computer stopped halfway.
+mv "$prefix/bin/kernelpulse" "$prefix/bin/kernelpulse.old"
+echo half >"$prefix/lib/kernelpulse/common.sh.new"
 
 start "$root/other/bin/kernelpulse-collector"
 theirs=$started
-start "$prefix/bin/kernelpulse"
+start "$prefix/bin/kernelpulse-collector"
 mine=$started
-export KP_TEST_STATUS='installed (Ok)'
-run '' "$here/install.sh" --source "$src"
-unset KP_TEST_STATUS
+run '' "$here/install.sh" --source "$newer"
 check "update: $(cat "$root/out")" [ "$code" -eq 0 ]
-check "  the running program is stopped" not runs_from "$mine" "$prefix/bin/kernelpulse"
+check "  the running program is stopped" not runs_from "$mine" "$prefix/bin/kernelpulse-collector"
 check "  the one of another folder is not" runs_from "$theirs" "$root/other/bin/kernelpulse-collector"
-check "  the new hash is recorded" [ "$(calls)" = "--install-autostart," ]
+tries=0
+until grep -q started "$KP_TEST_LOG" || [ "$tries" -ge 100 ]; do
+    tries=$((tries + 1))
+    sleep 0.05
+done
+check "  the hash is recorded, then the collector runs again" [ "$(calls)" = "--refresh-autostart,started," ]
+check "  the new version is there" cmp -s "$newer/kernelpulse" "$prefix/bin/kernelpulse"
+check "  no temporary file is left" [ "$(find "$prefix" -type f | wc -l)" -eq 5 ]
 
 export KP_TEST_EXIT=1
 run '' "$prefix/lib/kernelpulse/uninstall.sh" --quiet
@@ -102,7 +161,8 @@ unset KP_TEST_EXIT
 check "uninstall reports a failure of the collector" [ "$code" -ne 0 ]
 check "  and can be started again" [ -e "$prefix/bin/kernelpulse-collector" ]
 
-touch "$prefix/bin/mine"
+touch "$prefix/bin/mine" "$prefix/bin/kernelpulse.new"
+mv "$prefix/bin/kernelpulse-collector" "$prefix/bin/kernelpulse-collector.old"
 run '' "$prefix/lib/kernelpulse/uninstall.sh"
 check "uninstall: $(cat "$root/out")" [ "$code" -eq 0 ]
 check "  the data is kept by default" [ "$(calls)" = "--uninstall," ]
