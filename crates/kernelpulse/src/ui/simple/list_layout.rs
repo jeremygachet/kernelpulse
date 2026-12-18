@@ -53,7 +53,7 @@ impl ListColumn {
             ListColumn::Signature | ListColumn::Impact if compact => 32.0,
             ListColumn::Signature => 96.0,
             ListColumn::Impact => 84.0,
-            ListColumn::Actions => 72.0,
+            ListColumn::Actions => 112.0,
         }
     }
 }

@@ -5,7 +5,9 @@
 pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
+mod events_window;
 pub mod list_layout;
+pub mod row_menu;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,7 +27,8 @@ use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
 use app_card::CardAction;
 use app_list::{AppRow, ListSort, ROW_HEIGHT, build_rows, signature_rank, sort_rows};
-use kernelpulse_core::actions::{Action, Scope};
+use events_window::EventsWindow;
+use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
 use kernelpulse_core::diag::activity::idle_capability;
@@ -33,6 +36,7 @@ use kernelpulse_core::history::store::Store;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Snapshot;
+use row_menu::RowAction;
 
 /// The command that makes the collector start with the user's session. The interface shows it
 /// and copies it; it never runs it (the interface starts no program).
@@ -282,6 +286,8 @@ pub struct SimpleUi {
     pub sort: ListSort,
     /// The rows in that order.
     ordered: Option<(OrderKey, Arc<[AppRow]>)>,
+    /// The "Events" window, while it is open.
+    events: Option<EventsWindow>,
 }
 
 impl SimpleUi {
@@ -300,6 +306,7 @@ impl SimpleUi {
             rows_builds: 0,
             sort: ListSort::default(),
             ordered: None,
+            events: None,
         }
     }
 
@@ -518,8 +525,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
 
-    let mut clicked: Option<String> = None;
-    let mut kill: Option<AppRow> = None;
+    let mut row_action: Option<(RowAction, AppRow)> = None;
     egui::CentralPanel::default().show(ui, |ui| {
         let simple = &mut app.simple;
         let top_app = |range| {
@@ -571,32 +577,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let identity =
                         simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
-                    let response =
-                        app_list::show_row(ui, &layout, row, &identity, lang, is_selected);
-                    if response.clicked {
-                        clicked = Some(row.name.clone());
-                    }
-                    if response.kill {
-                        kill = Some(row.clone());
+                    let action = app_list::show_row(ui, &layout, row, &identity, lang, is_selected);
+                    if let Some(action) = action {
+                        row_action = Some((action, row.clone()));
                     }
                 }
             });
     });
 
-    if let Some(name) = clicked {
-        app.simple.selected = Some(name);
+    if let Some((action, row)) = row_action {
+        apply_row_action(app, ui.ctx(), action, &row, lang);
     }
-    if let Some(row) = kill
-        && app.pending.is_none()
+    if let Some(events) = &mut app.simple.events
+        && (app.tour.is_active() || !events.show(ui.ctx()))
     {
-        // The program and everything it started, after a confirmation that counts them.
-        app.pending = Some(PendingAction::new(
-            row.rep_pid,
-            row.name.clone(),
-            row.rep_start_time,
-            Action::Kill,
-            Scope::GroupTree,
-        ));
+        app.simple.events = None;
     }
     if let Some((action, row)) = card_action {
         apply_card_action(app, action, &row);
@@ -657,6 +652,79 @@ fn severity_rank(s: Severity) -> u8 {
         Severity::Warning => 1,
         Severity::Critical => 2,
     }
+}
+
+fn apply_row_action(
+    app: &mut App,
+    ctx: &egui::Context,
+    action: RowAction,
+    row: &AppRow,
+    lang: Lang,
+) {
+    match action {
+        RowAction::Select => app.simple.selected = Some(row.name.clone()),
+        RowAction::Kill if app.pending.is_none() => {
+            // The program and everything it started, after a confirmation that counts them.
+            app.pending = Some(PendingAction::new(
+                row.rep_pid,
+                row.name.clone(),
+                row.rep_start_time,
+                Action::Kill,
+                Scope::GroupTree,
+            ));
+        }
+        RowAction::Kill => {}
+        RowAction::Priority(level) => {
+            let targets: Vec<ProcTarget> = match app.collector.shared.lock() {
+                Ok(g) => g
+                    .snapshot
+                    .processes
+                    .iter()
+                    .filter(|p| p.name == row.name && row.pids.contains(&p.pid))
+                    .map(ProcTarget::from_proc)
+                    .collect(),
+                Err(_) => return,
+            };
+            let name = shown_name(app, ctx, row, lang);
+            let word = tr!(level.label_key()).to_lowercase();
+            super::confirm::change_priority(app, &name, &targets, level.nice(), &word);
+        }
+        RowAction::Events => {
+            let (live, now) = match app.collector.shared.lock() {
+                Ok(g) => (
+                    g.history
+                        .events
+                        .iter()
+                        .filter(|e| e.name == row.name)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    g.snapshot.system.ts,
+                ),
+                Err(_) => return,
+            };
+            let title = shown_name(app, ctx, row, lang);
+            app.simple.events = Some(EventsWindow::open(
+                ctx,
+                app.db_path.clone(),
+                row.name.clone(),
+                title,
+                &live,
+                now,
+            ));
+        }
+        RowAction::OpenLocation => {
+            if let Some(exe) = &row.exe {
+                super::confirm::open_location(app, exe);
+            }
+        }
+    }
+}
+
+/// The name the list shows `row` with.
+fn shown_name(app: &mut App, ctx: &egui::Context, row: &AppRow, lang: Lang) -> String {
+    app.simple
+        .identity_for(ctx, &row.name, row.exe.as_deref(), lang)
+        .display_name
 }
 
 fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {

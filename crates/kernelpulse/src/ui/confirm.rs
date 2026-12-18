@@ -4,6 +4,8 @@
 //! The interface never calls the core directly: it goes through an [`ActionRunner`], so that
 //! tests can simulate the actions and count the calls.
 
+use std::path::Path;
+
 use eframe::egui::{self, Key, RichText};
 
 use super::help::next_step::{ErrorKind, with_next_step};
@@ -11,10 +13,11 @@ use super::{App, theme};
 use crate::tr;
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Protection, Scope, TreeReport, plan,
-    send_checked, send_group_checked, send_group_tree_checked, send_tree_checked,
+    send_checked, send_group_checked, send_group_tree_checked, send_tree_checked, set_priority,
 };
 use kernelpulse_core::config::Os;
 use kernelpulse_core::model::ProcInfo;
+use kernelpulse_core::platform::shell;
 
 /// A confirmed action, ready to be sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,15 @@ pub trait ActionRunner {
     fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan;
     /// Sends the action.
     fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError>;
+    /// Changes the priority of one process (a Unix `nice` value). Nothing is lost by it: it
+    /// needs no confirmation.
+    fn set_priority(&self, _target: &ProcTarget, _nice: i32) -> Result<(), ActionError> {
+        Err(ActionError::Unsupported)
+    }
+    /// Opens the folder that holds `exe`, in the file manager. `false` when it could not start.
+    fn open_location(&self, _exe: &Path) -> bool {
+        false
+    }
 }
 
 /// The PID of the interface itself (left out of every count and every stop).
@@ -105,6 +117,14 @@ impl ActionRunner for SystemActions {
                 typed,
             ),
         }
+    }
+
+    fn set_priority(&self, target: &ProcTarget, nice: i32) -> Result<(), ActionError> {
+        set_priority(target, nice)
+    }
+
+    fn open_location(&self, exe: &Path) -> bool {
+        shell::open_location(exe)
     }
 }
 
@@ -309,6 +329,42 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     if close {
         app.pending = None;
+    }
+}
+
+/// Gives every process of `targets` the priority `nice`, shown to the user as `level`, and says
+/// in the status bar what it did for the program `name`.
+pub fn change_priority(app: &mut App, name: &str, targets: &[ProcTarget], nice: i32, level: &str) {
+    let errors: Vec<ActionError> = targets
+        .iter()
+        .filter_map(|target| app.action_runner.set_priority(target, nice).err())
+        // A process that ended in the meantime is not a failure.
+        .filter(|e| *e != ActionError::ProcessGone)
+        .collect();
+    match errors.first() {
+        None => app.notify(
+            tr!("simple.menu.priority_set", name = name, level = level),
+            false,
+        ),
+        Some(e) if errors.len() == targets.len() => {
+            app.notify(format!("{name}: {}", error_text(e)), true);
+        }
+        Some(e) => app.notify(
+            tr!(
+                "common.result.partial",
+                failed = errors.len(),
+                total = targets.len(),
+                error = error_text(e)
+            ),
+            true,
+        ),
+    }
+}
+
+/// Opens the folder that holds `exe`, and says so when the file manager could not start.
+pub fn open_location(app: &mut App, exe: &str) {
+    if !app.action_runner.open_location(Path::new(exe)) {
+        app.notify(tr!("simple.menu.open_location_failed"), true);
     }
 }
 

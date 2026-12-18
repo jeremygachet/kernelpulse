@@ -30,6 +30,64 @@ pub fn icon_rgba(exe: &Path) -> Option<RgbaIcon> {
     imp::icon_rgba(exe)
 }
 
+/// Opens the folder that holds `file`, in the file manager. `false` when it could not start.
+pub fn open_location(file: &Path) -> bool {
+    use std::process::{Command, Stdio};
+
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        // The full path: a program named `explorer.exe` elsewhere on the search path is not it.
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let mut command = Command::new(Path::new(&root).join("explorer.exe"));
+        command.raw_arg(explorer_select_arg(file));
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let Some(folder) = file.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return false;
+        };
+        let mut command = Command::new("xdg-open");
+        command.arg(folder);
+        command
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            // Reaped on the side, so that the finished opener does not stay as a zombie.
+            std::thread::spawn(move || child.wait());
+        })
+        .is_ok()
+}
+
+/// Argument that makes the Windows explorer open the folder of `file` with the file selected.
+/// Quotes are dropped: no Windows path holds one, and one would end the argument early.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn explorer_select_arg(file: &Path) -> String {
+    format!("/select,\"{}\"", file.to_string_lossy().replace('"', ""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_cannot_leave_the_explorer_argument() {
+        assert_eq!(
+            explorer_select_arg(Path::new(r"C:\Program Files\a, b\x.exe")),
+            r#"/select,"C:\Program Files\a, b\x.exe""#
+        );
+        assert_eq!(
+            explorer_select_arg(Path::new(r#"C:\a" /root,"C:\x.exe"#)),
+            r#"/select,"C:\a /root,C:\x.exe""#
+        );
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;

@@ -14,6 +14,7 @@ use super::super::theme::{self, Level};
 use super::super::widgets::fmt_num;
 use super::app_card;
 use super::list_layout::{ListColumn, ListLayout};
+use super::row_menu::{self, RowAction};
 use crate::tr;
 use kernelpulse_core::actions::ChildIndex;
 use kernelpulse_core::config::Os;
@@ -289,21 +290,14 @@ pub fn kill_accessible_name(name: &str, subprocesses: usize) -> String {
     }
 }
 
+/// Smallest size of a click target (design guide: 32 px in simple mode).
+const TARGET: f32 = 32.0;
 /// Height of the row of headers.
 const HEADER_HEIGHT: f32 = 32.0;
 /// Margin at both ends of a row.
 const ROW_MARGIN: f32 = 8.0;
 /// Text size of the interface at 100 % (the widths of the columns are given for it).
 const BODY_SIZE: f32 = 13.0;
-
-/// What the user did on a row.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RowResponse {
-    /// The name was clicked (the application gets selected).
-    pub clicked: bool,
-    /// The Kill button was clicked (a confirmation follows).
-    pub kill: bool,
-}
 
 /// Share of the machine, in the language of the interface.
 pub fn percent_text(v: f32) -> String {
@@ -396,7 +390,7 @@ pub fn show_headers(ui: &mut egui::Ui, layout: &ListLayout, sort: ListSort) -> O
     clicked
 }
 
-/// Draws one row: what was clicked, the name and/or the Kill button.
+/// Draws one row. A click anywhere on it selects the application, a right click opens its menu.
 pub fn show_row(
     ui: &mut egui::Ui,
     layout: &ListLayout,
@@ -404,12 +398,18 @@ pub fn show_row(
     identity: &AppIdentity,
     lang: kernelpulse_core::lang::Lang,
     selected: bool,
-) -> RowResponse {
+) -> Option<RowAction> {
     let t = theme::current(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ROW_HEIGHT),
-        egui::Sense::hover(),
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), ROW_HEIGHT));
+    // Not focusable: the name, a button, is the stop of the keyboard on the row.
+    let background = ui.interact(
+        rect,
+        ui.scope_id().with((&row.name, "row")),
+        egui::Sense::CLICK,
     );
+    if !selected && ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(rect, 0.0, t.surface_alt);
+    }
     if selected {
         ui.painter().rect_filled(rect, 0.0, t.selection);
         let bar = egui::Rect::from_min_size(
@@ -418,13 +418,14 @@ pub fn show_row(
         );
         ui.painter().rect_filled(bar, 0.0, t.accent);
     }
-    let mut response = RowResponse::default();
+    let mut action = None;
+    let mut whole = background;
     // The cells are drawn from left to right, so the tab order follows the visual order.
     for &(column, range) in layout.cells() {
         let mut cell = cell_ui(ui, rect, range, (&row.name, column));
         let ui = &mut cell;
         match column {
-            ListColumn::App => response.clicked = app_cell(ui, identity),
+            ListColumn::App => whole = whole.union(app_cell(ui, identity)),
             ListColumn::Processes => processes_cell(ui, row, layout.compact),
             ListColumn::Signature if layout.compact => {
                 let (level, word) = app_card::signature_badge(&identity.signature);
@@ -453,10 +454,18 @@ pub fn show_row(
                     ui.add(egui::Label::new(text).truncate());
                 }
             }
-            ListColumn::Actions => response.kill = kill_button(ui, row, identity),
+            ListColumn::Actions => action = actions_cell(ui, row, identity),
         }
     }
-    response
+    if whole.clicked() {
+        action = Some(RowAction::Select);
+    }
+    whole.context_menu(|ui| {
+        if let Some(chosen) = row_menu::show(ui, row, &identity.display_name) {
+            action = Some(chosen);
+        }
+    });
+    action
 }
 
 /// The part of a row that `range` gives to a cell. What does not fit in it is never painted over
@@ -476,11 +485,13 @@ fn cell_ui(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     cell.shrink_clip_rect(rect);
+    // A text that can be selected would take the clicks meant for the row.
+    cell.style_mut().interaction.selectable_labels = false;
     cell
 }
 
-/// Icon, name (a button: it selects the application) and publisher.
-fn app_cell(ui: &mut egui::Ui, identity: &AppIdentity) -> bool {
+/// Icon, name (a button, returned: it selects the application) and publisher.
+fn app_cell(ui: &mut egui::Ui, identity: &AppIdentity) -> egui::Response {
     super::super::app_icon::show(
         ui,
         identity.icon_key.as_deref(),
@@ -489,15 +500,13 @@ fn app_cell(ui: &mut egui::Ui, identity: &AppIdentity) -> bool {
     );
     lines(ui, true, |ui| {
         let name = RichText::new(&identity.display_name).family(theme::semibold_family());
-        let clicked = ui
-            .add(egui::Button::new(name).frame(false).truncate())
-            .clicked();
+        let button = ui.add(egui::Button::new(name).frame(false).truncate());
         let publisher = identity
             .publisher
             .clone()
             .unwrap_or_else(|| tr!("simple.apps.unknown_publisher").to_string());
         ui.add(egui::Label::new(RichText::new(publisher).weak().small()).truncate());
-        clicked
+        button
     })
 }
 
@@ -523,20 +532,59 @@ fn processes_cell(ui: &mut egui::Ui, row: &AppRow, compact: bool) {
     });
 }
 
-fn kill_button(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> bool {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let response = destructive_button(ui, kill_button_text(), true);
-        let enabled = ui.is_enabled();
-        let label = kill_accessible_name(&identity.display_name, row.subprocesses);
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.clone()));
+/// The Kill button, then the button of the menu at the right end.
+fn actions_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> Option<RowAction> {
+    ui.spacing_mut().interact_size.y = TARGET;
+    let rect = ui.max_rect();
+    let menu_left = (rect.max.x - TARGET).max(rect.min.x);
+    let mut action = None;
+    let kill_rect = rect.with_max_x((menu_left - 8.0).max(rect.min.x));
+    let builder = egui::UiBuilder::new()
+        .max_rect(kill_rect)
+        .layout(egui::Layout::right_to_left(egui::Align::Center));
+    ui.scope_builder(builder, |ui| {
+        let unavailable = row_menu::kill_unavailable(row);
+        let response = destructive_button(ui, kill_button_text(), unavailable.is_none());
         // The button was named after its icon and word: name it after what it stops instead.
-        ui.ctx().accesskit_node_builder(response.id, |node| {
-            node.set_label(label);
+        name_button(
+            &response,
+            &kill_accessible_name(&identity.display_name, row.subprocesses),
+        );
+        if response.clicked() {
+            action = Some(RowAction::Kill);
+        }
+        if let Some(reason) = unavailable {
+            response.on_disabled_hover_text(reason);
+        }
+    });
+    let builder = egui::UiBuilder::new()
+        .max_rect(rect.with_min_x(menu_left))
+        .layout(egui::Layout::right_to_left(egui::Align::Center));
+    ui.scope_builder(builder, |ui| {
+        let button = ui.add(
+            egui::Button::new(RichText::new(icons::DOTS_THREE).size(20.0))
+                .min_size(egui::Vec2::splat(TARGET))
+                .frame(false),
+        );
+        let label = tr!("simple.menu.button", name = &identity.display_name);
+        name_button(&button, &label);
+        egui::Popup::menu(&button).show(|ui| {
+            if let Some(chosen) = row_menu::show(ui, row, &identity.display_name) {
+                action = Some(chosen);
+            }
         });
-        response.clicked()
-    })
-    .inner
+        button.on_hover_text(label);
+    });
+    action
+}
+
+/// Names a button for the screen reader.
+fn name_button(button: &egui::Response, name: &str) {
+    let enabled = button.enabled();
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    button.ctx.accesskit_node_builder(button.id, |node| {
+        node.set_label(name);
+    });
 }
 
 /// One line of text, or two with the second one smaller, centred in the height of the row.

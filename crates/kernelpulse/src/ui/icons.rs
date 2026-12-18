@@ -48,6 +48,8 @@ icon_set!(
     ROCKET_LAUNCH,
     CLIPBOARD_TEXT,
     ARROW_SQUARE_OUT,
+    DOTS_THREE,
+    FOLDER_OPEN,
     QUESTION,
     // Structure
     LIST_BULLETS,
