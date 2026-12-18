@@ -284,6 +284,7 @@ fn no_missing_glyphs() {
             Tab::Processes,
             Tab::Problems,
             Tab::History,
+            Tab::Diagnostic,
             Tab::Ai,
             Tab::Settings,
         ] {

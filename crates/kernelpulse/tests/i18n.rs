@@ -146,6 +146,7 @@ fn every_tab_renders_in_both_languages_without_missing_glyphs() {
             Tab::Processes,
             Tab::Problems,
             Tab::History,
+            Tab::Diagnostic,
             Tab::Ai,
             Tab::Settings,
         ] {

@@ -639,6 +639,7 @@ fn diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
             status: None,
             db: DbInfo::default(),
             notify: Default::default(),
+            read_at: None,
             now: common::FIXTURE_TS,
         },
         settings: common::test_settings(None),
