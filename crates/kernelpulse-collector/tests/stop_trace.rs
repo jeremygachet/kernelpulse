@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, Once, PoisonError};
 use std::thread::ThreadId;
 
-use kernelpulse_collector::panic_log::{install_panic_hook, panic_text};
+use kernelpulse_collector::panic_log::{install_panic_hook, panic_text, short_file};
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource, run_with};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
@@ -227,6 +227,42 @@ fn a_panic_text_never_quotes_data() {
 
     let odd = catch_unwind(|| std::panic::panic_any(42_u8)).expect_err("it panics");
     assert!(!panic_text(odd.as_ref()).is_empty(), "not a text at all");
+}
+
+/// A dependency is compiled from an absolute path of the build machine, user name included.
+#[test]
+fn a_panic_place_never_names_the_user() {
+    for (file, short) in [
+        (
+            r"C:\Users\Jane Doe\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\rusqlite-0.37.0\src\row.rs",
+            "rusqlite-0.37.0/src/row.rs",
+        ),
+        (
+            "/home/jane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rusqlite-0.37.0/src/row.rs",
+            "rusqlite-0.37.0/src/row.rs",
+        ),
+        // Rust mixes both on Windows.
+        (
+            r"C:\Users\jane\.cargo\registry/src/index-1/log-0.4.0\src/lib.rs",
+            "log-0.4.0/src/lib.rs",
+        ),
+        (
+            "/home/jane/.cargo/git/checkouts/tool-12ab/34cd/src/lib.rs",
+            "src/lib.rs",
+        ),
+        (r"C:\Users\jane\tool\main.rs", "tool/main.rs"),
+        // The files of this workspace are relative: kept as they are.
+        (
+            r"crates\kernelpulse-core\src\sampler.rs",
+            r"crates\kernelpulse-core\src\sampler.rs",
+        ),
+        (
+            "crates/kernelpulse-core/src/sampler.rs",
+            "crates/kernelpulse-core/src/sampler.rs",
+        ),
+    ] {
+        assert_eq!(short_file(file), short, "{file}");
+    }
 }
 
 #[test]

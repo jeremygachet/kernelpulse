@@ -1,6 +1,7 @@
 //! Traces of the stops of the collector (E2): the reason of a requested stop, the "running" mark
 //! of the history, its last record, and the start of a detached program.
 
+use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,13 @@ use kernelpulse_core::history::store::Store;
 use kernelpulse_core::model::SystemStats;
 use kernelpulse_core::platform::detached::{spawn_detached, with_breakaway_fallback};
 use kernelpulse_core::platform::shutdown::{StopReason, StopRecord};
+
+/// A history in its own folder (an in-memory one needs a feature of the other crates).
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("history.sqlite3")).unwrap();
+    (dir, store)
+}
 
 fn system_row(ts: f64) -> SystemStats {
     SystemStats {
@@ -76,7 +84,7 @@ fn every_reason_survives_the_record_and_has_its_own_words() {
 
 #[test]
 fn a_run_that_never_ended_is_seen_by_the_next_one() {
-    let store = Store::open_in_memory().unwrap();
+    let (_dir, store) = store();
     assert!(!store.begin_run(100.0).unwrap(), "the first run ever");
     assert!(store.begin_run(200.0).unwrap(), "the first one never ended");
     store.end_run().unwrap();
@@ -85,7 +93,7 @@ fn a_run_that_never_ended_is_seen_by_the_next_one() {
 
 #[test]
 fn last_record_is_the_newest_measure() {
-    let mut store = Store::open_in_memory().unwrap();
+    let (_dir, mut store) = store();
     assert_eq!(store.last_record_ts().unwrap(), None);
     store.record_system(&system_row(1_700_000_000.0)).unwrap();
     store.record_system(&system_row(1_700_000_060.0)).unwrap();
@@ -94,8 +102,7 @@ fn last_record_is_the_newest_measure() {
 
 #[test]
 fn last_record_survives_the_purge_of_the_raw_measures() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = Store::open(&dir.path().join("history.sqlite3")).unwrap();
+    let (dir, mut store) = store();
     let ts = 1_700_000_000.0;
     store.record_system(&system_row(ts)).unwrap();
     // Forty days later the raw row is gone, only a summary of it is left.
@@ -103,7 +110,11 @@ fn last_record_survives_the_purge_of_the_raw_measures() {
     for days in [1.0, 10.0, 40.0] {
         store.maintenance(ts + days * 86_400.0, &policy).unwrap();
     }
-    assert_eq!(store.sample_counts().unwrap().system_rows, 0);
+    let raw: i64 = rusqlite::Connection::open(dir.path().join("history.sqlite3"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM system_samples", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(raw, 0);
     let last = store.last_record_ts().unwrap().expect("a summary is left");
     assert!((ts - 3_600.0..=ts).contains(&last), "{last}");
 }
@@ -144,7 +155,7 @@ fn last_record_is_read_without_touching_the_folder() {
 
 #[test]
 fn a_time_is_written_in_utc_for_the_log() {
-    let store = Store::open_in_memory().unwrap();
+    let (_dir, store) = store();
     assert_eq!(
         store.utc_text(1_700_000_000.7).unwrap(),
         "2023-11-14T22:13:20Z"
@@ -188,9 +199,36 @@ fn a_bare_name_is_never_searched_in_the_path() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 }
 
+thread_local! {
+    static SAID: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps the warnings of each thread, so of each test.
+struct Warnings;
+
+impl log::Log for Warnings {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            SAID.with(|s| s.borrow_mut().push(record.args().to_string()));
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn warnings() -> Vec<String> {
+    SAID.with(|s| s.borrow().clone())
+}
+
 #[test]
 fn a_job_that_forbids_breaking_away_gets_a_second_try() {
     let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    log::set_logger(&Warnings).expect("the only logger of this test program");
+    log::set_max_level(log::LevelFilter::Warn);
 
     let mut tried = Vec::new();
     let result = with_breakaway_fallback(|breakaway| {
@@ -199,6 +237,9 @@ fn a_job_that_forbids_breaking_away_gets_a_second_try() {
     });
     assert_eq!(result.unwrap(), 7);
     assert_eq!(tried, [true, false]);
+    let said = warnings();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("may stop together"), "{said:?}");
 
     let mut tried = Vec::new();
     with_breakaway_fallback(|breakaway| {
@@ -216,4 +257,7 @@ fn a_job_that_forbids_breaking_away_gets_a_second_try() {
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
     assert_eq!(tried, [true], "another error is final");
+
+    with_breakaway_fallback(|_| Err::<(), _>(denied())).unwrap_err();
+    assert_eq!(warnings().len(), 1, "nothing started, nothing more to say");
 }

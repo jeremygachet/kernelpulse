@@ -19,7 +19,7 @@ use kernelpulse::ui::live::{FallbackReason, SourceMode};
 use kernelpulse::ui::local_time::format_local;
 use kernelpulse::ui::simple::AUTOSTART_COMMAND;
 use kernelpulse::ui::{App, Tab};
-use kernelpulse_core::config::{AutostartRecord, Settings, UiMode};
+use kernelpulse_core::config::{Settings, UiMode};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::client::COLLECTOR_EXE;
 use kernelpulse_core::lang::Lang;
@@ -162,6 +162,34 @@ fn autostart_advice_only_when_it_is_not_installed() {
                 "{ui_mode:?}, installed: {installed}"
             );
             assert!(has(&h, START), "there is always a way to start it");
+        }
+    }
+}
+
+/// The sentence of the empty history points to the button: only where there is one.
+#[test]
+fn empty_history_points_to_the_button_only_when_it_is_there() {
+    for (mode, shown) in [
+        (ABSENT, true),
+        (SourceMode::InProcess(FallbackReason::PeerRejected), false),
+        (
+            SourceMode::InProcess(FallbackReason::VersionMismatch),
+            false,
+        ),
+        (SourceMode::Connecting, false),
+    ] {
+        for ui_mode in [UiMode::Simple, UiMode::Advanced] {
+            let script = Script::new(Ok(()), true);
+            let mut app = app(&script, mode, ui_mode, Lang::En, &common::temp_db_path());
+            app.tab = Tab::History;
+            let h = run(app);
+            assert!(has(&h, "No history yet"), "{mode:?} {ui_mode:?}");
+            assert_eq!(
+                has(&h, "is at the top of the window"),
+                shown,
+                "{mode:?} {ui_mode:?}"
+            );
+            assert!(!has(&h, AUTOSTART_COMMAND), "{mode:?} {ui_mode:?}");
         }
     }
 }
@@ -348,15 +376,14 @@ fn a_collector_that_fails_at_once_is_a_failed_start() {
 }
 
 #[test]
-fn autostart_is_read_from_its_record() {
-    let dir = tempfile::tempdir().unwrap();
-    let system = SystemCollector::in_folders(None, Some(dir.path().to_path_buf()));
-    assert!(!system.autostart_installed());
-    std::fs::write(AutostartRecord::path(dir.path()), b"{}").unwrap();
-    assert!(system.autostart_installed());
-    assert_eq!(
-        system.start(),
-        Err(StartError::Missing),
-        "an interface that does not know its folder starts nothing"
-    );
+fn autostart_is_what_the_entry_says() {
+    for installed in [true, false] {
+        let system = SystemCollector::with(None, move || installed);
+        assert_eq!(system.autostart_installed(), installed);
+        assert_eq!(
+            system.start(),
+            Err(StartError::Missing),
+            "an interface that does not know its folder starts nothing"
+        );
+    }
 }
