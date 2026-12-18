@@ -4,10 +4,12 @@
 
 use std::process::{Command, Output};
 
-use kernelpulse::cli::{OPTIONS, Parsed, parse, usage};
+use kernelpulse::cli::{OPTIONS, Parsed, delete_api_keys, parse, usage};
+use kernelpulse_ai::keys::{MemoryStore, SecretStore};
+use kernelpulse_ai::provider::ProviderKind;
 use kernelpulse_core::lang::Lang;
 
-const EVERY_FLAG: &[&str] = &["--help", "--version", "-h", "-V"];
+const EVERY_FLAG: &[&str] = &["--delete-api-keys", "--help", "--version", "-h", "-V"];
 
 fn args(v: &[&str]) -> Vec<String> {
     v.iter().map(ToString::to_string).collect()
@@ -56,6 +58,30 @@ fn every_table_option_is_accepted_by_the_parser() {
     assert!(matches!(parse(&args(&["-h"])), Ok(Parsed::Help)));
     assert!(matches!(parse(&args(&["--version"])), Ok(Parsed::Version)));
     assert!(parse(&args(&["--bogus"])).is_err());
+}
+
+/// `--delete-api-keys` empties the store for every provider (here an in-memory one: the binary is
+/// never run with this option, it would reach the keyring of the machine).
+#[test]
+fn delete_api_keys_removes_the_key_of_every_provider() {
+    let only = parse(&args(&["--delete-api-keys"]));
+    assert!(matches!(only, Ok(Parsed::DeleteApiKeys)));
+    for harmless in ["--help", "--version"] {
+        for line in [
+            [harmless, "--delete-api-keys"],
+            ["--delete-api-keys", harmless],
+        ] {
+            assert!(!matches!(parse(&args(&line)), Ok(Parsed::DeleteApiKeys)));
+        }
+    }
+    let store = MemoryStore::default();
+    for &kind in ProviderKind::ALL {
+        store.set(kind, "sk-test").unwrap();
+    }
+    delete_api_keys(&store).unwrap();
+    for &kind in ProviderKind::ALL {
+        assert_eq!(store.get(kind).unwrap(), None);
+    }
 }
 
 #[test]
