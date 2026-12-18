@@ -60,7 +60,7 @@ fn wait_for_reloads(
 #[test]
 fn selecting_preset_updates_fields() {
     let (app, _) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
 
     harness.get_by_label("Lightweight").click();
@@ -85,7 +85,7 @@ fn selecting_preset_updates_fields() {
 #[test]
 fn editing_a_field_switches_to_custom() {
     let (app, _) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     assert_eq!(harness.state().retention_ui.preset(), Preset::Standard);
 
@@ -108,7 +108,7 @@ fn editing_a_field_switches_to_custom() {
 #[test]
 fn estimate_label_updates() {
     let (app, _) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     let estimate = |h: &egui_kittest::Harness<'_, App>| {
         h.get_by_label_contains("Estimated size")
@@ -131,7 +131,7 @@ fn estimate_label_updates() {
 #[test]
 fn purge_asks_confirmation() {
     let (app, runner) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
 
     harness.get_by_label_contains("Purge now").click();
@@ -153,7 +153,7 @@ fn purge_asks_confirmation() {
 #[test]
 fn purge_calls_runner_once_after_confirm() {
     let (app, runner) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
 
     harness.get_by_label_contains("Purge now").click();
@@ -183,7 +183,7 @@ fn purge_calls_runner_once_after_confirm() {
 #[test]
 fn a_changed_setting_tells_the_collector_once() {
     let (app, runner) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
 
@@ -205,7 +205,7 @@ fn live_retention(harness: &egui_kittest::Harness<'static, App>) -> RetentionPol
 #[test]
 fn shortening_asks_first_and_says_what_shrinks() {
     let (app, runner) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
 
     harness.get_by_label("Lightweight").click();
@@ -230,7 +230,7 @@ fn shortening_asks_first_and_says_what_shrinks() {
 fn cancelling_a_shorter_retention_changes_nothing_and_shows_the_old_values() {
     for escape in [false, true] {
         let (app, runner) = app_with_runner();
-        let mut harness = common::harness(app);
+        let mut harness = common::settings_harness(app);
         harness.run();
 
         harness.get_by_label("Lightweight").click();
@@ -258,7 +258,7 @@ fn cancelling_a_shorter_retention_changes_nothing_and_shows_the_old_values() {
 #[test]
 fn the_confirmation_takes_a_slow_click() {
     let (app, _) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness.get_by_label("Lightweight").click();
     harness.run();
@@ -282,7 +282,7 @@ fn the_confirmation_takes_a_slow_click() {
 fn lowering_the_ceiling_or_one_duration_asks_first() {
     for (field, lower) in [("Size ceiling (MB)", "100"), ("Events (days)", "5")] {
         let (app, _) = app_with_runner();
-        let mut harness = common::harness(app);
+        let mut harness = common::settings_harness(app);
         harness.run();
         harness.get_by_label(field).focus();
         harness.run();
@@ -302,7 +302,7 @@ fn lowering_the_ceiling_or_one_duration_asks_first() {
 #[test]
 fn keeping_more_history_does_not_ask() {
     let (app, _) = app_with_runner();
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness.get_by_label("Long-term").click();
     harness.run();
@@ -318,7 +318,7 @@ fn keeping_more_history_does_not_ask() {
 fn restoring_the_history_defaults_asks_when_it_shortens() {
     let (app, _) = app_with_runner();
     app.settings.write().unwrap().retention = RetentionPolicy::preset(Preset::LongTerm);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness
         .get_by_label("Restore the default values: History")

@@ -45,7 +45,7 @@ fn open_with(settings: Settings, size: Vec2) -> (Harness<'static, App>, Arc<Coun
     let runner = Arc::new(CountingRunner::default());
     app.maintenance = runner.clone();
     app.tab = Tab::Settings;
-    let mut h = common::harness(app);
+    let mut h = common::settings_harness(app);
     h.set_size(size);
     h.run();
     (h, runner)
@@ -87,7 +87,7 @@ fn settle(
 fn choosing_the_dark_theme_applies_at_once() {
     let mut app = common::test_app(Some(ThemePref::Light));
     app.tab = Tab::Settings;
-    let mut h = common::harness(app);
+    let mut h = common::settings_harness(app);
     h.run();
     assert!(!h.ctx.global_style().visuals.dark_mode);
 
@@ -377,7 +377,7 @@ fn a_collector_that_cannot_be_told_is_reported() {
         ..Default::default()
     });
     app.tab = Tab::Settings;
-    let mut h = common::harness(app);
+    let mut h = common::settings_harness(app);
     h.run();
     h.get_by_label("Light").click();
     settle(&mut h, "the failure is shown", |h| {

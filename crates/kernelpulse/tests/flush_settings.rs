@@ -159,7 +159,7 @@ fn app_for(control: Option<Arc<MockControl>>, lang: Lang, mode: UiMode) -> App {
 
 /// The Settings tab scrolled to the "Disk writes" section.
 fn open(app: App, title: &str) -> Harness<'static, App> {
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness.get_by_label(title).scroll_to_me();
     harness.run();
@@ -178,7 +178,7 @@ fn open_with(info: Option<PendingInfo>) -> (Harness<'static, App>, Arc<MockContr
 /// Runs frames until `done` holds (the worker threads answer a moment after they start).
 fn settle(harness: &mut Harness<'static, App>, done: impl Fn(&Harness<'static, App>) -> bool) {
     for _ in 0..300 {
-        harness.run();
+        harness.run_ok();
         if done(harness) {
             return;
         }
@@ -579,7 +579,7 @@ fn no_collector_state_is_explained() {
 fn simple_mode_hides_the_flush_section() {
     let control = MockControl::new(Some(pending_info(10)));
     let app = app_for(Some(control.clone()), Lang::En, UiMode::Simple);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     assert!(harness.query_by_label("Disk writes").is_none());
     assert!(harness.query_by_label("Real time").is_none());
@@ -590,7 +590,8 @@ fn simple_mode_hides_the_flush_section() {
     );
     // It is folded, not missing: the advanced settings of the history show it.
     harness.get_by_label("Advanced settings: History").click();
-    harness.run();
+    // The section asks the collector as soon as it shows: its answer may repaint at any time.
+    harness.run_ok();
     harness.get_by_label("Disk writes");
 }
 
@@ -598,7 +599,7 @@ fn simple_mode_hides_the_flush_section() {
 fn settings_link_leads_to_the_section() {
     let control = MockControl::new(Some(pending_info(10)));
     let app = app_for(Some(control), Lang::En, UiMode::Advanced);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness.get_by_label_contains("Adjust how often").click();
     harness.run();
@@ -787,7 +788,7 @@ fn flush_controls_have_accessible_names_and_visual_tab_order() {
 fn french_flush_section_fits_without_clipping() {
     let control = MockControl::new(Some(pending_info(312)));
     let app = app_for(Some(control.clone()), Lang::Fr, UiMode::Advanced);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     // A narrow window: the longer French texts must wrap, not overflow.
     let width = 640.0;
     harness.set_size(Vec2::new(width, 900.0));

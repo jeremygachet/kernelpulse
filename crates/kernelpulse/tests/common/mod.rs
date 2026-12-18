@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eframe::egui::{self, Vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use kernelpulse::i18n;
 use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse::ui::{self, App};
 use kernelpulse_core::config::{Offer, Settings, ThemePref, TutorialState, UiMode};
@@ -433,6 +435,25 @@ pub fn harness(app: App) -> Harness<'static, App> {
         .with_render_cursor(false)
         .with_context_setup(move |ctx| ui::init_context(ctx, pref, scale))
         .build_eframe(|_cc| app)
+}
+
+/// [`harness`] on the Settings tab, once the checks this page starts on worker threads when it
+/// opens are over: a late answer would repaint in the middle of a test.
+pub fn settings_harness(app: App) -> Harness<'static, App> {
+    let checking = [Lang::En, Lang::Fr]
+        .map(|lang| i18n::lookup(lang, "settings.ai_checking").expect("catalog key"));
+    let mut harness = harness(app);
+    for _ in 0..300 {
+        harness.run_ok();
+        if checking
+            .iter()
+            .all(|text| harness.query_by_label(text).is_none())
+        {
+            return harness;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the first checks of the page did not end");
 }
 
 /// Directory of the reference snapshots of the current operating system.
