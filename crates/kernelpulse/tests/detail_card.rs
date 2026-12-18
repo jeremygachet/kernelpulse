@@ -184,7 +184,7 @@ fn measured_values_are_summed_over_the_instances() {
     inject(&app, |s| {
         s.extras.gpu = Some(GpuUsage {
             total_pct: 40.0,
-            per_process: [(801, 10.0), (802, 5.0), (1, 30.0)].into(),
+            per_process: Some([(801, 10.0), (802, 5.0), (1, 30.0)].into()),
         });
         s.extras.connections = Some([(801, 3), (803, 4), (1, 50)].into());
         s.extras.access = Some(vec![
@@ -355,6 +355,26 @@ fn an_access_without_known_end_says_so() {
         texts(&h)
             .iter()
             .any(|t| t.starts_with("Location: started 2023-11-1") && t.ends_with("end unknown")),
+        "{:?}",
+        texts(&h)
+    );
+}
+
+#[test]
+fn a_gpu_total_without_per_process_figures_is_not_measured() {
+    let files = Files::default();
+    let app = app(&files);
+    inject(&app, |s| {
+        s.extras.gpu = Some(GpuUsage {
+            total_pct: 40.0,
+            per_process: None,
+        });
+    });
+    let h = open_card(app);
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|t| t.starts_with("GPU") && t.contains("Not measured")),
         "{:?}",
         texts(&h)
     );

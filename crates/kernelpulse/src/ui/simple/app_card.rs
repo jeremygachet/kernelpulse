@@ -74,13 +74,18 @@ impl CardMeasures {
         let extras = &snapshot.extras;
         Self {
             disk_bps,
-            gpu_pct: extras.gpu.as_ref().map(|gpu| {
-                row.pids
-                    .iter()
-                    .filter_map(|pid| gpu.per_process.get(pid))
-                    .sum::<f32>()
-                    .min(100.0)
-            }),
+            // No per-process figure (a total only) is "not measured", never 0.
+            gpu_pct: extras
+                .gpu
+                .as_ref()
+                .and_then(|gpu| gpu.per_process.as_ref())
+                .map(|per_process| {
+                    row.pids
+                        .iter()
+                        .filter_map(|pid| per_process.get(pid))
+                        .sum::<f32>()
+                        .min(100.0)
+                }),
             connections: extras
                 .connections
                 .as_ref()
