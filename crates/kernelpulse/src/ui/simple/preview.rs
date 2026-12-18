@@ -78,12 +78,12 @@ pub fn fill(
                 preview.disk[at] += (read_bps + write_bps) as f32;
             }
         }
-        row.connections = extras.connections.as_ref().map(|by_pid| {
-            row.pids
-                .iter()
-                .filter_map(|pid| by_pid.get(pid))
-                .sum::<u32>()
-        });
+        // The instances that were read; unknown when none of them was.
+        row.connections = row
+            .pids
+            .iter()
+            .filter_map(|pid| extras.connections_of(*pid))
+            .reduce(|a, b| a + b);
     }
 }
 

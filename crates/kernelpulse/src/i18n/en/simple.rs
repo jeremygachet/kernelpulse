@@ -66,7 +66,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "simple.apps.network_tooltip",
-        "This is a number of connections, not a speed: no system gives the traffic of each program without administrator rights.",
+        "This is a number of connections, not a speed: no system gives the traffic of each program without administrator rights. The connections of some processes may be missing.",
     ),
     ("simple.apps.not_measured", "not measured"),
     ("simple.apps.sorted_asc", "{column}, ascending order"),

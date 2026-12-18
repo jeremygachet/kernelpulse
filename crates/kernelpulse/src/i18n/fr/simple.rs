@@ -69,7 +69,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "simple.apps.network_tooltip",
-        "C'est un nombre de connexions, pas un débit : aucun système ne donne le débit de chaque programme sans droits administrateur.",
+        "C'est un nombre de connexions, pas un débit : aucun système ne donne le débit de chaque programme sans droits administrateur. Les connexions de certains processus peuvent manquer.",
     ),
     ("simple.apps.not_measured", "non mesuré"),
     ("simple.apps.sorted_asc", "{column}, ordre croissant"),
