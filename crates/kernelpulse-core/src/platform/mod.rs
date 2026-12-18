@@ -2,10 +2,17 @@
 //! here and denies it everywhere else). Every `unsafe` block carries a `// SAFETY:` comment.
 
 pub mod child_kill;
+#[cfg(windows)]
+pub mod consent;
 pub mod console;
 pub mod file_stamp;
 pub mod fs_perms;
 pub mod idle;
+#[cfg(windows)]
+pub mod net_table;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod open_files;
 pub mod peer_cred;
 pub mod pipe_acl;
 pub mod priority;
