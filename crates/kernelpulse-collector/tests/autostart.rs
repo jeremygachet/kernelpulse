@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 /// "temp" folder that the injected policy declares dangerous.
 struct Fixture {
     _root: tempfile::TempDir,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     safe: PathBuf,
     bad: PathBuf,
     config: PathBuf,
@@ -59,6 +60,7 @@ impl Fixture {
         self.autostart_for(&self.exe)
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn desktop_file(&self) -> PathBuf {
         self.desktop.join("kernelpulse-collector.desktop")
     }
@@ -68,6 +70,7 @@ impl Fixture {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn exec_line(path: &Path) -> String {
     fs::read_to_string(path)
         .expect("read desktop file")
