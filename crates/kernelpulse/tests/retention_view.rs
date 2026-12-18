@@ -132,21 +132,21 @@ fn purge_asks_confirmation() {
 fn purge_calls_runner_once_after_confirm() {
     let (app, runner) = app_with_runner();
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
 
     harness.get_by_label_contains("Purge now").click();
     harness.run();
     harness.get_by_label("Purge").click();
-    harness.run();
-    // The purge runs on a worker thread: give it time to start.
+    // The purge runs on a worker thread: give it time to start. `step`, not `run`: a spinner
+    // turns meanwhile.
     for _ in 0..200 {
+        harness.step();
         if runner.runs.load(Ordering::SeqCst) > 0 {
             break;
         }
-        harness.run();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    harness.run();
+    harness.step();
 
     assert_eq!(runner.runs.load(Ordering::SeqCst), 1);
     assert!(
@@ -161,7 +161,7 @@ fn purge_calls_runner_once_after_confirm() {
 fn saving_settings_calls_reload() {
     let (app, runner) = app_with_runner();
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
 
     // The button is at the bottom of the scrolled tab.
     harness
