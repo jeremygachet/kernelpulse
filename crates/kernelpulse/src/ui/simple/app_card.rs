@@ -12,16 +12,25 @@ use crate::tr;
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
 
+/// Level and word of the badge of what is known about the publisher.
+pub fn signature_badge(signature: &Signature) -> (Level, &'static str) {
+    match signature {
+        Signature::Verified { .. } => (Level::Ok, tr!("simple.badge.verified")),
+        Signature::Unsigned => (Level::Warn, tr!("simple.badge.unsigned")),
+        Signature::Packaged { .. } => (Level::Info, tr!("simple.badge.packaged")),
+        Signature::Unknown => (Level::Info, tr!("simple.badge.unknown")),
+    }
+}
+
 /// The badge of what is known about the publisher: icon and word, never the colour alone. A valid
 /// signature says who published the program, not that it is safe: the badge says so in its
 /// tooltip (the product is not an antivirus).
 pub fn verified_badge(ui: &mut egui::Ui, signature: &Signature) -> egui::Response {
+    let (level, word) = signature_badge(signature);
+    let badge = theme::badge(ui, level, word);
     match signature {
-        Signature::Verified { .. } => theme::badge(ui, Level::Ok, tr!("simple.badge.verified"))
-            .on_hover_text(tr!("safety.verified_tooltip")),
-        Signature::Unsigned => theme::badge(ui, Level::Warn, tr!("simple.badge.unsigned")),
-        Signature::Packaged { .. } => theme::badge(ui, Level::Info, tr!("simple.badge.packaged")),
-        Signature::Unknown => theme::badge(ui, Level::Info, tr!("simple.badge.unknown")),
+        Signature::Verified { .. } => badge.on_hover_text(tr!("safety.verified_tooltip")),
+        _ => badge,
     }
 }
 

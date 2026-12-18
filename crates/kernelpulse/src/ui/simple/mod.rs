@@ -5,6 +5,7 @@
 pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
+pub mod list_layout;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -488,6 +489,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         }
         let selected = simple.selected.clone();
+        let layout = app_list::layout_for(ui);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
@@ -495,7 +497,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     let identity =
                         simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
-                    let response = app_list::show_row(ui, row, &identity, lang, is_selected);
+                    let response =
+                        app_list::show_row(ui, &layout, row, &identity, lang, is_selected);
                     if response.clicked {
                         clicked = Some(row.name.clone());
                     }

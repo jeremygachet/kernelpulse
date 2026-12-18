@@ -93,24 +93,20 @@ fn the_description_goes_first_then_the_words_of_the_badges_then_the_name() {
 
 /// Every piece of the row of `name` on screen: texts and buttons.
 fn pieces_of_row(harness: &Harness<'static, App>, name: &str) -> Vec<(String, Rect)> {
-    let y = harness
-        .get_by_role_and_label(Role::Button, name)
-        .rect()
-        .center()
-        .y;
-    let list_right = harness
+    let kill = harness
         .query_all_by_role(Role::Button)
-        .filter(|n| starts_with(n, "Kill "))
-        .map(|n| n.rect().max.x)
-        .fold(0.0, f32::max);
+        .find(|n| starts_with(n, &format!("Kill {name}")))
+        .expect("the Kill button of the row")
+        .rect();
     harness
-        .query_all_by(|n| matches!(n.accesskit_node().role(), Role::Button | Role::Label))
+        .query_all_by(|n| matches!(n.role(), Role::Button | Role::Label))
         .map(|n| {
             let node = n.accesskit_node();
             let text = node.label().or_else(|| node.value()).unwrap_or_default();
             (text.to_string(), n.rect())
         })
-        .filter(|(_, r)| r.height() < 40.0 && r.y_range().contains(y) && r.max.x <= list_right)
+        .filter(|(_, r)| r.height() < 40.0 && r.y_range().intersection(kill.y_range()).span() > 0.0)
+        .filter(|(_, r)| r.min.x <= kill.max.x)
         .collect()
 }
 
@@ -128,7 +124,7 @@ fn nothing_overlaps_in_the_smallest_window_with_the_side_panel() {
         app.settings_draft.text_scale = scale;
         app.simple.selected = Some("rustc".into());
         let mut harness = run(app);
-        harness.set_size(egui::vec2(width, 700.0));
+        harness.set_size(egui::vec2(width, 1000.0));
         harness.run();
         let pieces = pieces_of_row(&harness, "cargo");
         assert!(pieces.len() >= 4, "{width}: {pieces:?}");

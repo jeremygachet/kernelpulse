@@ -10,10 +10,11 @@ use super::super::icons;
 use super::super::theme::{self, Level};
 use super::super::widgets::fmt_num;
 use super::app_card;
+use super::list_layout::{ListColumn, ListLayout};
 use crate::tr;
 use kernelpulse_core::actions::ChildIndex;
 use kernelpulse_core::config::Os;
-use kernelpulse_core::identity::AppIdentity;
+use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::model::{Pid, ProcInfo, SystemStats};
 
 /// Height of one row of the list (design guide: 44 px in simple mode).
@@ -189,8 +190,10 @@ pub fn kill_accessible_name(name: &str, subprocesses: usize) -> String {
     }
 }
 
-/// Width reserved at the right of a row for its Kill button.
-const KILL_WIDTH: f32 = 96.0;
+/// Margin at both ends of a row.
+const ROW_MARGIN: f32 = 8.0;
+/// Text size of the interface at 100 % (the widths of the columns are given for it).
+const BODY_SIZE: f32 = 13.0;
 
 /// What the user did on a row.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -206,9 +209,17 @@ pub fn percent_text(v: f32) -> String {
     tr!("common.percent", n = fmt_num(f64::from(v), 1))
 }
 
+/// The columns of a list that takes the width left in `ui`, at the current text size.
+pub fn layout_for(ui: &egui::Ui) -> ListLayout {
+    let scale = egui::TextStyle::Body.resolve(ui.style()).size / BODY_SIZE;
+    let bar = ui.spacing().scroll.allocated_width();
+    ListLayout::new(ui.available_width() - bar - 2.0 * ROW_MARGIN, scale)
+}
+
 /// Draws one row: what was clicked, the name and/or the Kill button.
 pub fn show_row(
     ui: &mut egui::Ui,
+    layout: &ListLayout,
     row: &AppRow,
     identity: &AppIdentity,
     lang: kernelpulse_core::lang::Lang,
@@ -227,68 +238,113 @@ pub fn show_row(
         );
         ui.painter().rect_filled(bar, 0.0, t.accent);
     }
-    let mut clicked = false;
-    let inner = rect.shrink2(egui::vec2(8.0, 0.0));
-    let content = egui::Rect::from_min_max(
-        inner.min,
-        egui::pos2(
-            (inner.max.x - KILL_WIDTH - 8.0).max(inner.min.x),
-            inner.max.y,
-        ),
-    );
-    let builder = egui::UiBuilder::new()
-        .max_rect(content)
-        .layout(egui::Layout::left_to_right(egui::Align::Center));
-    ui.scope_builder(builder, |ui| {
-        super::super::app_icon::show(
-            ui,
-            identity.icon_key.as_deref(),
-            &identity.display_name,
-            ICON_SIZE,
-        );
-        column(ui, rect.min.y, 200.0, |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let name = RichText::new(&identity.display_name).family(theme::semibold_family());
-                clicked = ui
-                    .add(egui::Button::new(name).frame(false).truncate())
-                    .clicked();
-                let publisher = identity
-                    .publisher
-                    .clone()
-                    .unwrap_or_else(|| tr!("simple.apps.unknown_publisher").to_string());
-                ui.add(egui::Label::new(RichText::new(publisher).weak().small()).truncate());
-            });
-        });
-        column(ui, rect.min.y, 170.0, |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(instances_text(row.total));
-                if let Some(text) = subprocesses_text(row.subprocesses) {
-                    ui.add(egui::Label::new(RichText::new(text).weak().small()).truncate());
+    let mut response = RowResponse::default();
+    // The cells are drawn from left to right, so the tab order follows the visual order.
+    for &(column, range) in layout.cells() {
+        let mut cell = cell_ui(ui, rect, range, (&row.name, column));
+        let ui = &mut cell;
+        match column {
+            ListColumn::App => response.clicked = app_cell(ui, identity),
+            ListColumn::Processes => processes_cell(ui, row, layout.compact),
+            ListColumn::Signature if layout.compact => {
+                let (level, word) = app_card::signature_badge(&identity.signature);
+                let tip = match identity.signature {
+                    Signature::Verified { .. } => {
+                        format!("{word}\n{}", tr!("safety.verified_tooltip"))
+                    }
+                    _ => word.to_string(),
+                };
+                badge_line(ui, |ui| icon_badge(ui, level, word)).on_hover_text(tip);
+            }
+            ListColumn::Signature => {
+                badge_line(ui, |ui| app_card::verified_badge(ui, &identity.signature));
+            }
+            ListColumn::Impact => {
+                let (level, word) = (row.impact.level(), tr!(row.impact.label_key()));
+                if layout.compact {
+                    badge_line(ui, |ui| icon_badge(ui, level, word)).on_hover_text(word);
+                } else {
+                    badge_line(ui, |ui| theme::badge(ui, level, word));
                 }
-            });
-        });
-        column(ui, rect.min.y, 130.0, |ui| {
-            app_card::verified_badge(ui, &identity.signature);
-        });
-        column(ui, rect.min.y, 100.0, |ui| {
-            theme::badge(ui, row.impact.level(), tr!(row.impact.label_key()));
-        });
-        if let Some(description) = &identity.description {
-            ui.add(egui::Label::new(RichText::new(description.get(lang)).weak()).truncate());
+            }
+            ListColumn::Description => {
+                if let Some(description) = &identity.description {
+                    let text = RichText::new(description.get(lang)).weak();
+                    ui.add(egui::Label::new(text).truncate());
+                }
+            }
+            ListColumn::Actions => response.kill = kill_button(ui, row, identity),
+        }
+    }
+    response
+}
+
+/// The part of a row that `range` gives to a cell. What does not fit in it is never painted over
+/// its neighbours. `salt` keeps the identity of the widgets when the order of the rows changes.
+fn cell_ui(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    range: egui::Rangef,
+    salt: impl egui::AsIdSalt,
+) -> egui::Ui {
+    let left = row.min.x + ROW_MARGIN;
+    let rect = egui::Rect::from_x_y_ranges(left + range.min..=left + range.max, row.y_range());
+    let mut cell = ui.new_child(
+        egui::UiBuilder::new()
+            .scope_id(ui.scope_id().with(salt))
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    cell.shrink_clip_rect(rect);
+    cell
+}
+
+/// Icon, name (a button: it selects the application) and publisher.
+fn app_cell(ui: &mut egui::Ui, identity: &AppIdentity) -> bool {
+    super::super::app_icon::show(
+        ui,
+        identity.icon_key.as_deref(),
+        &identity.display_name,
+        ICON_SIZE,
+    );
+    lines(ui, true, |ui| {
+        let name = RichText::new(&identity.display_name).family(theme::semibold_family());
+        let clicked = ui
+            .add(egui::Button::new(name).frame(false).truncate())
+            .clicked();
+        let publisher = identity
+            .publisher
+            .clone()
+            .unwrap_or_else(|| tr!("simple.apps.unknown_publisher").to_string());
+        ui.add(egui::Label::new(RichText::new(publisher).weak().small()).truncate());
+        clicked
+    })
+}
+
+/// Number of processes, and how many of them are subprocesses.
+fn processes_cell(ui: &mut egui::Ui, row: &AppRow, compact: bool) {
+    let total = instances_text(row.total);
+    let subprocesses = subprocesses_text(row.subprocesses);
+    if compact {
+        let tip = match &subprocesses {
+            Some(text) => format!("{total}\n{text}"),
+            None => total.clone(),
+        };
+        let label = ui.add(egui::Label::new(row.total.to_string()).truncate());
+        name_label(&label, &total);
+        label.on_hover_text(tip);
+        return;
+    }
+    lines(ui, subprocesses.is_some(), |ui| {
+        ui.add(egui::Label::new(total).truncate());
+        if let Some(text) = subprocesses {
+            ui.add(egui::Label::new(RichText::new(text).weak().small()).truncate());
         }
     });
-    // Last, so that the tab order follows the visual order (name first, Kill at the right end).
-    let button_rect = egui::Rect::from_min_max(
-        egui::pos2(inner.max.x - KILL_WIDTH, rect.min.y),
-        egui::pos2(inner.max.x, rect.max.y),
-    );
-    let mut kill = false;
-    let builder = egui::UiBuilder::new()
-        .max_rect(button_rect)
-        .layout(egui::Layout::right_to_left(egui::Align::Center));
-    ui.scope_builder(builder, |ui| {
+}
+
+fn kill_button(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> bool {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let response = destructive_button(ui, kill_button_text(), true);
         let enabled = ui.is_enabled();
         let label = kill_accessible_name(&identity.display_name, row.subprocesses);
@@ -296,25 +352,56 @@ pub fn show_row(
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.clone()));
         // The button was named after its icon and word: name it after what it stops instead.
         ui.ctx().accesskit_node_builder(response.id, |node| {
-            node.set_label(label.clone());
+            node.set_label(label);
         });
-        kill = response.clicked();
-    });
-    RowResponse { clicked, kill }
+        response.clicked()
+    })
+    .inner
 }
 
-/// A fixed-width cell of a row.
-fn column(ui: &mut egui::Ui, top: f32, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(ui.next_widget_position().x, top),
-        egui::vec2(width, ROW_HEIGHT),
-    );
-    let builder = egui::UiBuilder::new()
-        .max_rect(rect)
-        .layout(egui::Layout::left_to_right(egui::Align::Center));
-    ui.scope_builder(builder, |ui| {
-        // The cell takes its whole width, whatever it holds: the next one starts after it.
-        ui.set_min_size(rect.size());
-        add(ui);
+/// One line of text, or two with the second one smaller, centred in the height of the row.
+fn lines<R>(ui: &mut egui::Ui, two: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let small = ui.text_style_height(&egui::TextStyle::Small);
+    let text = ui.text_style_height(&egui::TextStyle::Body) + if two { small } else { 0.0 };
+    ui.vertical(|ui| {
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing.y = 0.0;
+        // As high as the text: the click target is the whole row.
+        spacing.interact_size.y = small;
+        spacing.button_padding.y = 0.0;
+        ui.add_space(((ui.available_height() - text) / 2.0).max(0.0));
+        add(ui)
+    })
+    .inner
+}
+
+/// Room for a badge in the middle of the row: its frame would fill the whole height otherwise.
+fn badge_line<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+    let cell = ui.max_rect();
+    let rect = egui::Rect::from_center_size(cell.center(), egui::vec2(cell.width(), height));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add)
+        .inner
+}
+
+/// A badge reduced to its icon. The word goes to the screen reader; the caller adds the tooltip.
+fn icon_badge(ui: &mut egui::Ui, level: Level, word: &str) -> egui::Response {
+    let t = theme::current(ui.ctx());
+    let icon = RichText::new(level.icon()).color(level.color(&t));
+    let label = egui::Frame::new()
+        .fill(level.bg(&t))
+        .corner_radius(theme::RADIUS_CONTROL)
+        .inner_margin(egui::Margin::symmetric(4, 2))
+        .show(ui, |ui| ui.add(egui::Label::new(icon).extend()))
+        .inner;
+    name_label(&label, word);
+    label
+}
+
+/// Makes the screen reader say `name` instead of the text drawn by `label`.
+fn name_label(label: &egui::Response, name: &str) {
+    // The name of a text is its value.
+    label.ctx.accesskit_node_builder(label.id, |node| {
+        node.set_value(name);
     });
 }
