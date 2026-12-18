@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
-use kernelpulse_core::config::{MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
+use kernelpulse_core::config::{IgnoreRule, MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
 use kernelpulse_core::ipc::client::{
     IpcClient, PeerPolicy, is_replaced_collector, is_version_mismatch,
@@ -400,6 +400,10 @@ fn finish_view(
     })
 }
 
+/// How long, after the user ignores a program, the alerts it covers stay hidden from what the
+/// collector publishes: its identity lookup (hashing a file) may answer late.
+const IGNORE_GRACE: Duration = Duration::from_secs(60);
+
 /// State shared between the thread that reads the source and the screens.
 pub struct Shared {
     pub snapshot: Snapshot,
@@ -412,6 +416,9 @@ pub struct Shared {
     pub status: Option<CollectorStatus>,
     /// How the collector is reached, when one is connected.
     pub link: Option<LiveLink>,
+    /// Rules just added by the user, with the time until which the collector's alerts they cover
+    /// are hidden.
+    recent_ignores: Vec<(IgnoreRule, Instant)>,
 }
 
 impl Shared {
@@ -424,12 +431,24 @@ impl Shared {
             mode: SourceMode::Fixed,
             status: None,
             link: None,
+            recent_ignores: Vec::new(),
         }
+    }
+
+    /// Hides at once what the new ignore rule `rule` covers, and keeps hiding it for
+    /// [`IGNORE_GRACE`] from `now` when the collector's alerts are applied.
+    pub fn hide_program(&mut self, rule: &IgnoreRule, now: Instant) {
+        self.analyzer.hide_program(&self.history, rule);
+        self.recent_ignores.push((rule.clone(), now + IGNORE_GRACE));
     }
 
     /// Takes one sample into the shared state: feeds the in-memory history, and the anomalies
     /// either come from the collector or are computed here.
     fn apply(&mut self, view: LiveView, cfg: &Settings) {
+        self.apply_at(view, cfg, Instant::now());
+    }
+
+    fn apply_at(&mut self, view: LiveView, cfg: &Settings, now: Instant) {
         self.history.window_secs = cfg.memory_window_secs;
         let interval_secs = match &view.status {
             Some(status) => f64::from(status.interval_ms) / 1000.0,
@@ -438,7 +457,15 @@ impl Shared {
         self.history.set_expected_interval(interval_secs);
         let events = self.history.push(&view.snapshot);
         match view.anomalies {
-            Some(active) => self.analyzer.active = active,
+            Some(active) => {
+                self.analyzer.active = active;
+                // A rule the user removed meanwhile, or one past its delay, hides nothing.
+                self.recent_ignores
+                    .retain(|(rule, until)| *until > now && cfg.ignore.contains(rule));
+                for (rule, _) in &self.recent_ignores {
+                    self.analyzer.hide_program(&self.history, rule);
+                }
+            }
             None => {
                 self.analyzer
                     .run(&self.history, &events, view.snapshot.system.mem_total, cfg);

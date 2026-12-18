@@ -789,56 +789,57 @@ impl Group {
     fn add(&mut self, member: Member, now: f64) {
         self.last_member = now;
         self.worst = self.worst.max(member.severity);
-        if let Some(known) = self.members.iter_mut().find(|m| m.id == member.id) {
-            // The same program again (its content changed): not a new program.
-            known.severity = member.severity;
-            known.pid = member.pid;
-            known.start_time = member.start_time;
-            known.message = member.message;
-            return;
+        // The same program again (its content changed) is not a new program, but it is the
+        // latest one: members stay in the order they were last seen.
+        if let Some(at) = self.members.iter().position(|m| m.id == member.id) {
+            self.members.remove(at);
+        } else {
+            self.total += 1;
+            if self.members.len() >= MAX_GROUP_MEMBERS {
+                // The latest member is always remembered: it is the one the alert shows. It
+                // takes the place of the oldest signed program, or else of the oldest one.
+                let at = self
+                    .members
+                    .iter()
+                    .position(|m| m.severity < Severity::Warning)
+                    .unwrap_or(0);
+                self.members.remove(at);
+            }
         }
-        self.total += 1;
-        if self.members.len() < MAX_GROUP_MEMBERS {
-            self.members.push(member);
-        } else if member.severity >= Severity::Warning
-            && let Some(slot) = self
-                .members
-                .iter_mut()
-                .rev()
-                .find(|m| m.severity < Severity::Warning)
-        {
-            // An unsigned program takes the place of a signed one: it is never left out.
-            *slot = member;
-        }
+        self.members.push(member);
     }
 
-    /// Takes out the members `ignored` covers. Returns whether any is left; if so, `e` shows
-    /// the remaining ones: the latest member's process, the worst severity, and a message
-    /// counting only them.
+    /// Takes out the members `ignored` covers. Returns whether the group goes on: while programs
+    /// are still counted, it does. After a removal `e` shows what remains: the latest member's
+    /// process, the worst severity (also the new peak, so that a more serious program is new
+    /// again) and a message counting only them. Nothing changes when no member is removed.
     fn forget(&mut self, e: &mut Episode, mut ignored: impl FnMut(&str) -> bool) -> bool {
         let before = self.members.len();
         self.members.retain(|m| !ignored(&m.path));
-        self.total = self.total.saturating_sub(before - self.members.len());
-        let Some(last) = self.members.last() else {
-            return false;
-        };
-        self.worst = self
-            .members
-            .iter()
-            .map(|m| m.severity)
-            .max()
-            .unwrap_or(last.severity);
-        e.exe = Some(last.path.clone());
-        e.start_time = last.start_time;
-        e.anomaly.pid = last.pid;
-        e.anomaly.name = last.name.clone();
+        let removed = before - self.members.len();
+        if removed == 0 {
+            return true;
+        }
+        self.total = self.total.saturating_sub(removed);
+        if let Some(last) = self.members.last() {
+            self.worst = self
+                .members
+                .iter()
+                .map(|m| m.severity)
+                .max()
+                .unwrap_or(last.severity);
+            e.peak = self.worst;
+            e.exe = Some(last.path.clone());
+            e.start_time = last.start_time;
+            e.anomaly.pid = last.pid;
+            e.anomaly.name = last.name.clone();
+        }
         e.anomaly.severity = self.worst;
-        e.anomaly.message = if self.total > 1 {
-            self.message()
-        } else {
-            last.message.clone()
+        e.anomaly.message = match self.members.last() {
+            Some(last) if self.total <= 1 => last.message.clone(),
+            _ => self.message(),
         };
-        true
+        self.total > 0
     }
 
     /// The anomaly message: a header, then one path per line, the unsigned programs first, and
@@ -869,6 +870,14 @@ impl Group {
         }
         msg
     }
+}
+
+/// Whether an alert message is the one of a group of new programs ("12 new programs in …").
+fn is_group_message(message: &str) -> bool {
+    let first = message.lines().next().unwrap_or_default();
+    first
+        .split_once(" new programs in ")
+        .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The folder of an executable: as displayed, and as compared (lower case on Windows, slashes
@@ -1022,14 +1031,29 @@ impl Analyzer {
     }
 
     /// Hides at once what a new ignore rule covers, without waiting for the next cycle (which
-    /// drops it for good). The rule is matched on the path alone.
-    pub fn hide_program(&mut self, rule: &IgnoreRule) {
+    /// drops it for good). The rule is matched on the path alone, the path of an alert being
+    /// that of its process in `h`. The alerts of `active` are filtered in place, never rebuilt
+    /// from the episodes: with a collector there are none. A grouped alert, whose members are
+    /// not known here, stays as it is unless an episode of this analyzer recomputed it; a
+    /// lone program is dropped.
+    pub fn hide_program(&mut self, h: &History, rule: &IgnoreRule) {
         let os = self.os;
         Self::prune(&mut self.episodes, |exe, kind| {
             exe.is_some_and(|p| rule.path_matches(p, os)) && rule.covers(kind)
         });
-        self.active = self.episodes.values().map(|e| e.anomaly.clone()).collect();
-        self.active.sort_by(by_importance);
+        let episodes = &self.episodes;
+        self.active.retain_mut(|a| {
+            if let Some(e) = episodes
+                .values()
+                .find(|e| e.group.is_some() && e.anomaly.kind == a.kind && e.since == a.since)
+            {
+                *a = e.anomaly.clone();
+                return true;
+            }
+            let exe = h.procs.get(&a.pid).and_then(|s| s.exe.as_deref());
+            let covered = exe.is_some_and(|p| rule.path_matches(p, os)) && rule.covers(a.kind);
+            !covered || is_group_message(&a.message)
+        });
     }
 
     /// Time of the cycle: the latest system sample.
@@ -3201,11 +3225,19 @@ mod tests {
         // Every kind on tool-000: its hog goes, the impersonation and the others stay.
         rig.a.hide_program(&rig.h, &rule_for(0, None));
         assert_eq!(rig.a.active.len(), 3, "{:?}", rig.a.active);
-        assert!(rig.a.active.iter().any(|a| a.kind == AnomalyKind::Impersonation));
+        assert!(
+            rig.a
+                .active
+                .iter()
+                .any(|a| a.kind == AnomalyKind::Impersonation)
+        );
         // The group stays: the interface does not know its members.
         let rule = rule_for(1, None);
         rig.a.hide_program(&rig.h, &rule);
-        assert_eq!(kinds(&rig.a), vec![AnomalyKind::Impersonation, AnomalyKind::NewApplication]);
+        assert_eq!(
+            kinds(&rig.a),
+            vec![AnomalyKind::Impersonation, AnomalyKind::NewApplication]
+        );
         // A lone new application of that program goes.
         rig.a.active = vec![Anomaly {
             message: "first time seen".into(),
@@ -3252,7 +3284,11 @@ mod tests {
         running.push(tool_in(DEPS, 2));
         let found = vec![new_app(&running[2], &Signature::Unsigned, rig.ts)];
         let kept = admit_new(&mut rig, running, found);
-        assert_eq!(kept.len(), 1, "an unsigned program is worse than what is left");
+        assert_eq!(
+            kept.len(),
+            1,
+            "an unsigned program is worse than what is left"
+        );
     }
 
     #[test]
@@ -3280,7 +3316,11 @@ mod tests {
         rig.step(5.0, running);
         let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
         assert_eq!(apps.len(), 1);
-        assert!(apps[0].message.contains("6 new programs"), "{}", apps[0].message);
+        assert!(
+            apps[0].message.contains("6 new programs"),
+            "{}",
+            apps[0].message
+        );
     }
 
     #[test]

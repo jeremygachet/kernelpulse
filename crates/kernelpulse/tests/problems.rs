@@ -216,7 +216,7 @@ fn ignoring_leaves_the_other_alerts_of_the_list_in_place() {
         vec![
             anomaly(801, "firefox", AnomalyKind::MemoryHog),
             anomaly(802, "svchost.exe", AnomalyKind::Impersonation),
-            anomaly(802, "svchost.exe", AnomalyKind::CpuHog),
+            anomaly(802, "svchost.exe", AnomalyKind::SustainedCpu),
         ],
     );
     app.ignore_program(&exe, &identity(Signature::Unsigned), None)
@@ -224,7 +224,7 @@ fn ignoring_leaves_the_other_alerts_of_the_list_in_place() {
     let _ = std::fs::remove_file(&exe);
     assert_eq!(
         active_kinds(&app),
-        vec![AnomalyKind::Impersonation, AnomalyKind::CpuHog]
+        vec![AnomalyKind::Impersonation, AnomalyKind::SustainedCpu]
     );
 }
 

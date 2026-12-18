@@ -240,7 +240,7 @@ impl App {
         // The anomalies the rule covers disappear right away (a grouped alert loses only the
         // covered programs); the analyzer drops them for good next cycle.
         if let Ok(mut g) = self.collector.shared.lock() {
-            g.analyzer.hide_program(&covered);
+            g.hide_program(&covered, std::time::Instant::now());
         }
         Ok(())
     }
