@@ -36,12 +36,14 @@ pub trait GpuReader: Send {
 
 /// The reader of this system.
 pub fn system_reader() -> Box<dyn GpuReader> {
-    Box::new(imp::Reader::default())
+    imp::reader()
 }
 
 /// Reads the GPU counters, one reading per sampling cycle, or fewer when they are slow to read.
 pub struct GpuSampler {
     reader: Box<dyn GpuReader>,
+    /// The first reading was taken.
+    opened: bool,
     pace: Pace,
     last: Option<GpuUsage>,
 }
@@ -60,6 +62,7 @@ impl GpuSampler {
     pub fn with_reader(reader: Box<dyn GpuReader>) -> Self {
         Self {
             reader,
+            opened: false,
             pace: Pace::default(),
             last: None,
         }
@@ -71,14 +74,20 @@ impl GpuSampler {
         if self.pace.due(now_mono) {
             let start = Instant::now();
             self.last = self.reader.read(now_mono);
-            // Opening the source costs more than reading it and happens once: not counted.
-            if self.last.is_some() {
+            // The first one opens the source, which costs more and happens once: not counted. The
+            // others count even without a figure: looking for a source in vain has a cost too.
+            if self.opened {
                 self.pace.record(now_mono, start.elapsed().as_secs_f64());
             }
+            self.opened = true;
         }
         self.last.clone()
     }
 }
+
+/// Time before another try when no source answers (seconds): one can appear later, with a driver
+/// update or the first program that uses the GPU.
+const RETRY_SECS: f64 = 60.0;
 
 /// Average cost of a reading (seconds) up to which one is taken at every cycle.
 const CHEAP_SECS: f64 = 0.005;
@@ -145,7 +154,7 @@ fn combine<'a>(uses: impl IntoIterator<Item = EngineUse<'a>>) -> GpuUsage {
     }
     GpuUsage {
         total_pct: engines.into_values().fold(0.0, f64::max).min(100.0) as f32,
-        per_process,
+        per_process: Some(per_process),
     }
 }
 
@@ -155,10 +164,18 @@ fn combine<'a>(uses: impl IntoIterator<Item = EngineUse<'a>>) -> GpuUsage {
 /// One reading of the "GPU Engine" counters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EngineTimes {
-    /// When it was taken (units of 100 ns).
+    /// When it was taken (units of 100 ns, from an arbitrary origin).
     pub at: i64,
     /// Cumulative busy time of each instance (units of 100 ns).
     pub busy: BTreeMap<String, i64>,
+}
+
+impl EngineTimes {
+    /// Forgets the instances of the adapters `left_out` designates.
+    pub fn leave_out_adapters(&mut self, mut left_out: impl FnMut(&str) -> bool) {
+        self.busy
+            .retain(|name, _| !parse_engine_instance(name).is_some_and(|i| left_out(i.adapter)));
+    }
 }
 
 /// Reads the block of data Windows returns for one counter and all its instances: a
@@ -186,8 +203,14 @@ pub fn parse_engine_times(data: &[u8]) -> Option<EngineTimes> {
     if status != 0 || kind != MULTIPLE_INSTANCES {
         return None;
     }
+    // The performance counter, rather than the wall clock the block also has: setting the clock
+    // must not change a figure.
+    let (counter, frequency) = (long(8)?, long(24)?);
+    if frequency <= 0 {
+        return None;
+    }
     let mut times = EngineTimes {
-        at: long(16)?,
+        at: i64::try_from(i128::from(counter) * 10_000_000 / i128::from(frequency)).ok()?,
         busy: BTreeMap::new(),
     };
     let instances = int(DATA_HEADER + COUNTER_HEADER + 4)?;
@@ -218,7 +241,7 @@ pub fn parse_engine_times(data: &[u8]) -> Option<EngineTimes> {
 /// Share of the interval each instance was busy, in percent. An instance that was not there
 /// before, or whose time went back (PID used again), counts from the next reading.
 pub fn engine_shares(prev: &EngineTimes, cur: &EngineTimes) -> Vec<(String, f64)> {
-    let elapsed = cur.at - prev.at;
+    let elapsed = cur.at.saturating_sub(prev.at);
     if elapsed <= 0 {
         return Vec::new();
     }
@@ -253,6 +276,13 @@ pub fn parse_engine_instance(name: &str) -> Option<EngineInstance<'_>> {
         engine,
         kind,
     })
+}
+
+/// The LUID (high and low parts) in the name of an adapter, `luid_<high>_<low>_phys_<n>`.
+pub fn adapter_luid(adapter: &str) -> Option<(i32, u32)> {
+    let mut parts = adapter.strip_prefix("luid_")?.split('_');
+    let mut hex = || u32::from_str_radix(parts.next()?.strip_prefix("0x")?, 16).ok();
+    Some((hex()?.cast_signed(), hex()?))
 }
 
 /// The GPU use from the counter instances (name, percent). `None` when none of them is a GPU.
@@ -298,6 +328,9 @@ pub struct EngineTime {
 
 /// Device and client number: what names one DRM client, however many descriptors it has.
 pub type DrmClientId = (String, String);
+
+/// The DRM clients of one reading.
+pub type DrmClients = BTreeMap<DrmClientId, DrmClient>;
 
 /// One client of a graphics driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,14 +382,11 @@ pub fn parse_fdinfo(text: &str) -> Option<(DrmClientId, BTreeMap<String, EngineT
 }
 
 /// The GPU use between two readings of the DRM clients, `elapsed` seconds apart. A client that
-/// was not there before, or whose time went back, counts from the next reading.
-pub fn drm_usage(
-    prev: &BTreeMap<DrmClientId, DrmClient>,
-    cur: &BTreeMap<DrmClientId, DrmClient>,
-    elapsed: f64,
-) -> GpuUsage {
+/// was not there before, or whose time went back, counts from the next reading. `None` when no time
+/// has passed.
+pub fn drm_usage(prev: &DrmClients, cur: &DrmClients, elapsed: f64) -> Option<GpuUsage> {
     if elapsed <= 0.0 {
-        return GpuUsage::default();
+        return None;
     }
     let mut uses: Vec<(Pid, String, &str, f64)> = Vec::new();
     for (id, client) in cur {
@@ -374,12 +404,14 @@ pub fn drm_usage(
             }
         }
     }
-    combine(uses.iter().map(|(pid, engine, kind, pct)| EngineUse {
-        pid: *pid,
-        engine,
-        kind,
-        pct: *pct,
-    }))
+    Some(combine(uses.iter().map(|(pid, engine, kind, pct)| {
+        EngineUse {
+            pid: *pid,
+            engine,
+            kind,
+            pct: *pct,
+        }
+    })))
 }
 
 /// The busiest card according to `card<n>/device/gpu_busy_percent` under `drm_dir`
@@ -401,35 +433,110 @@ pub fn busy_percent(drm_dir: &Path) -> Option<f32> {
         .map(|pct| pct.min(100) as f32)
 }
 
+/// The Linux reader. Its two sources are given to it, so that it is tested on every system.
+pub struct DrmReader {
+    clients: Box<dyn FnMut() -> DrmClients + Send>,
+    busy_percent: Box<dyn FnMut() -> Option<f32> + Send>,
+    prev: Option<(f64, DrmClients)>,
+    retry_at: f64,
+}
+
+impl DrmReader {
+    /// `clients` lists the DRM clients, `busy_percent` gives the total to use when there is none.
+    pub fn new(
+        clients: impl FnMut() -> DrmClients + Send + 'static,
+        busy_percent: impl FnMut() -> Option<f32> + Send + 'static,
+    ) -> Self {
+        Self {
+            clients: Box::new(clients),
+            busy_percent: Box::new(busy_percent),
+            prev: None,
+            retry_at: f64::NEG_INFINITY,
+        }
+    }
+}
+
+impl GpuReader for DrmReader {
+    fn read(&mut self, now_mono: f64) -> Option<GpuUsage> {
+        if now_mono < self.retry_at {
+            return None;
+        }
+        let cur = (self.clients)();
+        if cur.is_empty() {
+            self.prev = None;
+            let total_pct = (self.busy_percent)();
+            if total_pct.is_none() {
+                self.retry_at = now_mono + RETRY_SECS;
+            }
+            return total_pct.map(|total_pct| GpuUsage {
+                total_pct,
+                per_process: None,
+            });
+        }
+        let usage = self
+            .prev
+            .as_ref()
+            .and_then(|(then, prev)| drm_usage(prev, &cur, now_mono - then));
+        self.prev = Some((now_mono, cur));
+        usage
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Readers
 
 #[cfg(windows)]
 mod imp {
+    use std::collections::BTreeMap;
+
     use super::{
-        EngineTimes, GpuReader, GpuSource, engine_shares, engine_usage, parse_engine_times,
+        EngineTimes, GpuReader, GpuSource, RETRY_SECS, adapter_luid, engine_shares, engine_usage,
+        parse_engine_times,
     };
     use crate::model::GpuUsage;
-    use crate::platform::gpu_engines::EngineQuery;
+    use crate::platform::gpu_engines::{EngineQuery, is_software_adapter};
 
-    /// Time before another try when the counters are missing or stopped answering (seconds): they
-    /// can come back after a driver update.
-    const RETRY_SECS: f64 = 60.0;
+    pub fn reader() -> Box<dyn GpuReader> {
+        Box::new(Reader::default())
+    }
 
     #[derive(Default)]
-    pub struct Reader {
+    struct Reader {
         query: Option<EngineQuery>,
         prev: Option<EngineTimes>,
         retry_at: f64,
+        /// Whether each adapter met so far is a software one: it does not change.
+        software: BTreeMap<String, bool>,
+    }
+
+    impl Reader {
+        /// The current times of the real adapters. `None` when the counters do not answer.
+        fn times(&mut self) -> Option<EngineTimes> {
+            let mut times = parse_engine_times(self.query.as_mut()?.read()?)?;
+            times.leave_out_adapters(|adapter| {
+                if let Some(&known) = self.software.get(adapter) {
+                    return known;
+                }
+                // An adapter Windows says nothing about is kept, and asked about again.
+                let Some(software) = adapter_luid(adapter).and_then(is_software_adapter) else {
+                    return false;
+                };
+                self.software.insert(adapter.to_string(), software);
+                software
+            });
+            Some(times)
+        }
     }
 
     impl GpuReader for Reader {
         fn read(&mut self, now_mono: f64) -> Option<GpuUsage> {
-            if self.query.is_none() && now_mono >= self.retry_at {
+            if self.query.is_none() {
+                if now_mono < self.retry_at {
+                    return None;
+                }
                 self.query = EngineQuery::open();
-                self.retry_at = now_mono + RETRY_SECS;
             }
-            let Some(cur) = self.query.as_mut()?.read().and_then(parse_engine_times) else {
+            let Some(cur) = self.times() else {
                 self.query = None;
                 self.prev = None;
                 self.retry_at = now_mono + RETRY_SECS;
@@ -441,27 +548,30 @@ mod imp {
     }
 
     pub fn detect_source() -> Option<GpuSource> {
-        let times = parse_engine_times(EngineQuery::open()?.read()?)?;
-        let names: Vec<(String, f64)> = times.busy.into_keys().map(|n| (n, 0.0)).collect();
+        let mut reader = Reader {
+            query: EngineQuery::open(),
+            ..Reader::default()
+        };
+        let busy = reader.times()?.busy;
+        let names: Vec<(String, f64)> = busy.into_keys().map(|n| (n, 0.0)).collect();
         engine_usage(&names).map(|_| GpuSource::EngineCounters)
     }
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use std::collections::BTreeMap;
     use std::path::Path;
 
     use super::{
-        DrmClient, DrmClientId, GpuReader, GpuSource, busy_percent, drm_usage, parse_fdinfo,
+        DrmClient, DrmClients, DrmReader, GpuReader, GpuSource, busy_percent, parse_fdinfo,
     };
-    use crate::model::{GpuUsage, Pid};
+    use crate::model::Pid;
 
     const DRM_DIR: &str = "/sys/class/drm";
 
     /// The DRM clients of the processes this user may look into.
-    fn read_clients() -> BTreeMap<DrmClientId, DrmClient> {
-        let mut clients: BTreeMap<DrmClientId, DrmClient> = BTreeMap::new();
+    fn read_clients() -> DrmClients {
+        let mut clients = DrmClients::new();
         let pids = std::fs::read_dir("/proc").into_iter().flatten().flatten();
         for pid in pids.filter_map(|e| e.file_name().to_str()?.parse::<Pid>().ok()) {
             let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
@@ -491,28 +601,10 @@ mod imp {
         clients
     }
 
-    #[derive(Default)]
-    pub struct Reader {
-        prev: Option<(f64, BTreeMap<DrmClientId, DrmClient>)>,
-    }
-
-    impl GpuReader for Reader {
-        fn read(&mut self, now_mono: f64) -> Option<GpuUsage> {
-            let cur = read_clients();
-            if cur.is_empty() {
-                self.prev = None;
-                return busy_percent(Path::new(DRM_DIR)).map(|total_pct| GpuUsage {
-                    total_pct,
-                    per_process: BTreeMap::new(),
-                });
-            }
-            let usage = self
-                .prev
-                .as_ref()
-                .map(|(then, prev)| drm_usage(prev, &cur, now_mono - then));
-            self.prev = Some((now_mono, cur));
-            usage
-        }
+    pub fn reader() -> Box<dyn GpuReader> {
+        Box::new(DrmReader::new(read_clients, || {
+            busy_percent(Path::new(DRM_DIR))
+        }))
     }
 
     pub fn detect_source() -> Option<GpuSource> {
@@ -529,10 +621,13 @@ mod imp {
     use super::{GpuReader, GpuSource};
     use crate::model::GpuUsage;
 
-    #[derive(Default)]
-    pub struct Reader;
+    pub fn reader() -> Box<dyn GpuReader> {
+        Box::new(NoReader)
+    }
 
-    impl GpuReader for Reader {
+    struct NoReader;
+
+    impl GpuReader for NoReader {
         fn read(&mut self, _now_mono: f64) -> Option<GpuUsage> {
             None
         }
