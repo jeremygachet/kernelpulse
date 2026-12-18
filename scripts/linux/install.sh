@@ -65,6 +65,7 @@ undo() {
 stage=checking
 before=
 restart=
+stopped=
 lost=
 finish() {
     code=$?
@@ -77,13 +78,23 @@ finish() {
         rmdir "${lib:?}" 2>/dev/null
     fi
     if [ -n "$restart" ] && [ -z "$(running "$collector")" ]; then
-        setsid "$bin/$collector" >/dev/null 2>&1 </dev/null &
-        echo "collector started again"
+        detach=setsid
+        command -v setsid >/dev/null || detach=nohup
+        "$detach" "$bin/$collector" >/dev/null 2>&1 </dev/null &
+        pid=$!
+        sleep 1
+        # Still running, or ended without an error.
+        if kill -0 "$pid" 2>/dev/null || wait "$pid"; then
+            echo "collector started again"
+        else
+            stopped=1
+            echo "The collector is stopped and could not be started again." >&2
+        fi
     fi
     if [ "$stage" = complete ]; then
         echo "$version is installed in $prefix"
         echo "to remove it: sh \"$lib/uninstall.sh\" --prefix \"$prefix\""
-        exit 0
+        exit "${stopped:-0}"
     fi
     [ "$code" -ne 0 ] || code=1
     if [ -n "$lost" ]; then
