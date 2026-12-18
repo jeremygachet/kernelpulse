@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use kernelpulse::cli::{self, Parsed};
 use kernelpulse::ui;
+use kernelpulse_ai::keys::KeyringStore;
 use kernelpulse_core::platform::console::attach_parent_console;
 
 fn main() -> ExitCode {
@@ -17,6 +18,15 @@ fn main() -> ExitCode {
     }
     match cli::parse(&args) {
         Ok(Parsed::Run) => {}
+        Ok(Parsed::DeleteApiKeys) => {
+            return match cli::delete_api_keys(&KeyringStore) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Ok(Parsed::Help) => {
             print!("{}", cli::usage(cli::system_lang()));
             return ExitCode::SUCCESS;

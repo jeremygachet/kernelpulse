@@ -7,7 +7,10 @@ use std::process::ExitCode;
 
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
 use kernelpulse_collector::cli::{self, Kind, Parsed};
-use kernelpulse_collector::lock::{InstanceLock, LockError};
+use kernelpulse_collector::lock::{InstanceLock, LockError, default_lock_dir};
+use kernelpulse_collector::uninstall::{
+    Outcome, Uninstaller, delete_keys_with, interface_next_to, own_folders,
+};
 use kernelpulse_collector::{
     CappedLog, Cli, LOG_CAP_BYTES, RunContext, data_dir_warnings, data_dir_with_env, run, run_once,
 };
@@ -28,6 +31,7 @@ fn main() -> ExitCode {
     let cli = match cli::parse(&args) {
         Ok(Parsed::Run(cli)) => cli,
         Ok(Parsed::Autostart(kind)) => return autostart_command(kind),
+        Ok(Parsed::Uninstall { purge_data }) => return uninstall_command(purge_data),
         Ok(Parsed::Help) => {
             print!("{}", cli::usage(cli::system_lang()));
             return ExitCode::SUCCESS;
@@ -132,6 +136,29 @@ fn autostart_command(kind: Kind) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--uninstall [--purge-data]`: one line per step, and a failure when one of them failed.
+fn uninstall_command(purge_data: bool) -> ExitCode {
+    let (Some(autostart), Ok(exe)) = (autostart_for_current_exe(), std::env::current_exe()) else {
+        eprintln!("error: cannot determine the configuration directory or the executable path");
+        return ExitCode::FAILURE;
+    };
+    let steps = Uninstaller {
+        autostart,
+        folders: own_folders(&|k| std::env::var(k).ok()),
+        lock_dir: default_lock_dir(),
+        delete_keys: &|| delete_keys_with(&interface_next_to(&exe)),
+    }
+    .run(purge_data);
+    let mut code = ExitCode::SUCCESS;
+    for step in &steps {
+        println!("{step}");
+        if matches!(step.outcome, Outcome::Failed(_)) {
+            code = ExitCode::FAILURE;
+        }
+    }
+    code
 }
 
 fn finish(result: anyhow::Result<()>) -> ExitCode {
