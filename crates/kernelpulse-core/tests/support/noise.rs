@@ -172,6 +172,7 @@ fn base_processes() -> Vec<ProcInfo> {
 fn snapshot(ts: f64, processes: Vec<ProcInfo>) -> Snapshot {
     let mem_used: u64 = processes.iter().map(|p| p.mem).sum();
     Snapshot {
+        extras: Default::default(),
         system: SystemStats {
             ts,
             cpu_total: 4.0,

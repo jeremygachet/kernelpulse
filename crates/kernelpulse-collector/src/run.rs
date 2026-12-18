@@ -802,6 +802,7 @@ mod tests {
         fn sample(&mut self) -> Snapshot {
             self.ts += 5.0;
             Snapshot {
+                extras: Default::default(),
                 system: SystemStats {
                     ts: self.ts,
                     mem_total: 8 << 30,

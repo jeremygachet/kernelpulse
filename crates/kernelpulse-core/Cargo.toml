@@ -35,8 +35,10 @@ libc.workspace = true
 # verified signature), used by `platform::wintrust`. `Win32_System_Console` unlocks the control
 # handler of `platform::shutdown` and the console attachment of `platform::console`.
 # `Win32_System_LibraryLoader` unlocks GetModuleHandleW, for the hidden window of
-# `platform::session_end`.
-windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip", "Win32_System_Console", "Win32_System_LibraryLoader"] }
+# `platform::session_end`. `Win32_System_Performance` is for the GPU counters,
+# `Win32_System_Registry` for the camera / microphone / location records and the installed
+# programs entry, the two network features for the connection tables.
+windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Registry", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
 proptest.workspace = true

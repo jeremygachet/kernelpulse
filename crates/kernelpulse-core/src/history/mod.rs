@@ -290,6 +290,7 @@ mod tests {
 
     fn snap(ts: f64, procs: Vec<ProcInfo>) -> Snapshot {
         Snapshot {
+            extras: Default::default(),
             system: SystemStats {
                 ts,
                 ..Default::default()

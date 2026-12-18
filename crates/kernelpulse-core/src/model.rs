@@ -1,6 +1,8 @@
 //! Data types shared between the collector, the history, the analyzer and the UI.
 //! Everything that crosses the IPC boundary derives serde and `PartialEq`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::lang::Lang;
@@ -180,6 +182,49 @@ pub struct DiskUsage {
 pub struct Snapshot {
     pub system: SystemStats,
     pub processes: Vec<ProcInfo>,
+    pub extras: SnapshotExtras,
+}
+
+/// Measures that not every machine can provide. Each one is `None` when it has no source: the
+/// interface then says "not measured", never zero.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotExtras {
+    pub gpu: Option<GpuUsage>,
+    /// Established TCP connections and open UDP endpoints of each process that has some. Only the
+    /// count is kept, never an address.
+    pub connections: Option<BTreeMap<Pid, u32>>,
+    /// Camera, microphone and location use.
+    pub access: Option<Vec<AppAccess>>,
+}
+
+/// GPU use, in percent (0 to 100), of the busiest engine.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GpuUsage {
+    pub total_pct: f32,
+    /// Only the processes that use the GPU.
+    pub per_process: BTreeMap<Pid, f32>,
+}
+
+/// A device or a piece of information the system protects with a permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum AccessKind {
+    Camera,
+    Microphone,
+    Location,
+}
+
+/// The last use of a protected device by one application. It says that an access took place, not
+/// whether it was legitimate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppAccess {
+    /// Full path of the executable, or the package family name of a packaged application.
+    pub app: String,
+    pub kind: AccessKind,
+    /// Unix seconds.
+    pub last_start: Option<f64>,
+    /// Unix seconds; `None` while the access is in progress.
+    pub last_stop: Option<f64>,
+    pub in_use: bool,
 }
 
 /// Process lifecycle event.

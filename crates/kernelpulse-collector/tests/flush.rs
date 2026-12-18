@@ -98,7 +98,11 @@ impl SnapshotSource for FixedSource {
             thread_count: processes.len(),
             ..SystemStats::default()
         };
-        Snapshot { system, processes }
+        Snapshot {
+            system,
+            processes,
+            extras: Default::default(),
+        }
     }
 }
 

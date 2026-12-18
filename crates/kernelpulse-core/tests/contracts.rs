@@ -56,6 +56,7 @@ fn sample_process() -> ProcInfo {
 
 fn sample_snapshot() -> Snapshot {
     Snapshot {
+        extras: Default::default(),
         system: SystemStats {
             ts: 1_700_000_100.5,
             cpu_total: 33.0,
@@ -115,8 +116,8 @@ fn sample_status() -> CollectorStatus {
 
 #[test]
 fn ipc_messages_roundtrip_postcard() {
-    // Version 2 (W5) adds `Pending` / `FlushNow`; the messages of version 1 are unchanged.
-    assert_eq!(PROTO_VERSION, 2);
+    // Version 2 (W5) adds `Pending` / `FlushNow`, version 3 (E0) `Snapshot::extras`.
+    assert_eq!(PROTO_VERSION, 3);
 
     let requests = vec![
         Request::Hello {
@@ -726,4 +727,33 @@ fn chrono_is_gone_from_the_dependency_graph() {
         !deny.contains("RUSTSEC-2026-0543"),
         "deny.toml still ignores the chrono advisory"
     );
+}
+
+#[test]
+fn snapshot_extras_roundtrip_and_default_to_not_measured() {
+    use std::collections::BTreeMap;
+
+    use kernelpulse_core::model::{AccessKind, AppAccess, GpuUsage, SnapshotExtras};
+
+    let none = Snapshot::default().extras;
+    assert!(none.gpu.is_none() && none.connections.is_none() && none.access.is_none());
+
+    let mut snapshot = sample_snapshot();
+    snapshot.extras = SnapshotExtras {
+        gpu: Some(GpuUsage {
+            total_pct: 42.5,
+            per_process: BTreeMap::from([(7, 40.0), (9, 2.5)]),
+        }),
+        connections: Some(BTreeMap::from([(7, 12)])),
+        access: Some(vec![AppAccess {
+            app: "/opt/call".into(),
+            kind: AccessKind::Camera,
+            last_start: Some(1_700_000_000.0),
+            last_stop: None,
+            in_use: true,
+        }]),
+    };
+    let bytes = postcard::to_stdvec(&snapshot).expect("encode snapshot");
+    let back: Snapshot = postcard::from_bytes(&bytes).expect("decode snapshot");
+    assert_eq!(back, snapshot);
 }

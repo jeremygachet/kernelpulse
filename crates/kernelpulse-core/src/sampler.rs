@@ -11,9 +11,11 @@ use sysinfo::{
     UpdateKind, Users,
 };
 
+use crate::access::AccessSampler;
 use crate::diag::activity::{ActivityTracker, Counters, NetCounter};
 use crate::diag::procstat::{ProcStat, breakdown};
-use crate::model::{DiskUsage, ProcInfo, ProcState, Snapshot, SystemStats, now_ts};
+use crate::gpu_usage::GpuSampler;
+use crate::model::{DiskUsage, ProcInfo, ProcState, Snapshot, SnapshotExtras, SystemStats, now_ts};
 
 /// Source of time of a [`Sampler`].
 pub trait Clock: Send {
@@ -65,6 +67,8 @@ pub struct Sampler {
     users: Option<Users>,
     hw: Hardware,
     activity: ActivityTracker,
+    gpu: GpuSampler,
+    access: AccessSampler,
     /// Previous `/proc/stat` reading (Linux), the base of the CPU time breakdown.
     prev_stat: Option<ProcStat>,
     clock: Box<dyn Clock>,
@@ -243,6 +247,8 @@ impl Sampler {
             users,
             hw,
             activity,
+            gpu: GpuSampler::new(),
+            access: AccessSampler::new(),
             prev_stat: first.stat,
             clock,
             last_mono: now,
@@ -290,6 +296,11 @@ impl Sampler {
         system.net = activity.net;
         system.disk_io = activity.disk_io;
         system.disks = self.hw.disk_usage.clone();
+        snap.extras = SnapshotExtras {
+            gpu: self.gpu.sample(mono),
+            connections: self.access.connections(mono),
+            access: self.access.access(mono),
+        };
         snap
     }
 }
@@ -416,7 +427,11 @@ fn snapshot(sys: &System, users: Option<&Users>, elapsed: f64, ts: f64) -> Snaps
         // The activity fields are filled by `Sampler::sample`, which owns their state.
         ..SystemStats::default()
     };
-    Snapshot { system, processes }
+    Snapshot {
+        system,
+        processes,
+        extras: Default::default(),
+    }
 }
 
 #[cfg(test)]

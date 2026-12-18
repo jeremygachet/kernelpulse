@@ -19,11 +19,11 @@ use crate::history::buffer::PendingRow;
 use crate::model::{ProcEvent, Snapshot};
 
 /// Version of the protocol, checked in the `Hello` exchange: both sides must speak the same one
-/// (no negotiation). Version 2 added `Pending` / `FlushNow`.
+/// (no negotiation). Version 2 added `Pending` / `FlushNow`, version 3 `Snapshot::extras`.
 ///
 /// New variants go at the end of `Request` and `Response`: postcard encodes a variant by its
 /// position, and a peer of another version must still read the greeting and the refusal.
-pub const PROTO_VERSION: u16 = 2;
+pub const PROTO_VERSION: u16 = 3;
 
 /// Most internal rows (a per-process window counts one per process) in one `Response::Pending`.
 pub const MAX_PENDING_ROWS: usize = 5_000;

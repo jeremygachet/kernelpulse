@@ -117,6 +117,7 @@ fn busy_process(pid: u32) -> ProcInfo {
 
 fn busy_snapshot(ts: f64) -> Snapshot {
     Snapshot {
+        extras: Default::default(),
         system: SystemStats {
             ts,
             cpu_total: 100.0,
