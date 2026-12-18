@@ -57,12 +57,14 @@ struct Lists {
 }
 
 pub struct HistoryUi {
-    /// Why the last reading failed. Every reading tries again.
-    open_error: Option<String>,
     plots: Plots,
     plots_load: Load<Plots>,
+    /// Why the last reading of the curves failed. Every reading tries again.
+    plots_error: Option<String>,
     lists: Lists,
     lists_load: Load<Lists>,
+    /// Why the last reading of the lists failed.
+    lists_error: Option<String>,
     selected_program: Option<String>,
     sub: SubTab,
     /// The rows waiting in the collector's buffer.
@@ -79,11 +81,12 @@ enum SubTab {
 impl Default for HistoryUi {
     fn default() -> Self {
         Self {
-            open_error: None,
             plots: Plots::default(),
             plots_load: Load::default(),
+            plots_error: None,
             lists: Lists::default(),
             lists_load: Load::default(),
+            lists_error: None,
             selected_program: None,
             sub: SubTab::Consumers,
             pending: PendingPoll::new(PENDING_POLL_EVERY),
@@ -146,26 +149,20 @@ impl HistoryUi {
                 })
             });
         }
-        if let Some(plots) = self.plots_load.poll() {
-            self.plots = self.accept(plots);
+        if let Some(answer) = self.plots_load.poll() {
+            (self.plots, self.plots_error) = value_or_reason(answer);
         }
-        if let Some(lists) = self.lists_load.poll() {
-            self.lists = self.accept(lists);
+        if let Some(answer) = self.lists_load.poll() {
+            (self.lists, self.lists_error) = value_or_reason(answer);
         }
     }
+}
 
-    /// The answer of a reading, or nothing with the reason to show.
-    fn accept<T: Default>(&mut self, answer: Result<T, String>) -> T {
-        match answer {
-            Ok(value) => {
-                self.open_error = None;
-                value
-            }
-            Err(e) => {
-                self.open_error = Some(e);
-                T::default()
-            }
-        }
+/// What a reading gave, or nothing with the reason to show.
+fn value_or_reason<T: Default>(answer: Result<T, String>) -> (T, Option<String>) {
+    match answer {
+        Ok(value) => (value, None),
+        Err(e) => (T::default(), Some(e)),
     }
 }
 
@@ -279,7 +276,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
         tour_anchor(ui, steps::ANCHOR_HISTORY);
-        if let Some(e) = &h.open_error {
+        if let Some(e) = h.plots_error.as_ref().or(h.lists_error.as_ref()) {
             ui.label(
                 RichText::new(format!(
                     "{} {}",

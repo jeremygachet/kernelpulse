@@ -1011,7 +1011,7 @@ impl PeriodUi {
         let (_, rect) = ui.allocate_space(size);
         // An identity of its own: what is drawn before the band changes while it is used, and an
         // automatic one would lose the focus and the drag.
-        let id = ui.id().with("overview_band");
+        let id = ui.scope_id().with("overview_band");
         let response = ui.interact(rect, id, Sense::click_and_drag());
         let band = self.band(env);
         let length = band.1 - band.0;
