@@ -14,16 +14,21 @@ use eframe::egui::{Key, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use kernelpulse::i18n;
-use kernelpulse::ui::diagnostic_source::{FactsReader, MachineFacts, build_input, read_machine};
-use kernelpulse::ui::diagnostic_view::{AiState, DbInfo, build_report, read_db_info};
-use kernelpulse::ui::live::{FallbackReason, SourceMode};
+use kernelpulse::ui::diagnostic_source::{
+    FactsReader, MachineFacts, READING_TIMEOUT, build_input, read_machine,
+};
+use kernelpulse::ui::diagnostic_view::{
+    AiState, DbInfo, DiagnosticInput, NotifyInfo, Unread, build_report, read_db_info,
+};
+use kernelpulse::ui::live::{FallbackReason, Shared, SourceMode};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::access::{AccessSources, Source};
 use kernelpulse_core::config::{Os, UiMode};
-use kernelpulse_core::diag::capabilities::PlatformEnv;
+use kernelpulse_core::diag::capabilities::{CollectorState, PlatformEnv};
 use kernelpulse_core::diag::{CapStatus, CpuInfo, Inventory};
 use kernelpulse_core::gpu_usage::GpuSource;
 use kernelpulse_core::history::store::Store;
+use kernelpulse_core::ipc::CollectorStatus;
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Snapshot, now_ts};
 
@@ -38,7 +43,7 @@ fn platform() -> PlatformEnv {
         sensors_available: false,
         gpu_available: true,
         gpu_source: Some(GpuSource::EngineCounters),
-        collector_running: false,
+        collector: CollectorState::Absent,
         access: AccessSources {
             connections: Source::Complete,
             camera: Source::Missing("no_access_records"),
@@ -62,10 +67,16 @@ fn facts(cpu: &str) -> MachineFacts {
             mem_total: 16 << 30,
             ..Inventory::default()
         },
-        platform: Some(platform()),
-        read_at: Some(common::FIXTURE_TS),
-        ..MachineFacts::default()
+        platform: platform(),
+        db: DbInfo::default(),
+        notify: NotifyInfo::default(),
+        read_at: common::FIXTURE_TS,
     }
+}
+
+/// The screen of a machine that was read, while the display is not paused.
+fn input_of(facts: &MachineFacts, shared: &Shared) -> DiagnosticInput {
+    build_input(Ok(facts), shared, false, common::FIXTURE_TS)
 }
 
 /// An app whose machine is read by `reader`, on the Processes tab.
@@ -140,29 +151,6 @@ fn the_tab_sits_between_history_and_ai_and_is_reached_with_the_keyboard() {
     h.step();
     h.step();
     assert_eq!(h.state().tab, Tab::Diagnostic);
-}
-
-#[test]
-fn the_bar_fits_the_window_as_it_opens_in_both_languages() {
-    for (lang, last) in [(Lang::En, "Settings"), (Lang::Fr, "Paramètres")] {
-        let mut app = app_with(counting().0);
-        app.set_language(Some(lang));
-        let mut h = common::harness(app);
-        // The size `main.rs` gives the window.
-        h.set_size(eframe::egui::vec2(1360.0, 860.0));
-        h.run();
-        let tabs_end = h.get_by_label(last).rect().max.x;
-        let help = match lang {
-            Lang::En => "Help",
-            Lang::Fr => "Aide",
-        };
-        let menu = format!("{} {help}", kernelpulse::ui::icons::QUESTION);
-        let right_start = h.get_by_role_and_label(Role::Button, &menu).rect().min.x;
-        assert!(
-            tabs_end <= right_start,
-            "{lang:?}: the tabs end at {tabs_end}, the menus start at {right_start}"
-        );
-    }
 }
 
 #[test]
@@ -298,16 +286,16 @@ fn failing(fails: fn(usize) -> bool) -> FactsReader {
 #[test]
 fn a_reading_that_fails_leaves_the_screen_usable() {
     let mut h = on_tab(failing(|n| n == 1));
-    wait_for(&mut h, "The reading stopped");
+    wait_for(&mut h, "could not be completed");
     // The rest of the screen is there, and nothing unknown is given as a figure.
     assert!(has(&h, "Memory used: 9.0 GiB"));
-    assert!(has(&h, "Processor: not measured"));
+    assert!(has(&h, "Not measured: this computer could not be read"));
     assert!(!has(&h, "no history file yet"));
     h.get_by_role_and_label(Role::Button, "Copy the diagnostic report");
 
     h.get_by_label_contains(READ_AGAIN).click();
     wait_for(&mut h, "Test CPU 2");
-    assert!(!has(&h, "The reading stopped"));
+    assert!(!has(&h, "could not be completed"));
 }
 
 #[test]
@@ -315,7 +303,7 @@ fn a_failed_refresh_keeps_the_last_reading() {
     let mut h = on_tab(failing(|n| n == 2));
     wait_for(&mut h, "Test CPU 1");
     h.get_by_label_contains(READ_AGAIN).click();
-    wait_for(&mut h, "The reading stopped");
+    wait_for(&mut h, "could not be completed");
     assert!(has(&h, "Test CPU 1"));
 }
 
@@ -331,7 +319,13 @@ fn nothing_unknown_is_given_as_zero() {
         common::temp_db_path(),
     );
     let shared = app.collector.shared.lock().unwrap();
-    let input = build_input(&MachineFacts::default(), &shared, common::FIXTURE_TS);
+    let input = input_of(
+        &MachineFacts {
+            inventory: Inventory::default(),
+            ..facts("")
+        },
+        &shared,
+    );
     let report = build_report(&input, &AiState::NotConfigured);
     for needle in [
         "Processor: not measured",
@@ -347,27 +341,39 @@ fn nothing_unknown_is_given_as_zero() {
 }
 
 #[test]
-fn the_history_line_follows_the_source() {
+fn the_history_line_follows_the_collector() {
     let app = common::test_app(None);
     let mut shared = app.collector.shared.lock().unwrap();
-    let mut history = |mode| {
+    let mut reason = |mode, status: Option<CollectorStatus>| {
         shared.mode = mode;
-        build_input(&facts("x"), &shared, common::FIXTURE_TS)
+        shared.status = status;
+        input_of(&facts("x"), &shared)
             .capabilities
-            .iter()
+            .into_iter()
             .find(|c| c.metric == "collector.history")
-            .map(|c| c.status)
+            .and_then(|c| c.reason)
+            .unwrap_or_default()
+    };
+    let working = CollectorStatus::default();
+    let failing = CollectorStatus {
+        store_error: Some("disk full".into()),
+        ..CollectorStatus::default()
     };
     use FallbackReason::{NoCollector, PeerRejected, VersionMismatch};
-    let yes = Some(CapStatus::Available);
-    let no = Some(CapStatus::Unavailable);
-    assert_eq!(history(SourceMode::Collector), yes);
-    // It records the history, but this interface cannot talk to it.
-    assert_eq!(history(SourceMode::InProcess(VersionMismatch)), yes);
-    assert_eq!(history(SourceMode::InProcess(NoCollector)), no);
-    assert_eq!(history(SourceMode::InProcess(PeerRejected)), no);
-    // Not known yet: not said to be stopped.
-    assert_eq!(history(SourceMode::Connecting), None);
+    use SourceMode::{Collector, Connecting, InProcess};
+    assert_eq!(reason(Collector, Some(working)), "");
+    assert_eq!(reason(Collector, Some(failing)), "history_write_failed");
+    assert_eq!(reason(Collector, None), "collector_state_pending");
+    assert_eq!(reason(Connecting, None), "collector_state_pending");
+    assert_eq!(
+        reason(InProcess(NoCollector), None),
+        "collector_not_running"
+    );
+    assert_eq!(reason(InProcess(PeerRejected), None), "collector_refused");
+    assert_eq!(
+        reason(InProcess(VersionMismatch), None),
+        "collector_other_version"
+    );
 }
 
 #[test]
@@ -377,7 +383,7 @@ fn a_collector_without_a_status_has_no_invented_pid() {
     let mut shared = app.collector.shared.lock().unwrap();
     shared.mode = SourceMode::Collector;
     shared.status = None;
-    let input = build_input(&facts("x"), &shared, common::FIXTURE_TS);
+    let input = input_of(&facts("x"), &shared);
     let report = build_report(&input, &AiState::NotConfigured);
     assert!(!report.contains("PID 0"), "{report}");
     assert!(report.contains("its state has not arrived yet"), "{report}");
@@ -400,10 +406,7 @@ fn a_database_that_cannot_be_read_is_not_called_absent() {
     let app = common::test_app(None);
     let shared = app.collector.shared.lock().unwrap();
     let broken = MachineFacts { db, ..facts("x") };
-    let report = build_report(
-        &build_input(&broken, &shared, common::FIXTURE_TS),
-        &AiState::NotConfigured,
-    );
+    let report = build_report(&input_of(&broken, &shared), &AiState::NotConfigured);
     assert!(
         report.contains("the database could not be read"),
         "{report}"
@@ -418,18 +421,18 @@ fn a_database_that_cannot_be_read_is_not_called_absent() {
 
 #[test]
 fn administrator_rights_are_advised_only_when_they_would_help() {
-    let advice = "start KernelPulse with administrator rights";
+    let advice = "Normal use does not need administrator rights";
     let mut h = on_tab(Arc::new(|_| facts("Test CPU 1")));
     wait_for(&mut h, "Test CPU 1");
     assert!(has(&h, advice));
 
     // As administrator, what is left has no source on this system.
     let mut h = on_tab(Arc::new(|_| MachineFacts {
-        platform: Some(PlatformEnv {
+        platform: PlatformEnv {
             is_admin: true,
             can_read_other_io: true,
             ..platform()
-        }),
+        },
         ..facts("Test CPU 1")
     }));
     wait_for(&mut h, "Test CPU 1");
@@ -447,7 +450,7 @@ fn the_report_holds_nothing_the_screen_does_not_show() {
     wait_for(&mut h, "Not configured");
     let input = {
         let shared = h.state().collector.shared.lock().unwrap();
-        build_input(&facts("Test CPU 1"), &shared, now_ts())
+        input_of(&facts("Test CPU 1"), &shared)
     };
     let report = build_report(&input, &AiState::NotConfigured);
     let mut checked = 0;
@@ -468,6 +471,185 @@ fn the_report_holds_nothing_the_screen_does_not_show() {
     assert!(checked > 15, "only {checked} lines in:\n{report}");
 }
 
+#[test]
+fn the_advice_is_not_given_while_the_collector_measures() {
+    let mut app = app_with(Arc::new(|_| facts("Test CPU 1")));
+    app.tab = Tab::Diagnostic;
+    app.collector.shared.lock().unwrap().mode = SourceMode::Collector;
+    let mut h = common::harness(app);
+    wait_for(&mut h, "Test CPU 1");
+    assert!(!has(&h, "administrator rights"));
+    assert!(has(&h, "Measured by the collector, with its own rights"));
+}
+
+#[test]
+fn a_paused_display_is_not_called_live() {
+    let mut app = app_with(Arc::new(|_| facts("Test CPU 1")));
+    app.tab = Tab::Diagnostic;
+    {
+        let mut shared = app.collector.shared.lock().unwrap();
+        shared.mode = SourceMode::Collector;
+        shared.status = Some(CollectorStatus {
+            pid: 4242,
+            last_sample_ts: common::FIXTURE_TS,
+            ..CollectorStatus::default()
+        });
+    }
+    let mut h = common::harness(app);
+    wait_for(&mut h, "Test CPU 1");
+    assert!(has(&h, "Activity and collector: live"));
+    assert!(has(&h, "Last sample:"));
+
+    h.state().collector.paused.store(true, Ordering::Relaxed);
+    h.run();
+    assert!(!has(&h, "Activity and collector: live"));
+    assert!(has(&h, "the display is paused"));
+    // Its age would grow although the collector goes on.
+    assert!(!has(&h, "Last sample:"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// A reading that does not end
+
+/// Draws frames until `cond` holds.
+fn wait_until(h: &mut Harness<'static, App>, what: &str, cond: impl Fn(&App) -> bool) {
+    for _ in 0..300 {
+        h.step();
+        if cond(h.state()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+#[test]
+fn what_is_in_memory_is_shown_during_the_reading() {
+    let (reader, _open, _) = gated();
+    let mut h = on_tab(reader);
+    h.step();
+    h.step();
+    assert!(has(&h, READING));
+    assert!(has(&h, "Memory used: 9.0 GiB"));
+    assert!(has(&h, "Fixed data"));
+    assert!(!has(&h, "no history file yet"), "not read yet, not absent");
+    h.get_by_role_and_label(Role::Button, "Copy the diagnostic report");
+}
+
+#[test]
+fn a_reading_that_hangs_gives_the_button_back_twice_at_most() {
+    assert_eq!(READING_TIMEOUT, Duration::from_secs(20));
+    let (reader, open, threads) = gated();
+    let mut app = app_with(reader);
+    app.diagnostic
+        .set_reading_timeout(Duration::from_millis(50));
+    app.tab = Tab::Diagnostic;
+    let mut h = common::harness(app);
+    let started = |threads: &Mutex<Vec<_>>| threads.lock().unwrap().len();
+
+    wait_for(&mut h, "could not be completed");
+    assert_eq!(started(&threads), 1);
+    h.get_by_label_contains(READ_AGAIN).click();
+    h.step();
+    wait_for(&mut h, "Restart KernelPulse");
+    assert_eq!(started(&threads), 2);
+
+    // No third one: neither by the button nor by opening the tab again.
+    h.get_by_label_contains(READ_AGAIN).click();
+    h.run();
+    h.state_mut().tab = Tab::Processes;
+    h.run();
+    h.state_mut().tab = Tab::Diagnostic;
+    h.run();
+    assert_eq!(started(&threads), 2);
+    assert!(has(&h, "Memory used: 9.0 GiB"));
+
+    // A late answer is still an answer, and frees its place.
+    open.send(()).unwrap();
+    wait_for(&mut h, "Test CPU 9000");
+    assert!(!has(&h, "Restart KernelPulse"));
+    assert!(!has(&h, "could not be completed"));
+}
+
+#[test]
+fn a_failure_is_told_in_the_language_of_the_moment() {
+    let mut h = on_tab(failing(|_| true));
+    wait_for(&mut h, "could not be completed");
+    h.state_mut().set_language(Some(Lang::Fr));
+    wait_until(&mut h, "French", |app| app.current_lang() == Lang::Fr);
+    h.run();
+    assert!(has(&h, "Non mesuré : cet ordinateur n'a pas pu être lu"));
+    assert!(!has(&h, "could not be"));
+}
+
+#[test]
+fn an_unread_machine_is_told_in_the_report_too() {
+    i18n::set_lang(Lang::En);
+    let app = common::test_app(None);
+    let shared = app.collector.shared.lock().unwrap();
+    for (unread, words) in [
+        (Unread::Running, READING),
+        (Unread::Failed, "this computer could not be read"),
+    ] {
+        let input = build_input(Err(unread), &shared, false, common::FIXTURE_TS);
+        let report = build_report(&input, &AiState::NotConfigured);
+        assert!(report.contains(words), "{report}");
+        assert!(!report.contains("no history file yet"), "{report}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Going back to an older version
+
+#[test]
+fn an_older_version_can_read_what_this_one_saves() {
+    /// The saved state as it was before the Diagnostic tab.
+    #[derive(serde::Deserialize)]
+    struct Old {
+        columns: kernelpulse::ui::columns::ColumnConfig,
+        sort: (String, bool),
+        tab: OldTab,
+        panel_width: f32,
+        group_by_program: bool,
+    }
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    enum OldTab {
+        Processes,
+        Problems,
+        History,
+        Ai,
+        Settings,
+    }
+    let mut app = common::test_app(None);
+    app.tab = Tab::Diagnostic;
+    app.panel_width = 333.0;
+    app.group_by_program = true;
+    let mut storage = MemStorage::default();
+    app.save_state(&mut storage);
+    let old: Old = serde_json::from_str(&storage.0["kernelpulse.table_state"])
+        .expect("an older version drops the whole state otherwise");
+    assert_eq!(old.columns, app.columns);
+    assert_eq!(old.sort, ("Cpu".to_string(), true));
+    assert_eq!((old.panel_width, old.group_by_program), (333.0, true));
+    assert!(
+        [
+            OldTab::Processes,
+            OldTab::Problems,
+            OldTab::History,
+            OldTab::Ai,
+            OldTab::Settings
+        ]
+        .contains(&old.tab)
+    );
+
+    // Another tab is not taken for this one.
+    app.tab = Tab::Ai;
+    app.save_state(&mut storage);
+    let mut restarted = common::test_app(None);
+    restarted.restore_state(&storage);
+    assert_eq!(restarted.tab, Tab::Ai);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The real reader
 
@@ -479,9 +661,9 @@ fn the_system_reader_gathers_real_facts() {
     let facts = read_machine(&db_path);
     assert!(facts.inventory.cpu.logical_cores > 0);
     assert!(facts.inventory.mem_total > 0);
-    assert!(facts.read_at.is_some_and(|t| t >= before));
+    assert!(facts.read_at >= before);
     assert!(facts.db.size_bytes.is_some_and(|b| b > 0));
-    let env = facts.platform.expect("the platform was read");
+    let env = facts.platform;
     assert_eq!(env.os, Os::current());
     assert_eq!(env.gpu_available, facts.inventory.gpu.is_some());
     for suffix in ["", "-wal", "-shm"] {

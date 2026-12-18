@@ -109,7 +109,8 @@ fn input() -> DiagnosticInput {
             error: None,
         },
         notify: NotifyInfo::default(),
-        read_at: Some(common::FIXTURE_TS),
+        read_at: Ok(common::FIXTURE_TS),
+        paused: false,
         now: NOW,
     }
 }

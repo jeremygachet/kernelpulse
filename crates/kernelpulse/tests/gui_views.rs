@@ -620,7 +620,9 @@ struct DiagWorld {
 
 #[test]
 fn diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
-    use kernelpulse::ui::diagnostic_view::{AiState, DbInfo, DiagnosticInput, DiagnosticUi, show};
+    use kernelpulse::ui::diagnostic_view::{
+        AiState, DbInfo, DiagnosticInput, DiagnosticUi, Unread, show,
+    };
     use kernelpulse::ui::live::SourceMode;
     use kernelpulse_core::diag::Inventory;
 
@@ -639,7 +641,8 @@ fn diagnostic_ai_status_follows_a_key_saved_while_the_tab_was_hidden() {
             status: None,
             db: DbInfo::default(),
             notify: Default::default(),
-            read_at: None,
+            read_at: Err(Unread::Failed),
+            paused: false,
             now: common::FIXTURE_TS,
         },
         settings: common::test_settings(None),
