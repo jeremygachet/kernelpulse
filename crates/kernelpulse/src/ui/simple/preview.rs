@@ -298,5 +298,10 @@ mod tests {
         assert_eq!(filled(&history, &last)[0].connections, Some(5));
         last.extras.connections = Some(Default::default());
         assert_eq!(filled(&history, &last)[0].connections, Some(0));
+        // Some processes could not be read: the ones without a count are unknown, not idle.
+        last.extras.connections_partial = true;
+        assert_eq!(filled(&history, &last)[0].connections, None);
+        last.extras.connections = Some([(2, 5)].into());
+        assert_eq!(filled(&history, &last)[0].connections, Some(5));
     }
 }
