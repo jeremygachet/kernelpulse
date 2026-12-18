@@ -91,6 +91,8 @@ pub struct LiveView {
     pub status: Option<CollectorStatus>,
 }
 
+// One instance per window, never moved around in bulk: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum LiveSource {
     /// Not connected yet: the thread that owns the source looks for the collector on its first
     /// call of [`LiveSource::latest`], so that creating the source never waits for a collector
