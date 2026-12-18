@@ -44,7 +44,7 @@ for name in kernelpulse kernelpulse-collector; do
 #!/bin/sh
 case ${1-} in
 --version) echo "kernelpulse-collector 9.8.7"; exit 0 ;;
-'') set -- started ;;
+'') echo started >>"$KP_TEST_LOG"; exit "${KP_TEST_START_EXIT:-0}" ;;
 esac
 echo "$*" >>"$KP_TEST_LOG"
 exit "${KP_TEST_EXIT:-0}"
@@ -120,7 +120,7 @@ export KP_TEST_EXIT=1
 run '' "$here/install.sh" --source "$newer" --autostart
 unset KP_TEST_EXIT
 check "an automatic start that fails is reported: $(cat "$root/out")" [ "$code" -ne 0 ]
-check "  with the version in place" grep -q "Nothing was updated: .* is still in place" "$root/out"
+check "  with the version in place" grep -q "is still in place in $prefix" "$root/out"
 check "  the previous version is intact" [ "$(state)" = "$running" ]
 check "  its collector is started again" grep -q "collector started again" "$root/out"
 cp "$src/kernelpulse-collector" "$prefix/bin/kernelpulse-collector.new"
@@ -154,6 +154,14 @@ done
 check "  the hash is recorded, then the collector runs again" [ "$(calls)" = "--refresh-autostart,started," ]
 check "  the new version is there" cmp -s "$newer/kernelpulse" "$prefix/bin/kernelpulse"
 check "  no temporary file is left" [ "$(find "$prefix" -type f | wc -l)" -eq 5 ]
+
+start "$prefix/bin/kernelpulse-collector"
+export KP_TEST_START_EXIT=1
+run '' "$here/install.sh" --source "$newer"
+unset KP_TEST_START_EXIT
+check "a collector that does not start again is reported: $(cat "$root/out")" [ "$code" -ne 0 ]
+check "  in plain words" grep -q "collector is stopped and could not be started again" "$root/out"
+check "  and not as started" not grep -q "collector started again" "$root/out"
 
 export KP_TEST_EXIT=1
 run '' "$prefix/lib/kernelpulse/uninstall.sh" --quiet
