@@ -268,3 +268,34 @@ fn the_command_line_accepts_purge_only_with_uninstall() {
     assert!(p(&["--uninstall-autostart", "--purge-data"]).is_err());
     assert_eq!(p(&["--uninstall", "--help"]), Ok(Parsed::Help));
 }
+
+/// Two copies of KernelPulse share one automatic start and one data folder: removing a copy must
+/// not break the one that starts with the session.
+#[test]
+fn the_automatic_start_and_the_data_of_another_copy_are_kept() {
+    let f = Fixture::new();
+    let other = f.base.join("other").join("kernelpulse-collector");
+    fs::write(&other, b"another copy").unwrap();
+    Autostart::new(f.config(), other.clone(), LocationPolicy::default())
+        .with_desktop_dir(f.entry_dir.clone())
+        .install()
+        .expect("register the other copy");
+
+    let steps = f.run(false);
+    assert!(failures(&steps).is_empty(), "{steps:?}");
+    assert_eq!(steps[0].outcome, Outcome::Kept, "{steps:?}");
+    assert!(steps[0].to_string().contains("other"), "{steps:?}");
+    assert_eq!(f.entries(), 1);
+    assert!(f.config().join("autostart.json").exists());
+
+    let steps = f.run(true);
+    assert_eq!(failures(&steps).len(), 1, "{steps:?}");
+    assert!(f.data().join("history.sqlite3").exists());
+    assert_eq!(f.keys_deleted.get(), 0);
+
+    // A record that names a program that no longer exists is only a leftover.
+    fs::remove_file(&other).unwrap();
+    assert!(failures(&f.run(true)).is_empty());
+    assert_eq!(f.entries(), 0);
+    assert!(!f.own().exists());
+}

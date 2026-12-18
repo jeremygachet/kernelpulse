@@ -12,6 +12,7 @@ const EVERY_FLAG: &[&str] = &[
     "--install-autostart",
     "--uninstall-autostart",
     "--autostart-status",
+    "--refresh-autostart",
     "--uninstall",
     "--purge-data",
     "--help",
