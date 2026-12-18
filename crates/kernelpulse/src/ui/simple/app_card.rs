@@ -58,6 +58,8 @@ pub struct CardMeasures {
     pub gpu_pct: Option<f32>,
     /// Connections of all the instances.
     pub connections: Option<u32>,
+    /// Some instances could not be read: `connections` counts only the others.
+    pub connections_partial: bool,
     /// Records of camera, microphone and location use of the program.
     pub access: Option<Vec<AppAccess>>,
 }
@@ -72,6 +74,14 @@ impl CardMeasures {
             .map(|p| p.read_bps + p.write_bps)
             .sum();
         let extras = &snapshot.extras;
+        // What is known is summed; when only some instances are known the figure is partial.
+        let known: Vec<u32> = row
+            .pids
+            .iter()
+            .filter_map(|pid| extras.connections_of(*pid))
+            .collect();
+        let connections = (!known.is_empty()).then(|| known.iter().sum());
+        let connections_partial = !known.is_empty() && known.len() < row.pids.len();
         Self {
             disk_bps,
             // No per-process figure (a total only) is "not measured", never 0.
@@ -86,10 +96,8 @@ impl CardMeasures {
                         .sum::<f32>()
                         .min(100.0)
                 }),
-            connections: extras
-                .connections
-                .as_ref()
-                .map(|c| row.pids.iter().filter_map(|pid| c.get(pid)).sum()),
+            connections,
+            connections_partial,
             access: extras.access.as_ref().map(|records| {
                 row.exe
                     .as_deref()
@@ -268,7 +276,13 @@ pub fn show(
         ),
         (
             tr!("simple.card.tile.connections"),
-            measured(measures.connections, |n| n.to_string()),
+            measured(measures.connections, |n| {
+                if measures.connections_partial {
+                    tr!("simple.card.partial", value = n)
+                } else {
+                    n.to_string()
+                }
+            }),
         ),
     ];
     egui::Grid::new("card_tiles")

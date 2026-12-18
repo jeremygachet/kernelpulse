@@ -379,3 +379,36 @@ fn a_gpu_total_without_per_process_figures_is_not_measured() {
         texts(&h)
     );
 }
+
+#[test]
+fn connections_known_for_some_instances_are_partial_and_none_known_is_not_measured() {
+    let files = Files::default();
+    // Only 801 could be read: the figure is partial.
+    let partial = app(&files);
+    inject(&partial, |s| {
+        s.extras.connections = Some([(801, 3)].into());
+        s.extras.connections_partial = true;
+    });
+    let h = open_card(partial);
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|t| t.starts_with("Connections") && t.ends_with("3 (partial)")),
+        "{:?}",
+        texts(&h)
+    );
+    // Nothing known for any instance: not measured, never 0.
+    let none = app(&files);
+    inject(&none, |s| {
+        s.extras.connections = Some([(1, 9)].into());
+        s.extras.connections_partial = true;
+    });
+    let h = open_card(none);
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|t| t.starts_with("Connections") && t.contains("Not measured")),
+        "{:?}",
+        texts(&h)
+    );
+}

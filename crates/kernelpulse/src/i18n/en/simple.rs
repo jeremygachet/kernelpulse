@@ -78,6 +78,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("simple.card.not_measured", "Not measured"),
     ("simple.card.open_location", "Open location"),
+    ("simple.card.partial", "{value} (partial)"),
     ("simple.card.path", "Location: {path}"),
     ("simple.card.properties", "System properties"),
     ("simple.card.publisher", "Publisher: {publisher}"),
