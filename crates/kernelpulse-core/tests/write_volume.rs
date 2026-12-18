@@ -353,7 +353,7 @@ fn read_only_opening_migrates_a_v2_database() {
     make_v2_db(&path);
     let before = dump(&raw(&path));
     let ro = Store::open_read_only(&path).unwrap();
-    assert!(!ro.top_consumers(0.0, 10).unwrap().is_empty());
+    assert!(!ro.top_consumers((0.0, f64::MAX), 10).unwrap().is_empty());
     let c = raw(&path);
     assert_eq!(user_version(&c), 3);
     assert_eq!(index_names(&c, "process_samples"), vec!["idx_proc_ts"]);
