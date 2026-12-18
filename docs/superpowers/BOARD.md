@@ -283,8 +283,8 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 10 |
-| En revue (agent neuf) | 2 |
+| En cours (agent) | 11 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 1 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -295,12 +295,12 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 |---|---|---|---|---|---|---|---|---|---|
 | E0 | Contrat partagé : mesures facultatives d'un relevé (GPU, connexions, accès), protocole 3 | Contrôleur | S | — | Fusionné | lot2-E0-contract | — | 2026-12-18 17:45 | — |
 | E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | En cours (agent) | lot2-E1-ignore | — | 2026-12-18 19:00 | Relecture 1 : 5 constats (1 critique : un clic vidait la liste quand le collecteur alimente l'interface) ; correction en cours |
-| E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | En revue (agent neuf) | lot2-E2-collector-stop | — | 2026-12-18 19:00 | En revue |
+| E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | En cours (agent) | lot2-E2-collector-stop | — | 2026-12-18 19:20 | Relecture 1 : 1 constat important (le collecteur hérite des canaux de l'interface), 6 mineurs ; correction en cours |
 | E3 | Analyse IA : un clic, fiche courte, conversation, rendu | Opus | L | E0 | En cours (agent) | lot2-E3-ai-chat | — | 2026-12-18 17:45 | — |
 | E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | En cours (agent) | lot2-E4-settings | — | 2026-12-18 17:45 | — |
-| E5 | Vue avancée : clics, valeurs des groupes, affichage du GPU | Sonnet | M | E0 | En cours (agent) | lot2-E5-advanced-table | — | 2026-12-18 17:45 | — |
-| E6 | Mesure du GPU | Opus | M | E0 | En revue (agent neuf) | lot2-E6-gpu | — | 2026-12-18 19:10 | Perflib à la place de PDH (8 Mo de moins dans le collecteur) |
-| E7 | Mesure des accès et des connexions (M9, D3) | Opus | M | E0 | En cours (agent) | lot2-E7-access | — | 2026-12-18 17:45 | — |
+| E5 | Vue avancée : clics, valeurs des groupes, affichage du GPU | Sonnet | M | E0 | En cours (agent) | lot2-E5-advanced-table | — | 2026-12-18 19:20 | Relecture 1, correction À ENVOYER : GPU par programme « — » si non mesuré (dépend de E6) ; liste complète aussi au focus clavier ; pas d'icône « OK » sur la jauge non mesurée ; lectures de priorité étalées ; valeurs de groupe gardées entre deux relevés ; minuterie de survol liée au groupe ; test à 900 px et en grand texte |
+| E6 | Mesure du GPU | Opus | M | E0 | En cours (agent) | lot2-E6-gpu | — | 2026-12-18 19:20 | Relecture 1, correction À ENVOYER. Décision : `GpuUsage.per_process` devient `Option<BTreeMap<Pid, f32>>`, `None` quand la source ne donne qu'un total. Aussi : nouvel essai au bout de 60 s quand une lecture ne donne rien ; ignorer la carte logicielle de Microsoft ; base de temps `PerfTimeStamp`/`PerfFreq` |
+| E7 | Mesure des accès et des connexions (M9, D3) | Opus | M | E0 | En revue (agent neuf) | lot2-E7-access | — | 2026-12-18 19:20 | Écrite (4087df4, 67a9a46) ; relecture en cours |
 | E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Opus | L | E0 | En cours (agent) | lot2-E8-simple-list | — | 2026-12-18 17:45 | — |
 | E9 | Fiche détail du mode simple | Sonnet | M | E0 | En cours (agent) | lot2-E9-detail-sheet | — | 2026-12-18 17:45 | — |
 | E10 | Période affichée, commune aux deux modes | Opus | M | E0 | En cours (agent) | lot2-E10-period | — | 2026-12-18 17:45 | — |
@@ -672,3 +672,4 @@ Le plus récent en dernier.
 - 2026-12-18 17:45 — Lot 2 planifié et lancé à la demande de Jeremy : 15 évolutions en 13 tâches ; E0 fusionnée (5784516) ; E1 à E11 : En cours (agent), en parallèle
 - 2026-12-18 19:00 — Lot 2 : la suite de référence lancée avant les travaux avait remplacé la vraie entrée de démarrage du collecteur (défaut ancien du test `autostart` sous Windows) ; entrée réparée par `--install-autostart`, test corrigé et fusionné (84c7ed5). Référence avant lot 2 sous Windows ARM64 : 991 tests réussis, 35 en échec. Erreurs clippy propres à Windows corrigées (f84b45f)
 - 2026-12-18 19:10 — E13 ajoutée au lot 2 : l'écran Diagnostic livré par T15 n'est ouvert par aucun onglet (`DiagnosticInput` n'est construit que dans les tests) ; En cours (agent). E2 et E6 : En revue (agent neuf)
+- 2026-12-18 19:20 — Lot 2 interrompu par la limite d'utilisation. Reprise : envoyer les corrections de E5 et E6 (notes du tableau), recevoir celles de E1, E2, E11 et les faire relire, relecture de E7, rapports de E3, E4, E8, E9, E10, E13 ; puis fusions, E12, push, build et installation. Rien n'est poussé ni installé
