@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
@@ -82,6 +83,20 @@ impl PriorityCache {
         value
     }
 
+    /// Like [`PriorityCache::get`], but a read costs one of `budget`: once it is spent, a priority
+    /// that expired keeps showing its old value (`None` if it was never read) and is read in a
+    /// later frame. Spreads the reads of a big group over several frames.
+    pub fn get_within(&mut self, pid: Pid, now: Instant, budget: &mut usize) -> Option<i32> {
+        match self.entries.get(&pid) {
+            Some((value, at)) if now.saturating_duration_since(*at) < PRIORITY_TTL => *value,
+            _ if *budget > 0 => {
+                *budget -= 1;
+                self.refresh(pid, now)
+            }
+            _ => self.peek(pid),
+        }
+    }
+
     /// What is known about `pid`, fresh or not; never reads. Used to sort.
     pub fn peek(&self, pid: Pid) -> Option<i32> {
         self.entries.get(&pid).and_then(|(value, _)| *value)
@@ -108,6 +123,21 @@ pub fn compare_priority(a: Option<i32>, b: Option<i32>, desc: bool) -> Ordering 
     match (a, b) {
         (Some(x), Some(y)) if desc => y.cmp(&x),
         (Some(x), Some(y)) => x.cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Priority reads allowed per frame for the group rows on screen.
+const PRIORITY_READS_PER_FRAME: usize = 24;
+
+/// Order of two GPU figures for the sort: measured ones come first, in the chosen direction;
+/// unmeasured ones go last in both directions.
+pub fn compare_gpu(a: Option<f32>, b: Option<f32>, desc: bool) -> Ordering {
+    match (a, b) {
+        (Some(x), Some(y)) if desc => y.total_cmp(&x),
+        (Some(x), Some(y)) => x.total_cmp(&y),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
@@ -189,21 +219,21 @@ pub fn concat_values(
     }
 }
 
-/// GPU use of one process, in percent. `None` when the machine has no source for it; a process the
-/// source did not list uses none.
+/// GPU use of one process, in percent. `None` when the source gives no figure per process; a
+/// process the source did not list uses none.
 pub fn process_gpu(usage: Option<&GpuUsage>, pid: Pid) -> Option<f32> {
-    usage.map(|u| u.per_process.get(&pid).copied().unwrap_or(0.0))
+    let map = usage?.per_process.as_ref()?;
+    Some(map.get(&pid).copied().unwrap_or(0.0))
 }
 
-/// GPU use of a group: the sum over its instances, which the GPU itself caps at 100 %.
+/// GPU use of a group: the sum over its instances, which the GPU itself caps at 100 %. `None` when
+/// no instance has a figure.
 pub fn group_gpu(usage: Option<&GpuUsage>, members: &[&ProcInfo]) -> Option<f32> {
-    usage.map(|u| {
-        members
-            .iter()
-            .filter_map(|p| u.per_process.get(&p.pid))
-            .sum::<f32>()
-            .min(100.0)
-    })
+    members
+        .iter()
+        .filter_map(|p| process_gpu(usage, p.pid))
+        .reduce(|a, b| a + b)
+        .map(|sum| sum.min(100.0))
 }
 
 /// Every instance of one program (processes sharing a name), with the totals of the group.
@@ -226,19 +256,55 @@ pub struct ProgramGroup<'a> {
     /// Lowest PID of the group.
     pub first_pid: Pid,
     /// The PIDs of the instances, in ascending order.
-    pub pids: CellValues,
+    pub pids: Arc<CellValues>,
     /// The users of the instances, in the order of their first PID.
-    pub users: CellValues,
+    pub users: Arc<CellValues>,
     /// The state letters of the instances, in the order of their first PID.
-    pub states: CellValues,
+    pub states: Arc<CellValues>,
     /// The instances, by PID.
     pub members: Vec<&'a ProcInfo>,
+}
+
+/// The cells of one program, built once per snapshot.
+type Cells = [Arc<CellValues>; 3];
+
+/// The PID, user and state cells of the groups, kept while the snapshot (and the language, which
+/// gives the separator) stays the same: the table is drawn many times per snapshot.
+#[derive(Default)]
+pub struct GroupCells {
+    key: Option<(u64, usize, &'static str)>,
+    by_name: HashMap<String, Cells>,
+}
+
+/// [`group_programs`] with the cells of the groups taken from `cache` when the snapshot at
+/// `snapshot_ts` has not changed.
+pub fn group_programs_cached<'a>(
+    procs: &'a [ProcInfo],
+    filter: &str,
+    snapshot_ts: f64,
+    cache: &mut GroupCells,
+) -> Vec<ProgramGroup<'a>> {
+    let separator = tr!("process.group.separator");
+    let key = Some((snapshot_ts.to_bits(), procs.len(), separator));
+    if cache.key != key {
+        cache.key = key;
+        cache.by_name.clear();
+    }
+    group_programs_with(procs, filter, &mut cache.by_name)
 }
 
 /// Groups the processes by program name. A group is kept when at least one of its instances
 /// passes `filter`; its totals and its instances are then those of the whole program, which is
 /// what "terminate all instances" reaches. Sorted by name.
 pub fn group_programs<'a>(procs: &'a [ProcInfo], filter: &str) -> Vec<ProgramGroup<'a>> {
+    group_programs_with(procs, filter, &mut HashMap::new())
+}
+
+fn group_programs_with<'a>(
+    procs: &'a [ProcInfo],
+    filter: &str,
+    cells: &mut HashMap<String, Cells>,
+) -> Vec<ProgramGroup<'a>> {
     let f = filter.to_lowercase();
     let separator = tr!("process.group.separator");
     let mut by_name: BTreeMap<&str, Vec<&ProcInfo>> = BTreeMap::new();
@@ -250,6 +316,25 @@ pub fn group_programs<'a>(procs: &'a [ProcInfo], filter: &str) -> Vec<ProgramGro
         .filter(|(_, members)| members.iter().any(|p| matches_filter(p, &f)))
         .map(|(name, mut members)| {
             members.sort_by_key(|p| p.pid);
+            let [pids, users, states] = cells
+                .entry(name.to_string())
+                .or_insert_with(|| {
+                    [
+                        Arc::new(concat_values(
+                            members.iter().map(|p| Some(p.pid.to_string())),
+                            separator,
+                        )),
+                        Arc::new(concat_values(
+                            members.iter().map(|p| p.user.clone()),
+                            separator,
+                        )),
+                        Arc::new(concat_values(
+                            members.iter().map(|p| Some(p.state.letter().to_string())),
+                            separator,
+                        )),
+                    ]
+                })
+                .clone();
             ProgramGroup {
                 name,
                 count: members.len(),
@@ -261,12 +346,9 @@ pub fn group_programs<'a>(procs: &'a [ProcInfo], filter: &str) -> Vec<ProgramGro
                 run_time: members.iter().map(|p| p.run_time).max().unwrap_or(0),
                 gpu: None,
                 first_pid: members[0].pid,
-                pids: concat_values(members.iter().map(|p| Some(p.pid.to_string())), separator),
-                users: concat_values(members.iter().map(|p| p.user.clone()), separator),
-                states: concat_values(
-                    members.iter().map(|p| Some(p.state.letter().to_string())),
-                    separator,
-                ),
+                pids,
+                users,
+                states,
                 members,
             }
         })
@@ -280,7 +362,8 @@ fn compare_groups(a: &ProgramGroup, b: &ProgramGroup, key: SortKey) -> Ordering 
     match key {
         SortKey::Pid => a.first_pid.cmp(&b.first_pid),
         SortKey::Cpu => a.cpu.total_cmp(&b.cpu),
-        SortKey::Gpu => a.gpu.unwrap_or(0.0).total_cmp(&b.gpu.unwrap_or(0.0)),
+        // Needs the direction: see `build_group_rows`.
+        SortKey::Gpu => Ordering::Equal,
         SortKey::Mem => a.mem.cmp(&b.mem),
         SortKey::Threads => a.threads.cmp(&b.threads),
         SortKey::Read => a.read_bps.total_cmp(&b.read_bps),
@@ -314,12 +397,18 @@ fn build_group_rows<'a>(
     procs: &'a [ProcInfo],
     gpu: Option<&GpuUsage>,
     expanded: &ExpandedGroups,
+    snapshot_ts: f64,
+    cells: &mut GroupCells,
 ) -> Vec<Row<'a>> {
-    let mut groups = group_programs(procs, &app.filter);
+    let mut groups = group_programs_cached(procs, &app.filter, snapshot_ts, cells);
     for group in &mut groups {
         group.gpu = group_gpu(gpu, &group.members);
     }
     groups.sort_by(|a, b| {
+        if app.sort == SortKey::Gpu {
+            return compare_gpu(a.gpu, b.gpu, app.sort_desc)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        }
         let o = compare_groups(a, b, app.sort);
         if app.sort_desc { o.reverse() } else { o }
     });
@@ -357,11 +446,12 @@ fn build_rows<'a>(
             });
         }
         if app.sort == SortKey::Gpu {
-            let o = process_gpu(gpu, a.pid)
-                .unwrap_or(0.0)
-                .total_cmp(&process_gpu(gpu, b.pid).unwrap_or(0.0))
-                .then(a.pid.cmp(&b.pid));
-            return if app.sort_desc { o.reverse() } else { o };
+            return compare_gpu(
+                process_gpu(gpu, a.pid),
+                process_gpu(gpu, b.pid),
+                app.sort_desc,
+            )
+            .then(a.pid.cmp(&b.pid));
         }
         let o = compare(a, b, app.sort);
         if app.sort_desc { o.reverse() } else { o }
@@ -438,8 +528,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         .data_mut(|d| d.get_temp(expanded_id()))
         .unwrap_or_default();
     let gpu = g.snapshot.extras.gpu.as_ref();
+    let cells: Arc<Mutex<GroupCells>> = ui
+        .ctx()
+        .data_mut(|d| d.get_temp(expanded_id()))
+        .unwrap_or_default();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(expanded_id(), cells.clone()));
     let rows: Vec<Row> = if app.group_by_program {
-        build_group_rows(app, &g.snapshot.processes, gpu, &expanded)
+        let mut cache = cells.lock().unwrap_or_else(|e| e.into_inner());
+        build_group_rows(
+            app,
+            &g.snapshot.processes,
+            gpu,
+            &expanded,
+            g.snapshot.system.ts,
+            &mut cache,
+        )
     } else {
         build_rows(app, &g.snapshot.processes, gpu)
             .into_iter()
@@ -531,6 +635,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
             }
         })
         .body(|body| {
+            let mut priority_budget = PRIORITY_READS_PER_FRAME;
             body.rows(row_h, rows.len(), |mut row| {
                 let (depth, p) = match &rows[row.index()] {
                     Row::Proc(depth, p) => (*depth, *p),
@@ -544,6 +649,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                             &mut ctx_action,
                             &mut app.priority_cache,
                             now,
+                            &mut priority_budget,
                         );
                         return;
                     }
@@ -777,8 +883,10 @@ fn hovered_for(ctx: &egui::Context, cell: egui::Id) -> f64 {
 }
 
 /// A cell that lists the values of the instances of a group. When it leaves values out, by count
-/// or because the column is too narrow, resting the pointer on it for a second lists them all.
-fn values_cell(ui: &mut egui::Ui, cell: &CellValues, column: &str) {
+/// or because the column is too narrow, resting the pointer on it for a second lists them all, and
+/// so does the keyboard focus (only such a cell is a Tab stop). `key` names the group and the
+/// column: the hover timer follows them, not the position of the row.
+fn values_cell(ui: &mut egui::Ui, cell: &CellValues, column: &str, key: egui::Id) {
     if cell.shown.is_empty() {
         return;
     }
@@ -806,10 +914,20 @@ fn values_cell(ui: &mut egui::Ui, cell: &CellValues, column: &str) {
     response.ctx.accesskit_node_builder(response.id, |node| {
         node.set_description(all.as_str());
     });
-    if response.hovered() {
-        let waited = hovered_for(ui.ctx(), response.id);
+    // A Tab stop over the text, named by all the values (the tooltip adds the count). It takes no click from the row.
+    let stop = ui.interact(
+        response.rect,
+        key.with("focus"),
+        egui::Sense::focusable_noninteractive(),
+    );
+    let name = cell.all.join(", ");
+    stop.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone()));
+    if stop.has_focus() && !stop.hovered() {
+        stop.show_tooltip_text(all);
+    } else if stop.hovered() {
+        let waited = hovered_for(ui.ctx(), key);
         if waited >= CELL_TOOLTIP_DELAY {
-            response.show_tooltip_text(all);
+            stop.show_tooltip_text(all);
         } else {
             ui.ctx()
                 .request_repaint_after_secs((CELL_TOOLTIP_DELAY - waited) as f32);
@@ -829,11 +947,13 @@ fn group_row(
     ctx_action: &mut Option<PendingAction>,
     priorities: &mut PriorityCache,
     now: Instant,
+    priority_budget: &mut usize,
 ) {
     let label = tr!("process.group.label", name = group.name, n = group.count);
     for id in shown {
         row.col(|ui| {
             plain_cell(ui);
+            let key = egui::Id::NULL.with(("group_cell", group.name, *id));
             match id {
                 ColumnId::Name => {
                     let caret = if open {
@@ -843,22 +963,26 @@ fn group_row(
                     };
                     ui.label(RichText::new(format!("{caret} {label}")).strong());
                 }
-                ColumnId::Pid => values_cell(ui, &group.pids, tr!(id.label_key())),
-                ColumnId::User => values_cell(ui, &group.users, tr!(id.label_key())),
-                ColumnId::State => values_cell(ui, &group.states, tr!(id.label_key())),
+                ColumnId::Pid => values_cell(ui, &group.pids, tr!(id.label_key()), key),
+                ColumnId::User => values_cell(ui, &group.users, tr!(id.label_key()), key),
+                ColumnId::State => values_cell(ui, &group.states, tr!(id.label_key()), key),
                 ColumnId::Nice => {
-                    // The priorities are read for the rows on screen only, like for a single process.
+                    // The priorities are read for the rows on screen only, a few dozen per frame:
+                    // the ones not read yet keep their old value, or none, until a later frame.
                     let values = group
                         .members
                         .iter()
                         .map(|p| {
                             p.nice
-                                .or_else(|| priorities.get(p.pid, now))
+                                .or_else(|| priorities.get_within(p.pid, now, priority_budget))
                                 .map(|n| n.to_string())
                         })
                         .collect::<Vec<_>>();
+                    if *priority_budget == 0 {
+                        ui.ctx().request_repaint();
+                    }
                     let cell = concat_values(values, tr!("process.group.separator"));
-                    values_cell(ui, &cell, tr!(id.label_key()));
+                    values_cell(ui, &cell, tr!(id.label_key()), key);
                 }
                 ColumnId::Cpu => {
                     ui.monospace(format!("{:>5}", fmt_num(f64::from(group.cpu), 1)));

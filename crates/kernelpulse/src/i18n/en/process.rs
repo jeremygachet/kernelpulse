@@ -69,6 +69,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "process.filter_hint",
         "Filter: name, PID, command, user (F3)",
     ),
+    ("process.gpu.meter_none", "GPU: not measured"),
     ("process.gpu.not_measured", "Not measured"),
     ("process.group.cell_head", "{n} {column}"),
     ("process.group.label", "{name} ({n})"),
