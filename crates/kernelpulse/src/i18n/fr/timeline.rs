@@ -28,6 +28,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.reset_zoom", "Réinitialiser le zoom"),
     ("timeline.selected_instant", "Sélection : {time}"),
     ("timeline.selected_range", "Sélection : de {from} à {to}"),
-    ("timeline.simple_title", "Dernière heure"),
+    ("timeline.simple_title", "Ligne de temps"),
     ("timeline.tooltip.value", "{metric} : {value}"),
 ];

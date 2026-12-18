@@ -6,6 +6,7 @@ pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use eframe::egui;
 
 use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
 use super::live::SourceMode;
+use super::period::{self, CurveQuery, Env, Load, LoadKey, Period, PeriodUi, TopAppLookup, Window};
 use super::theme::Level;
 use super::timeline::{self, TimelineData, TimelineEnv, TimelineState};
 use super::tour::{steps, tour_anchor_rect};
@@ -28,7 +30,7 @@ use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
 use kernelpulse_core::diag::activity::idle_capability;
-use kernelpulse_core::history::store::Store;
+use kernelpulse_core::history::curve::Sample;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Snapshot;
@@ -37,12 +39,6 @@ use kernelpulse_core::model::Snapshot;
 /// and copies it; it never runs it (the interface starts no program).
 pub const AUTOSTART_COMMAND: &str = "kernelpulse-collector --install-autostart";
 
-/// Period shown by the timeline of the simple mode.
-const TIMELINE_SECS: f64 = 3600.0;
-/// Points per curve.
-const TIMELINE_BUCKETS: usize = 240;
-/// The timeline is reloaded from the history at most this often.
-const TIMELINE_REFRESH: Duration = Duration::from_secs(30);
 /// An identity is looked up again after this long (a signature check that failed is retried).
 const IDENTITY_TTL: Duration = Duration::from_secs(60);
 /// Width of the side panel (card and alert feed).
@@ -233,8 +229,10 @@ pub struct SimpleUi {
     pub selected: Option<String>,
     pub timeline: TimelineState,
     data: TimelineData,
-    loaded_at: Option<Instant>,
-    store: Option<Store>,
+    curves: Load<TimelineData>,
+    /// The window `timeline` was zoomed in and selected on (see [`Window::key`]).
+    window: Option<LoadKey>,
+    top_app: TopAppLookup,
     identities: IdentityCache,
     /// "Ignore in future" clicked on an alert whose program is not identified yet: the rule is
     /// bound to the identity, so it is added once the lookup has landed.
@@ -257,8 +255,9 @@ impl SimpleUi {
             selected: None,
             timeline: TimelineState::default(),
             data: TimelineData::default(),
-            loaded_at: None,
-            store: None,
+            curves: Load::default(),
+            window: None,
+            top_app: TopAppLookup::default(),
             identities: IdentityCache::new(Arc::new(PlainIdentity)),
             pending_ignore: None,
             utc_offset_secs: timeline::local_utc_offset_secs(),
@@ -308,41 +307,51 @@ impl SimpleUi {
             .display(ctx, self.identity_lookup_inline, name, exe, lang)
     }
 
-    /// The period the timeline data was loaded for; `None` until a load happened.
+    /// The period shown by the timeline; `None` until its curves were asked for.
     pub fn timeline_range(&self) -> Option<(f64, f64)> {
-        self.loaded_at.map(|_| self.data.range)
+        self.window.as_ref().map(|_| self.data.range)
     }
 
-    /// Reads the curves again from the history when the last reading is old enough.
-    pub fn refresh_timeline(&mut self, db_path: &Path, now: f64, mem_total: u64) {
+    /// Follows the displayed period, and reads the curves again when it changed or when the last
+    /// reading is old enough. A zoom reads its own part, in more detail.
+    pub fn refresh_timeline(
+        &mut self,
+        ctx: &egui::Context,
+        period: &mut PeriodUi,
+        env: &Env,
+        live: &[Sample],
+    ) {
         // Until the live source delivers its first sample the shared snapshot is the default
         // seed (clock 0, no RAM size): loading then would read 1970 and block the real load for
         // a whole refresh period.
-        if now <= 0.0 || mem_total == 0 {
+        if env.now <= 0.0 || env.mem_total == 0 {
             return;
         }
-        if self
-            .loaded_at
-            .is_some_and(|at| at.elapsed() < TIMELINE_REFRESH)
-        {
-            return;
+        period.poll_waiting(ctx, env, live, true);
+        let window = period.window(env);
+        let shown = Some(window.key(""));
+        if self.window != shown {
+            self.window = shown;
+            self.timeline = TimelineState::default();
         }
-        self.loaded_at = Some(Instant::now());
-        if self.store.is_none() {
-            // The collector is the one that creates and writes the history: only read it.
-            self.store = Store::open_read_only(db_path).ok();
+        let part = self.timeline.zoom.map_or(window, |(from, to)| Window {
+            from,
+            to,
+            live: false,
+        });
+        let key = period.key(&part);
+        if self.curves.is_due(&key, period::refresh_every(part.span())) {
+            let query = CurveQuery::new(env, &part, period.waiting(), live);
+            self.curves.start(ctx, env, key, move |store| {
+                TimelineData::load(&query, store)
+            });
         }
-        let since = now - TIMELINE_SECS;
-        self.data = match &self.store {
-            // The idle periods are not recorded by lot 1: no band is drawn.
-            Some(store) => {
-                TimelineData::from_store(store, since, now, TIMELINE_BUCKETS, mem_total, &[])
-            }
-            None => TimelineData {
-                range: (since, now),
-                ..TimelineData::default()
-            },
-        };
+        match self.curves.poll() {
+            Some(Ok(data)) => self.data = data,
+            Some(Err(e)) => log::warn!("cannot read the history: {e}"),
+            None => {}
+        }
+        self.data.range = window.range();
     }
 }
 
@@ -370,7 +379,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total, mode) = {
+    let (rows, anomalies, now, mem_total, mode, live) = {
         let Ok(g) = shared.lock() else { return };
         let rows = app.simple.rows_for(&g.snapshot);
         let mut anomalies: Vec<_> = g
@@ -399,9 +408,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
             g.mode,
+            period::live_samples(&g.history),
         )
     };
-    app.simple.refresh_timeline(&app.db_path, now, mem_total);
+    let env = Env::new(app, Period::Hour, now, mem_total);
+    app.simple
+        .refresh_timeline(ui.ctx(), &mut app.period, &env, &live);
 
     let alerts: Vec<AlertItem> = anomalies
         .into_iter()
@@ -452,13 +464,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut kill: Option<AppRow> = None;
     egui::CentralPanel::default().show(ui, |ui| {
         let simple = &mut app.simple;
-        let top_app = |range| {
-            simple
-                .store
-                .as_ref()
-                .and_then(|s| s.top_app_in(range).ok().flatten())
-        };
-        let env = TimelineEnv {
+        let ctx = ui.ctx().clone();
+        let lookup = RefCell::new(&mut simple.top_app);
+        let top_app = |range| lookup.borrow_mut().get(&ctx, &env, range);
+        let timeline_env = TimelineEnv {
             simple: true,
             idle_status: idle_capability(Os::current()).status,
             utc_offset_secs: simple.utc_offset_secs,
@@ -470,11 +479,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             help_icon(ui, HelpTopic::Simple(SimpleTopic::Timeline));
         });
         tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
-        let no_history = simple.data.curves.iter().all(Vec::is_empty);
-        if no_history && !matches!(mode, SourceMode::Collector) {
+        if app.period.show(ui, &env, &live) {
+            app.tab = Tab::Settings;
+        }
+        if app.period.nothing_recorded() && !matches!(mode, SourceMode::Collector) {
             empty_history(ui);
         }
-        timeline::show(ui, &mut simple.timeline, &simple.data, &env);
+        timeline::show(ui, &mut simple.timeline, &simple.data, &timeline_env);
         ui.add_space(8.0);
         let apps_title = ui.horizontal(|ui| {
             ui.heading(tr!("simple.apps.title"));

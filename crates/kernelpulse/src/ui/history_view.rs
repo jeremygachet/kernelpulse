@@ -1,97 +1,72 @@
 //! "History" tab: persisted data (SQLite), and the rows still waiting in the collector's write
 //! buffer.
 //!
+//! The displayed period is the one of the other views ([`super::period`]). Everything is read on
+//! a worker thread: the curves and the lists separately, because the lists of a long period take
+//! longer.
+//!
 //! The collector writes its measurements every few minutes (its write delay). The curves show
 //! the waiting rows too: they are asked of the collector (`WriteControl::pending_rows`) on a
 //! worker thread, only while this tab is on screen, at most every [`PENDING_POLL_EVERY`] and
-//! when a new sample arrived. A row already written is counted once (see
-//! `Store::system_curve_with_pending`). The lists (top consumers, events, anomalies) read the
-//! database only: a permanent note says how many minutes they lack. Without a collector, or
-//! with one of another version, the curves come from the database alone, and a note says so.
+//! when a new sample arrived. A row already written is counted once (see `Store::curve`). The
+//! lists (top consumers, events, anomalies) read the database only: a permanent note says how
+//! many minutes they lack. Without a collector, or with one of another version, the curves come
+//! from the database alone, and a note says so.
 
-use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::help::next_step::{ErrorKind, next_step};
 use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
+use super::period::{self, CurveQuery, Env, Load, PendingPoll, Period, Window, window_plot};
 use super::simple::AUTOSTART_COMMAND;
 use super::theme::{self, Level, Series};
 use super::tour::{steps, tour_anchor};
 use super::widgets::{fmt_bytes, fmt_num};
-use super::widgets::{fmt_minutes_axis, time_plot};
-use super::{App, icons};
+use super::{App, Tab, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
-use kernelpulse_core::history::buffer::PendingRow;
-use kernelpulse_core::history::store::{Store, StoredAnomaly, StoredEvent, TopConsumer};
-use kernelpulse_core::ipc::{PendingRows, WriteControl};
+use kernelpulse_core::history::store::{StoredAnomaly, StoredEvent, TopConsumer};
+use kernelpulse_core::ipc::PendingRows;
 use kernelpulse_core::model::now_ts;
 
 /// The waiting rows are asked of the collector at most this often.
 pub const PENDING_POLL_EVERY: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Period {
-    Hour,
-    SixHours,
-    Day,
-    Week,
-}
+/// The lists are read again at most this often.
+const LISTS_EVERY: Duration = Duration::from_secs(15);
 
-impl Period {
-    fn secs(self) -> f64 {
-        match self {
-            Period::Hour => 3600.0,
-            Period::SixHours => 6.0 * 3600.0,
-            Period::Day => 86_400.0,
-            Period::Week => 7.0 * 86_400.0,
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            Period::Hour => tr!("history.period.hour"),
-            Period::SixHours => tr!("history.period.six_hours"),
-            Period::Day => tr!("history.period.day"),
-            Period::Week => tr!("history.period.week"),
-        }
-    }
-}
+/// A CPU curve and a memory curve.
+type Curves = [Vec<[f64; 2]>; 2];
 
-/// (timestamp, CPU %, memory) aggregated by interval.
-type Curve = Vec<(f64, f64, f64)>;
+/// The curves of the machine, and those of the selected program.
+#[derive(Default)]
+struct Plots {
+    system: Curves,
+    program: Option<(String, Curves)>,
+}
 
 #[derive(Default)]
-struct Data {
+struct Lists {
     top: Vec<TopConsumer>,
-    curve: Curve,
     events: Vec<StoredEvent>,
     anomalies: Vec<StoredAnomaly>,
-    program: Option<(String, Curve)>,
 }
 
 pub struct HistoryUi {
-    period: Period,
-    /// Read-only connection, kept while it works.
-    store: Option<Store>,
-    /// Why the last opening failed. Never cached: every reload tries again.
+    /// Why the last reading failed. Every reading tries again.
     open_error: Option<String>,
-    data: Data,
-    loaded_at: Option<Instant>,
+    plots: Plots,
+    plots_load: Load<Plots>,
+    lists: Lists,
+    lists_load: Load<Lists>,
     selected_program: Option<String>,
     sub: SubTab,
-    /// Last answer of the collector about its write buffer; `Err` = nobody could answer.
-    pending: Option<Result<PendingRows, String>>,
-    /// The question asked on a worker thread, while it runs.
-    pending_rx: Option<Receiver<anyhow::Result<PendingRows>>>,
-    last_pending_poll: Option<Instant>,
-    /// Timestamp of the sample shown when the waiting rows were last asked for.
-    last_sample_ts: Option<f64>,
-    pending_poll_every: Duration,
+    /// The rows waiting in the collector's buffer.
+    pending: PendingPoll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,18 +79,14 @@ enum SubTab {
 impl Default for HistoryUi {
     fn default() -> Self {
         Self {
-            period: Period::Hour,
-            store: None,
             open_error: None,
-            data: Data::default(),
-            loaded_at: None,
+            plots: Plots::default(),
+            plots_load: Load::default(),
+            lists: Lists::default(),
+            lists_load: Load::default(),
             selected_program: None,
             sub: SubTab::Consumers,
-            pending: None,
-            pending_rx: None,
-            last_pending_poll: None,
-            last_sample_ts: None,
-            pending_poll_every: PENDING_POLL_EVERY,
+            pending: PendingPoll::new(PENDING_POLL_EVERY),
         }
     }
 }
@@ -123,129 +94,78 @@ impl Default for HistoryUi {
 impl HistoryUi {
     /// Changes how often the waiting rows are asked of the collector (tests).
     pub fn set_pending_poll_every(&mut self, every: Duration) {
-        self.pending_poll_every = every;
-    }
-
-    /// The rows waiting in the collector's buffer, as last received (none without a collector).
-    fn pending_rows(&self) -> &[PendingRow] {
-        match &self.pending {
-            Some(Ok(p)) => &p.rows,
-            _ => &[],
-        }
+        self.pending.every = every;
     }
 
     /// Nothing at all to show: no curve and no list.
     fn is_empty(&self) -> bool {
-        let d = &self.data;
-        d.curve.is_empty() && d.top.is_empty() && d.events.is_empty() && d.anomalies.is_empty()
+        let l = &self.lists;
+        self.plots.system[0].is_empty()
+            && l.top.is_empty()
+            && l.events.is_empty()
+            && l.anomalies.is_empty()
     }
 
-    /// Collects the answer about the waiting rows and asks again when due: when the tab first
-    /// shows, then at a new sample at most every `pending_poll_every`. Returns true when the
-    /// curves must be computed again. Without a collector nothing is asked: the curves come
-    /// from the database alone.
-    fn poll_pending(
-        &mut self,
-        control: &Arc<dyn WriteControl>,
-        sample_ts: f64,
-        ctx: &egui::Context,
-    ) -> bool {
-        let mut changed = false;
-        if let Some(rx) = &self.pending_rx {
-            match rx.try_recv() {
-                Ok(answer) => {
-                    self.pending = Some(answer.map_err(|e| format!("{e:#}")));
-                    self.pending_rx = None;
-                    changed = true;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.pending = Some(Err("the status thread stopped".to_string()));
-                    self.pending_rx = None;
-                    changed = true;
-                }
-            }
+    /// Reads what `window` shows when it is due, and takes in what was read.
+    fn refresh(&mut self, ctx: &egui::Context, env: &Env, window: &Window) {
+        let key = window.key(self.selected_program.clone().unwrap_or_default());
+        if self
+            .plots_load
+            .is_due(&key, period::refresh_every(window.span()))
+        {
+            // The measures in memory are left out: without a collector, a note says that the
+            // curves come from the database.
+            let query = CurveQuery::new(env, window, self.pending.rows(), &[]);
+            let selected = self.selected_program.clone();
+            self.plots_load.start(ctx, env, key, move |store| {
+                let program = match selected {
+                    Some(name) => {
+                        let curves = query.program(store, &name)?;
+                        Some((name, curves))
+                    }
+                    None => None,
+                };
+                Ok(Plots {
+                    system: query.system(store)?,
+                    program,
+                })
+            });
         }
-        if !control.is_available() {
-            self.pending_rx = None;
-            if !matches!(self.pending, Some(Err(_))) {
-                self.pending = Some(Err("no collector".to_string()));
-                changed = true;
-            }
-            return changed;
+        let key = window.key("");
+        let every = period::refresh_every(window.span()).max(LISTS_EVERY);
+        if self.lists_load.is_due(&key, every) {
+            let range = window.range();
+            self.lists_load.start(ctx, env, key, move |store| {
+                let Some(store) = store else {
+                    return Ok(Lists::default());
+                };
+                Ok(Lists {
+                    top: store.top_consumers(range, 60)?,
+                    events: store.recent_events(range, 500)?,
+                    anomalies: store.recent_anomalies(range, 500)?,
+                })
+            });
         }
-        if self.pending_rx.is_some() {
-            return changed;
+        if let Some(plots) = self.plots_load.poll() {
+            self.plots = self.accept(plots);
         }
-        let new_sample = self.last_sample_ts != Some(sample_ts);
-        let throttled = self
-            .last_pending_poll
-            .is_some_and(|t| t.elapsed() < self.pending_poll_every);
-        if self.last_pending_poll.is_some() && (!new_sample || throttled) {
-            return changed;
+        if let Some(lists) = self.lists_load.poll() {
+            self.lists = self.accept(lists);
         }
-        self.last_pending_poll = Some(Instant::now());
-        self.last_sample_ts = Some(sample_ts);
-        let since = now_ts() - self.period.secs();
-        let control = control.clone();
-        let ctx = ctx.clone();
-        let (tx, rx) = channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(control.pending_rows(since));
-            ctx.request_repaint();
-        });
-        self.pending_rx = Some(rx);
-        changed
     }
 
-    fn reload(&mut self, db_path: &Path) {
-        // Retried at every reload, so the tab recovers as soon as the database can be read. The
-        // interface never writes: the collector creates and migrates the database.
-        if self.store.is_none() {
-            if !db_path.exists() {
-                // Nothing recorded yet: an empty history, not an error.
+    /// The answer of a reading, or nothing with the reason to show.
+    fn accept<T: Default>(&mut self, answer: Result<T, String>) -> T {
+        match answer {
+            Ok(value) => {
                 self.open_error = None;
-                self.data = Data::default();
-                self.loaded_at = Some(Instant::now());
-                return;
+                value
             }
-            match Store::open_read_only(db_path) {
-                Ok(store) => {
-                    self.open_error = None;
-                    self.store = Some(store);
-                }
-                Err(e) => {
-                    self.open_error = Some(format!("{e:#}"));
-                    self.data = Data::default();
-                    // The next automatic attempt is in 15 s, not at the next frame.
-                    self.loaded_at = Some(Instant::now());
-                    return;
-                }
+            Err(e) => {
+                self.open_error = Some(e);
+                T::default()
             }
         }
-        let Some(store) = &self.store else { return };
-        let pending = self.pending_rows();
-        let now = now_ts();
-        let since = now - self.period.secs();
-        let mut d = Data {
-            top: store.top_consumers(since, 60).unwrap_or_default(),
-            curve: store
-                .system_curve_with_pending(since, now, 300, pending)
-                .unwrap_or_default(),
-            events: store.recent_events(since, 500).unwrap_or_default(),
-            anomalies: store.recent_anomalies(since, 500).unwrap_or_default(),
-            program: None,
-        };
-        if let Some(name) = &self.selected_program {
-            d.program = Some((
-                name.clone(),
-                store
-                    .program_curve_with_pending(name, since, 200, pending)
-                    .unwrap_or_default(),
-            ));
-        }
-        self.data = d;
-        self.loaded_at = Some(Instant::now());
     }
 }
 
@@ -255,7 +175,7 @@ fn fmt_ts(ts: f64) -> String {
 
 /// The notes above the curves: rows not written yet (with the help on the write delay), a write
 /// that keeps failing (with what to do), or curves from the database alone.
-fn pending_notes(ui: &mut egui::Ui, pending: Option<&Result<PendingRows, String>>) {
+fn pending_notes(ui: &mut egui::Ui, pending: Option<&Result<Arc<PendingRows>, String>>) {
     let t = theme::current(ui.ctx());
     match pending {
         Some(Ok(p)) => {
@@ -311,30 +231,35 @@ fn empty_history(ui: &mut egui::Ui) {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let (mem_total, sample_ts) = app
+    let (mem_total, sample_ts, live) = app
         .collector
         .shared
         .lock()
-        .map(|g| (g.snapshot.system.mem_total, g.snapshot.system.ts))
-        .unwrap_or((0, 0.0));
+        .map(|g| {
+            let system = &g.snapshot.system;
+            (
+                system.mem_total,
+                system.ts,
+                period::live_samples(&g.history),
+            )
+        })
+        .unwrap_or_default();
     let db_path = app.db_path.clone();
-    let control = app.retention_ui.write_control.clone();
+    let env = Env::new(app, Period::Hour, now_ts(), mem_total);
+    let window = app.period.window(&env);
     let h = &mut app.history;
-    let pending_changed = h.poll_pending(&control, sample_ts, ui.ctx());
-    // Automatic reload every 15 s, and when new waiting rows arrived.
-    if pending_changed || h.loaded_at.is_none_or(|t| t.elapsed().as_secs() >= 15) {
-        h.reload(&db_path);
+    if h.pending
+        .poll(&env.control, window.from, sample_ts, ui.ctx())
+    {
+        h.plots_load.again();
     }
+    h.refresh(ui.ctx(), &env, &window);
 
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading(tr!("history.title"));
             help_icon(ui, HelpTopic::General(GeneralTopic::History));
             ui.separator();
-            let before = h.period;
-            for p in [Period::Hour, Period::SixHours, Period::Day, Period::Week] {
-                ui.selectable_value(&mut h.period, p, p.label());
-            }
             if ui
                 .button(format!(
                     "{} {}",
@@ -342,9 +267,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     tr!("history.refresh")
                 ))
                 .clicked()
-                || before != h.period
             {
-                h.reload(&db_path);
+                h.plots_load.again();
+                h.lists_load.again();
+                app.period.read_again();
             }
             ui.label(
                 RichText::new(tr!("history.database", path = db_path.display()))
@@ -364,87 +290,72 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             return;
         }
-        pending_notes(ui, h.pending.as_ref());
-        if h.is_empty() {
+        if app.period.show(ui, &env, &live) {
+            app.tab = Tab::Settings;
+        }
+        pending_notes(ui, h.pending.answer.as_ref());
+        if h.is_empty() && app.period.nothing_recorded() {
             empty_history(ui);
             return;
         }
 
-        let now = now_ts();
-        let cpu: Vec<[f64; 2]> = h
-            .data
-            .curve
-            .iter()
-            .map(|(t, c, _)| [(t - now) / 60.0, *c])
-            .collect();
-        let mem: Vec<[f64; 2]> = h
-            .data
-            .curve
-            .iter()
-            .map(|(t, _, m)| {
-                [
-                    (t - now) / 60.0,
-                    if mem_total > 0 {
-                        m * 100.0 / mem_total as f64
-                    } else {
-                        0.0
-                    },
-                ]
-            })
-            .collect();
+        let range = (window.from - env.now, window.to - env.now);
+        let [cpu, mem] = &h.plots.system;
         ui.label(RichText::new(tr!("history.system_plot")).strong());
-        time_plot(
+        window_plot(
             ui,
             "hist_sys",
             140.0,
             vec![
-                (tr!("process.plot.cpu"), cpu, Series::Cpu),
-                (tr!("process.plot.memory"), mem, Series::Memory),
+                (
+                    tr!("process.plot.cpu"),
+                    period::relative_to(cpu, env.now),
+                    Series::Cpu,
+                ),
+                (
+                    tr!("process.plot.memory"),
+                    period::relative_to(mem, env.now),
+                    Series::Memory,
+                ),
             ],
+            range,
             Some(100.0),
-            fmt_minutes_axis,
             |v| format!("{v:.0}%"),
         );
 
         let mut close_program = false;
-        if let Some((name, curve)) = &h.data.program {
+        if let Some((name, [cpu, mem])) = &h.plots.program {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr!("history.program_title", name = name)).strong());
                 close_program =
                     theme::icon_button(ui, icons::X, tr!("history.close_program")).clicked();
             });
-            let cpu: Vec<[f64; 2]> = curve
-                .iter()
-                .map(|(t, c, _)| [(t - now) / 60.0, *c])
-                .collect();
-            let mem: Vec<[f64; 2]> = curve
-                .iter()
-                .map(|(t, _, m)| [(t - now) / 60.0, *m])
-                .collect();
+            let cpu = period::relative_to(cpu, env.now);
+            let mem = period::relative_to(mem, env.now);
             ui.columns(2, |cols| {
-                time_plot(
+                window_plot(
                     &mut cols[0],
                     "hist_prog_cpu",
                     110.0,
                     vec![(tr!("process.plot.cpu"), cpu, Series::Cpu)],
+                    range,
                     None,
-                    fmt_minutes_axis,
                     |v| format!("{v:.0}%"),
                 );
-                time_plot(
+                window_plot(
                     &mut cols[1],
                     "hist_prog_mem",
                     110.0,
                     vec![(tr!("history.series.memory"), mem, Series::Memory)],
+                    range,
                     None,
-                    fmt_minutes_axis,
                     |v| fmt_bytes(v.max(0.0) as u64),
                 );
             });
         }
         if close_program {
             h.selected_program = None;
-            h.data.program = None;
+            h.plots.program = None;
         }
 
         ui.separator();
@@ -453,12 +364,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.selectable_value(
                 &mut h.sub,
                 SubTab::Events,
-                tr!("history.sub.events", n = h.data.events.len()),
+                tr!("history.sub.events", n = h.lists.events.len()),
             );
             ui.selectable_value(
                 &mut h.sub,
                 SubTab::Anomalies,
-                tr!("history.sub.anomalies", n = h.data.anomalies.len()),
+                tr!("history.sub.anomalies", n = h.lists.anomalies.len()),
             );
         });
 
@@ -488,7 +399,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     })
                     .body(|body| {
-                        let top = &h.data.top;
+                        let top = &h.lists.top;
                         body.rows(20.0, top.len(), |mut row| {
                             let t = &top[row.index()];
                             row.set_selected(
@@ -544,7 +455,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     })
                     .body(|body| {
-                        let ev = &h.data.events;
+                        let ev = &h.lists.events;
                         body.rows(20.0, ev.len(), |mut row| {
                             let e = &ev[row.index()];
                             row.col(|ui| {
@@ -604,7 +515,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     })
                     .body(|body| {
-                        let an = &h.data.anomalies;
+                        let an = &h.lists.anomalies;
                         body.rows(20.0, an.len(), |mut row| {
                             let a = &an[row.index()];
                             row.col(|ui| {
@@ -631,7 +542,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(name) = pick {
             h.selected_program = Some(name);
-            h.reload(&db_path);
         }
     });
 }

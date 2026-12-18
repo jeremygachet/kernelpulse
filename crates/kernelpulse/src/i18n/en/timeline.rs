@@ -25,6 +25,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.reset_zoom", "Reset zoom"),
     ("timeline.selected_instant", "Selected: {time}"),
     ("timeline.selected_range", "Selected: {from} to {to}"),
-    ("timeline.simple_title", "Last hour"),
+    ("timeline.simple_title", "Timeline"),
     ("timeline.tooltip.value", "{metric}: {value}"),
 ];
