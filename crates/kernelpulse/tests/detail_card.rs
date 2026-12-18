@@ -1,0 +1,299 @@
+//! The detail sheet of the simple mode (E9): consumption tiles, "About" and "File" blocks, last
+//! uses of camera, microphone and location, and the two system actions. Nothing is read from the
+//! machine: the file facts and the actions are scripted, the measures are injected.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use eframe::egui;
+use eframe::egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use kernelpulse::i18n;
+use kernelpulse::ui::App;
+use kernelpulse::ui::simple::IdentityProvider;
+use kernelpulse::ui::simple::app_card::{self, CardFacts, CardMeasures};
+use kernelpulse::ui::simple::app_list::build_rows;
+use kernelpulse::ui::simple::file_details::FileInfoProvider;
+use kernelpulse::ui::tour::model::TOUR_VERSION;
+use kernelpulse_core::config::{Offer, Settings, ThemePref, TutorialState, UiMode};
+use kernelpulse_core::identity::file_info::FileInfo;
+use kernelpulse_core::identity::{AppIdentity, Signature};
+use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::{AccessKind, AppAccess, GpuUsage, Snapshot};
+
+const FIREFOX_EXE: &str = "/usr/bin/firefox";
+const OWN_PID: u32 = 4_000_000_000;
+
+struct Plain;
+
+impl IdentityProvider for Plain {
+    fn identify(&self, exe: &Path, _lang: Lang) -> AppIdentity {
+        AppIdentity {
+            display_name: exe
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            publisher: None,
+            signature: Signature::Unknown,
+            description: None,
+            icon_key: None,
+            package: None,
+            impersonation: None,
+        }
+    }
+}
+
+/// Facts and actions scripted; the calls are recorded.
+#[derive(Clone, Default)]
+struct Files {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl FileInfoProvider for Files {
+    fn read(&self, exe: &Path) -> FileInfo {
+        FileInfo {
+            file_name: exe.file_name().unwrap().to_string_lossy().into_owned(),
+            version: Some("1.2.3.4".into()),
+            size: Some(2048),
+            created: Some(common::FIXTURE_TS - 86_400.0 * 400.0),
+            modified: Some(common::FIXTURE_TS - 86_400.0 * 30.0),
+            first_seen: Some(common::FIXTURE_TS - 86_400.0 * 10.0),
+            signer_country: Some("FR".into()),
+        }
+    }
+
+    fn open_location(&self, exe: &Path) {
+        self.calls.lock().unwrap().push(format!("open {}", exe.display()));
+    }
+
+    fn show_properties(&self, exe: &Path) {
+        self.calls.lock().unwrap().push(format!("props {}", exe.display()));
+    }
+
+    fn has_properties(&self) -> bool {
+        true
+    }
+}
+
+fn settings() -> Settings {
+    Settings {
+        ui_mode: Some(UiMode::Simple),
+        language: Some(Lang::En),
+        theme: ThemePref::Dark,
+        not_antivirus_notice_seen: true,
+        tutorial: TutorialState {
+            version_seen: TOUR_VERSION,
+            offer: Offer::Done,
+        },
+        ..Settings::default()
+    }
+}
+
+/// The fixture with two more `firefox` processes (three instances).
+fn snapshot() -> Snapshot {
+    let mut snapshot = common::fixture_snapshot();
+    let firefox = snapshot.processes.iter().find(|p| p.pid == 801).expect("firefox").clone();
+    for pid in [802, 803] {
+        snapshot.processes.push(kernelpulse_core::model::ProcInfo { pid, ..firefox.clone() });
+    }
+    snapshot
+}
+
+fn app(files: &Files) -> App {
+    let mut app = App::new_for_test(settings(), snapshot(), common::temp_db_path());
+    app.set_identity_provider(Box::new(Plain));
+    app.set_file_info_provider(Box::new(files.clone()));
+    app.simple.identity_lookup_inline = true;
+    app
+}
+
+/// The app with the card of firefox open.
+fn open_card(app: App) -> Harness<'static, App> {
+    let mut h = common::harness(app);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "firefox").click();
+    h.run();
+    h
+}
+
+fn text_of(node: &egui_kittest::Node<'_>) -> String {
+    let n = node.accesskit_node();
+    n.value()
+        .or_else(|| n.label())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+fn texts(h: &Harness<'static, App>) -> Vec<String> {
+    h.query_all_by_label_contains("")
+        .map(|n| text_of(&n))
+        .collect()
+}
+
+fn on_screen(h: &Harness<'static, App>, needle: &str) -> bool {
+    texts(h).iter().any(|t| t.contains(needle))
+}
+
+fn inject(app: &App, change: impl FnOnce(&mut Snapshot)) {
+    let mut shared = app.collector.shared.lock().expect("shared state");
+    change(&mut shared.snapshot);
+}
+
+#[test]
+fn unmeasured_values_are_said_so_never_zero() {
+    let files = Files::default();
+    let h = open_card(app(&files));
+    for title in ["GPU", "Connections", "Network"] {
+        assert!(
+            texts(&h)
+                .iter()
+                .any(|t| t.starts_with(title) && t.contains("Not measured")),
+            "{title} is not shown as not measured: {:?}",
+            texts(&h)
+        );
+    }
+    assert!(
+        on_screen(&h, "The system gives no network rate per program"),
+        "the network tile says why"
+    );
+    // The access block too.
+    assert!(texts(&h).iter().any(|t| t == "Not measured"), "access");
+}
+
+#[test]
+fn measured_values_are_summed_over_the_instances() {
+    let files = Files::default();
+    let app = app(&files);
+    inject(&app, |s| {
+        s.extras.gpu = Some(GpuUsage {
+            total_pct: 40.0,
+            per_process: [(801, 10.0), (802, 5.0), (1, 30.0)].into(),
+        });
+        s.extras.connections = Some([(801, 3), (803, 4), (1, 50)].into());
+        s.extras.access = Some(vec![
+            AppAccess {
+                app: FIREFOX_EXE.into(),
+                kind: AccessKind::Camera,
+                last_start: Some(common::FIXTURE_TS - 100.0),
+                last_stop: None,
+                in_use: true,
+            },
+            AppAccess {
+                app: FIREFOX_EXE.into(),
+                kind: AccessKind::Microphone,
+                last_start: Some(common::FIXTURE_TS - 5000.0),
+                last_stop: Some(common::FIXTURE_TS - 4000.0),
+                in_use: false,
+            },
+            AppAccess {
+                app: "/usr/bin/other".into(),
+                kind: AccessKind::Location,
+                last_start: Some(1.0),
+                last_stop: Some(2.0),
+                in_use: false,
+            },
+        ]);
+    });
+    let h = open_card(app);
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t.starts_with("GPU") && t.contains("15")), "{all:?}");
+    assert!(all.iter().any(|t| t.starts_with("Connections") && t.ends_with('7')), "{all:?}");
+    assert!(all.iter().any(|t| t == "Camera: in use now"), "{all:?}");
+    assert!(
+        all.iter().any(|t| t.starts_with("Microphone: last used 2023-11-1")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|t| t == "Location: no access recorded"),
+        "another program's access is not this one's: {all:?}"
+    );
+}
+
+#[test]
+fn file_block_shows_what_is_known_about_the_file() {
+    let files = Files::default();
+    let h = open_card(app(&files));
+    for expected in [
+        "Name: firefox",
+        "Version: 1.2.3.4",
+        "Size: 2.0 KB",
+        "Created: 2022-1",
+        "Modified: 2023-10-",
+        "First seen by KernelPulse: 2023-11-0",
+        "Certificate country: FR",
+        "Location: /usr/bin/firefox",
+    ] {
+        assert!(on_screen(&h, expected), "{expected:?} missing in {:?}", texts(&h));
+    }
+    assert!(on_screen(&h, "No plain-language description"), "about block");
+}
+
+#[test]
+fn location_and_properties_buttons_call_the_system_once() {
+    let files = Files::default();
+    let mut h = open_card(app(&files));
+    h.get_by_role_and_label(Role::Button, "Open location").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "System properties").click();
+    h.run();
+    assert_eq!(
+        *files.calls.lock().unwrap(),
+        [
+            format!("open {FIREFOX_EXE}"),
+            format!("props {FIREFOX_EXE}"),
+        ]
+    );
+}
+
+#[test]
+fn texts_exist_in_french() {
+    let files = Files::default();
+    let mut s = settings();
+    s.language = Some(Lang::Fr);
+    let mut app = App::new_for_test(s, snapshot(), common::temp_db_path());
+    app.set_identity_provider(Box::new(Plain));
+    app.set_file_info_provider(Box::new(files));
+    app.simple.identity_lookup_inline = true;
+    let mut h = common::harness(app);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "firefox").click();
+    h.run();
+    for expected in ["Ouvrir l'emplacement", "Propriétés du système", "Non mesuré"] {
+        assert!(on_screen(&h, expected), "{expected:?} missing");
+    }
+}
+
+#[test]
+fn sheet_fits_the_narrowest_side_panel() {
+    let snapshot = snapshot();
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
+    let row = rows.iter().find(|r| r.name == "firefox").expect("firefox").clone();
+    let identity = Plain.identify(Path::new(FIREFOX_EXE), Lang::En);
+    let measures = CardMeasures::new(&snapshot, &row);
+    let info = Files::default().read(&PathBuf::from(FIREFOX_EXE));
+    const WIDTH: f32 = 280.0;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(WIDTH, 1400.0))
+        .with_context_setup(|ctx| kernelpulse::ui::init_context(ctx, ThemePref::Dark, 1.0))
+        .build_ui(move |ui| {
+            i18n::set_lang(Lang::Fr);
+            let facts = CardFacts {
+                measures: &measures,
+                file: Some(&info),
+                can_show_properties: true,
+            };
+            app_card::show(ui, &row, &identity, Lang::Fr, &facts);
+        });
+    h.run();
+    for node in h.query_all_by_label_contains("") {
+        let rect = node.rect();
+        assert!(
+            rect.max.x <= WIDTH + 0.5 && rect.min.x >= -0.5,
+            "{:?} leaves the {WIDTH} px panel: {rect:?}",
+            text_of(&node)
+        );
+    }
+}
