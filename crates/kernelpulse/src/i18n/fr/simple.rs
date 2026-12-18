@@ -8,6 +8,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("simple.about.title", "À propos de KernelPulse"),
     ("simple.about.version", "Version {version}"),
+    ("simple.access.camera", "Caméra"),
+    (
+        "simple.access.end_unknown",
+        "{device} : début le {time}, fin inconnue",
+    ),
+    ("simple.access.in_use", "{device} : en cours d'utilisation"),
+    (
+        "simple.access.in_use_since",
+        "{device} : en cours d'utilisation depuis le {time}",
+    ),
+    (
+        "simple.access.last_used",
+        "{device} : dernière utilisation le {time}",
+    ),
+    ("simple.access.location", "Localisation"),
+    (
+        "simple.access.measured",
+        "Une icône signale une application vue en train d'utiliser la caméra, le microphone ou la localisation dans les dernières 24 heures. Certains accès peuvent manquer : le système ne les montre pas tous.",
+    ),
+    ("simple.access.microphone", "Microphone"),
+    (
+        "simple.access.not_measured",
+        "Utilisation de la caméra, du microphone et de la localisation : non mesurée.",
+    ),
     ("simple.alerts.ignore", "Ignorer à l'avenir"),
     (
         "simple.alerts.ignore_failed",

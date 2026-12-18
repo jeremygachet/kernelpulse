@@ -12,6 +12,7 @@ use super::super::confirm::destructive_button;
 use super::super::icons;
 use super::super::theme::{self, Level};
 use super::super::widgets::fmt_num;
+use super::access_icons::{self, RowAccess};
 use super::app_card;
 use super::list_layout::{ListColumn, ListLayout};
 use super::preview::{self, Preview};
@@ -92,6 +93,8 @@ pub struct AppRow {
     /// file. `None` when the instances run different files: no single identity can speak for
     /// them (a look-alike must not borrow the signature of the genuine program).
     pub exe: Option<String>,
+    /// Every file the instances run from.
+    pub exes: Vec<String>,
     /// The instances run from different files (see [`AppRow::exe`]).
     pub mixed_exe: bool,
     /// CPU used, in % of the whole machine.
@@ -104,6 +107,8 @@ pub struct AppRow {
     pub disk_bps: f64,
     /// Network connections; `None` when they were not measured.
     pub connections: Option<u32>,
+    /// Camera, microphone and location, in use or used lately (see [`access_icons::fill`]).
+    pub accesses: Vec<RowAccess>,
     /// The last minutes (filled in from the history, see [`preview::fill`]).
     pub preview: Preview,
 }
@@ -151,6 +156,7 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
                 } else {
                     exes.first().map(|e| (*e).to_string())
                 },
+                exes: exes.iter().map(|e| (*e).to_string()).collect(),
                 mixed_exe,
                 cpu_pct,
                 mem_bytes,
@@ -158,6 +164,7 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
                 impact: Impact::classify(cpu_pct, mem_pct),
                 disk_bps: members.iter().map(|p| p.read_bps + p.write_bps).sum(),
                 connections: None,
+                accesses: Vec::new(),
                 preview: Preview::default(),
             }
         })
@@ -347,7 +354,15 @@ fn header_key(column: ListColumn) -> Option<(&'static str, bool)> {
 }
 
 /// Draws the headers, on the same columns as the rows. Returns the new order after a click.
-pub fn show_headers(ui: &mut egui::Ui, layout: &ListLayout, sort: ListSort) -> Option<ListSort> {
+///
+/// `access_measured` tells whether the system keeps a record of the accesses: without one, a list
+/// without icons must not read as "no access".
+pub fn show_headers(
+    ui: &mut egui::Ui,
+    layout: &ListLayout,
+    sort: ListSort,
+    access_measured: bool,
+) -> Option<ListSort> {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), HEADER_HEIGHT));
     let border = theme::current(ui.ctx()).border;
     ui.painter()
@@ -406,7 +421,17 @@ pub fn show_headers(ui: &mut egui::Ui, layout: &ListLayout, sort: ListSort) -> O
         if button.clicked() {
             clicked = Some(sort.clicked(column));
         }
-        if icon.is_some() {
+        if column == ListColumn::App {
+            let note = if access_measured {
+                tr!("simple.access.measured")
+            } else {
+                tr!("simple.access.not_measured")
+            };
+            ui.ctx().accesskit_node_builder(button.id, |node| {
+                node.set_description(note);
+            });
+            button.on_hover_text(note);
+        } else if icon.is_some() {
             button.on_hover_text(title);
         }
     }
@@ -448,7 +473,7 @@ pub fn show_row(
         let mut cell = cell_ui(ui, rect, range, (&row.name, column));
         let ui = &mut cell;
         match column {
-            ListColumn::App => whole = whole.union(app_cell(ui, identity)),
+            ListColumn::App => whole = whole.union(app_cell(ui, row, identity)),
             ListColumn::Processes => processes_cell(ui, row, layout.compact),
             ListColumn::Signature if layout.compact => {
                 let (level, word) = app_card::signature_badge(&identity.signature);
@@ -518,8 +543,8 @@ fn cell_ui(
     cell
 }
 
-/// Icon, name (a button, returned: it selects the application) and publisher.
-fn app_cell(ui: &mut egui::Ui, identity: &AppIdentity) -> egui::Response {
+/// Icon, name (a button, returned: it selects the application), accesses and publisher.
+fn app_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> egui::Response {
     super::super::app_icon::show(
         ui,
         identity.icon_key.as_deref(),
@@ -533,7 +558,11 @@ fn app_cell(ui: &mut egui::Ui, identity: &AppIdentity) -> egui::Response {
             .publisher
             .clone()
             .unwrap_or_else(|| tr!("simple.apps.unknown_publisher").to_string());
-        ui.add(egui::Label::new(RichText::new(publisher).weak().small()).truncate());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            access_icons::show(ui, &row.accesses);
+            ui.add(egui::Label::new(RichText::new(publisher).weak().small()).truncate());
+        });
         button
     })
 }

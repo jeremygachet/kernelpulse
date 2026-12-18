@@ -2,6 +2,7 @@
 //! applications (one row per application), the card of the selected one, and the feed of the
 //! alerts in plain language.
 
+mod access_icons;
 pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
@@ -335,6 +336,8 @@ impl SimpleUi {
             snapshot.system.per_core.len(),
             snapshot.system.mem_total,
         );
+        let access = snapshot.extras.access.as_deref();
+        access_icons::fill(&mut rows, access, snapshot.system.ts);
         self.rows_builds += 1;
         self.rows = Some((key, rows));
     }
@@ -456,7 +459,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (anomalies, now, mem_total, mode) = {
+    let (anomalies, now, mem_total, mode, access_measured) = {
         let Ok(g) = shared.lock() else { return };
         app.simple.refresh_rows(&g.snapshot, &g.history);
         let mut anomalies: Vec<_> = g
@@ -484,6 +487,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
             g.mode,
+            g.snapshot.extras.access.is_some(),
         )
     };
     let rows = app.simple.ordered_rows(ui.ctx(), lang);
@@ -575,7 +579,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let selected = simple.selected.clone();
         let layout = app_list::layout_for(ui);
         if !rows.is_empty()
-            && let Some(sort) = app_list::show_headers(ui, &layout, simple.sort)
+            && let Some(sort) = app_list::show_headers(ui, &layout, simple.sort, access_measured)
         {
             simple.sort = sort;
         }

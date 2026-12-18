@@ -9,13 +9,15 @@
 //! No emoji and no symbol from outside the fonts is ever written in the interface (egui's emoji
 //! fonts are not loaded): the `no_missing_glyphs` test fails on any glyph that cannot be drawn.
 
-use eframe::egui::{FontDefinitions, FontFamily};
+use eframe::egui::{FontDefinitions, FontFamily, RichText};
 
 macro_rules! icon_set {
     ($($icon:ident),* $(,)?) => {
         egui_phosphor::subset! {
             mod set {
                 use regular::{$($icon),*};
+                // Drawn full while the access lasts.
+                use fill::{VIDEO_CAMERA, MICROPHONE, MAP_PIN};
             }
         }
         pub use set::regular::{$($icon),*};
@@ -71,6 +73,9 @@ icon_set!(
     SPARKLE,
     BELL,
     CIRCLE_NOTCH,
+    VIDEO_CAMERA,
+    MICROPHONE,
+    MAP_PIN,
     // Semantics: level (never colour alone) and signature
     CHECK_CIRCLE,
     INFO,
@@ -90,6 +95,12 @@ pub fn add_to_fonts(fonts: &mut FontDefinitions, extra: &[FontFamily]) {
             .or_default()
             .push(set::regular::FONT_NAME.to_string());
     }
+    set::fill::add_as_family(fonts);
+}
+
+/// The full version of `icon` (camera, microphone or location).
+pub fn filled(icon: &str) -> RichText {
+    set::fill::rich(icon)
 }
 
 /// Size in bytes of the embedded icon font.
