@@ -201,8 +201,9 @@ pub struct SnapshotExtras {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GpuUsage {
     pub total_pct: f32,
-    /// Only the processes that use the GPU.
-    pub per_process: BTreeMap<Pid, f32>,
+    /// Only the processes that use the GPU: one that is missing uses none of it. `None`: the
+    /// source only gives a total, so nothing is known about any process.
+    pub per_process: Option<BTreeMap<Pid, f32>>,
 }
 
 /// A device or a piece of information the system protects with a permission.

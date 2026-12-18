@@ -742,7 +742,7 @@ fn snapshot_extras_roundtrip_and_default_to_not_measured() {
     snapshot.extras = SnapshotExtras {
         gpu: Some(GpuUsage {
             total_pct: 42.5,
-            per_process: BTreeMap::from([(7, 40.0), (9, 2.5)]),
+            per_process: Some(BTreeMap::from([(7, 40.0), (9, 2.5)])),
         }),
         connections: Some(BTreeMap::from([(7, 12)])),
         access: Some(vec![AppAccess {
