@@ -240,7 +240,9 @@ impl Autostart {
         }
     }
 
-    /// Overrides the Linux autostart folder (default `~/.config/autostart`). Used by tests.
+    /// Puts the entry in `dir` instead of `~/.config/autostart` (Linux) or the `Run` key
+    /// (Windows, where the entry is then a plain file). Used by tests, which must never change
+    /// the automatic start of the real user.
     pub fn with_desktop_dir(mut self, dir: PathBuf) -> Self {
         self.desktop_dir = Some(dir);
         self
@@ -298,11 +300,7 @@ impl Autostart {
 
     pub fn uninstall(&self) -> Result<(), AutostartError> {
         self.remove_entry()?;
-        match fs::remove_file(self.record_path()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
-        }
+        remove_if_present(&self.record_path())
     }
 
     /// Whether the platform entry exists.
@@ -352,11 +350,7 @@ impl Autostart {
 
     #[cfg(not(windows))]
     fn remove_entry(&self) -> Result<(), AutostartError> {
-        match fs::remove_file(self.desktop_file()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
-        }
+        remove_if_present(&self.desktop_file())
     }
 
     #[cfg(not(windows))]
@@ -375,8 +369,17 @@ impl Autostart {
             .map_err(|e| AutostartError::Backend(e.to_string()))
     }
 
+    /// File that replaces the `Run` value when [`Self::with_desktop_dir`] was called.
+    #[cfg(windows)]
+    fn stand_in(&self) -> Option<PathBuf> {
+        self.desktop_dir.as_ref().map(|dir| dir.join(ENTRY_NAME))
+    }
+
     #[cfg(windows)]
     fn write_entry(&self, exe: &Path) -> Result<(), AutostartError> {
+        if let Some(file) = self.stand_in() {
+            return Ok(fs::write(file, run_value(exe))?);
+        }
         self.launcher(exe)?
             .enable()
             .map_err(|e| AutostartError::Backend(e.to_string()))
@@ -384,6 +387,9 @@ impl Autostart {
 
     #[cfg(windows)]
     fn remove_entry(&self) -> Result<(), AutostartError> {
+        if let Some(file) = self.stand_in() {
+            return remove_if_present(&file);
+        }
         // Unconditional: `is_enabled` is also false when the entry is switched off in the Task
         // Manager (or when the registry cannot be read) while its `Run` value is still there.
         // `disable` tolerates a value that does not exist.
@@ -397,6 +403,9 @@ impl Autostart {
     /// `uninstall` removes, counts as well.
     #[cfg(windows)]
     fn entry_exists(&self) -> bool {
+        if let Some(file) = self.stand_in() {
+            return file.exists() || self.record_path().exists();
+        }
         let enabled = self
             .launcher(&self.exe)
             .and_then(|l| {
@@ -405,6 +414,13 @@ impl Autostart {
             })
             .unwrap_or(false);
         enabled || self.record_path().exists()
+    }
+}
+
+fn remove_if_present(file: &Path) -> Result<(), AutostartError> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
     }
 }
 

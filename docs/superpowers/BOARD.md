@@ -1,10 +1,10 @@
-# KernelPulse — Tableau de suivi (lots 1, 1b et 1c)
+# KernelPulse — Tableau de suivi (lots 1, 1b, 1c et 2)
 
 Vue humaine de l'avancement du lot 1, du lot 1b et du lot 1c (sections « Lot 1b » et « Lot 1c » plus bas, synthèses et compteurs propres), tenue à la main dans ce seul fichier, suivi par git. Le contrôleur d'exécution (superpowers:subagent-driven-development : un agent neuf par tâche dans son worktree `lot1-Txx-…` (lot 1b : `lot1b-<ID>-<nom>`), relu par un agent neuf avant la tâche suivante, TDD strict, fusion `--no-ff` dans `lot1`, push de `lot1` et des branches de tâche (`lot1-Txx-…`, `lot1b-…`) uniquement, jamais `master`) met ce tableau à jour ; son registre interne `.superpowers/sdd/…/progress.md` reste sa carte de reprise.
 
-Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md)
+Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md) · [lot 2](plans/2026-12-18-lot2.md)
 
-Dernière mise à jour : 2026-12-14
+Dernière mise à jour : 2026-12-18
 
 ## Synthèse
 
@@ -273,7 +273,44 @@ Points ouverts pour Jeremy (détail dans le plan) : (1) quelles notifications vo
 |---|---|---|---|---|---|---|---|---|---|
 | N7 | Mesure réelle et revue du lot 1c (R15–R17) | Opus medium | M | N1–N6, S1, Z1 | Fusionné | lot1c-N7-review | fusion 96526d0 | 2026-12-14 07:45 | B1–B4 tenus ; 821/h → 7–23/h (≈19 000/j → 168–360/j) ; 1 important N7-02 (fausse usurpation pipewire-pulse, bloque une publication, antérieur au lot 1c), 6 mineurs ; dérive mémoire collecteur ≈0,9 Mo/h rattachée au point ouvert 11 |
 
+## Lot 2
+
+Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À planifier », réparties en 14 tâches. E1 à E11 avancent en parallèle, chacune dans son worktree. Même procédure que les lots précédents ; contrôle des nombres avec `grep -c '^| E[0-9]* | .* | <Statut> |' BOARD.md` (les 7 statuts, total 14). Jeremy a demandé de pousser une fois le lot terminé : `lot1` et `master` avancent ensemble, comme depuis le 2026-12-14.
+
+### Synthèse du lot 2
+
+| Statut | Nombre |
+|---|---|
+| Backlog | 1 |
+| Prêt | 0 |
+| En cours (agent) | 11 |
+| En revue (agent neuf) | 1 |
+| Fusionné | 1 |
+| Bloqué | 0 |
+| Abandonné | 0 |
+
+**Fusionné : 1 / 14**
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| E0 | Contrat partagé : mesures facultatives d'un relevé (GPU, connexions, accès), protocole 3 | Contrôleur | S | — | Fusionné | lot2-E0-contract | — | 2026-12-18 17:45 | — |
+| E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | En cours (agent) | lot2-E1-ignore | — | 2026-12-18 19:00 | Relecture 1 : 5 constats (1 critique : un clic vidait la liste quand le collecteur alimente l'interface) ; correction en cours |
+| E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | En cours (agent) | lot2-E2-collector-stop | — | 2026-12-18 19:20 | Relecture 1 : 1 constat important (le collecteur hérite des canaux de l'interface), 6 mineurs ; correction en cours |
+| E3 | Analyse IA : un clic, fiche courte, conversation, rendu | Opus | L | E0 | En cours (agent) | lot2-E3-ai-chat | — | 2026-12-18 17:45 | — |
+| E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | En cours (agent) | lot2-E4-settings | — | 2026-12-18 17:45 | — |
+| E5 | Vue avancée : clics, valeurs des groupes, affichage du GPU | Sonnet | M | E0 | En cours (agent) | lot2-E5-advanced-table | — | 2026-12-18 19:20 | Relecture 1, correction À ENVOYER : GPU par programme « — » si non mesuré (dépend de E6) ; liste complète aussi au focus clavier ; pas d'icône « OK » sur la jauge non mesurée ; lectures de priorité étalées ; valeurs de groupe gardées entre deux relevés ; minuterie de survol liée au groupe ; test à 900 px et en grand texte |
+| E6 | Mesure du GPU | Opus | M | E0 | En cours (agent) | lot2-E6-gpu | — | 2026-12-18 19:20 | Relecture 1, correction À ENVOYER. Décision : `GpuUsage.per_process` devient `Option<BTreeMap<Pid, f32>>`, `None` quand la source ne donne qu'un total. Aussi : nouvel essai au bout de 60 s quand une lecture ne donne rien ; ignorer la carte logicielle de Microsoft ; base de temps `PerfTimeStamp`/`PerfFreq` |
+| E7 | Mesure des accès et des connexions (M9, D3) | Opus | M | E0 | En revue (agent neuf) | lot2-E7-access | — | 2026-12-18 19:20 | Écrite (4087df4, 67a9a46) ; relecture en cours |
+| E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Opus | L | E0 | En cours (agent) | lot2-E8-simple-list | — | 2026-12-18 17:45 | — |
+| E9 | Fiche détail du mode simple | Sonnet | M | E0 | En cours (agent) | lot2-E9-detail-sheet | — | 2026-12-18 17:45 | — |
+| E10 | Période affichée, commune aux deux modes | Opus | M | E0 | En cours (agent) | lot2-E10-period | — | 2026-12-18 17:45 | — |
+| E11 | Installation et désinstallation propres | Opus | M | E0 | En cours (agent) | lot2-E11-uninstall | — | 2026-12-18 19:00 | Relecture 1 : 4 constats (installation interrompue à mi-chemin) ; suppression jugée sûre ; correction en cours. 84c7ed5 déjà fusionné (tests hors de la vraie clé Run) |
+| E12 | Documentation transverse, revue d'ensemble, build et installation | Opus | M | E1 à E11, E13 | Backlog | lot2-E12-docs | — | 2026-12-18 17:45 | — |
+| E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | En cours (agent) | lot2-E13-diagnostic-tab | — | 2026-12-18 19:10 | Découvert par E6 ; nécessaire à E6 et E7, dont la mesure absente doit y être dite |
+
 ## À planifier
+
+**Les 15 demandes ci-dessous sont réalisées par le lot 2** (section précédente) et restent ici comme spécification.
 
 Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, hors des compteurs. Chacune deviendra une ou plusieurs tâches d'un prochain lot, avec son plan.
 
@@ -632,3 +669,7 @@ Le plus récent en dernier.
 - 2026-12-17 14:19 — « À planifier » : demande de Jeremy ajoutée (réglages appliqués au clic, thème sombre compris ; nouvelle présentation ; mode simple et avancé par partie) ; compteurs inchangés
 - 2026-12-17 14:33 — « À planifier » : entrée « Analyse IA » du 2026-12-14 complétée à la demande de Jeremy (analyse par défaut en un clic avec une fiche courte, puis conversation de suivi ; recoupe G8 et G13) ; compteurs inchangés
 - 2026-12-18 17:14 — « À planifier » : 2 demandes ajoutées avec l'accord de Jeremy (« Ignorer à l'avenir » qui réapparaît ; trace des arrêts du collecteur et relance depuis l'interface) ; compteurs inchangés
+- 2026-12-18 17:45 — Lot 2 planifié et lancé à la demande de Jeremy : 15 évolutions en 13 tâches ; E0 fusionnée (5784516) ; E1 à E11 : En cours (agent), en parallèle
+- 2026-12-18 19:00 — Lot 2 : la suite de référence lancée avant les travaux avait remplacé la vraie entrée de démarrage du collecteur (défaut ancien du test `autostart` sous Windows) ; entrée réparée par `--install-autostart`, test corrigé et fusionné (84c7ed5). Référence avant lot 2 sous Windows ARM64 : 991 tests réussis, 35 en échec. Erreurs clippy propres à Windows corrigées (f84b45f)
+- 2026-12-18 19:10 — E13 ajoutée au lot 2 : l'écran Diagnostic livré par T15 n'est ouvert par aucun onglet (`DiagnosticInput` n'est construit que dans les tests) ; En cours (agent). E2 et E6 : En revue (agent neuf)
+- 2026-12-18 19:20 — Lot 2 interrompu par la limite d'utilisation. Reprise : envoyer les corrections de E5 et E6 (notes du tableau), recevoir celles de E1, E2, E11 et les faire relire, relecture de E7, rapports de E3, E4, E8, E9, E10, E13 ; puis fusions, E12, push, build et installation. Rien n'est poussé ni installé
