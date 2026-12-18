@@ -1,6 +1,8 @@
 //! French catalog, domain `settings`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    ("settings.advanced", "Réglages avancés"),
+    ("settings.advanced.name", "Réglages avancés : {part}"),
     ("settings.ai", "Analyse IA"),
     ("settings.ai_checking", "Vérification…"),
     ("settings.ai_cli", "Commande Claude Code"),
@@ -50,8 +52,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.ai_test_failed", "Échec de la connexion : {error}"),
     ("settings.ai_test_ok", "Connexion réussie : {detail}"),
     ("settings.ai_testing", "Test en cours…"),
+    ("settings.alerts", "Alertes"),
+    (
+        "settings.alerts.helper",
+        "À partir de quelles valeurs KernelPulse signale un problème. Une sensibilité faible signale moins de choses, une sensibilité élevée les signale plus tôt.",
+    ),
     ("settings.appearance", "Apparence"),
-    ("settings.collect", "Collecte et historique"),
+    ("settings.collect", "Collecte"),
     ("settings.cpu_pct", "CPU soutenu (% d'un cœur)"),
     (
         "settings.crash_count",
@@ -78,7 +85,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "settings.mem_warn",
         "Mémoire : avertissement (part de la RAM)",
     ),
-    ("settings.memory_window", "Fenêtre en mémoire (graphes, s)"),
+    ("settings.memory_window", "Durée des graphes en direct (s)"),
     ("settings.notify", "Notifications de bureau"),
     ("settings.notify_kinds", "Me notifier pour"),
     (
@@ -123,26 +130,43 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.notify_snoozed_until", "Suspendu jusqu'à {time}"),
     (
         "settings.persist_every",
-        "Écriture de l'historique toutes les (s)",
+        "Une mesure enregistrée toutes les (s)",
     ),
     (
         "settings.persist_top",
-        "Processus enregistrés par échantillon (top CPU + top mémoire)",
+        "Processus par mesure (top CPU + top mémoire)",
     ),
-    ("settings.refresh", "Rafraîchissement (ms)"),
-    ("settings.reset", "Valeurs par défaut"),
-    ("settings.retention", "Rétention (jours)"),
-    ("settings.save", "Appliquer et enregistrer"),
+    ("settings.preset.custom", "Personnalisé"),
+    (
+        "settings.refresh",
+        "Actualisation de la fenêtre toutes les (s)",
+    ),
+    ("settings.reset", "Rétablir les valeurs par défaut"),
+    (
+        "settings.reset.name",
+        "Rétablir les valeurs par défaut : {part}",
+    ),
+    ("settings.responsiveness", "Réactivité"),
+    ("settings.responsiveness.balanced", "Équilibré"),
+    ("settings.responsiveness.economy", "Économe"),
+    ("settings.responsiveness.responsive", "Réactif"),
     (
         "settings.save_failed",
         "Enregistrement impossible : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
     ),
     ("settings.saved", "Paramètres enregistrés"),
+    ("settings.sensitivity", "Sensibilité"),
+    ("settings.sensitivity.high", "Élevée"),
+    ("settings.sensitivity.low", "Faible"),
+    ("settings.sensitivity.normal", "Normale"),
     ("settings.stuck", "Zombie / bloqué I/O après (s)"),
     ("settings.text_size", "Taille du texte"),
     ("settings.theme", "Thème"),
     ("settings.theme.dark", "Sombre"),
     ("settings.theme.light", "Clair"),
     ("settings.theme.system", "Système"),
-    ("settings.thresholds", "Seuils de détection"),
+    ("settings.thresholds.cpu", "Processeur"),
+    ("settings.thresholds.disk", "Disque"),
+    ("settings.thresholds.memory", "Mémoire"),
+    ("settings.thresholds.processes", "Processus"),
 ];

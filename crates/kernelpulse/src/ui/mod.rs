@@ -215,7 +215,10 @@ pub struct App {
     // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
+    /// What the settings tab edits: ahead of `settings` only while an edit is in progress.
     pub settings_draft: Settings,
+    /// State of the settings tab.
+    settings_ui: settings_view::SettingsUi,
     /// State of the retention section of the settings tab.
     pub retention_ui: retention_view::RetentionUi,
     /// Signature checks of the programs listed in the problems tab.
@@ -380,6 +383,7 @@ impl App {
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
             settings_draft: draft,
+            settings_ui: settings_view::SettingsUi::default(),
             retention_ui,
             problems: problems_view::SignatureChecks::default(),
             applied_theme: None,
@@ -414,10 +418,12 @@ impl App {
     /// Writes the remembered table state to `storage`.
     pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
         self.table_state().save(storage);
+        self.settings_ui.save(storage);
     }
 
     /// Restores the remembered table state from `storage` (defaults when missing or damaged).
     pub fn restore_state(&mut self, storage: &dyn eframe::Storage) {
+        self.settings_ui.restore(storage);
         let state = columns::TableState::load(storage);
         self.columns = state.columns;
         (self.sort, self.sort_desc) = state.sort;
@@ -1013,6 +1019,7 @@ impl eframe::App for App {
             (UiMode::Advanced, Tab::Problems) => problems_view::show_problems(self, ui),
             (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
         }
+        settings_view::settle(self, &ctx);
         if self.tour.is_active() {
             // The views of this frame recorded their anchors; the card goes next to the one of
             // the current step.

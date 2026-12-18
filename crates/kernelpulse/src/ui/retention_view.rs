@@ -1,9 +1,9 @@
 //! Retention settings: presets, durations per kind of measure and per tier, size ceiling, size
 //! estimate, current size and manual purge. Shown as a section of the "Settings" tab.
 //!
-//! The screen edits the draft of the settings (`App::settings_draft`); it is applied when the
-//! user saves. A manual purge goes through `App::maintenance`, never through the database
-//! directly.
+//! The screen edits the draft of the settings (`App::settings_draft`); `settings_view::settle`
+//! applies it, after a confirmation when a duration or the ceiling shrinks. A manual purge goes
+//! through `App::maintenance`, never through the database directly.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -13,11 +13,13 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Key, RichText};
 
 use super::help::SettingsTopic;
+use super::settings_view::SettingsPart;
 use super::tour::{steps, tour_anchor_rect};
 use super::{App, icons, local_time, theme, widgets};
+use crate::i18n::tr_key;
 use crate::tr;
 use kernelpulse_core::config::{
-    FlushPreset, MAX_FLUSH_INTERVAL_SECS, MIN_FLUSH_INTERVAL_SECS, Settings, UiMode,
+    FlushPreset, MAX_FLUSH_INTERVAL_SECS, MIN_FLUSH_INTERVAL_SECS, Settings,
 };
 use kernelpulse_core::history::purge::DirectMaintenance;
 use kernelpulse_core::history::store::Store;
@@ -111,6 +113,12 @@ impl RetentionUi {
     /// another window).
     pub fn dismiss_confirmation(&mut self) {
         self.confirm_purge = false;
+    }
+
+    /// Forgets the "Custom" pills that were chosen: the presets follow the values again.
+    pub(super) fn follow_settings(&mut self) {
+        self.preset = None;
+        self.flush_custom = false;
     }
 
     /// A manual purge is running.
@@ -282,103 +290,138 @@ fn poll_flush(app: &mut App) {
     }
 }
 
-/// Section of the settings tab.
+/// The values of `new` that are shorter (or smaller) than in `old`, one sentence each: applying
+/// them deletes history at the next cleanup.
+pub(super) fn shrunk_values(old: &RetentionPolicy, new: &RetentionPolicy) -> Vec<String> {
+    let hours = tr!("retention.unit.hours");
+    let days = tr!("retention.unit.days");
+    let tiers = |name: &str, old: &Tiers, new: &Tiers| {
+        [
+            ("retention.tier.raw", old.raw_hours, new.raw_hours, hours),
+            (
+                "retention.tier.minute",
+                old.minute_days,
+                new.minute_days,
+                days,
+            ),
+            ("retention.tier.hour", old.hour_days, new.hour_days, days),
+        ]
+        .map(|(key, from, to, unit)| (format!("{name} - {}", tr_key(key)), from, to, unit))
+    };
+    let mut values = Vec::new();
+    values.extend(tiers(tr!("retention.system"), &old.system, &new.system));
+    values.extend(tiers(tr!("retention.process"), &old.process, &new.process));
+    for (key, from, to, unit) in [
+        (
+            "retention.shrink.events",
+            old.events_days,
+            new.events_days,
+            days,
+        ),
+        (
+            "retention.shrink.anomalies",
+            old.anomalies_days,
+            new.anomalies_days,
+            days,
+        ),
+        (
+            "retention.shrink.max_db",
+            old.max_db_mb,
+            new.max_db_mb,
+            tr!("retention.unit.mb"),
+        ),
+    ] {
+        values.push((tr_key(key).to_string(), from, to, unit));
+    }
+    values
+        .into_iter()
+        .filter(|(_, from, to, _)| to < from)
+        .map(|(name, from, to, unit)| {
+            tr!(
+                "retention.shrink.value",
+                name = name,
+                from = format!("{from}{unit}"),
+                to = format!("{to}{unit}")
+            )
+        })
+        .collect()
+}
+
+/// Wide enough for the title and for one value a line, in both languages.
+const CONFIRM_SHRINK_WIDTH: f32 = 460.0;
+
+/// Asks before a shorter retention is applied, with the values that shrink. Returns the answer
+/// once there is one.
+pub(super) fn confirm_shrink_window(ctx: &egui::Context, shrunk: &[String]) -> Option<bool> {
+    let mut answer = None;
+    egui::Window::new(tr!("retention.shrink.title"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_width(CONFIRM_SHRINK_WIDTH);
+            ui.label(tr!("retention.shrink.text"));
+            for value in shrunk {
+                ui.label(value);
+            }
+            ui.label(tr!("retention.shrink.warning"));
+            ui.horizontal(|ui| {
+                let ok = RichText::new(tr!("retention.shrink.ok"))
+                    .strong()
+                    .color(theme::current(ctx).crit);
+                if ui.button(ok).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(tr!("retention.confirm.cancel")).clicked()
+                    || ui.input(|i| i.key_pressed(Key::Escape))
+                {
+                    answer = Some(false);
+                }
+            });
+        });
+    answer
+}
+
+/// The history part of the settings tab: preset, sizes and manual purge.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.retention_ui.size_bytes.is_none() {
         app.retention_ui.size_bytes = Some(read_size(&app.db_path));
     }
     let current_size = app.retention_ui.size_bytes.flatten();
+    let draft = &mut app.settings_draft;
     let mut selected = app
         .retention_ui
         .preset
-        .unwrap_or_else(|| preset_of(&app.settings_draft.retention));
-    let mut ask_purge = false;
-
-    super::settings_view::heading_with_help(ui, tr!("retention.title"), SettingsTopic::Retention);
-    ui.label(RichText::new(tr!("retention.intro")).weak());
-    super::settings_view::helper(ui, SettingsTopic::Retention);
-
-    let draft = &mut app.settings_draft;
-    let mut picked = None;
-    let presets = ui.horizontal_wrapped(|ui| {
-        ui.label(tr!("retention.preset"));
-        for (preset, key) in PRESETS {
-            let label = crate::i18n::tr_key(key);
-            if ui.selectable_label(selected == preset, label).clicked() {
-                picked = Some(preset);
-            }
-        }
-    });
-    tour_anchor_rect(ui, steps::ANCHOR_RETENTION, presets.response.rect);
-    if let Some(preset) = picked {
-        selected = preset;
-        // "Custom" keeps the current values as a starting point.
-        if preset != Preset::Custom {
-            draft.retention = RetentionPolicy::preset(preset);
-        }
-    }
-
-    let mut edited = false;
-    egui::Grid::new("retention_tiers")
-        .num_columns(4)
-        .spacing([16.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("");
-            ui.label(RichText::new(tr!("retention.tier.raw")).strong());
-            ui.label(RichText::new(tr!("retention.tier.minute")).strong());
-            ui.label(RichText::new(tr!("retention.tier.hour")).strong());
-            ui.end_row();
-            edited |= tiers_row(ui, tr!("retention.system"), &mut draft.retention.system);
-            edited |= tiers_row(ui, tr!("retention.process"), &mut draft.retention.process);
-        });
-    egui::Grid::new("retention_others")
-        .num_columns(2)
-        .spacing([16.0, 6.0])
-        .show(ui, |ui| {
-            let l = ui.label(tr!("retention.events"));
-            edited |= ui
-                .add(
-                    egui::DragValue::new(&mut draft.retention.events_days)
-                        .range(1..=3650)
-                        .suffix(tr!("retention.unit.days")),
-                )
-                .labelled_by(l.id)
-                .changed();
-            ui.end_row();
-            let l = ui.label(tr!("retention.anomalies"));
-            edited |= ui
-                .add(
-                    egui::DragValue::new(&mut draft.retention.anomalies_days)
-                        .range(1..=3650)
-                        .suffix(tr!("retention.unit.days")),
-                )
-                .labelled_by(l.id)
-                .changed();
-            ui.end_row();
-            let l = ui.label(tr!("retention.max_db"));
-            edited |= ui
-                .add(
-                    egui::DragValue::new(&mut draft.retention.max_db_mb)
-                        .range(10..=100_000)
-                        .speed(5.0),
-                )
-                .labelled_by(l.id)
-                .changed();
-            ui.end_row();
-        });
-    // Any edit leaves the preset: the values are now the user's own. A preset that is selected
-    // while the values differ from it (changed elsewhere) also falls back to Custom.
-    if edited || (selected != Preset::Custom && preset_of(&draft.retention) != selected) {
+        .unwrap_or_else(|| preset_of(&draft.retention));
+    // Any edit leaves the preset: the values are now the user's own.
+    if selected != Preset::Custom && preset_of(&draft.retention) != selected {
         selected = Preset::Custom;
     }
 
+    let (picked, line) =
+        super::settings_view::pills(ui, tr!("retention.preset"), &PRESETS, selected);
+    tour_anchor_rect(ui, steps::ANCHOR_RETENTION, line);
+    if let Some(preset) = picked {
+        selected = preset;
+        // "Custom" keeps the current values as a starting point.
+        if preset == Preset::Custom {
+            app.settings_ui.open_advanced(SettingsPart::History);
+        } else {
+            draft.retention = RetentionPolicy::preset(preset);
+        }
+    }
+    app.retention_ui.preset = Some(selected);
+
+    match current_size {
+        Some(bytes) => ui.label(tr!("retention.current", size = widgets::fmt_bytes(bytes))),
+        None => ui.label(tr!("retention.current_unknown")),
+    };
     let estimate = estimate_db_bytes(
         &draft.retention,
         draft.persist_every_secs,
         draft.persist_process_secs as f64,
         draft.persist_top_n,
     );
-    ui.add_space(4.0);
     ui.label(tr!(
         "retention.estimate",
         size = widgets::fmt_bytes(estimate)
@@ -388,16 +431,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             RichText::new(tr!("retention.estimate_capped")).color(theme::current(ui.ctx()).warn),
         );
     }
-    match current_size {
-        Some(bytes) => ui.label(tr!("retention.current", size = widgets::fmt_bytes(bytes))),
-        None => ui.label(tr!("retention.current_unknown")),
-    };
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let purge = format!("{} {}", super::icons::TRASH, tr!("retention.purge"));
         let idle = !app.retention_ui.purging();
-        if ui.add_enabled(idle, egui::Button::new(purge)).clicked() {
-            ask_purge = true;
+        // Never a second window over a guided-tour card.
+        if ui.add_enabled(idle, egui::Button::new(purge)).clicked() && !app.tour.is_active() {
+            app.retention_ui.confirm_purge = true;
         }
         if idle {
             ui.label(RichText::new(tr!("retention.purge_hint")).weak());
@@ -406,17 +446,56 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.label(tr!("retention.purging"));
         }
     });
-
-    if app.ui_mode() == UiMode::Advanced {
-        flush_section(app, ui);
-    }
-
-    app.retention_ui.preset = Some(selected);
-    // Never a second window over a guided-tour card.
-    if ask_purge && !app.tour.is_active() {
-        app.retention_ui.confirm_purge = true;
-    }
     confirm_window(app, ui.ctx());
+}
+
+/// The advanced history settings: every duration, the size ceiling and the disk writes.
+pub fn show_advanced(app: &mut App, ui: &mut egui::Ui) {
+    let retention = &mut app.settings_draft.retention;
+    let mut edited = false;
+    egui::Grid::new("retention_tiers")
+        .num_columns(4)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            for key in [
+                "retention.tier.kept",
+                "retention.tier.raw",
+                "retention.tier.minute",
+                "retention.tier.hour",
+            ] {
+                ui.label(RichText::new(tr_key(key)).strong());
+            }
+            ui.end_row();
+            edited |= tiers_row(ui, tr!("retention.system"), &mut retention.system);
+            edited |= tiers_row(ui, tr!("retention.process"), &mut retention.process);
+        });
+    egui::Grid::new("retention_others")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            for (key, days) in [
+                ("retention.events", &mut retention.events_days),
+                ("retention.anomalies", &mut retention.anomalies_days),
+            ] {
+                let l = ui.label(tr_key(key));
+                edited |= duration(ui, days, tr!("retention.unit.days"), &l);
+                ui.end_row();
+            }
+            let l = ui.label(tr!("retention.max_db"));
+            edited |= ui
+                .add(
+                    egui::DragValue::new(&mut retention.max_db_mb)
+                        .range(10..=100_000)
+                        .speed(5.0),
+                )
+                .labelled_by(l.id)
+                .changed();
+            ui.end_row();
+        });
+    if edited {
+        app.retention_ui.preset = Some(Preset::Custom);
+    }
+    flush_section(app, ui);
 }
 
 /// Confirmation of the manual purge; runs it once confirmed.
@@ -519,9 +598,8 @@ fn start_flush(app: &mut App, ctx: &egui::Context) {
     ui.flush_rx = Some(rx);
 }
 
-/// "Disk writes" section (advanced mode): how long measurements stay in memory before they are
-/// written, what waits now, and "Write now". The delay is part of the settings draft; it is
-/// applied by the collector, without a restart, when the settings are saved.
+/// "Disk writes" section: how long measurements stay in memory before they are written, what
+/// waits now, and "Write now". The collector applies a new delay without a restart.
 fn flush_section(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     poll_pending_if_due(app, &ctx);
