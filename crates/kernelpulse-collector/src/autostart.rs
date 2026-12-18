@@ -170,6 +170,7 @@ pub fn run_value(exe: &Path) -> String {
 
 /// `Exec=` argument of a `.desktop` file: quoted path, with the reserved characters escaped
 /// for the quoting level and then for the string level of the format.
+#[cfg_attr(windows, allow(dead_code))]
 fn desktop_exec(exe: &Path) -> String {
     let mut quoted = String::from("\"");
     for c in exe.to_string_lossy().chars() {
