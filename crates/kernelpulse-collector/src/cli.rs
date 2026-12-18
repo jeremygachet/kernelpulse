@@ -12,6 +12,7 @@ pub enum Kind {
     InstallAutostart,
     UninstallAutostart,
     AutostartStatus,
+    RefreshAutostart,
     Uninstall,
     PurgeData,
     Help,
@@ -66,6 +67,13 @@ pub const OPTIONS: &[Opt] = &[
         kind: Kind::AutostartStatus,
         en: "Tell whether the automatic start is installed and the binary unchanged.",
         fr: "Dire si le démarrage automatique est installé et si le binaire est inchangé.",
+    },
+    Opt {
+        flag: "--refresh-autostart",
+        short: None,
+        kind: Kind::RefreshAutostart,
+        en: "After an update: record the new hash of the program if it is the registered one. An automatic start that you switched off stays off.",
+        fr: "Après une mise à jour : enregistrer la nouvelle empreinte du programme s'il est celui qui est inscrit. Un démarrage automatique que vous avez désactivé le reste.",
     },
     Opt {
         flag: "--uninstall",

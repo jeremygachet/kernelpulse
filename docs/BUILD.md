@@ -106,8 +106,15 @@ sh scripts/linux/uninstall.sh --purge-data   # also deletes the data, without as
 | Uninstall from | Settings > Apps > Installed apps, or the script | `sh ~/.local/lib/kernelpulse/uninstall.sh` |
 
 - **Installing** copies the programs and checks each copy (SHA-256 on Windows, byte by byte on Linux).
-  Install again to update: the programs running from that folder are stopped, the collector is started
-  again if it was running, and an automatic start that was installed records the new hash.
+  Install again to update: the programs running from that folder are stopped, and the collector is started
+  again if it was running.
+- **An installation is complete or it changes nothing.** The new files are copied and checked beside the old
+  ones before anything is stopped. If a later step fails, the previous version is put back, its collector is
+  started again, and the last lines say which version is in place. After a power cut, install again.
+- **An update never switches the automatic start on or off** (unless you pass `-Autostart` or `--autostart`): it
+  only records the new hash (`kernelpulse-collector --refresh-autostart`). Disabled in Task Manager, it stays so.
+- On Windows, a KernelPulse started as administrator cannot be checked: the scripts stop before changing
+  anything and ask you to close it.
 - **Uninstalling** stops only the programs started from that folder, removes the automatic start, then
   the files that the installation copied, the shortcut and the Windows entry. Any other file is left.
 - **The history, the settings and the API keys are kept by default.** Deleting them cannot be undone.
@@ -129,6 +136,9 @@ The order matters: once the programs are deleted, nothing can remove the automat
 `--purge-data` needs the `kernelpulse` program next to the collector: it is the one that has access to the
 keyring (`kernelpulse --delete-api-keys`). It refuses to delete while a collector is running, and refuses
 folders moved by `KERNELPULSE_DATA_DIR` or `KERNELPULSE_CONFIG_DIR`.
+
+When the automatic start belongs to another copy of KernelPulse that still exists, `--uninstall` keeps it, and
+`--purge-data` is refused: that copy uses the same data.
 
 ## Autostart
 
@@ -250,6 +260,7 @@ programs. Check with the real ones:
 
 - [ ] `install.ps1 -Autostart`: the shortcut opens the window, “Installed apps” lists KernelPulse with its version, and the collector runs after signing out and back in.
 - [ ] `install.ps1` again while both programs run: they are stopped, the collector runs again, no `autostart_hash_changed` warning appears and the last minutes of history are there.
+- [ ] Disable `kernelpulse-collector` in Task Manager (Startup apps), then `install.ps1`: the entry is still disabled, and `--autostart-status` shows no changed hash.
 - [ ] Uninstall from “Installed apps”, answer no: the programs, the shortcut, the entry and the `Run` value are gone; `%APPDATA%\kernelpulse` and the API keys (Credential Manager) are still there.
 - [ ] Install, then `uninstall.ps1 -PurgeData`, on a test account: `%APPDATA%\kernelpulse` and the API keys are gone too.
 

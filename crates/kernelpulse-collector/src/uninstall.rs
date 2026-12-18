@@ -149,16 +149,29 @@ impl Uninstaller<'_> {
             what: what.to_string(),
             outcome,
         };
-        let mut steps = vec![step(
-            "automatic start and its recorded hash",
-            match self.autostart.uninstall() {
-                Ok(()) => Outcome::Removed,
-                Err(e) => Outcome::Failed(e.to_string()),
-            },
-        )];
+        let other_copy = self.autostart.other_copy();
+        let mut steps = vec![match &other_copy {
+            Some(exe) => step(
+                &format!("automatic start, it belongs to {}", exe.display()),
+                Outcome::Kept,
+            ),
+            None => step(
+                "automatic start and its recorded hash",
+                match self.autostart.uninstall() {
+                    Ok(()) => Outcome::Removed,
+                    Err(e) => Outcome::Failed(e.to_string()),
+                },
+            ),
+        }];
         let data = "history, settings and API keys";
         if !purge_data {
             steps.push(step(data, Outcome::Kept));
+            return steps;
+        }
+        // They also serve the other copy, whose recorded hash is in the settings folder.
+        if let Some(exe) = other_copy {
+            let why = format!("refused, {} uses them too", exe.display());
+            steps.push(step(data, Outcome::Failed(why)));
             return steps;
         }
         if let Err(why) = self.no_collector_running() {

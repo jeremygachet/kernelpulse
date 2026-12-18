@@ -39,27 +39,16 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 
-# A program that has just stopped, or an antivirus, can hold a file a moment longer.
-function Remove-InstalledFile([string]$Path) {
-    for ($attempt = 1; $attempt -le 10; $attempt++) {
-        try {
-            Remove-Item -LiteralPath $Path -Force
-            return
-        } catch {
-            if ($attempt -eq 10) { throw }
-            Start-Sleep -Milliseconds 300
-        }
-    }
-}
-
 $code = 0
 try {
     $InstallDir = Resolve-InstallDir $InstallDir
     $key = Resolve-UninstallKey $RegistryRoot
-    $present = @($InstalledNames | Where-Object { Test-Path -LiteralPath (Join-Path $InstallDir $_) -PathType Leaf })
-    if ((Test-Path -LiteralPath $InstallDir) -and -not $present) {
+    $known = $InstalledNames + ($InstalledNames | ForEach-Object { "$_.old"; "$_.new" })
+    if ((Test-Path -LiteralPath $InstallDir) -and
+        -not ($known | Where-Object { Test-Path -LiteralPath (Join-Path $InstallDir $_) -PathType Leaf })) {
         throw "refused: $InstallDir holds no file of $AppName"
     }
+    [void]@(Get-InstalledProcess $InstallDir)
     # A folder is locked while it is the current one.
     Set-Location -LiteralPath $env:SystemRoot
     [Environment]::CurrentDirectory = $env:SystemRoot
@@ -71,6 +60,8 @@ try {
     }
 
     Stop-InstalledProcess $InstallDir
+    Repair-InstallDir $InstallDir
+    $present = @($InstalledNames | Where-Object { Test-Path -LiteralPath (Join-Path $InstallDir $_) -PathType Leaf })
 
     $collector = Join-Path $InstallDir $CollectorName
     if ($present -contains $CollectorName) {

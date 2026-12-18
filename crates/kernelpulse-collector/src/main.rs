@@ -106,7 +106,7 @@ fn autostart_for_current_exe() -> Option<Autostart> {
     ))
 }
 
-/// `--install-autostart`, `--uninstall-autostart`, `--autostart-status`: one action, then exit.
+/// `--install-autostart`, `--uninstall-autostart`, `--autostart-status`, `--refresh-autostart`: one action, then exit.
 fn autostart_command(kind: Kind) -> ExitCode {
     let Some(autostart) = autostart_for_current_exe() else {
         eprintln!("error: cannot determine the configuration directory or the executable path");
@@ -119,6 +119,16 @@ fn autostart_command(kind: Kind) -> ExitCode {
         Kind::UninstallAutostart => autostart
             .uninstall()
             .map(|()| println!("autostart removed")),
+        Kind::RefreshAutostart => autostart.refresh().map(|refreshed| {
+            println!(
+                "{}",
+                if refreshed {
+                    "autostart: new hash recorded, switched on or off as before"
+                } else {
+                    "autostart: not registered for this program, unchanged"
+                }
+            );
+        }),
         _ => {
             let state = if autostart.is_installed() {
                 "installed"

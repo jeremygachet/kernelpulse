@@ -31,6 +31,23 @@ set_places() {
     done
 }
 
+# Calls "$1 FILE" for every installed file, the scripts last: what stops halfway can be started
+# again.
+each_file() {
+    for file in "$bin/$app" "$bin/$collector" "$desktop" "$lib/common.sh" "$lib/uninstall.sh"; do
+        "$1" "$file" || return 1
+    done
+}
+
+# An installation writes FILE.new, then keeps the previous file as FILE.old until it is complete.
+# Cleans up after one that was interrupted: a file that only exists as FILE.old is put back.
+repair() {
+    if [ -e "$1.old" ] && [ ! -e "$1" ]; then
+        mv "$1.old" "$1" || return 1
+    fi
+    rm -f "${1:?}.old" "${1:?}.new"
+}
+
 # Process ids of the programs started from this very folder. The kernel gives the real path (a
 # home folder can be behind a link), and adds " (deleted)" once the file was replaced.
 running() {
@@ -52,15 +69,17 @@ stop_running() {
     [ -n "$pids" ] || return 0
     # shellcheck disable=SC2086 # a list of numbers
     kill $pids 2>/dev/null || true
+    how=stopped
     tries=0
     while [ -n "$(running "$app" "$collector")" ]; do
         tries=$((tries + 1))
         if [ "$tries" -gt 50 ]; then
             # shellcheck disable=SC2046 # a list of numbers
             kill -9 $(running "$app" "$collector") 2>/dev/null || true
+            how="stopped by force, what was not written yet is lost"
             break
         fi
         sleep 0.2
     done
-    echo "stopped: $(echo "$pids" | tr '\n' ' ')"
+    echo "$how: $(echo "$pids" | tr '\n' ' ')"
 }

@@ -5,7 +5,10 @@ Installs KernelPulse for the current user, without administrator rights.
 .DESCRIPTION
 Copies the two programs, checks the copies by SHA-256, creates the Start menu shortcut and the
 entry of "Installed apps". Run it again to update: the programs started from the installation
-folder are stopped first, and the collector is started again if it was running.
+folder are stopped, and the collector is started again if it was running.
+
+The installation is complete or it changes nothing: when a step fails, the previous version is
+put back and started again. An update never switches the automatic start on or off.
 
 .PARAMETER Source
 Folder that holds kernelpulse.exe and kernelpulse-collector.exe. By default the folder of this
@@ -35,6 +38,79 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 
+$entryNames = 'DisplayName', 'DisplayVersion', 'DisplayIcon', 'Publisher', 'InstallLocation',
+    'UninstallString', 'QuietUninstallString', 'EstimatedSize', 'NoModify', 'NoRepair'
+
+# The version a program declares, or $null when it does not run.
+function Get-ProgramVersion([string]$Exe) {
+    $result = Invoke-Program $Exe '--version'
+    if ($result.ExitCode -eq 0 -and $result.Output -match '\d+\.\d+\.\d+\S*') { $Matches[0] }
+}
+
+# Reads the entry of "Installed apps"; $null when there is none.
+function Read-Entry([string]$Key) {
+    $entry = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Key)
+    if (-not $entry) { return $null }
+    $values = @{}
+    foreach ($name in $entryNames) { $values[$name] = $entry.GetValue($name) }
+    $entry.Close()
+    $values
+}
+
+function Write-Entry([string]$Key, [hashtable]$Values) {
+    $entry = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Key)
+    try {
+        foreach ($name in $entryNames) {
+            if ($null -ne $Values[$name]) { $entry.SetValue($name, $Values[$name]) }
+        }
+    } finally {
+        $entry.Close()
+    }
+}
+
+# Puts everything back as it was before the programs were stopped. Goes on after a failure, and
+# returns what could not be restored.
+function Undo-Installation {
+    foreach ($name in $InstalledNames) {
+        $path = Join-Path $InstallDir $name
+        try {
+            if (Test-Path -LiteralPath "$path.old") {
+                Remove-InstalledFile $path
+                Move-InstalledFile "$path.old" $path
+            } elseif (-not (Test-Path -LiteralPath "$path.new")) {
+                # Moved in, with nothing to replace.
+                Remove-InstalledFile $path
+            }
+        } catch {
+            "$path ($_)"
+        }
+    }
+    try {
+        if ($oldShortcut) {
+            [IO.File]::WriteAllBytes($shortcutPath, $oldShortcut)
+        } else {
+            Remove-InstalledFile $shortcutPath
+        }
+    } catch {
+        "$shortcutPath ($_)"
+    }
+    try {
+        if ($oldEntry) {
+            Write-Entry $key $oldEntry
+        } else {
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key, $false)
+        }
+    } catch {
+        "entry of the installed apps ($_)"
+    }
+}
+
+# Nothing is written / files waiting beside the old ones / being replaced / complete.
+$stage = 'checking'
+$restart = $false
+$before = $null
+$problem = $null
+$stopped = ''
 try {
     if (-not $Source) {
         $Source = $PSScriptRoot
@@ -52,35 +128,51 @@ try {
     foreach ($name in 'common.ps1', 'uninstall.ps1') { $files[$name] = Join-Path $PSScriptRoot $name }
     foreach ($name in $InstalledNames) {
         if (-not (Test-Path -LiteralPath $files[$name] -PathType Leaf)) { throw "$($files[$name]) is missing" }
-        Assert-NoLink (Join-Path $InstallDir $name)
+        foreach ($suffix in '', '.new', '.old') {
+            $path = (Join-Path $InstallDir $name) + $suffix
+            Assert-NoLink $path
+            if (Test-Path -LiteralPath $path -PathType Container) { throw "refused: $path is a folder" }
+        }
     }
-    # Also proves that these programs run on this machine, before anything is replaced.
-    $version = Invoke-Program $files[$CollectorName] '--version'
-    if ($version.ExitCode -ne 0 -or $version.Output -notmatch '\d+\.\d+\.\d+\S*') {
-        throw "$($files[$CollectorName]) does not run: $($version.Output)"
-    }
-    $version = $Matches[0]
+    # Also proves that these programs run on this machine.
+    $version = Get-ProgramVersion $files[$CollectorName]
+    if (-not $version) { throw "$($files[$CollectorName]) does not run" }
 
     $collector = Join-Path $InstallDir $CollectorName
     $interface = Join-Path $InstallDir $InterfaceName
-    # The automatic start records the hash of the program: an update has to record the new one.
-    $refreshAutostart = (Test-Path -LiteralPath $collector) -and
-        (Invoke-Program $files[$CollectorName] '--autostart-status').Output -match 'autostart: installed'
+    $shortcutPath = Join-Path $ShortcutDir "$AppName.lnk"
     $restart = @(Get-InstalledProcess $InstallDir | Where-Object { $_.ProcessName -eq 'kernelpulse-collector' }).Count -gt 0
-    Stop-InstalledProcess $InstallDir
+    Repair-InstallDir $InstallDir
+    if (Test-Path -LiteralPath $collector) {
+        $before = 'the previous version'
+        $declared = Get-ProgramVersion $collector
+        if ($declared) { $before = "version $declared" }
+    }
+    $oldEntry = Read-Entry $key
+    $oldShortcut = $null
+    if (Test-Path -LiteralPath $shortcutPath -PathType Leaf) { $oldShortcut = [IO.File]::ReadAllBytes($shortcutPath) }
 
+    # Every copy is complete and checked before anything is stopped or replaced.
+    $stage = 'copying'
     [void][IO.Directory]::CreateDirectory($InstallDir)
     foreach ($name in $InstalledNames) {
-        $target = Join-Path $InstallDir $name
-        Copy-Item -LiteralPath $files[$name] -Destination $target -Force
-        if ((Get-FileHash -LiteralPath $files[$name]).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
-            throw "$target differs from $($files[$name])"
+        $copy = (Join-Path $InstallDir $name) + '.new'
+        Copy-Item -LiteralPath $files[$name] -Destination $copy -Force
+        if ((Get-FileHash -LiteralPath $files[$name]).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
+            throw "$copy differs from $($files[$name])"
         }
-        Write-Host "copied and checked: $target"
+    }
+
+    $stage = 'replacing'
+    Stop-InstalledProcess $InstallDir
+    foreach ($name in $InstalledNames) {
+        $path = Join-Path $InstallDir $name
+        if (Test-Path -LiteralPath $path) { Move-InstalledFile $path "$path.old" }
+        Move-InstalledFile "$path.new" $path
+        Write-Host "copied and checked: $path"
     }
 
     [void][IO.Directory]::CreateDirectory($ShortcutDir)
-    $shortcutPath = Join-Path $ShortcutDir "$AppName.lnk"
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
     $shortcut.TargetPath = $interface
     $shortcut.WorkingDirectory = $InstallDir
@@ -93,35 +185,70 @@ try {
         $powershell, (Join-Path $InstallDir 'uninstall.ps1'), $InstallDir
     $size = ($InstalledNames | ForEach-Object { (Get-Item -LiteralPath (Join-Path $InstallDir $_)).Length } |
             Measure-Object -Sum).Sum
-    $entry = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($key)
-    try {
-        $entry.SetValue('DisplayName', $AppName)
-        $entry.SetValue('DisplayVersion', $version)
-        $entry.SetValue('DisplayIcon', $interface)
-        $entry.SetValue('Publisher', $AppName)
-        $entry.SetValue('InstallLocation', $InstallDir)
-        $entry.SetValue('UninstallString', "$uninstall -Pause")
-        $entry.SetValue('QuietUninstallString', "$uninstall -Quiet")
-        $entry.SetValue('EstimatedSize', [int]($size / 1KB))
-        $entry.SetValue('NoModify', 1)
-        $entry.SetValue('NoRepair', 1)
-    } finally {
-        $entry.Close()
+    Write-Entry $key @{
+        DisplayName = $AppName
+        DisplayVersion = $version
+        DisplayIcon = $interface
+        Publisher = $AppName
+        InstallLocation = $InstallDir
+        UninstallString = "$uninstall -Pause"
+        QuietUninstallString = "$uninstall -Quiet"
+        EstimatedSize = [int]($size / 1KB)
+        NoModify = 1
+        NoRepair = 1
     }
     Write-Host "installed apps: $AppName $version"
 
-    if ($Autostart -or $refreshAutostart) {
-        $result = Invoke-Program $collector '--install-autostart'
-        if ($result.ExitCode -ne 0) { throw "the programs are installed, not the automatic start: $($result.Output)" }
-        Write-Host $result.Output
+    # Last: it changes nothing when it fails. The recorded hash has to follow the program, but
+    # whether it starts with the session is the choice of the user.
+    $argument = '--refresh-autostart'
+    if ($Autostart) { $argument = '--install-autostart' }
+    $result = Invoke-Program $collector $argument
+    if ($result.ExitCode -ne 0) { throw "the automatic start could not be set: $($result.Output)" }
+    Write-Host $result.Output
+    $stage = 'complete'
+} catch {
+    $problem = "$_"
+} finally {
+    # Also runs after Ctrl+C.
+    if (-not $problem -and $stage -ne 'complete') { $problem = 'interrupted' }
+    $lost = @()
+    if ($stage -eq 'replacing') { $lost = @(Undo-Installation) }
+    if ($stage -ne 'checking') {
+        # On success the .old files go; after a failure, the .new ones.
+        try {
+            if (-not $lost) { Repair-InstallDir $InstallDir }
+            if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { [IO.Directory]::Delete($InstallDir) }
+        } catch {
+            Write-Host "warning: a temporary file is left in $InstallDir, the next installation removes it: $_"
+        }
     }
     if ($restart) {
-        Start-Process -FilePath $collector -WorkingDirectory $InstallDir
-        Write-Host 'collector started again'
+        try {
+            if (-not (Get-InstalledProcess $InstallDir | Where-Object { $_.ProcessName -eq 'kernelpulse-collector' })) {
+                Start-Process -FilePath $collector -WorkingDirectory $InstallDir
+                Write-Host 'collector started again'
+            }
+        } catch {
+            $stopped = "The collector is stopped and could not be started again: $_"
+        }
     }
-    Write-Host "$AppName $version is installed in $InstallDir"
-} catch {
-    Write-Host "error: $_"
-    exit 1
+
+    if (-not $problem) {
+        Write-Host "$AppName $version is installed in $InstallDir"
+    } else {
+        Write-Host "error: $problem"
+        if ($lost) {
+            Write-Host "The installation is incomplete and could not be undone for: $($lost -join '; '). Install again."
+        } elseif ($stage -eq 'checking') {
+            Write-Host 'Nothing was changed.'
+        } elseif ($before) {
+            Write-Host "Nothing was updated: $before is still in place in $InstallDir."
+        } else {
+            Write-Host 'Nothing was installed.'
+        }
+    }
+    if ($stopped) { Write-Host $stopped }
 }
+if ($problem -or $stopped) { exit 1 }
 exit 0

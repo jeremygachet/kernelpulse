@@ -107,8 +107,17 @@ sh scripts/linux/uninstall.sh --purge-data   # supprime aussi les données, sans
 | Désinstaller depuis | Paramètres > Applications > Applications installées, ou le script | `sh ~/.local/lib/kernelpulse/uninstall.sh` |
 
 - **L'installation** copie les programmes et vérifie chaque copie (SHA-256 sous Windows, octet par octet sous
-  Linux). Réinstallez pour mettre à jour : les programmes lancés depuis ce dossier sont arrêtés, le collecteur
-  est relancé s'il tournait, et un démarrage automatique déjà installé enregistre la nouvelle empreinte.
+  Linux). Réinstallez pour mettre à jour : les programmes lancés depuis ce dossier sont arrêtés, et le
+  collecteur est relancé s'il tournait.
+- **Une installation est complète ou ne change rien.** Les nouveaux fichiers sont copiés et vérifiés à côté des
+  anciens avant tout arrêt. Si une étape suivante échoue, la version précédente est remise en place, son
+  collecteur est relancé, et les dernières lignes disent quelle version est en place. Après une coupure de
+  courant, réinstallez.
+- **Une mise à jour n'active ni ne désactive jamais le démarrage automatique** (sauf avec `-Autostart` ou
+  `--autostart`) : elle enregistre seulement la nouvelle empreinte (`kernelpulse-collector --refresh-autostart`).
+  Désactivé dans le Gestionnaire des tâches, il le reste.
+- Sous Windows, un KernelPulse lancé en administrateur ne peut pas être vérifié : les scripts s'arrêtent avant
+  tout changement et vous demandent de le fermer.
 - **La désinstallation** n'arrête que les programmes lancés depuis ce dossier, retire le démarrage automatique,
   puis les fichiers copiés par l'installation, le raccourci et l'entrée Windows. Tout autre fichier est laissé.
 - **L'historique, les réglages et les clés d'API sont conservés par défaut.** Leur suppression est définitive.
@@ -130,6 +139,9 @@ L'ordre compte : une fois les programmes supprimés, plus rien ne peut retirer l
 `--purge-data` a besoin du programme `kernelpulse` à côté du collecteur : c'est lui qui a accès au trousseau
 (`kernelpulse --delete-api-keys`). La suppression est refusée tant qu'un collecteur tourne, et pour des dossiers
 déplacés par `KERNELPULSE_DATA_DIR` ou `KERNELPULSE_CONFIG_DIR`.
+
+Quand le démarrage automatique appartient à une autre copie de KernelPulse qui existe encore, `--uninstall` le
+conserve, et `--purge-data` est refusé : cette copie utilise les mêmes données.
 
 ## Démarrage automatique
 
@@ -252,6 +264,7 @@ faux programmes. À vérifier avec les vrais :
 
 - [ ] `install.ps1 -Autostart` : le raccourci ouvre la fenêtre, « Applications installées » montre KernelPulse avec sa version, et le collecteur tourne après une déconnexion puis une reconnexion.
 - [ ] `install.ps1` à nouveau pendant que les deux programmes tournent : ils sont arrêtés, le collecteur est relancé, aucun avertissement `autostart_hash_changed` n'apparaît et les dernières minutes d'historique sont là.
+- [ ] Désactivez `kernelpulse-collector` dans le Gestionnaire des tâches (Applications de démarrage), puis `install.ps1` : l'entrée est toujours désactivée, et `--autostart-status` ne montre pas d'empreinte modifiée.
 - [ ] Désinstallation depuis « Applications installées », réponse non : les programmes, le raccourci, l'entrée et la valeur `Run` ont disparu ; `%APPDATA%\kernelpulse` et les clés d'API (Gestionnaire d'identification) sont toujours là.
 - [ ] Installation, puis `uninstall.ps1 -PurgeData`, sur un compte de test : `%APPDATA%\kernelpulse` et les clés d'API ont disparu aussi.
 

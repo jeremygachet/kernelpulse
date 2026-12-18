@@ -30,7 +30,12 @@ while [ $# -gt 0 ]; do
     shift
 done
 set_places "$prefix"
-[ -e "$bin/$app" ] || [ -e "$bin/$collector" ] || [ -e "$lib/uninstall.sh" ] ||
+found=
+look() {
+    [ ! -e "$1" ] && [ ! -e "$1.old" ] && [ ! -e "$1.new" ] || found=1
+}
+each_file look
+[ -n "$found" ] ||
     die "refused: $prefix holds no file of KernelPulse"
 
 if [ -z "$quiet$purge" ]; then
@@ -43,6 +48,7 @@ if [ -z "$quiet$purge" ]; then
 fi
 
 stop_running
+each_file repair
 
 code=0
 if [ -e "$bin/$collector" ]; then
@@ -55,9 +61,10 @@ else
     code=1
 fi
 
-# The scripts come last: an uninstallation that stops halfway can be started again.
-rm -f "${desktop:?}" "${bin:?}/${app:?}" "${bin:?}/${collector:?}"
-rm -f "${lib:?}/common.sh" "${lib:?}/uninstall.sh"
+remove() {
+    rm -f "${1:?}"
+}
+each_file remove
 rmdir "${lib:?}" 2>/dev/null || true
 echo "KernelPulse is removed from $prefix"
 exit $code

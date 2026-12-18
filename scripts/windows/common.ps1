@@ -67,11 +67,18 @@ function Invoke-Program([string]$Exe, [string]$Arguments) {
     }
 }
 
-# The running programs whose executable is one of ours in this very folder.
+# The running programs whose executable is one of ours in this very folder. Fails when that
+# cannot be known: the path of a program started as administrator is hidden from us.
 function Get-InstalledProcess([string]$InstallDir) {
     $paths = $ProgramNames | ForEach-Object { Join-Path $InstallDir $_ }
-    Get-Process -Name 'kernelpulse', 'kernelpulse-collector' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $paths -contains [IO.Path]::GetFullPath($_.Path) }
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    foreach ($process in @(Get-Process -Name 'kernelpulse', 'kernelpulse-collector' -ErrorAction SilentlyContinue)) {
+        if ($process.Path) {
+            if ($paths -contains [IO.Path]::GetFullPath($process.Path)) { $process }
+        } elseif ($process.SessionId -eq $session -and (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
+            throw "$($process.ProcessName) (pid $($process.Id)) is running, probably as administrator, and cannot be checked or stopped. Close it, then start again"
+        }
+    }
 }
 
 # Tells the hidden window of a collector that the session ends: it writes the measurements it
@@ -112,11 +119,54 @@ function Stop-InstalledProcess([string]$InstallDir) {
         } catch {
             Write-Host "$name cannot be asked to stop: $_"
         }
-        if (-not $process.WaitForExit(10000)) {
+        if ($process.WaitForExit(10000)) {
+            Write-Host "stopped: $name"
+        } else {
             $process.Kill()
             $process.WaitForExit()
+            Write-Host "stopped by force: $name did not answer; what it had not written yet is lost"
         }
-        Write-Host "stopped: $name"
+    }
+}
+
+# Deletes or renames a file. One that has just stopped running, or that an antivirus reads, can be
+# held a moment longer.
+function Invoke-WithRetry([scriptblock]$Action) {
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            & $Action
+            return
+        } catch {
+            if ($attempt -eq 10) { throw }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
+function Remove-InstalledFile([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        Invoke-WithRetry { Remove-Item -LiteralPath $Path -Force }
+    }
+}
+
+function Move-InstalledFile([string]$Path, [string]$Destination) {
+    try {
+        Invoke-WithRetry { [IO.File]::Move($Path, $Destination) }
+    } catch {
+        throw "$Path cannot be renamed: $($_.Exception.GetBaseException().Message)"
+    }
+}
+
+# An installation writes `<name>.new`, then keeps the previous file as `<name>.old` until it is
+# complete. Cleans up after one that was interrupted: a file that only exists as `.old` is put back.
+function Repair-InstallDir([string]$InstallDir) {
+    foreach ($name in $InstalledNames) {
+        $path = Join-Path $InstallDir $name
+        if ((Test-Path -LiteralPath "$path.old") -and -not (Test-Path -LiteralPath $path)) {
+            Move-InstalledFile "$path.old" $path
+        }
+        Remove-InstalledFile "$path.old"
+        Remove-InstalledFile "$path.new"
     }
 }
 
