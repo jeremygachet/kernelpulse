@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::gpu_usage::{
-    DrmClient, EngineTime, EngineTimes, GpuReader, GpuSampler, Pace, busy_percent, drm_usage,
-    engine_shares, engine_usage, parse_engine_instance, parse_engine_times, parse_fdinfo,
+    DrmClient, DrmClients, DrmReader, EngineTime, EngineTimes, GpuReader, GpuSampler, Pace,
+    adapter_luid, busy_percent, drm_usage, engine_shares, engine_usage, parse_engine_instance,
+    parse_engine_times, parse_fdinfo,
 };
 use kernelpulse_core::model::GpuUsage;
 
@@ -17,6 +18,19 @@ fn instance(pid: u32, luid: u32, engine: u32, kind: &str) -> String {
 
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.01
+}
+
+/// The figure of one process, from a source that gives one per process.
+fn pct_of(usage: &GpuUsage, pid: u32) -> f32 {
+    usage.per_process.as_ref().unwrap()[&pid]
+}
+
+/// Measured, and nobody uses the GPU.
+fn idle() -> GpuUsage {
+    GpuUsage {
+        total_pct: 0.0,
+        per_process: Some(BTreeMap::new()),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -52,9 +66,14 @@ fn malformed_instance_names_are_ignored() {
     }
 }
 
-/// The block of data Windows returns for `instances`, taken at `at`. A `None` value is an instance
-/// whose figure could not be read.
+/// The block of data Windows returns for `instances`, taken at `at` (units of 100 ns). A `None`
+/// value is an instance whose figure could not be read.
 fn counter_block(at: i64, instances: &[(&str, Option<i64>)]) -> Vec<u8> {
+    counter_block_at([at, 134_420_877_731_870_481, 10_000_000], instances)
+}
+
+/// The same, with the performance counter, the wall clock and the frequency of the former.
+fn counter_block_at(clocks: [i64; 3], instances: &[(&str, Option<i64>)]) -> Vec<u8> {
     let mut items = Vec::new();
     for (name, value) in instances {
         let mut text: Vec<u8> = name
@@ -73,7 +92,7 @@ fn counter_block(at: i64, instances: &[(&str, Option<i64>)]) -> Vec<u8> {
     let mut block = Vec::new();
     block.extend((72 + items.len() as u32).to_le_bytes());
     block.extend(1u32.to_le_bytes());
-    for n in [3_790_623_198_655, at, 10_000_000] {
+    for n in clocks {
         block.extend(i64::to_le_bytes(n));
     }
     block.extend([0; 16]); // SystemTime
@@ -102,6 +121,26 @@ fn counter_block_gives_the_time_of_every_instance() {
         times.busy,
         BTreeMap::from([("pid_1_a".to_string(), 50), ("pid_3_é".to_string(), 7)])
     );
+}
+
+#[test]
+fn counter_time_ignores_the_wall_clock() {
+    // One second of the performance counter (3 MHz here), while the clock is set back an hour.
+    let reading = |counter, wall, busy| {
+        parse_engine_times(&counter_block_at(
+            [counter, wall, 3_000_000],
+            &[("a", Some(busy))],
+        ))
+        .unwrap()
+    };
+    let hour = 36_000_000_000;
+    let prev = reading(6_000_000, 10 * hour, 0);
+    let cur = reading(9_000_000, 9 * hour, 2_500_000);
+    assert_eq!((prev.at, cur.at), (20_000_000, 30_000_000));
+    assert_eq!(engine_shares(&prev, &cur), [("a".to_string(), 25.0)]);
+    // Without a frequency, there is no time.
+    let block = counter_block_at([1_000, 1_000, 0], &[("a", Some(1))]);
+    assert_eq!(parse_engine_times(&block), None);
 }
 
 #[test]
@@ -145,8 +184,8 @@ fn process_use_is_the_busiest_kind_with_its_engines_added() {
         (instance(20, 1, 0, "3D"), 25.0),
     ])
     .unwrap();
-    assert!(close(usage.per_process[&10], 35.0), "{usage:?}");
-    assert!(close(usage.per_process[&20], 25.0), "{usage:?}");
+    assert!(close(pct_of(&usage, 10), 35.0), "{usage:?}");
+    assert!(close(pct_of(&usage, 20), 25.0), "{usage:?}");
     // Total: the busiest physical engine, all processes added (engine 0: 20 + 25).
     assert!(close(usage.total_pct, 45.0), "{usage:?}");
 }
@@ -163,13 +202,16 @@ fn figures_stay_between_0_and_100() {
     ])
     .unwrap();
     assert_eq!(usage.total_pct, 100.0);
-    assert_eq!(usage.per_process, BTreeMap::from([(10, 100.0), (20, 60.0)]));
+    assert_eq!(
+        usage.per_process,
+        Some(BTreeMap::from([(10, 100.0), (20, 60.0)]))
+    );
 }
 
 #[test]
 fn idle_gpu_is_zero_and_lists_nobody() {
     let usage = engine_usage(&[(instance(10, 1, 0, "3D"), 0.0)]).unwrap();
-    assert_eq!(usage, GpuUsage::default());
+    assert_eq!(usage, idle());
 }
 
 #[test]
@@ -190,7 +232,58 @@ fn adapter_without_a_3d_engine_is_not_a_gpu() {
     ])
     .unwrap();
     assert!(close(usage.total_pct, 7.0), "{usage:?}");
-    assert!(close(usage.per_process[&10], 7.0), "{usage:?}");
+    assert!(close(pct_of(&usage, 10), 7.0), "{usage:?}");
+}
+
+#[test]
+fn adapter_name_gives_its_luid() {
+    assert_eq!(
+        adapter_luid("luid_0x00000000_0x000302B0_phys_0"),
+        Some((0, 0x302b0))
+    );
+    assert_eq!(
+        adapter_luid("luid_0xFFFFFFFF_0x00000001_phys_1"),
+        Some((-1, 1))
+    );
+    for name in [
+        "",
+        "luid_",
+        "luid_0x0",
+        "luid_0x0_0xZZ_phys_0",
+        "luid_0_1_phys_0",
+    ] {
+        assert_eq!(adapter_luid(name), None, "{name}");
+    }
+}
+
+/// Windows draws with the processor when there is no GPU, and publishes 3D engines for it.
+#[test]
+fn software_adapter_is_not_a_gpu() {
+    let times = || EngineTimes {
+        at: 1_000,
+        busy: BTreeMap::from([
+            (instance(10, 1, 0, "3D"), 5),
+            (instance(10, 2, 0, "3D"), 900),
+            (instance(20, 2, 1, "3D"), 900),
+        ]),
+    };
+    let mut asked = Vec::new();
+    let mut hardware = times();
+    hardware.leave_out_adapters(|adapter| {
+        asked.push(adapter.to_string());
+        adapter_luid(adapter) == Some((0, 2))
+    });
+    assert_eq!(
+        hardware.busy,
+        BTreeMap::from([(instance(10, 1, 0, "3D"), 5)])
+    );
+    asked.dedup();
+    assert!(asked.iter().all(|a| adapter_luid(a).is_some()), "{asked:?}");
+    // No other adapter: nothing is measured, rather than the load of the processor.
+    let mut none = times();
+    none.leave_out_adapters(|_| true);
+    assert_eq!(engine_usage(&engine_shares(&none, &none)), None);
+    assert!(none.busy.is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -261,10 +354,10 @@ fn drm_use_is_the_engine_time_over_the_interval() {
         ),
         (key("2"), client(20, &[("render", 400_000_500, 1)])),
     ]);
-    let usage = drm_usage(&prev, &cur, 2.0);
+    let usage = drm_usage(&prev, &cur, 2.0).unwrap();
     // Two video engines: 1.6 s out of 2 × 2 s.
-    assert!(close(usage.per_process[&10], 40.0), "{usage:?}");
-    assert!(close(usage.per_process[&20], 20.0), "{usage:?}");
+    assert!(close(pct_of(&usage, 10), 40.0), "{usage:?}");
+    assert!(close(pct_of(&usage, 20), 20.0), "{usage:?}");
     assert!(close(usage.total_pct, 45.0), "render: 25 + 20, {usage:?}");
 }
 
@@ -279,8 +372,63 @@ fn drm_client_new_or_reset_or_reused_counts_from_the_next_reading() {
         (key("2"), client(21, &[("render", 1_000_000_000, 1)])),
         (key("3"), client(30, &[("render", 1_000_000_000, 1)])),
     ]);
-    assert_eq!(drm_usage(&prev, &cur, 1.0), GpuUsage::default());
-    assert_eq!(drm_usage(&prev, &prev, 0.0), GpuUsage::default());
+    assert_eq!(drm_usage(&prev, &cur, 1.0), Some(idle()));
+    assert_eq!(drm_usage(&prev, &prev, 0.0), None, "no time has passed");
+}
+
+/// What the fake Linux drivers of a test answer, and the number of times `/proc` was read.
+#[derive(Default)]
+struct Drivers {
+    clients: DrmClients,
+    busy: Option<f32>,
+    walks: usize,
+}
+
+fn drm_reader(drivers: &Arc<Mutex<Drivers>>) -> DrmReader {
+    let (clients, busy) = (drivers.clone(), drivers.clone());
+    DrmReader::new(
+        move || {
+            let mut d = clients.lock().unwrap();
+            d.walks += 1;
+            d.clients.clone()
+        },
+        move || busy.lock().unwrap().busy,
+    )
+}
+
+#[test]
+fn no_linux_source_is_looked_for_once_a_minute_only() {
+    let drivers = Arc::new(Mutex::new(Drivers::default()));
+    let mut reader = drm_reader(&drivers);
+    for now in 0..60 {
+        assert_eq!(reader.read(f64::from(now)), None);
+    }
+    assert_eq!(drivers.lock().unwrap().walks, 1);
+    // A program that uses the GPU has started since.
+    let one = |ns| DrmClients::from([(key("1"), client(10, &[("render", ns, 1)]))]);
+    drivers.lock().unwrap().clients = one(0);
+    assert_eq!(reader.read(60.0), None, "only a base");
+    drivers.lock().unwrap().clients = one(500_000_000);
+    let usage = reader.read(61.0).unwrap();
+    assert!(close(pct_of(&usage, 10), 50.0), "{usage:?}");
+}
+
+#[test]
+fn busy_percentage_of_the_card_says_nothing_about_the_processes() {
+    let drivers = Arc::new(Mutex::new(Drivers {
+        busy: Some(63.0),
+        ..Drivers::default()
+    }));
+    let mut reader = drm_reader(&drivers);
+    for now in 0..3 {
+        assert_eq!(
+            reader.read(f64::from(now)),
+            Some(GpuUsage {
+                total_pct: 63.0,
+                per_process: None,
+            })
+        );
+    }
 }
 
 #[test]
@@ -351,7 +499,7 @@ impl GpuReader for Script {
 fn use_of(pct: f32) -> Option<GpuUsage> {
     Some(GpuUsage {
         total_pct: pct,
-        per_process: BTreeMap::from([(10, pct)]),
+        per_process: Some(BTreeMap::from([(10, pct)])),
     })
 }
 
@@ -377,12 +525,25 @@ fn counters_that_vanish_are_not_measured_then_come_back() {
 
 #[test]
 fn costly_reading_is_reused_between_two_readings() {
-    let (mut sampler, calls) = scripted(vec![use_of(10.0), use_of(20.0)], 20);
-    assert_eq!(sampler.sample(0.0), use_of(10.0));
+    let (mut sampler, calls) = scripted(vec![None, use_of(10.0), use_of(20.0)], 20);
+    // The first reading opens the source: its cost says nothing about the next ones.
+    assert_eq!(sampler.sample(0.0), None);
     assert_eq!(sampler.sample(1.0), use_of(10.0));
-    assert_eq!(sampler.sample(5.0), use_of(10.0));
-    assert_eq!(*calls.lock().unwrap(), 1);
+    assert_eq!(sampler.sample(2.0), use_of(10.0));
+    assert_eq!(sampler.sample(6.0), use_of(10.0));
+    assert_eq!(*calls.lock().unwrap(), 2);
     assert_eq!(sampler.sample(40.0), use_of(20.0));
+}
+
+#[test]
+fn costly_reading_without_a_figure_is_spaced_out_too() {
+    let (mut sampler, calls) = scripted(vec![None; 3], 20);
+    for now in 0..10 {
+        assert_eq!(sampler.sample(f64::from(now)), None);
+    }
+    assert_eq!(*calls.lock().unwrap(), 2, "the opening, then one reading");
+    assert_eq!(sampler.sample(40.0), None);
+    assert_eq!(*calls.lock().unwrap(), 3);
 }
 
 /// Reads the real counters of this machine and prints the figures and the cost:
@@ -422,7 +583,8 @@ fn real_counters_figures_and_cost() {
             println!("total {:5.1} %, {:?}", usage.total_pct, usage.per_process);
         }
         assert!((0.0..=100.0).contains(&usage.total_pct));
-        assert!(usage.per_process.values().all(|p| *p > 0.0 && *p <= 100.0));
+        let per_process = usage.per_process.expect("figures per process");
+        assert!(per_process.values().all(|p| *p > 0.0 && *p <= 100.0));
     }
     let (mem_after, cpu_after) = own();
     println!(
