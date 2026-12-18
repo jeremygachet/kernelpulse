@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -146,6 +146,23 @@ fn click(h: &mut H, label: &str) {
 fn analyze(h: &mut H) {
     click(h, "Analyze firefox");
     wait_until(h, "the sheet", |h| shown(h, "Report for"));
+}
+
+/// The text put in the clipboard by the button whose text ends with `label`.
+fn copied_by(h: &mut H, label: &str) -> String {
+    h.query_all_by_role(Role::Button)
+        .find(|b| text_of(b).ends_with(label))
+        .expect("the copy button")
+        .click();
+    for _ in 0..5 {
+        h.step();
+        for command in &h.output().platform_output.commands {
+            if let OutputCommand::CopyText(text) = command {
+                return text.clone();
+            }
+        }
+    }
+    panic!("{label} copied nothing");
 }
 
 fn type_question(h: &mut H, text: &str) {
@@ -450,6 +467,177 @@ fn the_dossier_can_be_prepared_on_a_worker() {
     assert_eq!(log.count(), 1);
 }
 
+/// How a fake provider reacts when its request is abandoned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Like the HTTP providers: goes on until the server answers.
+    Http,
+    /// Like the Claude Code command: stops when asked.
+    Cli,
+}
+
+/// A server the test controls, and what it saw.
+#[derive(Default)]
+struct Gate {
+    open: AtomicBool,
+    started: AtomicUsize,
+    now: AtomicUsize,
+    /// Most requests seen at the same time.
+    most: AtomicUsize,
+    stopped: AtomicUsize,
+}
+
+struct Slow {
+    kind: Kind,
+    gate: Arc<Gate>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl AiProvider for Slow {
+    fn converse(&self, _: &str, _: &str, _: &[Turn]) -> anyhow::Result<AiReport> {
+        let g = &self.gate;
+        let n = g.started.fetch_add(1, Ordering::SeqCst) + 1;
+        let now = g.now.fetch_add(1, Ordering::SeqCst) + 1;
+        g.most.fetch_max(now, Ordering::SeqCst);
+        let start = std::time::Instant::now();
+        let mut stopped = false;
+        while !g.open.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(30) {
+            if self.kind == Kind::Cli && self.cancel.load(Ordering::SeqCst) {
+                g.stopped.fetch_add(1, Ordering::SeqCst);
+                stopped = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        g.now.fetch_sub(1, Ordering::SeqCst);
+        anyhow::ensure!(!stopped, "abandoned");
+        Ok(AiReport {
+            text: format!("Answer of request {n}."),
+            model: "slow".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+        })
+    }
+
+    fn test_connection(&self) -> anyhow::Result<String> {
+        unreachable!("the AI tab never tests the connection")
+    }
+
+    fn set_cancel(&mut self, cancel: Arc<AtomicBool>) {
+        self.cancel = cancel;
+    }
+}
+
+/// Abandons a request with `abandon`, then analyses `next`. One request at a time, whatever
+/// happens, and the abandoned one leaves no trace on the page.
+fn abandon_then_analyze(kind: Kind, abandon: fn(&mut H), next: &str) {
+    let (mut app, _) = ai_app(Lang::En);
+    let gate = Arc::new(Gate::default());
+    let g = gate.clone();
+    app.ai.set_provider_builder(Arc::new(move |_, _| {
+        Ok(Box::new(Slow {
+            kind,
+            gate: g.clone(),
+            cancel: Arc::default(),
+        }) as Box<dyn AiProvider>)
+    }));
+    let mut h = common::harness(app);
+    click(&mut h, "Analyze firefox");
+    wait_until(&mut h, "the request left", |_| {
+        gate.started.load(Ordering::SeqCst) == 1
+    });
+    abandon(&mut h);
+    h.step();
+    h.step();
+    let waiting = "Waiting for the previous request to end";
+    match kind {
+        Kind::Http => {
+            // It cannot be interrupted: nothing else can be sent until it ends.
+            for _ in 0..20 {
+                h.step();
+                assert!(shown(&h, waiting), "{kind:?} {next}");
+                assert!(!enabled(&h, next), "{kind:?} {next}");
+            }
+            assert_eq!(gate.started.load(Ordering::SeqCst), 1);
+            gate.open.store(true, Ordering::SeqCst);
+        }
+        Kind::Cli => wait_until(&mut h, "the command is stopped", |_| {
+            gate.stopped.load(Ordering::SeqCst) == 1
+        }),
+    }
+    wait_until(&mut h, next, |h| enabled(h, next));
+    assert!(!shown(&h, waiting));
+    for text in ["Answer of request 1.", "Analysis failed", "Report for"] {
+        assert!(!shown(&h, text), "{text} {kind:?} {next}");
+    }
+    gate.open.store(true, Ordering::SeqCst);
+    click(&mut h, next);
+    wait_until(&mut h, "the new answer", |h| {
+        shown(h, "Answer of request 2.")
+    });
+    assert_eq!(gate.most.load(Ordering::SeqCst), 1, "two requests at once");
+}
+
+#[test]
+fn a_new_analysis_abandons_the_request_in_progress() {
+    for kind in [Kind::Http, Kind::Cli] {
+        abandon_then_analyze(kind, |h| click(h, "New analysis"), "Analyze firefox");
+    }
+}
+
+#[test]
+fn changing_process_abandons_the_request_in_progress() {
+    for kind in [Kind::Http, Kind::Cli] {
+        abandon_then_analyze(
+            kind,
+            |h| h.state_mut().ai.target = Some(900),
+            "Analyze code",
+        );
+    }
+}
+
+/// Abandoning twice must not forget the first request.
+#[test]
+fn abandoning_again_still_waits_for_the_request() {
+    abandon_then_analyze(
+        Kind::Http,
+        |h| {
+            h.state_mut().ai.target = Some(900);
+            h.step();
+            h.state_mut().ai.target = Some(801);
+            h.step();
+            click(h, "Refresh the dossier");
+        },
+        "Analyze firefox",
+    );
+}
+
+#[test]
+fn the_new_analysis_button_says_that_the_request_is_abandoned() {
+    for (lang, word) in [(Lang::En, "abandoned"), (Lang::Fr, "abandonnée")] {
+        let hint = i18n::lookup(lang, "ai.new_analysis_hint").unwrap();
+        assert!(hint.contains(word), "{hint}");
+    }
+}
+
+/// What is copied is what was read.
+#[test]
+fn the_copied_answer_has_no_hidden_character() {
+    let (mut app, _) = ai_app(Lang::En);
+    app.ai.set_result(
+        "firefox (PID 801)".into(),
+        Ok(AiReport {
+            text: "Run a\u{202e}b\nthen\u{200b}c".into(),
+            model: "m".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+        }),
+    );
+    let mut h = common::harness(app);
+    h.run();
+    assert_eq!(copied_by(&mut h, "Copy the answer"), "Run a b\nthen c");
+}
+
 /// The header says once that nothing leaves without a click.
 #[test]
 fn the_privacy_sentence_appears_once() {
@@ -483,23 +671,5 @@ fn a_code_block_can_be_copied() {
     let mut h = common::harness(app);
     h.run();
     h.get_by_label("Get-Process firefox\nGet-Date");
-    h.query_all_by_role(Role::Button)
-        .find(|b| text_of(b).ends_with("Copy"))
-        .expect("the copy button")
-        .click();
-    let mut copied = None;
-    for _ in 0..5 {
-        h.step();
-        copied = copied.or_else(|| {
-            h.output()
-                .platform_output
-                .commands
-                .iter()
-                .find_map(|c| match c {
-                    OutputCommand::CopyText(text) => Some(text.clone()),
-                    _ => None,
-                })
-        });
-    }
-    assert_eq!(copied.as_deref(), Some("Get-Process firefox\nGet-Date"));
+    assert_eq!(copied_by(&mut h, "Copy"), "Get-Process firefox\nGet-Date");
 }

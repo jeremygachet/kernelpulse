@@ -12,6 +12,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kernelpulse_ai::claude_cli::ClaudeCliProvider;
@@ -87,6 +89,33 @@ fn cli_timeout_kills_child() {
         start.elapsed()
     );
     assert_eq!(err.downcast_ref::<AiError>(), Some(&AiError::Timeout));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!alive(&read(&d, "main.pid")), "main process survived");
+    assert!(!alive(&read(&d, "child.pid")), "grandchild survived");
+}
+
+/// "New analysis" or another process: the request in progress is abandoned, tree included.
+#[test]
+fn an_abandoned_request_kills_the_process_tree() {
+    let (d, bin) = fake("hang");
+    let mut p = ClaudeCliProvider::new(bin, Duration::from_secs(50));
+    let cancel = Arc::new(AtomicBool::new(false));
+    p.set_cancel(cancel.clone());
+    let request = std::thread::spawn(move || p.converse("sys", "ctx", &[]).is_err());
+    // `main.pid` is written last.
+    let written = || fs::read_to_string(d.path().join("main.pid")).is_ok_and(|s| !s.is_empty());
+    let start = Instant::now();
+    while !written() {
+        assert!(start.elapsed() < Duration::from_secs(10), "never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let start = Instant::now();
+    cancel.store(true, Ordering::SeqCst);
+    assert!(
+        request.join().unwrap(),
+        "an abandoned request has no answer"
+    );
+    assert!(start.elapsed() < Duration::from_secs(10));
     std::thread::sleep(Duration::from_millis(200));
     assert!(!alive(&read(&d, "main.pid")), "main process survived");
     assert!(!alive(&read(&d, "child.pid")), "grandchild survived");

@@ -1,6 +1,7 @@
 //! The simplified Markdown of the AI answers: blocks and styles, without an interface.
 
 use kernelpulse::ui::widgets::{Block, inline_spans, markdown_blocks};
+use kernelpulse_ai::sheet::Sheet;
 
 fn styles(line: &str) -> Vec<(&str, bool, bool)> {
     inline_spans(line)
@@ -102,4 +103,87 @@ fn links_and_images_stay_plain_text() {
     let text = "![img](https://y/z.png) [clic](https://x)";
     assert_eq!(markdown_blocks(text), [Block::Text(0, text.into())]);
     assert_eq!(styles(text), [(text, false, false)]);
+}
+
+/// `trim_start` also strips spaces of several bytes: cutting the indentation by bytes panicked.
+#[test]
+fn an_indented_code_block_may_start_with_wide_spaces() {
+    for (text, code) in [
+        (
+            "1. Run:\n   ```\n\u{a0}\u{a0}Get-Process\n   ```",
+            "\u{a0}\u{a0}Get-Process",
+        ),
+        ("  ```\n\u{3000}x\n  ```", "\u{3000}x"),
+        (" ```\n\u{a0}x\n ```", "\u{a0}x"),
+        // Only the indentation of the fence goes.
+        ("  ```\n    x\n y\n  ```", "  x\ny"),
+    ] {
+        assert_eq!(
+            markdown_blocks(text).last(),
+            Some(&Block::Code(code.into())),
+            "{text:?}"
+        );
+    }
+}
+
+/// An answer is untrusted: whatever it holds, drawing it must not panic.
+#[test]
+fn odd_answers_never_panic() {
+    let indents = [
+        "",
+        " ",
+        "  ",
+        "\t",
+        "\u{a0}",
+        " \u{3000}",
+        "\u{2003}  ",
+        "\u{202e}",
+    ];
+    let bodies = [
+        "",
+        "```",
+        "```sh",
+        "```a```",
+        "- x",
+        "1. é",
+        "# t",
+        "**",
+        "`",
+        "**\u{a0}`é",
+        "\u{1f600}",
+    ];
+    let mut lines = Vec::new();
+    for indent in indents {
+        for body in bodies {
+            lines.push(format!("{indent}{body}"));
+        }
+    }
+    for a in &lines {
+        for b in &lines {
+            for text in [format!("{a}\n{b}"), format!("{a}\n{b}\r\n{a}\n\n{b}")] {
+                for block in markdown_blocks(&text) {
+                    if let Block::Text(_, line) | Block::Item(_, _, line) = &block {
+                        inline_spans(line);
+                    }
+                }
+                Sheet::parse(&text);
+            }
+        }
+    }
+}
+
+/// The sheet and the display read the same fences: a command written on one line opens nothing.
+#[test]
+fn a_fence_on_one_line_opens_no_block() {
+    let text = "## What it is\n```Get-Process```\n## In short\nA tool.";
+    assert!(
+        !markdown_blocks(text)
+            .iter()
+            .any(|b| matches!(b, Block::Code(_)))
+    );
+    assert_eq!(Sheet::parse(text).brief.as_deref(), Some("A tool."));
+    // A hidden character does not keep a block open for one and closed for the other.
+    let text = "```\nx\n```\u{200b}\n## In short\nA tool.";
+    assert!(markdown_blocks(text).contains(&Block::Code("x".into())));
+    assert_eq!(Sheet::parse(text).brief.as_deref(), Some("A tool."));
 }

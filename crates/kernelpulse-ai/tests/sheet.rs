@@ -36,7 +36,13 @@ fn the_summary_the_body_and_the_questions_are_separated() {
         "{}",
         s.body
     );
-    assert!(!s.body.contains("Pour aller plus loin"), "{}", s.body);
+    // Only the questions kept as suggestions leave the body.
+    assert!(
+        s.body
+            .ends_with("## Pour aller plus loin\n- Une quatri\u{e8}me question ?"),
+        "{}",
+        s.body
+    );
     assert_eq!(
         s.suggestions,
         [
@@ -58,6 +64,25 @@ fn headings_are_recognized_in_every_language_and_form() {
         assert_eq!(s.brief.as_deref(), Some("A tool."), "{brief}");
         assert_eq!(s.suggestions, ["Why?"], "{more}");
     }
+}
+
+/// What the model or the provider wrote after the questions must still be read.
+#[test]
+fn only_the_suggestions_leave_the_last_section() {
+    let long = format!("- {}?", "a".repeat(MAX_SUGGESTION_CHARS));
+    let s = Sheet::parse(&format!(
+        "## What it is\nA tool.\n## Going further\n- Why?\n{long}\n\n```\nis it code?\n```\n\n*The answer was cut.*"
+    ));
+    assert_eq!(s.suggestions, ["Why?"]);
+    assert_eq!(
+        s.body,
+        format!(
+            "## What it is\nA tool.\n## Going further\n{long}\n\n```\nis it code?\n```\n\n*The answer was cut.*"
+        )
+    );
+    // A section holding nothing else goes with its title.
+    let s = Sheet::parse("A tool.\n## Going further\n\n- Why?\n- How?\n");
+    assert_eq!((s.body.as_str(), s.suggestions.len()), ("A tool.", 2));
 }
 
 #[test]
