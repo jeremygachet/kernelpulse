@@ -114,12 +114,25 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Swap traffic: in {sin}, out {sout}",
     ),
     ("diagnostic.mem.used", "Memory used: {used} of {total}"),
+    ("diagnostic.metric.access.camera", "Camera use by program"),
+    (
+        "diagnostic.metric.access.location",
+        "Location use by program",
+    ),
+    (
+        "diagnostic.metric.access.microphone",
+        "Microphone use by program",
+    ),
     ("diagnostic.metric.collector.history", "History recording"),
     ("diagnostic.metric.cpu.breakdown", "CPU time breakdown"),
     ("diagnostic.metric.gpu.usage", "GPU usage"),
     (
         "diagnostic.metric.io.other_users",
         "Disk activity of other users' programs",
+    ),
+    (
+        "diagnostic.metric.net.connections",
+        "Network connections by program",
     ),
     (
         "diagnostic.metric.sensors.temperature",
@@ -175,6 +188,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "diagnostic.reason.needs_admin",
         "Needs administrator rights",
     ),
+    (
+        "diagnostic.reason.no_access_records",
+        "Windows keeps no record of it on this computer",
+    ),
+    ("diagnostic.reason.no_device_detected", "No device detected"),
     ("diagnostic.reason.no_gpu_detected", "No GPU detected"),
     (
         "diagnostic.reason.no_sensors_detected",
@@ -183,6 +201,22 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.reason.not_supported_on_os",
         "Not supported on this operating system",
+    ),
+    (
+        "diagnostic.reason.records_partly_refused",
+        "Windows refuses to show some of its records",
+    ),
+    (
+        "diagnostic.reason.some_apps_unmatched",
+        "A few Windows apps cannot be linked to their program",
+    ),
+    (
+        "diagnostic.reason.through_sound_server",
+        "Through a sound server, the server is shown instead of the program",
+    ),
+    (
+        "diagnostic.reason.through_video_devices",
+        "Seen through open video devices, which are not always cameras; programs of other users need administrator rights",
     ),
     ("diagnostic.reason.unknown", "Reason {key}"),
     ("diagnostic.report.title", "KernelPulse diagnostic report"),
