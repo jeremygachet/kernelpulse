@@ -649,3 +649,96 @@ fn the_events_of_a_program_are_listed() {
         let _ = std::fs::remove_file(name);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Preview of the consumption
+// ---------------------------------------------------------------------------------------------
+
+/// Every text or accessible name on screen that starts with `prefix`.
+fn labels(harness: &Harness<'static, App>, prefix: &str) -> Vec<String> {
+    harness
+        .query_all_by_role(Role::Label)
+        .filter_map(|n| n.value())
+        .filter(|text| text.starts_with(prefix))
+        .collect()
+}
+
+#[test]
+fn the_current_values_are_shown_and_a_high_one_is_said() {
+    let mut harness = run(simple_app());
+    harness.set_size(egui::vec2(1600.0, 900.0));
+    harness.run();
+    let cpu = labels(&harness, "CPU: ");
+    assert!(
+        cpu.iter().any(|l| l.ends_with(" (high)")),
+        "rustc compiles: {cpu:?}"
+    );
+    assert!(cpu.iter().any(|l| !l.ends_with(" (high)")), "{cpu:?}");
+    assert!(!labels(&harness, "Memory: ").is_empty());
+    assert!(!labels(&harness, "Disk: ").is_empty());
+}
+
+#[test]
+fn the_network_is_a_number_of_connections_or_not_measured() {
+    let app = simple_app();
+    let shared = app.collector.shared.clone();
+    let mut harness = run(app);
+    harness.set_size(egui::vec2(1600.0, 900.0));
+    harness.run();
+    assert!(!labels(&harness, "Network: not measured").is_empty());
+    {
+        let mut shared = shared.lock().expect("shared");
+        let pid = shared
+            .snapshot
+            .processes
+            .iter()
+            .find(|p| p.name == "cargo")
+            .expect("cargo")
+            .pid;
+        shared.snapshot.extras.connections = Some([(pid, 12)].into());
+        shared.snapshot.system.ts += 1.0;
+    }
+    harness.run();
+    harness.get_by_label("12 connections");
+    assert!(labels(&harness, "Network: not measured").is_empty());
+    assert!(!labels(&harness, "0 connections").is_empty());
+}
+
+#[test]
+fn programs_without_a_measure_are_last_in_both_directions() {
+    for desc in [true, false] {
+        let mut list = rows();
+        for (i, row) in list.iter_mut().enumerate() {
+            row.connections = (i % 2 == 0).then_some(i as u32);
+        }
+        let sort = ListSort {
+            column: ListColumn::Network,
+            desc,
+        };
+        let list = sort_rows(list, sort, |_| Default::default());
+        let measured = list.iter().take_while(|r| r.connections.is_some()).count();
+        assert!(list[measured..].iter().all(|r| r.connections.is_none()));
+        let values: Vec<_> = list[..measured].iter().map(|r| r.connections).collect();
+        assert!(
+            values
+                .windows(2)
+                .all(|v| if desc { v[0] >= v[1] } else { v[0] <= v[1] })
+        );
+    }
+}
+
+#[test]
+fn the_resources_can_be_sorted() {
+    for (column, value) in [
+        (
+            ListColumn::Cpu,
+            (|r: &AppRow| f64::from(r.cpu_pct)) as fn(&AppRow) -> f64,
+        ),
+        (ListColumn::Memory, |r| r.mem_bytes as f64),
+        (ListColumn::Disk, |r| r.disk_bps),
+    ] {
+        let values: Vec<f64> = sorted(column, true).iter().map(value).collect();
+        assert!(values.windows(2).all(|v| v[0] >= v[1]), "{column:?}");
+        assert!(values.first() > values.last(), "{column:?}");
+    }
+}

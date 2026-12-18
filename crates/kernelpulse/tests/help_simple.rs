@@ -335,6 +335,10 @@ fn empty_history_offers_to_start_collector() {
             include_str!("../src/ui/simple/row_menu.rs"),
         ),
         (
+            "simple/preview.rs",
+            include_str!("../src/ui/simple/preview.rs"),
+        ),
+        (
             "simple/events_window.rs",
             include_str!("../src/ui/simple/events_window.rs"),
         ),
