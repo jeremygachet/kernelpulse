@@ -339,6 +339,10 @@ fn empty_history_offers_to_start_collector() {
             include_str!("../src/ui/simple/preview.rs"),
         ),
         (
+            "simple/access_icons.rs",
+            include_str!("../src/ui/simple/access_icons.rs"),
+        ),
+        (
             "simple/events_window.rs",
             include_str!("../src/ui/simple/events_window.rs"),
         ),

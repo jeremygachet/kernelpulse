@@ -22,7 +22,7 @@ use kernelpulse_core::actions::{
 };
 use kernelpulse_core::config::{Os, UiMode};
 use kernelpulse_core::history::store::Store;
-use kernelpulse_core::model::{ProcEvent, ProcEventKind, ProcInfo};
+use kernelpulse_core::model::{AccessKind, AppAccess, ProcEvent, ProcEventKind, ProcInfo};
 
 fn simple_app() -> App {
     let app = common::test_app(None);
@@ -741,4 +741,84 @@ fn the_resources_can_be_sorted() {
         assert!(values.windows(2).all(|v| v[0] >= v[1]), "{column:?}");
         assert!(values.first() > values.last(), "{column:?}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Access icons
+// ---------------------------------------------------------------------------------------------
+
+fn access(app: &str, kind: AccessKind, stopped: Option<f64>) -> AppAccess {
+    AppAccess {
+        app: app.into(),
+        kind,
+        last_start: Some(common::FIXTURE_TS - 90_000.0),
+        last_stop: stopped,
+        in_use: stopped.is_none(),
+    }
+}
+
+fn with_access(records: Option<Vec<AppAccess>>) -> Harness<'static, App> {
+    let app = simple_app();
+    app.collector
+        .shared
+        .lock()
+        .expect("shared")
+        .snapshot
+        .extras
+        .access = records;
+    run(app)
+}
+
+#[test]
+fn an_access_is_shown_while_it_lasts_and_for_a_day() {
+    let now = common::FIXTURE_TS;
+    let harness = with_access(Some(vec![
+        access("/usr/bin/cargo", AccessKind::Camera, None),
+        access("/usr/bin/cargo", AccessKind::Microphone, Some(now - 3600.0)),
+        access("/usr/bin/cargo", AccessKind::Location, Some(now - 90_000.0)),
+    ]));
+    assert_eq!(labels(&harness, "Camera: in use since ").len(), 1);
+    assert_eq!(labels(&harness, "Microphone: last used ").len(), 1);
+    assert!(labels(&harness, "Location").is_empty(), "older than a day");
+}
+
+#[test]
+fn an_access_whose_end_is_unknown_says_so() {
+    let now = common::FIXTURE_TS;
+    let harness = with_access(Some(vec![AppAccess {
+        last_start: Some(now - 3600.0),
+        in_use: false,
+        ..access("/usr/bin/cargo", AccessKind::Camera, None)
+    }]));
+    let said = labels(&harness, "Camera: ");
+    assert_eq!(said.len(), 1);
+    assert!(said[0].starts_with("Camera: started "), "{said:?}");
+    assert!(said[0].ends_with(", end unknown"), "{said:?}");
+}
+
+/// What the header of the applications says about the accesses.
+fn access_note(harness: &Harness<'static, App>) -> String {
+    harness
+        .get_by_role_and_label(Role::Button, "Application")
+        .accesskit_node()
+        .description()
+        .expect("a description")
+}
+
+#[test]
+fn an_access_belongs_to_the_full_path_not_to_the_name() {
+    let harness = with_access(Some(vec![access("/tmp/cargo", AccessKind::Camera, None)]));
+    assert!(labels(&harness, "Camera").is_empty());
+}
+
+#[test]
+fn nothing_is_said_without_a_source() {
+    let harness = with_access(None);
+    for word in ["Camera", "Microphone", "Location", "No access"] {
+        assert!(labels(&harness, word).is_empty(), "{word}");
+    }
+    assert!(access_note(&harness).contains("not measured"));
+    // Measured, and nothing seen: that is not "no access" either.
+    let note = access_note(&with_access(Some(Vec::new())));
+    assert!(note.contains("may be missing"), "{note}");
 }
