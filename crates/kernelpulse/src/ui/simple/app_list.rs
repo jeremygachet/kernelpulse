@@ -1,9 +1,12 @@
 //! Simple mode: list of the running applications. The processes are grouped by program name (the
-//! same grouping as the "all instances" action), one row per application, heaviest first.
+//! same grouping as the "all instances" action), one row per application, heaviest first unless
+//! the user sorts by another column.
 
 use std::collections::BTreeMap;
 
+use eframe::egui::accesskit::SortDirection;
 use eframe::egui::{self, RichText};
+use serde::{Deserialize, Serialize};
 
 use super::super::confirm::destructive_button;
 use super::super::icons;
@@ -109,7 +112,7 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
     for p in procs {
         groups.entry(p.name.as_str()).or_default().push(p);
     }
-    let mut rows: Vec<AppRow> = groups
+    let rows: Vec<AppRow> = groups
         .into_iter()
         .map(|(name, members)| {
             let rep = members.iter().min_by_key(|p| p.pid).expect("a member");
@@ -148,14 +151,110 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
             }
         })
         .collect();
-    rows.sort_by(|a, b| {
-        b.impact
-            .cmp(&a.impact)
-            .then(b.cpu_pct.total_cmp(&a.cpu_pct))
-            .then(b.mem_bytes.cmp(&a.mem_bytes))
-            .then_with(|| a.name.cmp(&b.name))
+    sort_rows(rows, ListSort::default(), |_| Default::default())
+}
+
+/// Key under which the order of the list is kept in the eframe storage.
+const STORAGE_KEY: &str = "kernelpulse.simple_list";
+
+/// The order of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListSort {
+    pub column: ListColumn,
+    pub desc: bool,
+}
+
+impl Default for ListSort {
+    /// The applications that weigh most first.
+    fn default() -> Self {
+        Self {
+            column: ListColumn::Impact,
+            desc: true,
+        }
+    }
+}
+
+impl ListSort {
+    /// The order after a click on the header of `column`: the other way round when it is already
+    /// the sorted one, else the most useful way first (names from A, figures from the highest).
+    fn clicked(self, column: ListColumn) -> Self {
+        let first = Self { column, desc: true };
+        Self {
+            desc: if self.column == column {
+                !self.desc
+            } else {
+                !first.by_identity()
+            },
+            ..first
+        }
+    }
+
+    /// Whether the order depends on the identity of the programs (looked up in the background).
+    pub fn by_identity(self) -> bool {
+        matches!(self.column, ListColumn::App | ListColumn::Signature)
+    }
+
+    /// Reads the order from `storage`; anything missing or damaged gives the default.
+    pub fn load(storage: &dyn eframe::Storage) -> Self {
+        storage
+            .get_string(STORAGE_KEY)
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
+            .filter(|sort| header_key(sort.column).is_some_and(|(_, sortable)| sortable))
+            .unwrap_or_default()
+    }
+
+    pub fn save(self, storage: &mut dyn eframe::Storage) {
+        match serde_json::to_string(&self) {
+            Ok(text) => storage.set_string(STORAGE_KEY, text),
+            Err(e) => log::warn!("cannot save the order of the applications: {e}"),
+        }
+    }
+}
+
+/// Rank of a signature in the sort: the programs whose publisher is known first.
+pub fn signature_rank(signature: &Signature) -> u8 {
+    match signature {
+        Signature::Verified { .. } => 0,
+        Signature::Packaged { .. } => 1,
+        Signature::Unsigned => 2,
+        Signature::Unknown => 3,
+    }
+}
+
+/// `rows` in the order of `sort`; equal rows are ordered by name, whatever the direction.
+/// `identity` gives the name a row is shown with, in lower case, and the rank of its signature;
+/// it is only asked when the order needs it.
+pub fn sort_rows(
+    rows: Vec<AppRow>,
+    sort: ListSort,
+    mut identity: impl FnMut(&AppRow) -> (String, u8),
+) -> Vec<AppRow> {
+    let mut keyed: Vec<_> = rows
+        .into_iter()
+        .map(|row| {
+            let (name, signature) = if sort.by_identity() {
+                identity(&row)
+            } else {
+                Default::default()
+            };
+            (name, signature, row)
+        })
+        .collect();
+    keyed.sort_by(|(name_a, signature_a, a), (name_b, signature_b, b)| {
+        let order = match sort.column {
+            ListColumn::App => name_a.cmp(name_b),
+            ListColumn::Signature => signature_a.cmp(signature_b),
+            ListColumn::Processes => a.total.cmp(&b.total),
+            ListColumn::Impact | ListColumn::Description | ListColumn::Actions => a
+                .impact
+                .cmp(&b.impact)
+                .then(a.cpu_pct.total_cmp(&b.cpu_pct))
+                .then(a.mem_bytes.cmp(&b.mem_bytes)),
+        };
+        let order = if sort.desc { order.reverse() } else { order };
+        order.then_with(|| a.name.cmp(&b.name))
     });
-    rows
+    keyed.into_iter().map(|(_, _, row)| row).collect()
 }
 
 /// "1 process" / "3 processes".
@@ -190,6 +289,8 @@ pub fn kill_accessible_name(name: &str, subprocesses: usize) -> String {
     }
 }
 
+/// Height of the row of headers.
+const HEADER_HEIGHT: f32 = 32.0;
 /// Margin at both ends of a row.
 const ROW_MARGIN: f32 = 8.0;
 /// Text size of the interface at 100 % (the widths of the columns are given for it).
@@ -214,6 +315,85 @@ pub fn layout_for(ui: &egui::Ui) -> ListLayout {
     let scale = egui::TextStyle::Body.resolve(ui.style()).size / BODY_SIZE;
     let bar = ui.spacing().scroll.allocated_width();
     ListLayout::new(ui.available_width() - bar - 2.0 * ROW_MARGIN, scale)
+}
+
+/// Catalog key of the header of a column, and whether a click sorts by it.
+fn header_key(column: ListColumn) -> Option<(&'static str, bool)> {
+    match column {
+        ListColumn::App => Some(("simple.apps.col.app", true)),
+        ListColumn::Processes => Some(("simple.apps.col.processes", true)),
+        ListColumn::Signature => Some(("simple.apps.col.signature", true)),
+        ListColumn::Impact => Some(("simple.apps.col.impact", true)),
+        ListColumn::Description => Some(("simple.apps.col.description", false)),
+        ListColumn::Actions => None,
+    }
+}
+
+/// Draws the headers, on the same columns as the rows. Returns the new order after a click.
+pub fn show_headers(ui: &mut egui::Ui, layout: &ListLayout, sort: ListSort) -> Option<ListSort> {
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), HEADER_HEIGHT));
+    let border = theme::current(ui.ctx()).border;
+    ui.painter()
+        .hline(rect.x_range(), rect.max.y, egui::Stroke::new(1.0, border));
+    let mut clicked = None;
+    for &(column, range) in layout.cells() {
+        let Some((key, sortable)) = header_key(column) else {
+            continue;
+        };
+        let title = tr!(key);
+        let mut cell = cell_ui(ui, rect, range, ("header", column));
+        let ui = &mut cell;
+        if !sortable {
+            ui.add(egui::Label::new(RichText::new(title).small().strong()).truncate());
+            continue;
+        }
+        // The reduced columns have no room for a word.
+        let icon = match column {
+            ListColumn::Processes => Some(icons::TREE_STRUCTURE),
+            ListColumn::Signature => Some(icons::SHIELD_CHECK),
+            ListColumn::Impact => Some(icons::HEARTBEAT),
+            _ => None,
+        }
+        .filter(|_| layout.compact);
+        let sorted = sort.column == column;
+        let (arrow, name) = match sorted {
+            false => ("", title.to_string()),
+            true if sort.desc => (
+                icons::CARET_DOWN,
+                tr!("simple.apps.sorted_desc", column = title),
+            ),
+            true => (
+                icons::CARET_UP,
+                tr!("simple.apps.sorted_asc", column = title),
+            ),
+        };
+        let space = if icon.is_some() || !sorted { "" } else { " " };
+        let text = format!("{}{space}{arrow}", icon.unwrap_or(title));
+        ui.spacing_mut().interact_size = egui::vec2(range.span(), HEADER_HEIGHT);
+        ui.spacing_mut().button_padding.x = 0.0;
+        let button = ui.add(
+            egui::Button::new(RichText::new(text).small().strong())
+                .frame(false)
+                .truncate(),
+        );
+        ui.ctx().accesskit_node_builder(button.id, |node| {
+            node.set_label(name);
+            if sorted {
+                node.set_sort_direction(if sort.desc {
+                    SortDirection::Descending
+                } else {
+                    SortDirection::Ascending
+                });
+            }
+        });
+        if button.clicked() {
+            clicked = Some(sort.clicked(column));
+        }
+        if icon.is_some() {
+            button.on_hover_text(title);
+        }
+    }
+    clicked
 }
 
 /// Draws one row: what was clicked, the name and/or the Kill button.

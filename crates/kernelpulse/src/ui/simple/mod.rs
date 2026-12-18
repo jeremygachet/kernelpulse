@@ -24,7 +24,7 @@ use super::{App, PendingAction, Tab};
 use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
 use app_card::CardAction;
-use app_list::{AppRow, ROW_HEIGHT, build_rows};
+use app_list::{AppRow, ListSort, ROW_HEIGHT, build_rows, signature_rank, sort_rows};
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
@@ -103,6 +103,8 @@ struct IdentityCache {
     entries: HashMap<IdentityKey, (Instant, AppIdentity)>,
     in_flight: HashSet<IdentityKey>,
     worker: Option<IdentityWorker>,
+    /// Changes with every answer: tells when an order based on the identities is out of date.
+    generation: u64,
 }
 
 /// The worker thread of an [`IdentityCache`]; it stops when the cache drops its sender.
@@ -118,6 +120,7 @@ impl IdentityCache {
             entries: HashMap::new(),
             in_flight: HashSet::new(),
             worker: None,
+            generation: 0,
         }
     }
 
@@ -128,6 +131,7 @@ impl IdentityCache {
         self.entries.clear();
         self.in_flight.clear();
         self.worker = None;
+        self.generation += 1;
     }
 
     /// Takes in the answers the worker has produced.
@@ -136,6 +140,7 @@ impl IdentityCache {
         while let Ok((key, identity)) = worker.results.try_recv() {
             self.in_flight.remove(&key);
             self.entries.insert(key, (Instant::now(), identity));
+            self.generation += 1;
         }
     }
 
@@ -199,6 +204,7 @@ impl IdentityCache {
         if inline {
             let identity = self.provider.identify(Path::new(exe), lang);
             self.entries.insert(key, (Instant::now(), identity.clone()));
+            self.generation += 1;
             return Some(identity);
         }
         self.request(ctx, &key);
@@ -226,7 +232,29 @@ impl IdentityCache {
             })
             .unwrap_or_else(|| plain_identity(name))
     }
+
+    /// The identity to sort a program by: like [`IdentityCache::display`], but an answer already
+    /// there is never looked up again. Sorting reaches every program of the list, and only the
+    /// ones on screen are worth a fresh signature check.
+    fn known(
+        &mut self,
+        ctx: &egui::Context,
+        inline: bool,
+        name: &str,
+        exe: Option<&str>,
+        lang: Lang,
+    ) -> AppIdentity {
+        let entry = exe.and_then(|exe| self.entries.get(&(exe.to_string(), lang)));
+        match entry {
+            Some((_, identity)) => identity.clone(),
+            None => self.display(ctx, inline, name, exe, lang),
+        }
+    }
 }
+
+/// What the order of the rows was computed from: the snapshot, the chosen order, the language
+/// and, when it matters, the state of the identities.
+type OrderKey = (u64, ListSort, Lang, u64);
 
 /// State of the simple mode kept between frames.
 pub struct SimpleUi {
@@ -250,6 +278,10 @@ pub struct SimpleUi {
     /// cycle, not once per frame.
     rows: Option<(u64, Vec<AppRow>)>,
     rows_builds: usize,
+    /// Order of the list, remembered between launches.
+    pub sort: ListSort,
+    /// The rows in that order.
+    ordered: Option<(OrderKey, Arc<[AppRow]>)>,
 }
 
 impl SimpleUi {
@@ -266,6 +298,8 @@ impl SimpleUi {
             identity_lookup_inline: false,
             rows: None,
             rows_builds: 0,
+            sort: ListSort::default(),
+            ordered: None,
         }
     }
 
@@ -274,22 +308,57 @@ impl SimpleUi {
         self.rows_builds
     }
 
-    /// The rows of `snapshot`, rebuilt only when the snapshot changed.
-    fn rows_for(&mut self, snapshot: &Snapshot) -> Vec<AppRow> {
+    /// Rebuilds the rows when `snapshot` changed.
+    fn refresh_rows(&mut self, snapshot: &Snapshot) {
         let key = snapshot_fingerprint(snapshot);
-        match &self.rows {
-            Some((k, rows)) if *k == key => rows.clone(),
-            _ => {
-                let rows = build_rows(
-                    &snapshot.processes,
-                    &snapshot.system,
-                    super::confirm::own_pid(),
-                );
-                self.rows_builds += 1;
-                self.rows = Some((key, rows.clone()));
-                rows
-            }
+        if self.rows.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
         }
+        let rows = build_rows(
+            &snapshot.processes,
+            &snapshot.system,
+            super::confirm::own_pid(),
+        );
+        self.rows_builds += 1;
+        self.rows = Some((key, rows));
+    }
+
+    /// The rows in the chosen order, sorted again only when something it depends on changed.
+    fn ordered_rows(&mut self, ctx: &egui::Context, lang: Lang) -> Arc<[AppRow]> {
+        // A row must not slip away under an open menu: the list waits until it is closed.
+        if let Some((_, rows)) = &self.ordered
+            && egui::Popup::is_any_open(ctx)
+        {
+            return rows.clone();
+        }
+        self.identities.poll();
+        let sort = self.sort;
+        let generation = if sort.by_identity() {
+            self.identities.generation
+        } else {
+            0
+        };
+        let Some((snapshot, rows)) = &self.rows else {
+            return Arc::default();
+        };
+        let key = (*snapshot, sort, lang, generation);
+        if let Some((k, rows)) = &self.ordered
+            && *k == key
+        {
+            return rows.clone();
+        }
+        let inline = self.identity_lookup_inline;
+        let identities = &mut self.identities;
+        let rows: Arc<[AppRow]> = sort_rows(rows.clone(), sort, |row| {
+            let identity = identities.known(ctx, inline, &row.name, row.exe.as_deref(), lang);
+            (
+                identity.display_name.to_lowercase(),
+                signature_rank(&identity.signature),
+            )
+        })
+        .into();
+        self.ordered = Some((key, rows.clone()));
+        rows
     }
 
     /// Replaces where the identities come from; the ones looked up so far are forgotten.
@@ -371,9 +440,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total, mode) = {
+    let (anomalies, now, mem_total, mode) = {
         let Ok(g) = shared.lock() else { return };
-        let rows = app.simple.rows_for(&g.snapshot);
+        app.simple.refresh_rows(&g.snapshot);
         let mut anomalies: Vec<_> = g
             .analyzer
             .active
@@ -395,13 +464,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .then(a.0.since.total_cmp(&b.0.since))
         });
         (
-            rows,
             anomalies,
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
             g.mode,
         )
     };
+    let rows = app.simple.ordered_rows(ui.ctx(), lang);
     app.simple.refresh_timeline(&app.db_path, now, mem_total);
 
     let alerts: Vec<AlertItem> = anomalies
@@ -490,6 +559,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let selected = simple.selected.clone();
         let layout = app_list::layout_for(ui);
+        if !rows.is_empty()
+            && let Some(sort) = app_list::show_headers(ui, &layout, simple.sort)
+        {
+            simple.sort = sort;
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {

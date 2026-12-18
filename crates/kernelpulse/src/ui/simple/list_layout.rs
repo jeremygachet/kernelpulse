@@ -2,6 +2,7 @@
 //! cell. The headers and the rows both use it, so they always line up and nothing overlaps.
 
 use eframe::egui::Rangef;
+use serde::{Deserialize, Serialize};
 
 /// Gap between two columns.
 const GAP: f32 = 8.0;
@@ -14,7 +15,7 @@ const APP_MIN: f32 = 108.0;
 const DESCRIPTION_MIN: f32 = 120.0;
 
 /// A column of the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListColumn {
     App,
     Processes,
