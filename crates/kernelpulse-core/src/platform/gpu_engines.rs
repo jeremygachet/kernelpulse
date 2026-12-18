@@ -4,7 +4,13 @@
 //! loads the names of every counter of the system, 8 MB that it never gives back. Here the
 //! counter is designated by number, which does not depend on the language of Windows either.
 
-use windows_sys::Win32::Foundation::{ERROR_NOT_ENOUGH_MEMORY, ERROR_SUCCESS, HANDLE};
+use windows_sys::Wdk::Graphics::Direct3D::{
+    D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter,
+    D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERTYPE,
+};
+use windows_sys::Win32::Foundation::{
+    ERROR_NOT_ENOUGH_MEMORY, ERROR_SUCCESS, HANDLE, LUID, STATUS_SUCCESS,
+};
 use windows_sys::Win32::System::Performance::{
     PERF_COUNTER_IDENTIFIER, PerfAddCounters, PerfCloseQueryHandle, PerfOpenQueryHandle,
     PerfQueryCounterData,
@@ -116,6 +122,41 @@ impl EngineQuery {
     }
 }
 
+/// Whether an adapter, designated by its LUID (high and low parts), draws with the processor: the
+/// "Microsoft Basic Render Driver". `None` when Windows does not say.
+pub fn is_software_adapter((high, low): (i32, u32)) -> Option<bool> {
+    /// `SoftwareDevice`, third bit of `D3DKMT_ADAPTERTYPE`.
+    const SOFTWARE_DEVICE: u32 = 1 << 2;
+
+    let mut opened = D3DKMT_OPENADAPTERFROMLUID {
+        AdapterLuid: LUID {
+            LowPart: low,
+            HighPart: high,
+        },
+        hAdapter: 0,
+    };
+    // SAFETY: `opened` is a valid structure, read for the LUID and written with the handle.
+    if unsafe { D3DKMTOpenAdapterFromLuid(&mut opened) } != STATUS_SUCCESS {
+        return None;
+    }
+    let mut kind = 0u32;
+    let mut query = D3DKMT_QUERYADAPTERINFO {
+        hAdapter: opened.hAdapter,
+        Type: KMTQAITYPE_ADAPTERTYPE,
+        pPrivateDriverData: (&raw mut kind).cast(),
+        PrivateDriverDataSize: size_of_val(&kind) as u32,
+    };
+    // SAFETY: the adapter is open, and the data pointer covers the whole of `kind`, the 32 bits of
+    // flags this type of query writes.
+    let status = unsafe { D3DKMTQueryAdapterInfo(&mut query) };
+    let close = D3DKMT_CLOSEADAPTER {
+        hAdapter: opened.hAdapter,
+    };
+    // SAFETY: the handle was opened above, is closed only here and not used afterwards.
+    unsafe { D3DKMTCloseAdapter(&close) };
+    (status == STATUS_SUCCESS).then_some(kind & SOFTWARE_DEVICE != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -124,11 +165,34 @@ mod tests {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 
     use super::*;
-    use crate::gpu_usage::{parse_engine_instance, parse_engine_times};
+    use crate::gpu_usage::{adapter_luid, parse_engine_instance, parse_engine_times};
 
     #[test]
     fn missing_counter_set_gives_no_query() {
         assert!(EngineQuery::open_set(GUID::from_u128(0x1234)).is_none());
+    }
+
+    #[test]
+    fn unknown_adapter_is_not_classified() {
+        assert_eq!(is_software_adapter((0x7fff_ffff, 1)), None);
+    }
+
+    #[test]
+    #[ignore = "prints the adapters of this machine for a person to read"]
+    fn adapters_of_this_machine() {
+        let mut query = EngineQuery::open().expect("counters");
+        let times = parse_engine_times(query.read().expect("counters")).expect("counters");
+        let adapters: BTreeSet<&str> = times
+            .busy
+            .keys()
+            .filter_map(|name| parse_engine_instance(name))
+            .map(|i| i.adapter)
+            .collect();
+        for adapter in adapters {
+            let software = adapter_luid(adapter).and_then(is_software_adapter);
+            println!("{adapter}: software {software:?}");
+            assert!(software.is_some(), "{adapter}");
+        }
     }
 
     fn handle_count() -> u32 {
@@ -145,7 +209,10 @@ mod tests {
     fn opening_and_closing_leaks_no_handle() {
         let cycle = |set| {
             if let Some(mut query) = EngineQuery::open_set(set) {
-                query.read();
+                let times = query.read().and_then(parse_engine_times).expect("counters");
+                let name = times.busy.keys().next().expect("an instance");
+                let adapter = parse_engine_instance(name).expect("a name").adapter;
+                is_software_adapter(adapter_luid(adapter).expect("a LUID"));
             }
         };
         // The first one loads libraries that stay.
