@@ -38,6 +38,17 @@ The Rust version is pinned by `rust-toolchain.toml` and installed automatically 
 Install **Visual Studio Build Tools** with the “Desktop development with C++” workload,
 then [rustup](https://rustup.rs). The Rust version is still pinned by `rust-toolchain.toml`.
 
+On **Windows ARM64** (Snapdragon PCs), the cryptography library (`aws-lc-sys`) also needs `clang`: add the
+component “C++ Clang Compiler for Windows” to the Build Tools, or install [LLVM](https://llvm.org),
+then build from a PowerShell where `clang-cl` is found:
+
+```powershell
+$env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+$env:CC_aarch64_pc_windows_msvc = 'clang-cl'
+$env:CXX_aarch64_pc_windows_msvc = 'clang-cl'
+cargo build --release -p kernelpulse -p kernelpulse-collector
+```
+
 ## Commands
 
 Run everything from the repository root.
@@ -68,6 +79,66 @@ On Linux without a screen, prefix GUI tests and benchmarks with `xvfb-run`:
 ```bash
 xvfb-run -a cargo xtask bench --target gui --secs 600
 ```
+
+## Install and uninstall
+
+There is no package yet (MSI, `.deb`). Scripts install the two release programs for the current user,
+without administrator rights, and remove them cleanly. Build first (`cargo build --release ...` above).
+
+```powershell
+# Windows (Windows PowerShell 5.1 or later), from the repository root
+powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1              # add -Autostart to start the collector with the session
+powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall.ps1            # asks about the data
+powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall.ps1 -PurgeData # also deletes the data, without asking
+```
+
+```bash
+# Linux, from the repository root
+sh scripts/linux/install.sh                  # add --autostart to start the collector with the session
+sh scripts/linux/uninstall.sh                # asks about the data
+sh scripts/linux/uninstall.sh --purge-data   # also deletes the data, without asking
+```
+
+| | Windows | Linux |
+|---|---|---|
+| Programs | `%LOCALAPPDATA%\Programs\KernelPulse` | `~/.local/bin` |
+| Menu | Start menu shortcut “KernelPulse” | `~/.local/share/applications/kernelpulse.desktop` |
+| Uninstall from | Settings > Apps > Installed apps, or the script | `sh ~/.local/lib/kernelpulse/uninstall.sh` |
+
+- **Installing** copies the programs and checks each copy (SHA-256 on Windows, byte by byte on Linux).
+  Install again to update: the programs running from that folder are stopped, and the collector is started
+  again if it was running.
+- **An installation is complete or it changes nothing.** The new files are copied and checked beside the old
+  ones before anything is stopped. If a later step fails, the previous version is put back, its collector is
+  started again, and the last lines say which version is in place. After a power cut, install again.
+- **An update never switches the automatic start on or off** (unless you pass `-Autostart` or `--autostart`): it
+  only records the new hash (`kernelpulse-collector --refresh-autostart`). Disabled in Task Manager, it stays so.
+- On Windows, a KernelPulse started as administrator cannot be checked: the scripts stop before changing
+  anything and ask you to close it.
+- **Uninstalling** stops only the programs started from that folder, removes the automatic start, then
+  the files that the installation copied, the shortcut and the Windows entry. Any other file is left.
+- **The history, the settings and the API keys are kept by default.** Deleting them cannot be undone.
+- If the collector reports a failure, the programs stay in place so that you can try again.
+- A path that goes through a junction or a symbolic link is refused, and so is, on Windows, a folder not named
+  `KernelPulse`.
+
+### By hand
+
+The order matters: once the programs are deleted, nothing can remove the automatic start for you.
+
+1. Close the KernelPulse window and stop the collector (Task Manager on Windows, `pkill -x kernelpulse-col`
+   on Linux, which shortens the name to 15 characters).
+2. Run `kernelpulse-collector --uninstall`. Add `--purge-data` to also delete the history, the settings and
+   the API keys. It prints one line per step (`removed`, `kept`, `nothing to remove` or `FAILED`) and exits with
+   code 1 if a step failed. On Windows add `2>&1 | more` to see the output.
+3. Delete the program files and the shortcut.
+
+`--purge-data` needs the `kernelpulse` program next to the collector: it is the one that has access to the
+keyring (`kernelpulse --delete-api-keys`). It refuses to delete while a collector is running, and refuses
+folders moved by `KERNELPULSE_DATA_DIR` or `KERNELPULSE_CONFIG_DIR`.
+
+When the automatic start belongs to another copy of KernelPulse that still exists, `--uninstall` keeps it, and
+`--purge-data` is refused: that copy uses the same data.
 
 ## Autostart
 
@@ -181,6 +252,17 @@ only proves that the code builds). Before any Windows release, check on a real W
 - [ ] `--uninstall-autostart` removes the `Run` value.
 - [ ] **CR19**: disable the `kernelpulse-collector` entry in Task Manager (Startup apps), then run `--uninstall-autostart`: the `Run` value is removed anyway and `--autostart-status` reports “not installed”.
 - [ ] **CR21**: from a PowerShell console, `--autostart-status` and `--install-autostart` print their message in that console, without piping the output (`2>&1 | more`); with no console (double-click, or autostart at sign-in) no window appears.
+
+### Installation (E11)
+
+The scripts have automated tests (`cargo test -p kernelpulse-collector --test setup_scripts`), with fake
+programs. Check with the real ones:
+
+- [ ] `install.ps1 -Autostart`: the shortcut opens the window, “Installed apps” lists KernelPulse with its version, and the collector runs after signing out and back in.
+- [ ] `install.ps1` again while both programs run: they are stopped, the collector runs again, no `autostart_hash_changed` warning appears and the last minutes of history are there.
+- [ ] Disable `kernelpulse-collector` in Task Manager (Startup apps), then `install.ps1`: the entry is still disabled, and `--autostart-status` shows no changed hash.
+- [ ] Uninstall from “Installed apps”, answer no: the programs, the shortcut, the entry and the `Run` value are gone; `%APPDATA%\kernelpulse` and the API keys (Credential Manager) are still there.
+- [ ] Install, then `uninstall.ps1 -PurgeData`, on a test account: `%APPDATA%\kernelpulse` and the API keys are gone too.
 
 ### Identity and signatures
 

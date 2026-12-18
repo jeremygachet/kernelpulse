@@ -193,16 +193,31 @@ pub struct SnapshotExtras {
     /// Established TCP connections and open UDP endpoints of each process that has some. Only the
     /// count is kept, never an address.
     pub connections: Option<BTreeMap<Pid, u32>>,
+    /// Some processes could not be read (those of other users, on Linux without administrator
+    /// rights): one that is missing from `connections` is then unknown, not idle.
+    pub connections_partial: bool,
     /// Camera, microphone and location use.
     pub access: Option<Vec<AppAccess>>,
+}
+
+impl SnapshotExtras {
+    /// How many connections the process `pid` has; `None` when it was not measured.
+    pub fn connections_of(&self, pid: Pid) -> Option<u32> {
+        let known = self.connections.as_ref()?;
+        known
+            .get(&pid)
+            .copied()
+            .or((!self.connections_partial).then_some(0))
+    }
 }
 
 /// GPU use, in percent (0 to 100), of the busiest engine.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GpuUsage {
     pub total_pct: f32,
-    /// Only the processes that use the GPU.
-    pub per_process: BTreeMap<Pid, f32>,
+    /// Only the processes that use the GPU: one that is missing uses none of it. `None`: the
+    /// source only gives a total, so nothing is known about any process.
+    pub per_process: Option<BTreeMap<Pid, f32>>,
 }
 
 /// A device or a piece of information the system protects with a permission.
