@@ -669,6 +669,8 @@ fn live_process(pid: Pid) -> Option<(u64, String)> {
 const START_TIME_SLACK_SECS: u64 = if cfg!(windows) { 0 } else { 10 };
 
 /// Whether the start time `live` read now is the one that was `displayed`.
+// The slack is 0 on Windows, where this reads as an equality.
+#[allow(clippy::absurd_extreme_comparisons)]
 fn same_start_time(displayed: u64, live: u64) -> bool {
     displayed.abs_diff(live) <= START_TIME_SLACK_SECS
 }
