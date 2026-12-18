@@ -3411,6 +3411,36 @@ mod tests {
     }
 
     #[test]
+    fn a_counted_only_newcomer_does_not_become_the_program_shown() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..65 {
+            running.push(tool_in(DEPS, i));
+            let sig = if i < 64 { Signature::Unsigned } else { signed() };
+            let found = vec![new_app(&running[i as usize], &sig, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps[0].pid, running[63].pid, "an unsigned program stays the one shown");
+        assert!(apps[0].message.contains("65 new programs"));
+    }
+
+    #[test]
+    fn no_alert_is_listed_for_pid_zero() {
+        let mut a = Analyzer::new();
+        a.active.push(Anomaly {
+            pid: 0,
+            name: "dir".into(),
+            kind: AnomalyKind::NewApplication,
+            severity: Severity::Warning,
+            message: String::new(),
+            since: 1.0,
+        });
+        assert_eq!(a.for_pid(0).count(), 0);
+    }
+
+    #[test]
     fn members_seen_more_than_ten_minutes_apart_are_separate_episodes() {
         let mut rig = Rig::new();
         let first = tool_in(DEPS, 0);
