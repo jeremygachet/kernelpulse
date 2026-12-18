@@ -299,6 +299,7 @@ impl Sampler {
         snap.extras = SnapshotExtras {
             gpu: self.gpu.sample(mono),
             connections: self.access.connections(mono),
+            connections_partial: self.access.connections_partial(),
             access: self.access.access(mono),
         };
         snap
