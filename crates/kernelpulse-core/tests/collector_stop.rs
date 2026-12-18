@@ -108,6 +108,40 @@ fn last_record_survives_the_purge_of_the_raw_measures() {
     assert!((ts - 3_600.0..=ts).contains(&last), "{last}");
 }
 
+/// The interface reads the last record while no collector runs: it must leave the folder of the
+/// history as it found it, whatever the name of that folder.
+#[test]
+fn last_record_is_read_without_touching_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Jérémy 100% #1");
+    std::fs::create_dir(&folder).unwrap();
+    let db = folder.join("history.sqlite3");
+    let files = || {
+        let mut names: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    assert!(Store::last_record_in(&db).is_err(), "no history yet");
+    assert!(files().is_empty(), "none is created");
+
+    let mut store = Store::open(&db).unwrap();
+    store.record_system(&system_row(1_700_000_000.0)).unwrap();
+    // A collector that was killed leaves its last writes in the journal: they count.
+    assert_eq!(
+        Store::last_record_in(&db).unwrap(),
+        Some(1_700_000_000.0),
+        "read through the journal"
+    );
+    drop(store);
+
+    let before = files();
+    assert_eq!(Store::last_record_in(&db).unwrap(), Some(1_700_000_000.0));
+    assert_eq!(files(), before, "no file is left behind");
+}
+
 #[test]
 fn a_time_is_written_in_utc_for_the_log() {
     let store = Store::open_in_memory().unwrap();
