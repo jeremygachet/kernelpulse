@@ -1,10 +1,85 @@
-//! Settings tab: every control applies and saves its setting by itself, without another click.
+//! Settings tab: every control applies and saves its setting by itself, without another click;
+//! the cards, their advanced settings and their levels.
+//!
+//! The confirmation of a shorter retention is tested in `retention_view.rs`.
 
 mod common;
 
-use egui_kittest::kittest::Queryable;
-use kernelpulse::ui::Tab;
-use kernelpulse_core::config::ThemePref;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{Key, Vec2, vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, Node};
+use kernelpulse::ui::{App, Tab, icons};
+use kernelpulse_core::config::{Sensitivity, Settings, ThemePref, UiMode};
+use kernelpulse_core::ipc::{MaintenanceReport, MaintenanceRunner};
+use kernelpulse_core::lang::Lang;
+
+/// Counts how often the collector is told to read the settings again: once per saved change.
+#[derive(Default)]
+struct CountingRunner {
+    reloads: AtomicUsize,
+    fails: bool,
+}
+
+impl MaintenanceRunner for CountingRunner {
+    fn run_now(&self) -> anyhow::Result<MaintenanceReport> {
+        Ok(MaintenanceReport::default())
+    }
+
+    fn reload_settings(&self) -> anyhow::Result<()> {
+        self.reloads.fetch_add(1, Ordering::SeqCst);
+        if self.fails {
+            anyhow::bail!("no answer");
+        }
+        Ok(())
+    }
+}
+
+fn open_with(settings: Settings, size: Vec2) -> (Harness<'static, App>, Arc<CountingRunner>) {
+    let mut app = App::new_for_test(settings, common::fixture_snapshot(), common::temp_db_path());
+    let runner = Arc::new(CountingRunner::default());
+    app.maintenance = runner.clone();
+    app.tab = Tab::Settings;
+    let mut h = common::harness(app);
+    h.set_size(size);
+    h.run();
+    (h, runner)
+}
+
+fn open(mode: UiMode) -> (Harness<'static, App>, Arc<CountingRunner>) {
+    let mut settings = common::test_settings(None);
+    settings.ui_mode = Some(mode);
+    open_with(settings, common::WINDOW_SIZE)
+}
+
+fn live(h: &Harness<'static, App>) -> Settings {
+    h.state().settings.read().unwrap().clone()
+}
+
+fn is_on(node: &Node<'_>) -> bool {
+    node.accesskit_node().toggled() == Some(Toggled::True)
+}
+
+/// Runs frames until `done` holds (a worker thread tells the collector).
+fn settle(
+    h: &mut Harness<'static, App>,
+    what: &str,
+    done: impl Fn(&Harness<'static, App>) -> bool,
+) {
+    for _ in 0..300 {
+        h.run();
+        if done(h) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for: {what}");
+}
 
 /// The bug this page was reworked for: "Dark" did nothing until a button at the very bottom of
 /// the page was clicked.
@@ -24,4 +99,575 @@ fn choosing_the_dark_theme_applies_at_once() {
         h.ctx.global_style().visuals.dark_mode,
         "the window still shows the light theme"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Every setting of the page
+
+/// What the user does to a control.
+enum Do {
+    /// Clicks the text.
+    Click(&'static str),
+    /// Moves the n-th slider of this name by one step.
+    Slide(&'static str, usize),
+    /// Types a higher number in the n-th number field of this name, validates.
+    Raise(&'static str, usize),
+    /// Types in the field, validates.
+    Type(&'static str, &'static str),
+    /// Opens the list, picks a value.
+    Pick(&'static str, &'static str),
+}
+
+/// The value at every path of the settings file (`thresholds.io_bps`); a list is one value.
+fn leaves(s: &Settings) -> BTreeMap<String, serde_json::Value> {
+    fn walk(path: String, v: serde_json::Value, out: &mut BTreeMap<String, serde_json::Value>) {
+        match v {
+            serde_json::Value::Object(fields) => {
+                for (key, v) in fields {
+                    let path = if path.is_empty() {
+                        key
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    walk(path, v, out);
+                }
+            }
+            v => {
+                out.insert(path, v);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(String::new(), serde_json::to_value(s).unwrap(), &mut out);
+    out
+}
+
+fn perform(h: &mut Harness<'static, App>, action: &Do) {
+    let nth = |h: &Harness<'static, App>,
+               role: Role,
+               label: &'static str,
+               n: usize,
+               act: fn(&Node<'_>)| {
+        let node = h
+            .get_all_by_role_and_label(role, label)
+            .nth(n)
+            .unwrap_or_else(|| panic!("no {role:?} number {n} named {label:?}"));
+        act(&node);
+    };
+    match *action {
+        Do::Click(label) => {
+            h.get_by_label(label).scroll_to_me();
+            h.run();
+            h.get_by_label(label).click();
+        }
+        Do::Slide(label, n) => nth(h, Role::Slider, label, n, |s| s.increment_accesskit()),
+        Do::Raise(label, n) => {
+            nth(h, Role::SpinButton, label, n, |f| f.focus());
+            h.run();
+            nth(h, Role::SpinButton, label, n, |f| f.type_text("900"));
+            h.run();
+            h.key_press(Key::Enter);
+        }
+        Do::Type(label, text) => {
+            h.get_by_label(label).focus();
+            h.run();
+            h.get_by_label(label).type_text(text);
+            h.run();
+            h.key_press(Key::Enter);
+        }
+        Do::Pick(label, value) => {
+            h.get_by_role_and_label(Role::ComboBox, label)
+                .scroll_to_me();
+            h.run();
+            h.get_by_role_and_label(Role::ComboBox, label).click();
+            h.run();
+            h.get_by_label(value).click();
+        }
+    }
+    h.run();
+}
+
+/// The general rule of the page. A setting added to the settings file must be added either to the
+/// controls below or to the list of those the page does not show.
+#[test]
+fn every_setting_of_the_page_applies_without_another_click() {
+    const CONTROLS: &[(&str, Do)] = &[
+        ("theme", Do::Click("Light")),
+        ("text_scale", Do::Slide("Text size", 0)),
+        (
+            "refresh_ms",
+            Do::Slide("Refresh of the window every (s)", 0),
+        ),
+        (
+            "memory_window_secs",
+            Do::Slide("Length of the live graphs (s)", 0),
+        ),
+        (
+            "persist_every_secs",
+            Do::Slide("One measurement recorded every (s)", 0),
+        ),
+        (
+            "persist_top_n",
+            Do::Slide("Processes per measurement (top CPU + top memory)", 0),
+        ),
+        (
+            "retention.system.raw_hours",
+            Do::Raise("System measures", 0),
+        ),
+        (
+            "retention.system.minute_days",
+            Do::Raise("System measures", 1),
+        ),
+        (
+            "retention.system.hour_days",
+            Do::Raise("System measures", 2),
+        ),
+        (
+            "retention.process.raw_hours",
+            Do::Raise("Per-process measures", 0),
+        ),
+        (
+            "retention.process.minute_days",
+            Do::Raise("Per-process measures", 1),
+        ),
+        (
+            "retention.process.hour_days",
+            Do::Raise("Per-process measures", 2),
+        ),
+        ("retention.events_days", Do::Raise("Events (days)", 0)),
+        ("retention.anomalies_days", Do::Raise("Anomalies (days)", 0)),
+        ("retention.max_db_mb", Do::Raise("Size ceiling (MB)", 0)),
+        ("flush_interval_secs", Do::Click("Disk saver")),
+        (
+            "thresholds.cpu_sustained_pct",
+            Do::Slide("Sustained CPU (% of a core)", 0),
+        ),
+        (
+            "thresholds.cpu_sustained_secs",
+            Do::Slide("… for at least (s)", 0),
+        ),
+        (
+            "thresholds.mem_share_warn",
+            Do::Slide("Memory: warning (share of the RAM)", 0),
+        ),
+        (
+            "thresholds.mem_share_crit",
+            Do::Slide("Memory: critical (share of the RAM)", 0),
+        ),
+        (
+            "thresholds.leak_window_secs",
+            Do::Slide("Memory leak: observation window (s)", 0),
+        ),
+        (
+            "thresholds.leak_min_bytes_per_min",
+            Do::Slide("Memory leak: minimum growth (MiB/min)", 0),
+        ),
+        (
+            "thresholds.io_bps",
+            Do::Slide("I/O storm: throughput (MiB/s)", 0),
+        ),
+        (
+            "thresholds.io_sustained_secs",
+            Do::Slide("… for at least (s)", 1),
+        ),
+        (
+            "thresholds.stuck_secs",
+            Do::Slide("Zombie / stuck I/O after (s)", 0),
+        ),
+        (
+            "thresholds.crash_loop_count",
+            Do::Slide("Crash loop: quick exits", 0),
+        ),
+        (
+            "thresholds.crash_loop_window_secs",
+            Do::Slide("… within a window of (s)", 0),
+        ),
+        (
+            "thresholds.max_children",
+            Do::Slide("Maximum direct children", 0),
+        ),
+        ("notification_policy.preset", Do::Click("Silent level")),
+        (
+            "notification_policy.muted_kinds",
+            Do::Click("Probable memory leak"),
+        ),
+        (
+            "notifications_snoozed_until",
+            Do::Click("Snooze for 1 hour"),
+        ),
+        ("notifications", Do::Click("Show desktop notifications")),
+        ("ai_models.claude_api", Do::Type("Model", "-test")),
+        ("ai_effort", Do::Pick("Reasoning effort", "max")),
+        ("ai_provider", Do::Click("Gemini API")),
+        // Last: the names above are in English.
+        ("language", Do::Click("Automatic (system)")),
+    ];
+    // Chosen elsewhere, or not offered by the interface.
+    const NOT_ON_THE_PAGE: &[&str] = &[
+        "background_interval_ms",
+        "flush_max_rows",
+        "ignore",
+        "not_antivirus_notice_seen",
+        "persist_process_secs",
+        "tutorial.offer",
+        "tutorial.version_seen",
+        "ui_mode",
+    ];
+
+    let (mut h, runner) = open(UiMode::Advanced);
+    for (i, (path, action)) in CONTROLS.iter().enumerate() {
+        let before = leaves(&live(&h));
+        perform(&mut h, action);
+        let after = live(&h);
+        assert_eq!(h.state().settings_draft, after, "{path}: not applied");
+        let after = leaves(&after);
+        let changed: Vec<_> = after
+            .iter()
+            .filter(|(key, value)| before.get(*key) != Some(value))
+            .map(|(key, _)| key.as_str())
+            .collect();
+        assert_eq!(changed, [*path], "{path}: unexpected effect");
+        settle(&mut h, "the collector is told", |_| {
+            runner.reloads.load(Ordering::SeqCst) > i
+        });
+        assert_eq!(
+            runner.reloads.load(Ordering::SeqCst),
+            i + 1,
+            "{path}: saved more than once"
+        );
+    }
+
+    let covered: BTreeSet<_> = CONTROLS
+        .iter()
+        .map(|(path, _)| path.to_string())
+        .chain(NOT_ON_THE_PAGE.iter().map(|path| path.to_string()))
+        .collect();
+    let all: BTreeSet<_> = leaves(&common::test_settings(None)).into_keys().collect();
+    assert_eq!(all, covered, "a setting is neither tested nor listed");
+}
+
+#[test]
+fn opening_the_page_changes_nothing() {
+    // Values a hand-edited file may hold, outside what the sliders offer.
+    let mut settings = common::test_settings(None);
+    settings.refresh_ms = 200;
+    settings.thresholds.stuck_secs = 1000.0;
+    let (mut h, runner) = open_with(settings.clone(), common::WINDOW_SIZE);
+    for _ in 0..5 {
+        h.run();
+    }
+    assert_eq!(live(&h), settings);
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+    assert!(h.query_by_label_contains("Settings saved").is_none());
+}
+
+#[test]
+fn a_saved_change_is_confirmed_discreetly() {
+    let (mut h, _) = open(UiMode::Simple);
+    h.get_by_label("Light").click();
+    h.run();
+    h.get_by_label_contains("Settings saved");
+}
+
+#[test]
+fn a_collector_that_cannot_be_told_is_reported() {
+    let mut app = common::test_app(None);
+    app.maintenance = Arc::new(CountingRunner {
+        fails: true,
+        ..Default::default()
+    });
+    app.tab = Tab::Settings;
+    let mut h = common::harness(app);
+    h.run();
+    h.get_by_label("Light").click();
+    settle(&mut h, "the failure is shown", |h| {
+        h.query_by_label_contains("no answer").is_some()
+    });
+    assert_eq!(live(&h).theme, ThemePref::Light);
+}
+
+// ---------------------------------------------------------------------------------------------
+// When an edit is over
+
+/// The text would change its size under the mouse, and the file be written at every frame.
+#[test]
+fn a_slider_applies_when_it_is_released() {
+    let (mut h, runner) = open(UiMode::Advanced);
+    let start = h
+        .get_by_role_and_label(Role::Slider, "Text size")
+        .rect()
+        .center();
+    h.hover_at(start);
+    h.drag_at(start);
+    h.run();
+    for dx in [4.0, 8.0, 12.0] {
+        h.hover_at(start + vec2(dx, 0.0));
+        h.run();
+    }
+    assert_ne!(h.state().settings_draft.text_scale, 1.0, "nothing moved");
+    assert_eq!(live(&h).text_scale, 1.0, "applied during the drag");
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+
+    h.drop_at(start + vec2(12.0, 0.0));
+    h.run();
+    assert_eq!(live(&h).text_scale, h.state().settings_draft.text_scale);
+    assert_ne!(live(&h).text_scale, 1.0);
+    settle(&mut h, "the collector is told", |_| {
+        runner.reloads.load(Ordering::SeqCst) == 1
+    });
+}
+
+/// Types in the field without leaving it.
+fn type_events_days(h: &mut Harness<'static, App>, days: &str) {
+    h.get_by_label("Events (days)").focus();
+    h.run();
+    h.get_by_label("Events (days)").type_text(days);
+    h.run();
+}
+
+#[test]
+fn a_field_applies_when_it_is_left() {
+    let (mut h, _) = open(UiMode::Advanced);
+    type_events_days(&mut h, "90");
+    assert_eq!(live(&h).retention.events_days, 30, "applied too early");
+    // The next field takes the focus: it is another edit.
+    h.key_press(Key::Tab);
+    h.run();
+    assert_eq!(live(&h).retention.events_days, 90);
+}
+
+#[test]
+fn leaving_the_page_does_not_lose_the_edit() {
+    let (mut h, _) = open(UiMode::Advanced);
+    type_events_days(&mut h, "90");
+    h.state_mut().tab = Tab::Processes;
+    h.run();
+    assert_eq!(live(&h).retention.events_days, 90);
+}
+
+#[test]
+fn a_shorter_retention_is_not_applied_under_the_guided_tour() {
+    let (mut h, _) = open(UiMode::Advanced);
+    h.state_mut().start_guided_tour();
+    h.run();
+    h.state_mut().tab = Tab::Settings;
+    h.run();
+    h.get_by_label("Lightweight").click_accesskit();
+    h.run();
+    assert!(h.state().tour.is_active());
+    assert!(h.query_by_label("Shorten").is_none(), "two windows at once");
+    let standard = common::test_settings(None).retention;
+    assert_eq!(live(&h).retention, standard);
+    assert_eq!(h.state().settings_draft.retention, standard);
+    h.get_by_label_contains("end the guided tour");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Levels
+
+#[test]
+fn responsiveness_sets_three_values_and_falls_back_to_custom() {
+    let (mut h, _) = open(UiMode::Advanced);
+    h.get_by_label("Economy").click();
+    h.run();
+    let s = live(&h);
+    assert_eq!(
+        (s.refresh_ms, s.persist_every_secs, s.memory_window_secs),
+        (3000, 30.0, 300.0)
+    );
+    assert!(is_on(&h.get_by_label("Economy")));
+
+    perform(&mut h, &Do::Slide("Refresh of the window every (s)", 0));
+    assert!(!is_on(&h.get_by_label("Economy")));
+    let custom = h.get_all_by_label("Custom").next().expect("Custom");
+    assert!(is_on(&custom), "other values are not shown as Custom");
+}
+
+#[test]
+fn sensitivity_sets_the_thresholds_and_falls_back_to_custom() {
+    let (mut h, _) = open(UiMode::Advanced);
+    assert!(is_on(&h.get_by_label("Normal")));
+    for (label, level) in [("High", Sensitivity::High), ("Low", Sensitivity::Low)] {
+        perform(&mut h, &Do::Click(label));
+        assert_eq!(Some(live(&h).thresholds), level.thresholds());
+        assert!(is_on(&h.get_by_label(label)));
+    }
+    perform(&mut h, &Do::Slide("Zombie / stuck I/O after (s)", 0));
+    assert_eq!(Sensitivity::of(&live(&h).thresholds), Sensitivity::Custom);
+    assert!(!is_on(&h.get_by_label("Low")));
+}
+
+#[test]
+fn choosing_custom_opens_the_values_and_changes_nothing() {
+    let (mut h, runner) = open(UiMode::Simple);
+    let before = live(&h);
+    let field = "Refresh of the window every (s)";
+    assert!(h.query_by_role_and_label(Role::Slider, field).is_none());
+    h.get_all_by_label("Custom").next().expect("Custom").click();
+    h.run();
+    h.get_by_role_and_label(Role::Slider, field);
+    assert_eq!(live(&h), before);
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cards
+
+const WITH_ADVANCED: [&str; 5] = [
+    "Collection",
+    "History",
+    "Alerts",
+    "Desktop notifications",
+    "AI analysis",
+];
+
+fn advanced_is_open(h: &Harness<'static, App>, part: &str) -> bool {
+    h.get_by_label(&format!("Advanced settings: {part}"))
+        .accesskit_node()
+        .data()
+        .is_expanded()
+        == Some(true)
+}
+
+#[test]
+fn advanced_settings_follow_the_interface_mode() {
+    let (h, _) = open(UiMode::Simple);
+    for part in WITH_ADVANCED {
+        assert!(!advanced_is_open(&h, part), "{part}");
+    }
+    assert!(h.query_by_label("Advanced settings: Appearance").is_none());
+    let (h, _) = open(UiMode::Advanced);
+    for part in WITH_ADVANCED {
+        assert!(advanced_is_open(&h, part), "{part}");
+    }
+}
+
+/// What eframe keeps between two launches.
+#[derive(Default)]
+struct MemoryStorage(HashMap<String, String>);
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_string(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn opened_advanced_settings_are_remembered() {
+    let (mut h, _) = open(UiMode::Simple);
+    h.get_by_label("Advanced settings: Collection").click();
+    h.run();
+    assert!(advanced_is_open(&h, "Collection"));
+    let mut storage = MemoryStorage::default();
+    h.state().save_state(&mut storage);
+
+    let (mut h, _) = open(UiMode::Simple);
+    h.state_mut().restore_state(&storage);
+    h.state_mut().tab = Tab::Settings;
+    h.run();
+    assert!(advanced_is_open(&h, "Collection"));
+    assert!(
+        !advanced_is_open(&h, "History"),
+        "the others follow the mode"
+    );
+
+    // A damaged value is ignored.
+    for value in storage.0.values_mut() {
+        *value = "{".into();
+    }
+    h.state_mut().restore_state(&storage);
+    h.state_mut().tab = Tab::Settings;
+    h.run();
+    assert!(!advanced_is_open(&h, "Collection"));
+}
+
+#[test]
+fn the_list_of_parts_brings_a_card_into_view() {
+    // The last card never reaches the top of the page.
+    for (part, icon, inside) in [
+        ("Alerts", icons::WARNING, "Sensitivity"),
+        ("AI analysis", icons::ROBOT, "Provider"),
+    ] {
+        let (mut h, _) = open(UiMode::Advanced);
+        let shown = |h: &Harness<'static, App>| {
+            let rect = h.get_by_label(inside).rect();
+            rect.min.y >= 0.0 && rect.max.y <= common::WINDOW_SIZE.y
+        };
+        assert!(!shown(&h), "{part} is already on screen: nothing to test");
+        let entry = format!("{icon} {part}");
+        h.get_by_label(&entry).click();
+        h.run();
+        assert!(shown(&h), "{part}");
+        assert!(is_on(&h.get_by_label(&entry)), "{part} is not highlighted");
+        let first = format!("{} Appearance", icons::CIRCLE_HALF);
+        assert!(
+            !is_on(&h.get_by_label(&first)),
+            "{part}: two entries are on"
+        );
+    }
+}
+
+/// Scrolling by hand moves the highlight along.
+#[test]
+fn the_list_of_parts_follows_the_scroll() {
+    let (mut h, _) = open(UiMode::Advanced);
+    let entry = |icon: &str, part: &str| format!("{icon} {part}");
+    assert!(is_on(
+        &h.get_by_label(&entry(icons::CIRCLE_HALF, "Appearance"))
+    ));
+    h.get_by_label("Sensitivity").scroll_to_me();
+    h.run();
+    // The list is one frame behind.
+    h.step();
+    assert!(!is_on(
+        &h.get_by_label(&entry(icons::CIRCLE_HALF, "Appearance"))
+    ));
+}
+
+#[test]
+fn the_page_fits_a_900_px_window() {
+    for (lang, width) in [
+        (Lang::En, 900.0),
+        (Lang::Fr, 900.0),
+        // Below, the list of parts is above the cards.
+        (Lang::Fr, 640.0),
+    ] {
+        let mut settings = common::test_settings(None);
+        settings.language = Some(lang);
+        let (h, _) = open_with(settings, vec2(width, 700.0));
+        let mut seen = 0;
+        for node in h.get_all_by(|n| {
+            matches!(
+                n.role(),
+                Role::Button
+                    | Role::Slider
+                    | Role::SpinButton
+                    | Role::CheckBox
+                    | Role::ComboBox
+                    | Role::TextInput
+                    | Role::PasswordInput
+                    | Role::Label
+            )
+        }) {
+            let rect = node.rect();
+            // The top bar is not part of the page.
+            if rect.min.y < 40.0 && rect.min.y > 0.0 {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= width,
+                "{lang:?}, {width} px: {:?} is cut: {rect:?}",
+                node.accesskit_node().label()
+            );
+        }
+        assert!(seen > 80, "only {seen} widgets were checked");
+    }
 }

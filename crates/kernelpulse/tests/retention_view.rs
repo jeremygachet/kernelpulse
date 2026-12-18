@@ -41,6 +41,22 @@ fn app_with_runner() -> (App, Arc<MockRunner>) {
     (app, runner)
 }
 
+/// Runs frames until the collector was told `n` times (a worker thread does it).
+fn wait_for_reloads(
+    harness: &mut egui_kittest::Harness<'static, App>,
+    runner: &MockRunner,
+    n: usize,
+) {
+    for _ in 0..200 {
+        harness.run();
+        if runner.reloads.load(Ordering::SeqCst) >= n {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), n);
+}
+
 #[test]
 fn selecting_preset_updates_fields() {
     let (app, _) = app_with_runner();
@@ -49,8 +65,10 @@ fn selecting_preset_updates_fields() {
 
     harness.get_by_label("Lightweight").click();
     harness.run();
+    harness.get_by_label("Shorten").click();
+    harness.run();
     assert_eq!(
-        harness.state().settings_draft.retention,
+        harness.state().settings.read().unwrap().retention,
         RetentionPolicy::preset(Preset::Light)
     );
     assert_eq!(harness.state().retention_ui.preset(), Preset::Light);
@@ -58,7 +76,7 @@ fn selecting_preset_updates_fields() {
     harness.get_by_label("Long-term").click();
     harness.run();
     assert_eq!(
-        harness.state().settings_draft.retention,
+        harness.state().settings.read().unwrap().retention,
         RetentionPolicy::preset(Preset::LongTerm)
     );
     assert_eq!(harness.state().retention_ui.preset(), Preset::LongTerm);
@@ -76,9 +94,11 @@ fn editing_a_field_switches_to_custom() {
     harness.run();
     harness.key_press(Key::ArrowUp);
     harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
 
     assert_ne!(
-        harness.state().settings_draft.retention,
+        harness.state().settings.read().unwrap().retention,
         RetentionPolicy::preset(Preset::Standard),
         "the field did not change"
     );
@@ -98,6 +118,8 @@ fn estimate_label_updates() {
     };
 
     harness.get_by_label("Lightweight").click();
+    harness.run();
+    harness.get_by_label("Shorten").click();
     harness.run();
     let light = estimate(&harness);
     harness.get_by_label("Long-term").click();
@@ -137,13 +159,14 @@ fn purge_calls_runner_once_after_confirm() {
     harness.get_by_label_contains("Purge now").click();
     harness.run();
     harness.get_by_label("Purge").click();
-    harness.run();
-    // The purge runs on a worker thread: give it time to start.
+    harness.step();
+    // The purge runs on a worker thread. Frame by frame: a spinner turns until it is over, and
+    // `run` waits for a screen that does not move.
     for _ in 0..200 {
-        if runner.runs.load(Ordering::SeqCst) > 0 {
+        harness.step();
+        if runner.runs.load(Ordering::SeqCst) > 0 && !harness.state().retention_ui.purging() {
             break;
         }
-        harness.run();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     harness.run();
@@ -158,18 +181,152 @@ fn purge_calls_runner_once_after_confirm() {
 }
 
 #[test]
-fn saving_settings_calls_reload() {
+fn a_changed_setting_tells_the_collector_once() {
+    let (app, runner) = app_with_runner();
+    let mut harness = common::harness(app);
+    harness.run();
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+
+    harness.get_by_label("Long-term").click();
+    wait_for_reloads(&mut harness, &runner, 1);
+    harness.run();
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keeping less history deletes data: it is confirmed first
+
+const SHRINK_WARNING: &str = "cannot be recovered";
+
+fn live_retention(harness: &egui_kittest::Harness<'static, App>) -> RetentionPolicy {
+    harness.state().settings.read().unwrap().retention.clone()
+}
+
+#[test]
+fn shortening_asks_first_and_says_what_shrinks() {
     let (app, runner) = app_with_runner();
     let mut harness = common::harness(app);
     harness.run();
 
-    // The button is at the bottom of the scrolled tab.
-    harness
-        .get_by_label_contains("Apply and save")
-        .scroll_to_me();
+    harness.get_by_label("Lightweight").click();
     harness.run();
-    harness.get_by_label_contains("Apply and save").click();
-    harness.run();
+    harness.get_by_label_contains(SHRINK_WARNING);
+    harness.get_by_label("System measures - Raw samples: from 24 h to 6 h");
+    harness.get_by_label("Size ceiling: from 300 MB to 100 MB");
+    assert_eq!(live_retention(&harness), RetentionPolicy::default());
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
 
-    assert_eq!(runner.reloads.load(Ordering::SeqCst), 1);
+    harness.get_by_label("Shorten").click();
+    harness.run();
+    assert!(harness.query_by_label_contains(SHRINK_WARNING).is_none());
+    assert_eq!(
+        live_retention(&harness),
+        RetentionPolicy::preset(Preset::Light)
+    );
+    wait_for_reloads(&mut harness, &runner, 1);
+}
+
+#[test]
+fn cancelling_a_shorter_retention_changes_nothing_and_shows_the_old_values() {
+    for escape in [false, true] {
+        let (app, runner) = app_with_runner();
+        let mut harness = common::harness(app);
+        harness.run();
+
+        harness.get_by_label("Lightweight").click();
+        harness.run();
+        if escape {
+            harness.key_press(Key::Escape);
+        } else {
+            harness.get_by_label("Cancel").click();
+        }
+        harness.run();
+
+        assert!(harness.query_by_label_contains(SHRINK_WARNING).is_none());
+        assert_eq!(live_retention(&harness), RetentionPolicy::default());
+        assert_eq!(
+            harness.state().settings_draft.retention,
+            RetentionPolicy::default(),
+            "the page still shows the refused values"
+        );
+        assert_eq!(harness.state().retention_ui.preset(), Preset::Standard);
+        assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// A real click lasts several frames: the window stays while the button is down.
+#[test]
+fn the_confirmation_takes_a_slow_click() {
+    let (app, _) = app_with_runner();
+    let mut harness = common::harness(app);
+    harness.run();
+    harness.get_by_label("Lightweight").click();
+    harness.run();
+    let ok = harness.get_by_label("Shorten").rect().center();
+    harness.hover_at(ok);
+    harness.run();
+    harness.drag_at(ok);
+    // One frame: a button held for too long is not a click.
+    harness.step();
+    harness.get_by_label_contains(SHRINK_WARNING);
+    harness.drop_at(ok);
+    harness.run();
+    assert!(harness.query_by_label_contains(SHRINK_WARNING).is_none());
+    assert_eq!(
+        live_retention(&harness),
+        RetentionPolicy::preset(Preset::Light)
+    );
+}
+
+#[test]
+fn lowering_the_ceiling_or_one_duration_asks_first() {
+    for (field, lower) in [("Size ceiling (MB)", "100"), ("Events (days)", "5")] {
+        let (app, _) = app_with_runner();
+        let mut harness = common::harness(app);
+        harness.run();
+        harness.get_by_label(field).focus();
+        harness.run();
+        harness.get_by_label(field).type_text(lower);
+        harness.run();
+        assert!(
+            harness.query_by_label_contains(SHRINK_WARNING).is_none(),
+            "{field}: asked before the field was left"
+        );
+        harness.key_press(Key::Enter);
+        harness.run();
+        harness.get_by_label_contains(SHRINK_WARNING);
+        assert_eq!(live_retention(&harness), RetentionPolicy::default());
+    }
+}
+
+#[test]
+fn keeping_more_history_does_not_ask() {
+    let (app, _) = app_with_runner();
+    let mut harness = common::harness(app);
+    harness.run();
+    harness.get_by_label("Long-term").click();
+    harness.run();
+    assert!(harness.query_by_label_contains(SHRINK_WARNING).is_none());
+    assert_eq!(
+        live_retention(&harness),
+        RetentionPolicy::preset(Preset::LongTerm)
+    );
+}
+
+/// Going back to the defaults may shorten the history too.
+#[test]
+fn restoring_the_history_defaults_asks_when_it_shortens() {
+    let (app, _) = app_with_runner();
+    app.settings.write().unwrap().retention = RetentionPolicy::preset(Preset::LongTerm);
+    let mut harness = common::harness(app);
+    harness.run();
+    harness
+        .get_by_label("Restore the default values: History")
+        .click();
+    harness.run();
+    harness.get_by_label_contains(SHRINK_WARNING);
+    harness.get_by_label("Shorten").click();
+    harness.run();
+    assert_eq!(live_retention(&harness), RetentionPolicy::default());
+    assert_eq!(harness.state().retention_ui.preset(), Preset::Standard);
 }
