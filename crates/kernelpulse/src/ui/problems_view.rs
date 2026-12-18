@@ -237,16 +237,10 @@ impl App {
                 rules.push(rule.clone());
             }
         });
-        // The anomalies the rule covers disappear right away; the analyzer drops them next.
-        let path = exe.display().to_string();
+        // The anomalies the rule covers disappear right away (a grouped alert loses only the
+        // covered programs); the analyzer drops them for good next cycle.
         if let Ok(mut g) = self.collector.shared.lock() {
-            let crate::ui::live::Shared {
-                history, analyzer, ..
-            } = &mut *g;
-            analyzer.active.retain(|a| {
-                let exe_of = history.procs.get(&a.pid).and_then(|s| s.exe.as_deref());
-                !(exe_of == Some(path.as_str()) && covered.covers(a.kind))
-            });
+            g.analyzer.hide_program(&covered);
         }
         Ok(())
     }

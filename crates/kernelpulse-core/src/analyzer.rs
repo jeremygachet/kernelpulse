@@ -755,6 +755,11 @@ struct Member {
     id: String,
     path: String,
     severity: Severity,
+    /// What the alert shows while this member is the one it stands for.
+    pid: Pid,
+    name: String,
+    start_time: u64,
+    message: String,
 }
 
 /// The new applications of one folder, seen within [`NEW_APP_GROUP_SECS`] of each other.
@@ -787,6 +792,9 @@ impl Group {
         if let Some(known) = self.members.iter_mut().find(|m| m.id == member.id) {
             // The same program again (its content changed): not a new program.
             known.severity = member.severity;
+            known.pid = member.pid;
+            known.start_time = member.start_time;
+            known.message = member.message;
             return;
         }
         self.total += 1;
@@ -802,6 +810,35 @@ impl Group {
             // An unsigned program takes the place of a signed one: it is never left out.
             *slot = member;
         }
+    }
+
+    /// Takes out the members `ignored` covers. Returns whether any is left; if so, `e` shows
+    /// the remaining ones: the latest member's process, the worst severity, and a message
+    /// counting only them.
+    fn forget(&mut self, e: &mut Episode, mut ignored: impl FnMut(&str) -> bool) -> bool {
+        let before = self.members.len();
+        self.members.retain(|m| !ignored(&m.path));
+        self.total = self.total.saturating_sub(before - self.members.len());
+        let Some(last) = self.members.last() else {
+            return false;
+        };
+        self.worst = self
+            .members
+            .iter()
+            .map(|m| m.severity)
+            .max()
+            .unwrap_or(last.severity);
+        e.exe = Some(last.path.clone());
+        e.start_time = last.start_time;
+        e.anomaly.pid = last.pid;
+        e.anomaly.name = last.name.clone();
+        e.anomaly.severity = self.worst;
+        e.anomaly.message = if self.total > 1 {
+            self.message()
+        } else {
+            last.message.clone()
+        };
+        true
     }
 
     /// The anomaly message: a header, then one path per line, the unsigned programs first, and
@@ -966,6 +1003,33 @@ impl Analyzer {
     fn is_ignored(&self, h: &History, pid: Pid, kind: AnomalyKind, rules: &[IgnoreRule]) -> bool {
         let exe = h.procs.get(&pid).and_then(|s| s.exe.as_deref());
         ignored_by(&*self.identity, self.os, exe, kind, rules)
+    }
+
+    /// Drops the episodes `ignored` covers, and from a group only the covered members.
+    fn prune(
+        episodes: &mut HashMap<EpisodeKey, Episode>,
+        mut ignored: impl FnMut(Option<&str>, AnomalyKind) -> bool,
+    ) {
+        episodes.retain(|_, e| {
+            let Some(mut g) = e.group.take() else {
+                return !ignored(e.exe.as_deref(), e.anomaly.kind);
+            };
+            let kind = e.anomaly.kind;
+            let left = g.forget(e, |path| ignored(Some(path), kind));
+            e.group = Some(g);
+            left
+        });
+    }
+
+    /// Hides at once what a new ignore rule covers, without waiting for the next cycle (which
+    /// drops it for good). The rule is matched on the path alone.
+    pub fn hide_program(&mut self, rule: &IgnoreRule) {
+        let os = self.os;
+        Self::prune(&mut self.episodes, |exe, kind| {
+            exe.is_some_and(|p| rule.path_matches(p, os)) && rule.covers(kind)
+        });
+        self.active = self.episodes.values().map(|e| e.anomaly.clone()).collect();
+        self.active.sort_by(by_importance);
     }
 
     /// Time of the cycle: the latest system sample.
@@ -1187,8 +1251,8 @@ impl Analyzer {
         if !cfg.ignore.is_empty() {
             let (identity, os) = (&*self.identity, self.os);
             found.retain(|d| !ignored_by(identity, os, d.exe.as_deref(), d.kind, &cfg.ignore));
-            self.episodes.retain(|_, e| {
-                !ignored_by(identity, os, e.exe.as_deref(), e.anomaly.kind, &cfg.ignore)
+            Self::prune(&mut self.episodes, |exe, kind| {
+                ignored_by(identity, os, exe, kind, &cfg.ignore)
             });
         }
 
@@ -1230,6 +1294,10 @@ impl Analyzer {
                     id: program_exe(self.os, Some(exe)).unwrap_or_default(),
                     path: exe.to_string(),
                     severity: a.severity,
+                    pid: a.pid,
+                    name: a.name.clone(),
+                    start_time,
+                    message: a.message.clone(),
                 };
                 kept.extend(self.record_group(now, a, start_time, (dir, dir_key), member));
                 continue;
@@ -3014,12 +3082,24 @@ mod tests {
                 assert_eq!(listed, i != ignored, "member {ignored}, tool {i}: {msg}");
             }
             let shown = running.iter().find(|p| p.pid == apps[0].pid).unwrap();
-            assert_ne!(shown.name, format!("tool-{ignored:03}"), "the PID shown is a remaining one");
+            assert_ne!(
+                shown.name,
+                format!("tool-{ignored:03}"),
+                "the PID shown is a remaining one"
+            );
             // It does not come back, neither by the next cycle nor by the watcher.
-            let again = vec![new_app(&running[ignored as usize], &Signature::Unsigned, rig.ts)];
+            let again = vec![new_app(
+                &running[ignored as usize],
+                &Signature::Unsigned,
+                rig.ts,
+            )];
             assert!(admit_new(&mut rig, running.clone(), again).is_empty());
             let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
-            assert!(apps[0].message.contains("2 new programs"), "{}", apps[0].message);
+            assert!(
+                apps[0].message.contains("2 new programs"),
+                "{}",
+                apps[0].message
+            );
         }
     }
 
@@ -3029,18 +3109,42 @@ mod tests {
         rig.cfg = ignore_tool(0);
         rig.step(5.0, running.clone());
         rig.cfg = settings_with(vec![
-            rule(&format!("{DEPS}/tool-000"), IgnoreBinding::Publisher("Acme Corp".into()), None),
-            rule(&format!("{DEPS}/tool-001"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+            rule(
+                &format!("{DEPS}/tool-000"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+            rule(
+                &format!("{DEPS}/tool-001"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
         ]);
         rig.step(5.0, running.clone());
         let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
         assert_eq!(apps.len(), 1);
-        assert!(!apps[0].message.contains("new programs"), "{}", apps[0].message);
+        assert!(
+            !apps[0].message.contains("new programs"),
+            "{}",
+            apps[0].message
+        );
         assert_eq!(apps[0].name, "tool-002");
         rig.cfg = settings_with(vec![
-            rule(&format!("{DEPS}/tool-000"), IgnoreBinding::Publisher("Acme Corp".into()), None),
-            rule(&format!("{DEPS}/tool-001"), IgnoreBinding::Publisher("Acme Corp".into()), None),
-            rule(&format!("{DEPS}/tool-002"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+            rule(
+                &format!("{DEPS}/tool-000"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+            rule(
+                &format!("{DEPS}/tool-001"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+            rule(
+                &format!("{DEPS}/tool-002"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
         ]);
         rig.step(5.0, running);
         assert!(rig.a.active.is_empty());
@@ -3054,7 +3158,11 @@ mod tests {
         rig.a.hide_program(&r);
         let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
         assert_eq!(apps.len(), 1);
-        assert!(apps[0].message.contains("2 new programs"), "{}", apps[0].message);
+        assert!(
+            apps[0].message.contains("2 new programs"),
+            "{}",
+            apps[0].message
+        );
         assert!(!apps[0].message.contains("tool-001"));
     }
 
