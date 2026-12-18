@@ -12,6 +12,8 @@ const EVERY_FLAG: &[&str] = &[
     "--install-autostart",
     "--uninstall-autostart",
     "--autostart-status",
+    "--uninstall",
+    "--purge-data",
     "--help",
     "--version",
     "-h",
@@ -57,7 +59,12 @@ fn help_lists_every_flag() {
 #[test]
 fn every_table_option_is_accepted_by_the_parser() {
     for opt in OPTIONS {
-        assert!(parse(&args(&[opt.flag])).is_ok(), "{}", opt.flag);
+        // `--purge-data` only means something next to `--uninstall`.
+        let line: &[&str] = match opt.flag {
+            "--purge-data" => &["--uninstall", "--purge-data"],
+            flag => &[flag],
+        };
+        assert!(parse(&args(line)).is_ok(), "{}", opt.flag);
         if let Some(short) = opt.short {
             assert!(parse(&args(&[short])).is_ok(), "{short}");
         }
