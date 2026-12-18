@@ -76,6 +76,8 @@ pub struct SystemSample {
     pub ts: f64,
     pub cpu: f32,
     pub mem_used: u64,
+    /// GPU use in percent; `None` when the machine had no source for it at that time.
+    pub gpu: Option<f32>,
 }
 
 /// Smallest time step (s) between two samples that is always treated as a continuous series.
@@ -146,6 +148,7 @@ impl History {
             ts,
             cpu: snap.system.cpu_total,
             mem_used: snap.system.mem_used,
+            gpu: snap.extras.gpu.as_ref().map(|g| g.total_pct),
         });
 
         // Number of direct children per PID.
@@ -244,6 +247,14 @@ impl History {
                 s.samples.pop_front();
             }
         }
+    }
+
+    /// The GPU curve over the window: `[time - origin, %]` for the samples that measured it.
+    pub fn gpu_points(&self, origin: f64) -> Vec<[f64; 2]> {
+        self.system
+            .iter()
+            .filter_map(|s| s.gpu.map(|g| [s.ts - origin, f64::from(g)]))
+            .collect()
     }
 
     pub fn series(&self, pid: Pid) -> Option<&ProcSeries> {

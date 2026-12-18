@@ -1562,6 +1562,7 @@ mod tests {
             ts: 100.0,
             cpu: 0.0,
             mem_used: 0,
+            gpu: None,
         });
         let events: Vec<_> = (0..5)
             .map(|i| ProcEvent {
@@ -1591,6 +1592,7 @@ mod tests {
             ts: 100.0,
             cpu: 0.0,
             mem_used: 0,
+            gpu: None,
         });
         let events: Vec<_> = (0..5)
             .map(|i| ProcEvent {

@@ -94,6 +94,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
                 format!("{} / {}", fmt_bytes(s.swap_used), fmt_bytes(s.swap_total)),
                 w,
             );
+            gpu_meter(ui, g, w);
             ui.add_space(4.0);
             ui.label(
                 RichText::new(tr!(
@@ -133,18 +134,42 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             ]
         })
         .collect();
+    let mut series = vec![
+        (tr!("process.plot.cpu"), cpu, Series::Cpu),
+        (tr!("process.plot.memory"), mem, Series::Memory),
+    ];
+    let gpu = g.history.gpu_points(now);
+    if !gpu.is_empty() {
+        series.push((tr!("process.plot.gpu"), gpu, Series::Gpu));
+    }
     time_plot(
         ui,
         "sys_plot",
         90.0,
-        vec![
-            (tr!("process.plot.cpu"), cpu, Series::Cpu),
-            (tr!("process.plot.memory"), mem, Series::Memory),
-        ],
+        series,
         Some(100.0),
         fmt_seconds_axis,
         |v| format!("{v:.0}%"),
     );
+}
+
+/// The GPU gauge of the header. Without a source it is empty and says "not measured": a gauge at
+/// zero would claim the GPU is idle.
+fn gpu_meter(ui: &mut egui::Ui, g: &Shared, width: f32) {
+    let usage = g.snapshot.extras.gpu.as_ref().map(|u| u.total_pct);
+    let (frac, text) = match usage {
+        Some(pct) => (pct / 100.0, format!("{}%", fmt_num(f64::from(pct), 1))),
+        None => (0.0, "—".to_string()),
+    };
+    let rects = meter(ui, tr!("process.meter.gpu"), frac, text, width);
+    if usage.is_none() {
+        ui.interact(
+            rects.bar.union(rects.value),
+            ui.scope_id().with("gpu_meter"),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(tr!("process.gpu.not_measured"));
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {

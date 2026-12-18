@@ -300,6 +300,10 @@ fn column_widths_follow_the_column_after_a_reorder() {
 /// Presses and releases `button` on the middle of the cell that reads `text`.
 fn click_on_label(harness: &mut Harness<'static, App>, text: &str, button: egui::PointerButton) {
     let pos = harness.get_by_label(text).rect().center();
+    click_at(harness, pos, button);
+}
+
+fn click_at(harness: &mut Harness<'static, App>, pos: egui::Pos2, button: egui::PointerButton) {
     harness.hover_at(pos);
     harness.run();
     for pressed in [true, false] {
@@ -335,7 +339,11 @@ fn click_on_the_name_of_a_group_expands_it() {
     app.group_by_program = true;
     let mut harness = common::harness(app);
     harness.run();
-    click_on_label(&mut harness, "Web Content (2)", egui::PointerButton::Primary);
+    let pos = harness
+        .get_by_label_contains("Web Content (2)")
+        .rect()
+        .center();
+    click_at(&mut harness, pos, egui::PointerButton::Primary);
     harness.get_by_label("822");
 }
 
@@ -401,7 +409,7 @@ fn group_pids_are_sorted_and_the_common_user_is_shown_once() {
 
 #[test]
 fn group_row_shows_pid_user_priority_and_state_of_its_instances() {
-    let mut harness = grouped_harness("");
+    let harness = grouped_harness("");
     harness.get_by_label("822, 823");
     harness.get_by_label("R, S");
     // The fixture gives every process priority 0 and the same user to both instances.
@@ -504,7 +512,12 @@ fn gpu_column_is_shown_by_default_and_unmeasured_values_are_dashes() {
 fn gpu_cell_without_source_says_not_measured() {
     let mut harness = common::harness(common::test_app(None));
     harness.run();
-    let pos = harness.query_all_by_label("—").next().expect("a cell").rect().center();
+    let pos = harness
+        .query_all_by_label("—")
+        .next()
+        .expect("a cell")
+        .rect()
+        .center();
     harness.hover_at(pos);
     harness.run_steps(4);
     harness.get_by_label_contains("Not measured");
@@ -516,49 +529,55 @@ fn gpu_column_shows_the_value_of_each_process() {
     with_gpu(&app, Some(usage(63.0, &[(801, 41.5), (610, 7.5)])));
     let mut harness = common::harness(app);
     harness.run();
-    harness.get_by_label_contains("41.5");
-    harness.get_by_label_contains("7.5");
+    for value in ["41.5", "7.5"] {
+        assert!(
+            harness.query_all_by_label_contains(value).count() >= 1,
+            "{value} is not shown"
+        );
+    }
     assert!(harness.query_by_label("—").is_none(), "a source is there");
 }
 
 #[test]
 fn gpu_column_sorts_in_both_directions() {
-    for desc in [true, false] {
+    let sorted = |desc: bool| {
         let mut app = common::test_app(None);
         with_gpu(&app, Some(usage(80.0, &[(801, 50.0), (610, 20.0)])));
         app.sort = SortKey::Gpu;
         app.sort_desc = desc;
         let mut harness = common::harness(app);
         harness.run();
-        let y = |name: &str| harness.get_by_label(name).rect().min.y;
-        let (first, second) = if desc { (801, 610) } else { (610, 801) };
-        let name = |pid| if pid == 801 { "firefox" } else { "gnome-shell" };
-        assert!(
-            y(name(first)) < y(name(second)),
-            "desc = {desc}: {} should come before {}",
-            name(first),
-            name(second)
-        );
-    }
+        harness
+    };
+    let harness = sorted(true);
+    let y = |name: &str| harness.get_by_label(name).rect().min.y;
+    assert!(y("firefox") < y("gnome-shell"), "most used first");
+    // Ascending: the processes that use no GPU lead, the busiest ones are far down the list.
+    let harness = sorted(false);
+    harness.get_by_label("systemd");
+    assert!(harness.query_by_label("firefox").is_none());
 }
 
 #[test]
 fn gpu_of_a_group_is_the_sum_of_its_instances_capped_at_100() {
     let app = common::test_app(None);
-    with_gpu(&app, Some(usage(90.0, &[(822, 10.0), (823, 15.5), (801, 60.0)])));
+    with_gpu(
+        &app,
+        Some(usage(90.0, &[(822, 10.0), (823, 15.5), (801, 60.0)])),
+    );
     let mut app = app;
     app.group_by_program = true;
     let mut harness = common::harness(app);
     harness.run();
-    harness.get_by_label_contains("25.5");
+    assert!(harness.query_all_by_label_contains("25.5").count() >= 1);
 
     let app = common::test_app(None);
-    with_gpu(&app, Some(usage(100.0, &[(822, 70.0), (823, 60.0)])));
+    with_gpu(&app, Some(usage(95.0, &[(822, 70.0), (823, 60.0)])));
     let mut app = app;
     app.group_by_program = true;
     let mut harness = common::harness(app);
     harness.run();
-    harness.get_by_label_contains("100.0");
+    assert!(harness.query_all_by_label_contains("100.0").count() >= 1);
 }
 
 #[test]

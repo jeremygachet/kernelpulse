@@ -50,8 +50,8 @@ fn meters_panel_height_is_bounded() {
     let height = kernelpulse::ui::meters_panel_height(&harness.ctx)
         .expect("the meters panel was not laid out");
     assert!(
-        height < 260.0,
-        "meters panel is {height} px tall for 8 cores, expected less than 260"
+        height < 280.0,
+        "meters panel is {height} px tall for 8 cores, expected less than 280 (the GPU gauge made the right column one row taller)"
     );
 }
 
