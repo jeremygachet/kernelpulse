@@ -16,6 +16,7 @@ use kernelpulse::ui::help::next_step::{ErrorKind, next_step};
 use kernelpulse::ui::live::{FallbackReason, LiveLink, LiveSource, SourceMode};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
+use kernelpulse_core::history::SystemSample;
 use kernelpulse_core::history::buffer::PendingRow;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::client::{IpcWriteControl, PeerPolicy};
@@ -296,6 +297,18 @@ fn no_pending_request_when_history_and_flush_section_are_hidden() {
     let mut app = app_on(&db, Tab::Processes, Lang::En);
     app.retention_ui.write_control = control.clone();
     app.history.set_pending_poll_every(Duration::ZERO);
+    // The samples in memory go back further than the write delay: the curves of the Processes
+    // tab need nothing from the buffer.
+    {
+        let mut shared = app.collector.shared.lock().unwrap();
+        shared.history.system = (0..=60)
+            .map(|i| SystemSample {
+                ts: common::FIXTURE_TS - 600.0 + f64::from(i) * 10.0,
+                cpu: 10.0,
+                mem_used: 1 << 30,
+            })
+            .collect();
+    }
     let mut harness = common::harness(app);
     for _ in 0..10 {
         new_sample(&mut harness);
@@ -332,12 +345,13 @@ fn status_poll_is_throttled_on_retention_view() {
         "asked more often than every 10 s"
     );
 
-    // Hidden section: no request, even once the delay has elapsed.
+    // Hidden section: no request, even once the delay has elapsed (the Processes tab has requests
+    // of its own, for its curves).
     harness
         .state_mut()
         .retention_ui
         .set_flush_poll_every(Duration::ZERO);
-    harness.state_mut().tab = Tab::Processes;
+    harness.state_mut().tab = Tab::Problems;
     for _ in 0..3 {
         new_sample(&mut harness);
     }

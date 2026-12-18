@@ -12,6 +12,7 @@ use std::rc::Rc;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use kernelpulse::ui::period::{CurveQuery, Source};
 use kernelpulse::ui::timeline::{TimelineData, TimelineEnv, TimelineOutput, TimelineState};
 use kernelpulse::ui::{self, timeline};
 use kernelpulse_core::config::{Os, ThemePref};
@@ -272,7 +273,7 @@ fn zoom_can_be_reset() {
 }
 
 #[test]
-fn from_store_builds_cpu_memory_and_disk_curves() {
+fn load_builds_cpu_memory_and_disk_curves() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut store = Store::open(&dir.path().join("history.sqlite3")).expect("store");
     let mem_total = 16u64 << 30;
@@ -301,7 +302,16 @@ fn from_store_builds_cpu_memory_and_disk_curves() {
             )
             .expect("record process");
     }
-    let d = TimelineData::from_store(&store, T0 - 10.0, T0 + 100.0, 10, mem_total, &[(1.0, 2.0)]);
+    let query = CurveQuery {
+        range: (T0 - 10.0, T0 + 100.0),
+        source: Source::Raw,
+        mem_total,
+        system_every: 10.0,
+        process_every: 10.0,
+        pending: None,
+        live: Vec::new(),
+    };
+    let d = TimelineData::load(&query, Some(&store)).expect("curves");
     assert_eq!(d.range, (T0 - 10.0, T0 + 100.0));
     assert!(!d.curves[0].is_empty());
     assert!(d.curves[0].iter().all(|p| (p[1] - 50.0).abs() < 1e-6));
@@ -314,5 +324,50 @@ fn from_store_builds_cpu_memory_and_disk_curves() {
         d.curves[3].is_empty(),
         "the network is not recorded in lot 1"
     );
-    assert_eq!(d.idle, vec![(1.0, 2.0)]);
+    assert!(d.idle.is_empty(), "nor are the idle periods");
+}
+
+#[test]
+fn tooltip_gives_no_value_inside_a_hole() {
+    let mut f = fixture(false, Vec::new(), CapStatus::Unavailable);
+    // Nothing recorded between 20 and 40 minutes; the pointer is over the memory panel.
+    let hole = (T0 + 1200.0, T0 + 2400.0);
+    for curve in &mut f.data.curves {
+        curve.retain(|p| p[0] <= hole.0 || p[0] >= hole.1);
+        let at = curve.partition_point(|p| p[0] <= hole.0);
+        if at > 0 {
+            curve.splice(at..at, [[hole.0, f64::NAN], [hole.1, f64::NAN]]);
+        }
+    }
+    let mut h = harness(f);
+    h.run();
+    let rect = chart_rect(&h);
+    h.hover_at(pos_at(rect, 0.2));
+    h.run();
+    assert!(
+        h.query_by_label_contains("Disk: ").is_some()
+            || h.query_by_label_contains("Memory: ").is_some()
+    );
+    h.hover_at(pos_at(rect, 0.5));
+    h.run();
+    h.get_by_label_contains("caused by firefox");
+    assert!(h.query_by_label_contains("Disk: ").is_none());
+    assert!(h.query_by_label_contains("Memory: ").is_none());
+}
+
+#[test]
+fn long_views_have_dates_on_the_axis() {
+    const DAY: f64 = 86_400.0;
+    assert_eq!(timeline::axis_label(true, T0, T0, 0, DAY), "14/11");
+    assert_eq!(
+        timeline::axis_label(true, T0, T0, 0, DAY / 2.0),
+        "14/11 22:13"
+    );
+    let mut f = fixture(true, Vec::new(), CapStatus::Unavailable);
+    f.data.range = (T0 - 30.0 * DAY, T0);
+    let mut h = harness(f);
+    h.run();
+    let dates =
+        h.query_all_by_label_contains("/11").count() + h.query_all_by_label_contains("/10").count();
+    assert!((3..=8).contains(&dates), "{dates} dates");
 }

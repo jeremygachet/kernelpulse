@@ -691,20 +691,24 @@ fn simple_dark() {
 
 #[test]
 fn timeline_is_not_loaded_before_the_first_real_sample() {
-    use kernelpulse::ui::simple::SimpleUi;
-    let db = common::temp_db_path();
-    let mut simple = SimpleUi::new();
+    use kernelpulse::ui::period::{Env, Period};
+    let mut app = default_app(verified());
+    let ctx = eframe::egui::Context::default();
     // The shared snapshot is still the default seed: no clock, no memory size.
-    simple.refresh_timeline(&db, 0.0, 0);
+    let env = Env::new(&app, Period::Hour, 0.0, 0);
+    app.simple
+        .refresh_timeline(&ctx, &mut app.period, &env, &[]);
     assert_eq!(
-        simple.timeline_range(),
+        app.simple.timeline_range(),
         None,
         "nothing must be loaded (nor remembered as loaded) for the 1970 seed"
     );
     // The first real sample arrives: the timeline loads for the real period, at once.
     let now = 1_700_000_000.0;
-    simple.refresh_timeline(&db, now, 8 * 1024 * 1024 * 1024);
-    assert_eq!(simple.timeline_range(), Some((now - 3600.0, now)));
+    let env = Env::new(&app, Period::Hour, now, 8 * 1024 * 1024 * 1024);
+    app.simple
+        .refresh_timeline(&ctx, &mut app.period, &env, &[]);
+    assert_eq!(app.simple.timeline_range(), Some((now - 3600.0, now)));
 }
 
 /// Fixture snapshot where `firefox` also runs from a second, different file (a look-alike).
