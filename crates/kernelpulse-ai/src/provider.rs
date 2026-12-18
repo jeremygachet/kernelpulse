@@ -7,10 +7,44 @@ use anyhow::Result;
 
 pub use kernelpulse_core::config::ProviderKind;
 
-/// An AI provider: sends a dossier to a model and returns its diagnosis.
+/// Who wrote a turn of the conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    /// The model.
+    Assistant,
+}
+
+/// One message of the conversation that follows the dossier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub role: Role,
+    pub text: String,
+}
+
+impl Turn {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            text: text.into(),
+        }
+    }
+
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self {
+            role: Role::Assistant,
+            text: text.into(),
+        }
+    }
+}
+
+/// An AI provider: sends a dossier and a conversation to a model and returns its next answer.
+/// Nothing is remembered between two calls: everything is sent each time.
 pub trait AiProvider: Send + Sync {
-    /// Sends `context` (the dossier) with `system` (the system prompt) and returns the report.
-    fn analyze(&self, system: &str, context: &str) -> Result<AiReport>;
+    /// Sends `dossier` as the first message, then `turns` in order, with `system` (the system
+    /// prompt). `turns` is empty for the first analysis; otherwise it starts with the model's
+    /// first answer, alternates, and ends with the user's question.
+    fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> Result<AiReport>;
     /// Checks that the provider is reachable and the credentials are accepted, as cheaply as
     /// possible. Returns a short description of what was reached (for example the model).
     fn test_connection(&self) -> Result<String>;
@@ -20,8 +54,22 @@ pub trait AiProvider: Send + Sync {
 pub struct AiReport {
     pub text: String,
     pub model: String,
+    /// The whole input, including what the provider read from its cache.
     pub input_tokens: u64,
     pub output_tokens: u64,
+}
+
+/// Input tokens of a Claude `usage` object. `input_tokens` alone leaves out what was read from or
+/// written to the prompt cache.
+pub(crate) fn claude_input_tokens(usage: Option<&serde_json::Value>) -> u64 {
+    [
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ]
+    .iter()
+    .filter_map(|key| usage?.get(key)?.as_u64())
+    .fold(0, u64::saturating_add)
 }
 
 /// Time limits of an HTTP provider. Production values are constants of each provider; tests

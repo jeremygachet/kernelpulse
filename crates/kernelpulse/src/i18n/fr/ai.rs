@@ -1,8 +1,33 @@
 //! French catalog, domain `ai`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("ai.copy", "Copier le rapport"),
-    ("ai.dossier", "Dossier transmis au modèle"),
+    ("ai.analyze", "Analyser {name}"),
+    (
+        "ai.answer",
+        "Réponse — {model} — {input} jetons en entrée / {output} en sortie",
+    ),
+    ("ai.ask", "Poser une autre question sur {name}"),
+    (
+        "ai.ask_disabled",
+        "Écrivez d'abord une question. Le fournisseur doit être configuré dans Paramètres, Analyse IA.",
+    ),
+    ("ai.brief", "En bref"),
+    ("ai.copy", "Copier la réponse"),
+    ("ai.copy_code", "Copier"),
+    (
+        "ai.cost",
+        "Question {n} sur {max}. Chaque question renvoie le dossier et toute la conversation (≈ {tokens} jetons) : le coût augmente à chaque fois.",
+    ),
+    ("ai.details", "Détails"),
+    ("ai.dossier", "Voir ce qui sera envoyé (≈ {n} jetons)"),
+    (
+        "ai.dossier_note",
+        "Voici le dossier complet, mis en forme pour la lecture : les balises techniques autour des valeurs copiées de votre ordinateur sont remplacées par un surlignage. KernelPulse y ajoute ses consignes fixes et, après la première analyse, la conversation. « Texte exact » montre tout, tel que c'est envoyé.",
+    ),
+    (
+        "ai.ended",
+        "Ce processus est terminé. Le dossier le décrit tel qu'il était.",
+    ),
     (
         "ai.error.cli_failed",
         "La commande Claude Code a échoué : {detail}",
@@ -41,11 +66,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ai.gone",
         "Le processus {pid} n'existe plus. Choisissez un autre processus dans le tableau.",
     ),
+    ("ai.intro", "Fournisseur : {provider}."),
     (
-        "ai.intro",
-        "Fournisseur : {provider}. Rien n'est envoyé sans votre clic : le dossier transmis est affiché ci-dessous, secrets de la ligne de commande et noms d'utilisateur masqués.",
+        "ai.limit",
+        "La limite de {max} questions est atteinte : chaque question renvoie toute la conversation, ce qui coûte de plus en plus cher. Cliquez sur « Nouvelle analyse » pour continuer.",
     ),
     ("ai.model_default", "par défaut"),
+    ("ai.new_analysis", "Nouvelle analyse"),
+    (
+        "ai.new_analysis_hint",
+        "Relit les mesures actuelles et vide la conversation. N'envoie rien.",
+    ),
     (
         "ai.no_cli",
         "Claude Code n'est pas installé. Installez-le ou choisissez un autre fournisseur dans Paramètres, Analyse IA.",
@@ -58,26 +89,41 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ai.pick",
         "Choisissez un processus : clic droit dans la table puis « Analyser avec l'IA », ou bouton du panneau de détail.",
     ),
-    ("ai.prepare", "Préparer / rafraîchir le dossier"),
-    ("ai.question", "Question (facultatif) :"),
+    ("ai.preparing", "Préparation du dossier…"),
     (
         "ai.question_hint",
         "ex. Pourquoi consomme-t-il autant de mémoire depuis ce matin ?",
     ),
+    ("ai.refresh", "Rafraîchir le dossier"),
     (
         "ai.report",
         "Rapport pour {who} — {model} — {input} jetons en entrée / {output} en sortie",
     ),
     ("ai.running", "Analyse en cours… {n} s"),
-    ("ai.send", "Envoyer pour analyse"),
+    ("ai.send", "Envoyer"),
     (
         "ai.send_disabled",
-        "Préparez d'abord le dossier, et configurez le fournisseur dans Paramètres, Analyse IA.",
+        "Le dossier doit être prêt et le fournisseur configuré dans Paramètres, Analyse IA.",
     ),
+    ("ai.sent.answer", "Réponse précédente"),
+    ("ai.sent.dossier", "Dossier"),
+    ("ai.sent.instructions", "Consignes de KernelPulse"),
+    ("ai.sent.question", "Votre question"),
+    ("ai.suggest.close", "Puis-je le fermer sans risque ?"),
+    ("ai.suggest.memory", "Pourquoi autant de mémoire ?"),
+    ("ai.suggest.startup", "Comment l'empêcher de démarrer ?"),
+    (
+        "ai.suggestion_hint",
+        "Remplit la zone de question. N'envoie rien.",
+    ),
+    ("ai.suggestions", "Suggestions :"),
     ("ai.target", "Cible : {label}"),
     (
         "ai.thread_stopped",
         "l'analyse s'est arrêtée de façon inattendue",
     ),
     ("ai.title", "Analyse IA d'un processus"),
+    ("ai.view.exact", "Texte exact"),
+    ("ai.view.readable", "Lisible"),
+    ("ai.you", "Vous"),
 ];

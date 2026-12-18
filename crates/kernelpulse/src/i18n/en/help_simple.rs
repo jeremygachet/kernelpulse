@@ -77,7 +77,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.ai_thread_stopped",
-        "Click Send for analysis again.",
+        "Send your request again.",
     ),
     (
         "help_simple.next.ai_timeout",

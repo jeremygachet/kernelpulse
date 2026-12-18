@@ -6,8 +6,8 @@
 //! instructions or fake delimiters. Each such value is flattened, truncated, stripped of any
 //! delimiter lookalike and fenced in a block
 //! (`<<<UNTRUSTED_DATA kind=...>>> ... <<<END_UNTRUSTED_DATA>>>`); the text around the blocks is
-//! the program's own template. The free question of the user is the one trusted input: it sits
-//! outside the blocks, in the `USER_QUESTION` section.
+//! the program's own template. The questions of the user are the one trusted input: they are never
+//! part of the dossier, which stays the same for a whole conversation.
 
 use std::fmt::Write as _;
 
@@ -21,6 +21,7 @@ use kernelpulse_core::model::{
 };
 use kernelpulse_core::text::is_hidden;
 
+use crate::provider::{Role, Turn};
 use crate::redact::{redact_args, redact_home};
 
 /// Opening marker of an untrusted block (followed by ` kind=...>>>`).
@@ -88,6 +89,71 @@ fn untrusted_block_max(kind: &str, value: &str, max_chars: usize) -> String {
         sanitize(kind, 40),
         sanitize(value, max_chars)
     )
+}
+
+/// A question typed by the user, ready to be sent: trimmed, with any delimiter lookalike broken so
+/// that it cannot forge a data block.
+pub fn question(typed: &str) -> String {
+    neutralize_delimiters(typed.trim())
+}
+
+/// The dossier and the conversation as one text, for a provider that takes a single message. The
+/// answers of the model may quote process data, so they are fenced like it (their line breaks are
+/// kept); the questions of the user sit outside the blocks, each in a `USER_QUESTION` section.
+pub fn transcript(dossier: &str, turns: &[Turn]) -> String {
+    let mut out = dossier.to_string();
+    for turn in turns {
+        match turn.role {
+            Role::User => {
+                let _ = write!(out, "\n## USER_QUESTION\n{}\n", question(&turn.text));
+            }
+            Role::Assistant => {
+                let text: String = turn
+                    .text
+                    .chars()
+                    .map(|c| if c != '\n' && is_hidden(c) { ' ' } else { c })
+                    .collect();
+                let _ = write!(
+                    out,
+                    "\n## YOUR_EARLIER_ANSWER\n{BLOCK_OPEN} kind=earlier_answer>>>\n{}\n{BLOCK_CLOSE}\n",
+                    neutralize_delimiters(&text)
+                );
+            }
+        }
+    }
+    out
+}
+
+/// A piece of a dossier line, for a readable display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Segment<'a> {
+    /// Text written by the program.
+    Template(&'a str),
+    /// A value copied from the computer, without its markers.
+    Data(&'a str),
+}
+
+/// Splits a dossier line at its markers. Only the markers are dropped; a line whose markers are
+/// not well formed comes back whole.
+pub fn segments(line: &str) -> Vec<Segment<'_>> {
+    fn split(line: &str) -> Option<Vec<Segment<'_>>> {
+        let mut out = Vec::new();
+        let mut rest = line;
+        while let Some((before, after)) = rest.split_once(BLOCK_OPEN) {
+            let (_, after) = after.split_once(">>> ")?;
+            let (value, after) = after.split_once(BLOCK_CLOSE)?;
+            if !before.is_empty() {
+                out.push(Segment::Template(before));
+            }
+            out.push(Segment::Data(value.trim_end()));
+            rest = after;
+        }
+        if !rest.is_empty() {
+            out.push(Segment::Template(rest));
+        }
+        Some(out)
+    }
+    split(line).unwrap_or_else(|| vec![Segment::Template(line)])
 }
 
 fn fmt_bytes_en(b: u64) -> String {
@@ -169,7 +235,6 @@ pub struct ContextInput<'a> {
     pub past_anomalies: Vec<StoredAnomaly>,
     /// Number of starts of the program over the last 24 h (persistent history).
     pub starts_24h: Option<i64>,
-    pub user_question: String,
 }
 
 fn safe_path(p: &str) -> String {
@@ -212,13 +277,6 @@ pub fn build(i: &ContextInput) -> String {
     let mut o = String::new();
 
     let _ = writeln!(o, "# Process dossier (PID {})\n", p.pid);
-    // The one trusted input. The markers inside it are still broken so that it cannot forge a
-    // data block.
-    let question = neutralize_delimiters(i.user_question.trim());
-    if !question.is_empty() {
-        let _ = writeln!(o, "## USER_QUESTION\n{question}\n");
-    }
-
     let _ = writeln!(o, "## System");
     let os = if s.os_name.is_empty() {
         std::env::consts::OS
@@ -433,7 +491,6 @@ mod tests {
             active_anomalies: vec![],
             past_anomalies: past,
             starts_24h: None,
-            user_question: String::new(),
         }
     }
 

@@ -24,7 +24,7 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Builds the provider selected by `settings.ai_provider`. Keys come from `store`, then from
 /// `env`. `lang` is accepted for the callers' convenience; the answer language is carried by
-/// the system prompt they pass to `analyze`.
+/// the system prompt they pass to `converse`.
 pub fn build(
     settings: &Settings,
     store: &dyn SecretStore,

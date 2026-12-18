@@ -1,7 +1,8 @@
 //! Claude Code CLI provider.
 //!
-//! Runs `claude -p` as a child process: the dossier goes to its standard input (never on the
-//! command line), every tool and MCP server is disabled, it runs from an empty scratch directory
+//! Runs `claude -p` as a child process: the dossier and the conversation so far go to its standard
+//! input (never on the command line; the CLI keeps no session, so everything is sent each time),
+//! every tool and MCP server is disabled, it runs from an empty scratch directory
 //! so no project `CLAUDE.md` is picked up, and on timeout the whole process tree is killed.
 //! No shell is involved (a Windows `.cmd` shim is started through `cmd /C` with fixed arguments
 //! only: the system prompt is handed over as a file in the scratch directory, never as text on
@@ -17,7 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use kernelpulse_core::platform::child_kill;
 
-use crate::provider::{AiError, AiProvider, AiReport};
+use crate::context::transcript;
+use crate::provider::{AiError, AiProvider, AiReport, Turn, claude_input_tokens};
 
 /// Largest output accepted from the CLI (bytes).
 const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
@@ -160,7 +162,7 @@ impl ClaudeCliProvider {
 }
 
 impl AiProvider for ClaudeCliProvider {
-    fn analyze(&self, system: &str, context: &str) -> Result<AiReport> {
+    fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> Result<AiReport> {
         let scratch = ScratchDir::create()?;
         // The command runs inside the scratch directory: a fixed relative name keeps every
         // argument constant.
@@ -177,7 +179,7 @@ impl AiProvider for ClaudeCliProvider {
             "--system-prompt-file",
             SYSTEM_FILE,
         ];
-        let out = self.run(&args, context, scratch.path())?;
+        let out = self.run(&args, &transcript(dossier, turns), scratch.path())?;
         parse_output(&out)
     }
 
@@ -198,18 +200,15 @@ fn parse_output(out: &str) -> Result<AiReport> {
     if v.get("is_error").and_then(|e| e.as_bool()) == Some(true) {
         return Err(AiError::CliFailed(sanitize(text, Path::new(""))).into());
     }
-    let tokens = |key: &str| {
-        v.get("usage")
-            .and_then(|u| u.get(key))
-            .and_then(|n| n.as_u64())
-            .unwrap_or(0)
-    };
     let model = main_model(&v).unwrap_or_else(|| "claude-code".to_string());
     Ok(AiReport {
         text: text.to_string(),
         model,
-        input_tokens: tokens("input_tokens"),
-        output_tokens: tokens("output_tokens"),
+        input_tokens: claude_input_tokens(v.get("usage")),
+        output_tokens: v
+            .pointer("/usage/output_tokens")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0),
     })
 }
 

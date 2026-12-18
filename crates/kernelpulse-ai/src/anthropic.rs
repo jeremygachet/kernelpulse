@@ -3,7 +3,9 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::provider::{AiError, AiProvider, AiReport, Timeouts, http};
+use crate::provider::{
+    AiError, AiProvider, AiReport, Role, Timeouts, Turn, claude_input_tokens, http,
+};
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
@@ -39,7 +41,24 @@ impl AnthropicProvider {
         }
     }
 
-    fn request_body(&self, system_prompt: &str, context: &str) -> Value {
+    /// The dossier is the same for the whole conversation, so it is the cached prefix: the next
+    /// questions read it from the cache (within its lifetime) instead of paying for it again.
+    fn request_body(&self, system_prompt: &str, dossier: &str, turns: &[Turn]) -> Value {
+        let mut messages = vec![json!({
+            "role": "user",
+            "content": [{
+                "type": "text",
+                "text": dossier,
+                "cache_control": { "type": "ephemeral" },
+            }],
+        })];
+        messages.extend(turns.iter().map(|turn| {
+            let role = match turn.role {
+                Role::User => "user",
+                Role::Assistant => "assistant",
+            };
+            json!({ "role": role, "content": turn.text })
+        }));
         json!({
             "model": self.model,
             "max_tokens": 16000,
@@ -47,7 +66,7 @@ impl AnthropicProvider {
             "output_config": { "effort": self.effort },
             "fallbacks": "default",
             "system": system_prompt,
-            "messages": [{ "role": "user", "content": context }],
+            "messages": messages,
         })
     }
 
@@ -99,10 +118,7 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        input_tokens: v
-            .pointer("/usage/input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
+        input_tokens: claude_input_tokens(v.get("usage")),
         output_tokens: v
             .pointer("/usage/output_tokens")
             .and_then(Value::as_u64)
@@ -118,8 +134,8 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
 }
 
 impl AiProvider for AnthropicProvider {
-    fn analyze(&self, system_prompt: &str, context: &str) -> Result<AiReport> {
-        let body = self.post(&self.request_body(system_prompt, context))?;
+    fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> Result<AiReport> {
+        let body = self.post(&self.request_body(system, dossier, turns))?;
         parse_response(&body)
     }
 
@@ -223,10 +239,10 @@ mod tests {
                 global: Duration::from_secs(600),
             },
         );
-        let b = p.request_body("sys", "ctx");
+        let b = p.request_body("sys", "ctx", &[]);
         assert_eq!(b["thinking"]["type"], "adaptive");
         assert_eq!(b["output_config"]["effort"], "high");
         assert_eq!(b["fallbacks"], "default");
-        assert_eq!(b["messages"][0]["content"], "ctx");
+        assert_eq!(b["messages"][0]["content"][0]["text"], "ctx");
     }
 }

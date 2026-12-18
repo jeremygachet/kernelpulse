@@ -2,7 +2,8 @@
 //!
 //! 1. [`context::build`] assembles a text dossier (identity, redacted command line, history,
 //!    anomalies); the user sees it before anything is sent.
-//! 2. An [`AiProvider`] sends it to the model and returns a Markdown diagnosis.
+//! 2. An [`AiProvider`] sends it to the model, with the turns of the conversation so far, and
+//!    returns the next answer in Markdown. The first one is a short sheet ([`sheet`]).
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +16,7 @@ pub mod keys;
 pub mod prompt;
 pub mod provider;
 pub mod redact;
+pub mod sheet;
 
 pub use prompt::system_prompt;
-pub use provider::{AiError, AiProvider, AiReport, ProviderKind, Timeouts};
+pub use provider::{AiError, AiProvider, AiReport, ProviderKind, Role, Timeouts, Turn};
