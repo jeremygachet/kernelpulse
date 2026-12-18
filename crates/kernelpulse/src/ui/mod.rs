@@ -3,6 +3,7 @@
 pub mod about;
 mod ai_view;
 pub mod app_icon;
+pub mod collector_start;
 pub mod columns;
 pub mod confirm;
 pub mod details_panel;
@@ -233,6 +234,8 @@ pub struct App {
     /// Where the identity (publisher, signature, icon) of a program comes from (shared with the
     /// simple mode's lookup worker and the signature checks of the problems tab).
     identity_provider: Arc<dyn simple::IdentityProvider>,
+    /// The banner of an absent collector, and the start of the collector.
+    pub collector_start: collector_start::CollectorStart,
     /// The first-launch "not an antivirus" notice is open.
     notice_open: bool,
     /// The About window is open.
@@ -278,6 +281,7 @@ impl App {
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
+        app.set_collector_control(Box::new(collector_start::SystemCollector::new()));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -336,6 +340,7 @@ impl App {
         app.simple.utc_offset_secs = 0;
         // Identities are looked up inline: the first frame does not depend on a worker thread.
         app.simple.identity_lookup_inline = true;
+        app.collector_start.inline = true;
         app
     }
 
@@ -389,6 +394,10 @@ impl App {
             simple: simple::SimpleUi::new(),
             // Tests never read the files of the machine; `App::new` installs the system one.
             identity_provider: Arc::new(simple::PlainIdentity),
+            // Tests never start a program; `App::new` installs the system control.
+            collector_start: collector_start::CollectorStart::new(Arc::new(
+                collector_start::NoCollectorControl,
+            )),
             notice_open: !notice_seen,
             about_open: false,
             help: help::HelpUi::default(),
@@ -441,6 +450,11 @@ impl App {
         self.identity_provider = Arc::from(provider);
         self.simple
             .set_identity_provider(self.identity_provider.clone());
+    }
+
+    /// Replaces what starts the collector and knows its automatic start (tests script it).
+    pub fn set_collector_control(&mut self, control: Box<dyn collector_start::CollectorControl>) {
+        self.collector_start.set_control(Arc::from(control));
     }
 
     /// The interface mode: the chosen one; the simple mode until the user has chosen.
@@ -622,18 +636,20 @@ impl App {
     }
 
     /// Banner shown when the interface samples by itself: the reason decides the text, and a
-    /// refused collector is a stronger warning than an absent one or one of another version.
+    /// refused collector is a stronger warning than an absent one or one of another version. An
+    /// absent one can be started from there.
     fn source_banner(&mut self, ui: &mut egui::Ui) {
         let mode = self
             .collector
             .shared
             .lock()
             .map_or(SourceMode::Fixed, |s| s.mode);
+        self.collector_start.update(ui.ctx(), mode, &self.db_path);
         let (level, text) = match mode {
-            SourceMode::InProcess(FallbackReason::NoCollector) => (
-                theme::Level::Warn,
-                tr!("common.banner.collector_absent").to_string(),
-            ),
+            SourceMode::InProcess(FallbackReason::NoCollector) => {
+                egui::Panel::top("source_banner").show(ui, |ui| self.collector_start.show(ui));
+                return;
+            }
             SourceMode::InProcess(FallbackReason::PeerRejected) => (
                 theme::Level::Crit,
                 tr!("common.banner.collector_rejected").to_string(),

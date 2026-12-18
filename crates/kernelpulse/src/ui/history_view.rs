@@ -292,15 +292,20 @@ fn pending_notes(ui: &mut egui::Ui, pending: Option<&Result<PendingRows, String>
     }
 }
 
-/// Nothing recorded yet: what is missing, and the exact command to copy. Nothing is started
-/// from here.
-fn empty_history(ui: &mut egui::Ui) {
+/// Nothing recorded yet: what is missing, and how to start the collector: the exact command to
+/// copy while it does not start with the session (`advise_autostart`), the button of the banner
+/// otherwise. Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui, advise_autostart: bool) {
     ui.add_space(8.0);
     ui.label(format!(
         "{} {}",
         Level::Info.icon(),
         tr!("history.empty.title")
     ));
+    if !advise_autostart {
+        ui.label(tr!("history.empty.start"));
+        return;
+    }
     ui.label(tr!("history.empty.command"));
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true));
@@ -319,6 +324,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or((0, 0.0));
     let db_path = app.db_path.clone();
     let control = app.retention_ui.write_control.clone();
+    let advise_autostart = app.collector_start.advise_autostart();
     let h = &mut app.history;
     let pending_changed = h.poll_pending(&control, sample_ts, ui.ctx());
     // Automatic reload every 15 s, and when new waiting rows arrived.
@@ -366,7 +372,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         pending_notes(ui, h.pending.as_ref());
         if h.is_empty() {
-            empty_history(ui);
+            empty_history(ui, advise_autostart);
             return;
         }
 

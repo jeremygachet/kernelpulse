@@ -9,6 +9,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("timeline.empty.copy", "Copy the command"),
     (
+        "timeline.empty.start",
+        "If the collector is stopped, \"Start the collector\" is at the top of the window.",
+    ),
+    (
         "timeline.empty.title",
         "No history yet: the collector is not running.",
     ),

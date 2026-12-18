@@ -2,13 +2,39 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     (
+        "common.banner.autostart_advice",
+        "Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
+    ),
+    (
         "common.banner.collector_absent",
-        "Collecteur absent : historique non enregistré. Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
+        "Collecteur absent : historique non enregistré.",
     ),
     (
         "common.banner.collector_rejected",
         "Collecteur refusé : programme inattendu. Mode local sans historique. Un autre programme répond à la place du collecteur : fermez-le, ou réinstallez KernelPulse depuis sa page officielle, puis relancez KernelPulse.",
     ),
+    (
+        "common.banner.last_record",
+        "Dernier enregistrement : {time}.",
+    ),
+    ("common.banner.start", "Démarrer le collecteur"),
+    (
+        "common.banner.start_exited",
+        "Le collecteur a été lancé mais s'est arrêté aussitôt (code {code}).",
+    ),
+    (
+        "common.banner.start_failed",
+        "Le collecteur n'a pas pu être lancé : {detail}.",
+    ),
+    (
+        "common.banner.start_missing",
+        "Le collecteur est introuvable dans le dossier de KernelPulse.",
+    ),
+    (
+        "common.banner.start_no_answer",
+        "Le collecteur a été lancé mais ne répond pas.",
+    ),
+    ("common.banner.starting", "Démarrage du collecteur\u{2026}"),
     (
         "common.banner.version_mismatch",
         "Le collecteur en cours d'exécution est d'une autre version de KernelPulse : mode local, courbes d'historique issues de la base seule.",
@@ -87,6 +113,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.menu.terminate_tree",
         "Terminer le processus et ses enfants",
+    ),
+    (
+        "common.next.collector_missing",
+        "Réinstallez KernelPulse depuis sa page officielle : kernelpulse-collector doit être dans le même dossier que KernelPulse.",
+    ),
+    (
+        "common.next.collector_start_failed",
+        "Réessayez. Si l'échec persiste, le fichier collector.log, dans le dossier de l'historique, en donne la cause.",
     ),
     (
         "common.next.collector_version",

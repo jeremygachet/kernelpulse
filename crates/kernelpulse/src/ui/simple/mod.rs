@@ -34,7 +34,8 @@ use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Snapshot;
 
 /// The command that makes the collector start with the user's session. The interface shows it
-/// and copies it; it never runs it (the interface starts no program).
+/// and copies it; it never runs it (the only program the interface starts is the collector, see
+/// `ui/collector_start.rs`).
 pub const AUTOSTART_COMMAND: &str = "kernelpulse-collector --install-autostart";
 
 /// Period shown by the timeline of the simple mode.
@@ -448,6 +449,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
 
+    let advise_autostart = app.collector_start.advise_autostart();
     let mut clicked: Option<String> = None;
     let mut kill: Option<AppRow> = None;
     egui::CentralPanel::default().show(ui, |ui| {
@@ -472,7 +474,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
         let no_history = simple.data.curves.iter().all(Vec::is_empty);
         if no_history && !matches!(mode, SourceMode::Collector) {
-            empty_history(ui);
+            empty_history(ui, advise_autostart);
         }
         timeline::show(ui, &mut simple.timeline, &simple.data, &env);
         ui.add_space(8.0);
@@ -530,14 +532,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     apply_pending_ignore(app, ui.ctx(), lang);
 }
 
-/// Empty timeline while no collector records: what is missing, and the exact command to copy.
-/// Nothing is started from here.
-fn empty_history(ui: &mut egui::Ui) {
+/// Empty timeline while no collector records: what is missing, and how to start the collector:
+/// the exact command to copy while it does not start with the session (`advise_autostart`), the
+/// button of the banner otherwise. Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui, advise_autostart: bool) {
     ui.label(format!(
         "{} {}",
         Level::Info.icon(),
         tr!("timeline.empty.title")
     ));
+    if !advise_autostart {
+        ui.label(tr!("timeline.empty.start"));
+        ui.add_space(4.0);
+        return;
+    }
     ui.label(tr!("timeline.empty.command"));
     ui.horizontal(|ui| {
         ui.add(
