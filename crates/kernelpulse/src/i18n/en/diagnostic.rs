@@ -282,8 +282,20 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Not supported on this operating system",
     ),
     (
+        "diagnostic.reason.records_partly_refused",
+        "Windows refuses to show some of its records",
+    ),
+    (
+        "diagnostic.reason.some_apps_unmatched",
+        "A few Windows apps cannot be linked to their program",
+    ),
+    (
         "diagnostic.reason.through_sound_server",
         "Through a sound server, the server is shown instead of the program",
+    ),
+    (
+        "diagnostic.reason.through_video_devices",
+        "Seen through open video devices, which are not always cameras; programs of other users need administrator rights",
     ),
     ("diagnostic.reason.unknown", "Reason {key}"),
     ("diagnostic.refresh", "Read again"),

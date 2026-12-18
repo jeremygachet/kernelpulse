@@ -1,6 +1,8 @@
 //! The only module of the workspace that may contain `unsafe` code (the crate root allows it
 //! here and denies it everywhere else). Every `unsafe` block carries a `// SAFETY:` comment.
 
+#[cfg(windows)]
+pub mod app_roots;
 pub mod child_kill;
 #[cfg(windows)]
 pub mod consent;

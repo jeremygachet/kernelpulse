@@ -34,6 +34,9 @@ pub const REASON_KEYS: &[&str] = &[
     "no_access_records",
     "no_device_detected",
     "through_sound_server",
+    "through_video_devices",
+    "some_apps_unmatched",
+    "records_partly_refused",
 ];
 
 /// What the platform offers right now; injectable so the logic is testable on any OS.

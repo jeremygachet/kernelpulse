@@ -1,16 +1,19 @@
-//! Windows keeps, per user, when each application last used the camera, the microphone or the
-//! location (the "recent activity" of the privacy settings). Read only, without administrator
-//! rights.
+//! Windows keeps when each application last used the camera, the microphone or the location (the
+//! "recent activity" of the privacy settings): one store per user, one for the whole machine.
+//! Read only, without administrator rights.
 
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_KEY_DELETED, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
+    ERROR_SUCCESS,
+};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_QWORD, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-    RegOpenKeyExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_QWORD, RegCloseKey,
+    RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
 
-/// The records of the current user, below `HKEY_CURRENT_USER`.
+/// The records, below either hive.
 pub const CONSENT_STORE: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
 
@@ -31,21 +34,52 @@ pub struct ConsentRecord {
     pub stop: Option<u64>,
 }
 
+/// Whose records to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hive {
+    User,
+    /// Mostly services.
+    Machine,
+}
+
+/// What one store says about one capability.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// `None` when the store has nothing on this capability, or refuses to tell.
+    pub records: Option<Vec<ConsentRecord>>,
+    /// Something was refused: the records are missing or incomplete.
+    pub refused: bool,
+}
+
+/// Error code of the registry.
+type Refused = u32;
+
+/// Result of a registry call: `None` when the key or the value does not exist.
+fn existing(rc: u32) -> Result<Option<()>, Refused> {
+    match rc {
+        ERROR_SUCCESS => Ok(Some(())),
+        // A key can disappear while it is being read.
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_KEY_DELETED => Ok(None),
+        _ => Err(rc),
+    }
+}
+
 /// An open registry key, closed on drop.
 struct Key(HKEY);
 
 impl Key {
-    fn open(parent: HKEY, path: &str) -> Option<Self> {
+    /// `None` when there is no such key.
+    fn open(parent: HKEY, path: &str) -> Result<Option<Self>, Refused> {
         let path = wide(path);
         let mut key: HKEY = null_mut();
         // SAFETY: `path` is a NUL-terminated UTF-16 string that outlives the call and `key` is a
         // valid out-pointer; `parent` is a predefined key or a key this module keeps open.
         let rc = unsafe { RegOpenKeyExW(parent, path.as_ptr(), 0, KEY_READ, &mut key) };
-        (rc == ERROR_SUCCESS).then_some(Self(key))
+        Ok(existing(rc)?.map(|()| Self(key)))
     }
 
     /// Name of the sub-key number `index`, `None` after the last one.
-    fn child(&self, index: u32) -> Option<String> {
+    fn child(&self, index: u32) -> Result<Option<String>, Refused> {
         let mut name = [0u16; MAX_KEY_NAME];
         let mut len = name.len() as u32;
         // SAFETY: the key is open; `name` is owned here and its capacity is passed in `len`,
@@ -63,11 +97,15 @@ impl Key {
                 null_mut(),
             )
         };
-        (rc == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&name[..len as usize]))
+        match rc {
+            ERROR_SUCCESS => Ok(Some(String::from_utf16_lossy(&name[..len as usize]))),
+            ERROR_NO_MORE_ITEMS => Ok(None),
+            _ => Err(rc),
+        }
     }
 
-    /// The 64-bit value `value` of this key.
-    fn qword(&self, value: &str) -> Option<u64> {
+    /// The 64-bit value `value` of this key, `None` when it has none.
+    fn qword(&self, value: &str) -> Result<Option<u64>, Refused> {
         let value = wide(value);
         let mut data = 0u64;
         let mut size = std::mem::size_of::<u64>() as u32;
@@ -85,24 +123,38 @@ impl Key {
                 &mut size,
             )
         };
-        (rc == ERROR_SUCCESS).then_some(data)
+        Ok(existing(rc)?.map(|()| data))
+    }
+
+    /// The use recorded in the sub-key `app`, `None` for an application that had none.
+    fn record(&self, app: String) -> Result<Option<ConsentRecord>, Refused> {
+        // One opening for both values: it is the slow part.
+        let Some(key) = Self::open(self.0, &app)? else {
+            return Ok(None);
+        };
+        let Some(start) = key.qword("LastUsedTimeStart")?.filter(|&t| t != 0) else {
+            return Ok(None);
+        };
+        let stop = key.qword("LastUsedTimeStop")?;
+        Ok(Some(ConsentRecord { app, start, stop }))
     }
 
     /// Adds the applications listed right below this key that used the capability at least once.
-    fn collect(&self, records: &mut Vec<ConsentRecord>) {
-        for app in (0..).map_while(|i| self.child(i)) {
-            if app == NON_PACKAGED {
-                continue;
-            }
-            // One opening for both values: it is the slow part.
-            let Some(key) = Self::open(self.0, &app) else {
-                continue;
+    /// One that is refused does not hide the others.
+    fn collect(&self, records: &mut Vec<ConsentRecord>) -> Result<(), Refused> {
+        let mut result = Ok(());
+        for index in 0.. {
+            let Some(app) = self.child(index)? else {
+                break;
             };
-            if let Some(start) = key.qword("LastUsedTimeStart").filter(|&t| t != 0) {
-                let stop = key.qword("LastUsedTimeStop");
-                records.push(ConsentRecord { app, start, stop });
+            if app != NON_PACKAGED {
+                match self.record(app) {
+                    Ok(record) => records.extend(record),
+                    Err(rc) => result = Err(rc),
+                }
             }
         }
+        result
     }
 }
 
@@ -118,26 +170,44 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// The records of `capability` (`webcam`, `microphone`, `location`) in the store at `root`
-/// ([`CONSENT_STORE`], another path in tests). `None` when Windows keeps none for it.
-pub fn read(root: &str, capability: &str) -> Option<Vec<ConsentRecord>> {
-    let key = Key::open(HKEY_CURRENT_USER, &format!(r"{root}\{capability}"))?;
-    let mut records = Vec::new();
-    key.collect(&mut records);
-    if let Some(classic) = Key::open(key.0, NON_PACKAGED) {
-        classic.collect(&mut records);
+/// ([`CONSENT_STORE`], another path in tests).
+pub fn read(hive: Hive, root: &str, capability: &str) -> Reading {
+    let hive = match hive {
+        Hive::User => HKEY_CURRENT_USER,
+        Hive::Machine => HKEY_LOCAL_MACHINE,
+    };
+    match Key::open(hive, &format!(r"{root}\{capability}")) {
+        Ok(Some(key)) => read_key(&key),
+        Ok(None) => Reading::default(),
+        Err(_) => Reading {
+            records: None,
+            refused: true,
+        },
     }
-    Some(records)
 }
 
-/// Whether Windows keeps records for `capability`.
-pub fn is_recorded(root: &str, capability: &str) -> bool {
-    Key::open(HKEY_CURRENT_USER, &format!(r"{root}\{capability}")).is_some()
+fn read_key(key: &Key) -> Reading {
+    let mut records = Vec::new();
+    let packaged = key.collect(&mut records);
+    let classic = match Key::open(key.0, NON_PACKAGED) {
+        Ok(Some(classic)) => classic.collect(&mut records),
+        Ok(None) => Ok(()),
+        Err(rc) => Err(rc),
+    };
+    let refused = packaged.is_err() || classic.is_err();
+    Reading {
+        // Nothing but refusals is not "no use".
+        records: (!refused || !records.is_empty()).then_some(records),
+        refused,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::System::Registry::{
-        REG_OPTION_VOLATILE, REG_QWORD, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+        KEY_QUERY_VALUE, REG_OPTION_VOLATILE, REG_QWORD, RegCreateKeyExW, RegDeleteTreeW,
+        RegSetValueExW,
     };
 
     use super::*;
@@ -206,9 +276,10 @@ mod tests {
         // Allowed, but never used.
         store.create(r"webcam\Never_8wekyb");
 
-        let records = read(&store.0, "webcam").expect("the capability is recorded");
+        let reading = read(Hive::User, &store.0, "webcam");
+        assert!(!reading.refused);
         assert_eq!(
-            records,
+            reading.records.expect("the capability is recorded"),
             [
                 ConsentRecord {
                     app: "Cam_8wekyb".into(),
@@ -228,9 +299,57 @@ mod tests {
     fn a_capability_without_key_is_not_an_empty_list() {
         let store = TestStore::new("absent");
         store.create("microphone");
-        assert_eq!(read(&store.0, "webcam"), None);
-        assert!(!is_recorded(&store.0, "webcam"));
-        assert_eq!(read(&store.0, "microphone"), Some(Vec::new()));
-        assert!(is_recorded(&store.0, "microphone"));
+        assert_eq!(
+            read(Hive::User, &store.0, "webcam"),
+            Reading {
+                records: None,
+                refused: false,
+            }
+        );
+        assert_eq!(
+            read(Hive::User, &store.0, "microphone"),
+            Reading {
+                records: Some(Vec::new()),
+                refused: false,
+            }
+        );
+    }
+
+    /// A key that may not be listed is refused, not empty: here a handle without the right to
+    /// list, which fails as a key of another user would.
+    #[test]
+    fn a_refused_key_is_not_an_empty_list() {
+        let store = TestStore::new("refused");
+        store.set(r"webcam\Cam_8wekyb", "LastUsedTimeStart", 10);
+        let path = wide(&format!(r"{}\webcam", store.0));
+        let mut key: HKEY = null_mut();
+        // SAFETY: `path` is NUL-terminated and outlives the call; `key` is a valid out-pointer.
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                path.as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut key,
+            )
+        };
+        assert_eq!(rc, ERROR_SUCCESS);
+        let key = Key(key);
+        assert_eq!(key.child(0), Err(ERROR_ACCESS_DENIED));
+        assert_eq!(
+            read_key(&key),
+            Reading {
+                records: None,
+                refused: true,
+            }
+        );
+    }
+
+    #[test]
+    fn only_a_missing_key_counts_as_absent() {
+        assert_eq!(existing(ERROR_SUCCESS), Ok(Some(())));
+        assert_eq!(existing(ERROR_FILE_NOT_FOUND), Ok(None));
+        assert_eq!(existing(ERROR_PATH_NOT_FOUND), Ok(None));
+        assert_eq!(existing(ERROR_ACCESS_DENIED), Err(ERROR_ACCESS_DENIED));
     }
 }
