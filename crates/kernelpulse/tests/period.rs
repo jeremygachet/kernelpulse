@@ -124,10 +124,11 @@ fn drag(h: &mut Harness<'static, App>, from: Pos2, to: Pos2) {
     h.run();
 }
 
-/// Runs frames until `done` holds (the worker threads answer a moment after they start).
+/// Draws frames until `done` holds (the worker threads answer a moment after they start). One
+/// frame at a time: an answer asks for another frame, which `run` takes for endless repainting.
 fn settle(h: &mut Harness<'static, App>, done: impl Fn(&Harness<'static, App>) -> bool) {
     for _ in 0..300 {
-        h.run();
+        h.step();
         if done(h) {
             return;
         }
@@ -352,8 +353,7 @@ fn a_period_longer_than_the_retention_is_greyed_with_its_reason() {
     assert!(disabled(&h, "14 days") && disabled(&h, "30 days"));
     h.get_by_label_contains("Longer than the history kept (7 d");
     h.get_by_label("Open the settings").click();
-    h.run();
-    assert_eq!(h.state().tab, Tab::Settings);
+    settle(&mut h, |h| h.state().tab == Tab::Settings);
 }
 
 #[test]
