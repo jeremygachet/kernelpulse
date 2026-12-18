@@ -2977,6 +2977,87 @@ mod tests {
         assert_eq!(of_kind(&rig.a.active, AnomalyKind::NewApplication).len(), 2);
     }
 
+    /// Three unsigned programs of one folder as one alert, under an analyzer that knows the
+    /// publisher of every file.
+    fn group_of_three() -> (Rig, Vec<ProcInfo>) {
+        let (a, _) = analyzer_with(Some("Acme Corp"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..3 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &Signature::Unsigned, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        (rig, running)
+    }
+
+    fn ignore_tool(i: u32) -> Settings {
+        settings_with(vec![rule(
+            &format!("{DEPS}/tool-{i:03}"),
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )])
+    }
+
+    #[test]
+    fn ignoring_one_member_of_a_group_only_removes_that_member() {
+        for ignored in [0, 1, 2] {
+            let (mut rig, running) = group_of_three();
+            rig.cfg = ignore_tool(ignored);
+            rig.step(5.0, running.clone());
+            let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+            assert_eq!(apps.len(), 1, "member {ignored}: {apps:?}");
+            let msg = &apps[0].message;
+            assert!(msg.contains("2 new programs"), "member {ignored}: {msg}");
+            for i in 0..3 {
+                let listed = msg.contains(&format!("{DEPS}/tool-{i:03}"));
+                assert_eq!(listed, i != ignored, "member {ignored}, tool {i}: {msg}");
+            }
+            let shown = running.iter().find(|p| p.pid == apps[0].pid).unwrap();
+            assert_ne!(shown.name, format!("tool-{ignored:03}"), "the PID shown is a remaining one");
+            // It does not come back, neither by the next cycle nor by the watcher.
+            let again = vec![new_app(&running[ignored as usize], &Signature::Unsigned, rig.ts)];
+            assert!(admit_new(&mut rig, running.clone(), again).is_empty());
+            let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+            assert!(apps[0].message.contains("2 new programs"), "{}", apps[0].message);
+        }
+    }
+
+    #[test]
+    fn group_leaves_with_its_last_member_and_a_lone_member_gets_its_own_message() {
+        let (mut rig, running) = group_of_three();
+        rig.cfg = ignore_tool(0);
+        rig.step(5.0, running.clone());
+        rig.cfg = settings_with(vec![
+            rule(&format!("{DEPS}/tool-000"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+            rule(&format!("{DEPS}/tool-001"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+        ]);
+        rig.step(5.0, running.clone());
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(!apps[0].message.contains("new programs"), "{}", apps[0].message);
+        assert_eq!(apps[0].name, "tool-002");
+        rig.cfg = settings_with(vec![
+            rule(&format!("{DEPS}/tool-000"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+            rule(&format!("{DEPS}/tool-001"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+            rule(&format!("{DEPS}/tool-002"), IgnoreBinding::Publisher("Acme Corp".into()), None),
+        ]);
+        rig.step(5.0, running);
+        assert!(rig.a.active.is_empty());
+        assert!(rig.a.episodes.is_empty());
+    }
+
+    #[test]
+    fn hide_program_takes_a_member_out_of_a_group_at_once() {
+        let (mut rig, _) = group_of_three();
+        let r = ignore_tool(1).ignore.remove(0);
+        rig.a.hide_program(&r);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].message.contains("2 new programs"), "{}", apps[0].message);
+        assert!(!apps[0].message.contains("tool-001"));
+    }
+
     #[test]
     fn members_seen_more_than_ten_minutes_apart_are_separate_episodes() {
         let mut rig = Rig::new();
