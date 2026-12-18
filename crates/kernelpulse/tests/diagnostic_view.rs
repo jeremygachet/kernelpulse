@@ -200,6 +200,20 @@ fn unavailable_metric_shows_reason() {
 }
 
 #[test]
+fn gpu_line_shows_its_source() {
+    let mut input = input();
+    input.capabilities = vec![Capability {
+        metric: "gpu.usage".into(),
+        status: CapStatus::Available,
+        reason: Some("gpu_engine_counters".into()),
+    }];
+    let mut h = harness(input);
+    h.run();
+    assert!(has(&h, "GPU usage"));
+    assert!(has(&h, "Source: Windows GPU engine counters"));
+}
+
+#[test]
 fn every_capability_key_has_translation() {
     let warnings = [
         "autostart_hash_changed",
