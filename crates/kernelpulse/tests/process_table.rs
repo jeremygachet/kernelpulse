@@ -11,7 +11,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::columns::{ColumnConfig, ColumnId};
 use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
-use kernelpulse::ui::process_table::{MAX_CELL_VALUES, concat_values, group_programs};
+use kernelpulse::ui::process_table::{
+    GroupCells, MAX_CELL_VALUES, PriorityCache, PriorityProvider, compare_gpu, concat_values,
+    group_programs, group_programs_cached,
+};
 use kernelpulse::ui::{App, SortKey, Tab};
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
@@ -493,7 +496,7 @@ fn with_gpu(app: &App, gpu: Option<GpuUsage>) {
 fn usage(total: f32, per_process: &[(u32, f32)]) -> GpuUsage {
     GpuUsage {
         total_pct: total,
-        per_process: per_process.iter().copied().collect(),
+        per_process: Some(per_process.iter().copied().collect()),
     }
 }
 
@@ -632,4 +635,183 @@ fn default_layout_has_the_gpu_column_after_cpu() {
     let order = ColumnConfig::default().order;
     let cpu = order.iter().position(|c| *c == ColumnId::Cpu).expect("cpu");
     assert_eq!(order[cpu + 1], ColumnId::Gpu);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes.
+// ---------------------------------------------------------------------------------------------
+
+fn total_only(total: f32) -> GpuUsage {
+    GpuUsage {
+        total_pct: total,
+        per_process: None,
+    }
+}
+
+#[test]
+fn a_total_only_source_leaves_processes_unmeasured_but_shows_the_total() {
+    let app = common::test_app(None);
+    with_gpu(&app, Some(total_only(63.0)));
+    let mut harness = common::harness(app);
+    harness.run();
+    harness.get_by_label_contains("63.0%");
+    assert!(
+        harness.query_all_by_label("—").count() >= 10,
+        "no figure per process: a dash, never a zero"
+    );
+}
+
+#[test]
+fn a_total_only_source_leaves_groups_unmeasured_too() {
+    let app = common::test_app(None);
+    with_gpu(&app, Some(total_only(63.0)));
+    let mut app = app;
+    app.group_by_program = true;
+    let mut harness = common::harness(app);
+    harness.run();
+    assert!(harness.query_all_by_label("—").count() >= 3);
+}
+
+#[test]
+fn a_process_missing_from_the_listed_processes_uses_zero() {
+    let app = common::test_app(None);
+    with_gpu(&app, Some(usage(50.0, &[(801, 10.0)])));
+    let mut harness = common::harness(app);
+    harness.run();
+    assert!(harness.query_by_label("—").is_none());
+    assert!(harness.query_all_by_label_contains("0.0").count() >= 1);
+}
+
+#[test]
+fn unmeasured_gpu_goes_last_in_both_directions() {
+    use std::cmp::Ordering::{Greater, Less};
+    for desc in [true, false] {
+        assert_eq!(compare_gpu(Some(1.0), None, desc), Less);
+        assert_eq!(compare_gpu(None, Some(1.0), desc), Greater);
+    }
+    assert_eq!(compare_gpu(Some(1.0), Some(2.0), false), Less);
+    assert_eq!(compare_gpu(Some(1.0), Some(2.0), true), Greater);
+}
+
+#[test]
+fn truncated_cell_shows_its_tooltip_on_keyboard_focus_and_others_are_no_tab_stop() {
+    let mut harness = common::harness(seven_users_app());
+    harness.run();
+    let cut = harness.get_by_label("user0, user1, user2, user3, user4, …");
+    assert!(cut.accesskit_node().is_focusable());
+    cut.focus();
+    harness.run_steps(2);
+    harness.get_by_label_contains("7 User");
+
+    let harness = grouped_harness("");
+    let whole = harness.get_by_label("822, 823");
+    assert!(
+        !whole.accesskit_node().is_focusable(),
+        "a cell that shows everything is not a Tab stop"
+    );
+}
+
+#[test]
+fn group_cells_are_built_once_per_snapshot() {
+    let procs = three_workers();
+    let mut cache = GroupCells::default();
+    let first = group_programs_cached(&procs, "", 10.0, &mut cache);
+    let again = group_programs_cached(&procs, "work", 10.0, &mut cache);
+    assert!(std::sync::Arc::ptr_eq(&first[0].pids, &again[0].pids));
+    assert!(std::sync::Arc::ptr_eq(&first[0].users, &again[0].users));
+    let next = group_programs_cached(&procs, "", 11.0, &mut cache);
+    assert!(!std::sync::Arc::ptr_eq(&first[0].pids, &next[0].pids));
+    assert_eq!(first[0].pids.shown, next[0].pids.shown);
+}
+
+/// Counts the reads and answers with the PID itself.
+struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl PriorityProvider for Counting {
+    fn priority(&self, pid: u32) -> Option<i32> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(pid as i32)
+    }
+}
+
+#[test]
+fn priority_reads_of_a_frame_are_capped_and_old_values_stay_visible() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut cache = PriorityCache::new(Box::new(Counting(reads.clone())));
+    let t0 = std::time::Instant::now();
+    let mut budget = 24;
+    let known = (0..100)
+        .filter(|pid| cache.get_within(*pid, t0, &mut budget).is_some())
+        .count();
+    assert_eq!((reads.load(SeqCst), known), (24, 24));
+    // Next frame: the 24 are fresh, the budget reads 24 more.
+    let mut budget = 24;
+    for pid in 0..100 {
+        cache.get_within(pid, t0, &mut budget);
+    }
+    assert_eq!(reads.load(SeqCst), 48);
+    // Much later everything is stale, but with no budget left the old value is still shown.
+    let later = t0 + std::time::Duration::from_secs(30);
+    let mut none = 0;
+    assert_eq!(cache.get_within(3, later, &mut none), Some(3));
+    assert_eq!(reads.load(SeqCst), 48);
+}
+
+#[test]
+fn gauge_without_a_source_has_no_level_icon_and_says_not_measured() {
+    use kernelpulse::ui::theme::Level;
+    let mut harness = common::harness(common::test_app(None));
+    harness.run();
+    harness.get_by_label("GPU: not measured");
+    assert!(
+        harness
+            .query_by_label(&format!("{} —", Level::Ok.icon()))
+            .is_none(),
+        "the green icon would say all is well"
+    );
+}
+
+/// Two programs with seven users each: both group cells are cut.
+fn two_cut_groups_app() -> App {
+    let app = common::test_app(None);
+    {
+        let mut shared = app.collector.shared.lock().expect("shared state");
+        let template = shared.snapshot.processes[0].clone();
+        shared.snapshot.processes = ["aaa", "bbb"]
+            .iter()
+            .enumerate()
+            .flat_map(|(g, name)| {
+                let template = template.clone();
+                (0..7).map(move |i| ProcInfo {
+                    pid: 7000 + (g as u32) * 100 + i,
+                    name: (*name).to_string(),
+                    user: Some(format!("user{i}")),
+                    ..template.clone()
+                })
+            })
+            .collect();
+    }
+    let mut app = app;
+    app.group_by_program = true;
+    app.sort = SortKey::Name;
+    app.sort_desc = false;
+    app
+}
+
+#[test]
+fn a_new_sort_does_not_carry_the_hover_delay_to_another_group() {
+    let mut harness = common::harness(two_cut_groups_app());
+    harness.run();
+    let pos = harness
+        .get_by_label("user0, user1, user2, user3, user4, …")
+        .rect()
+        .center();
+    harness.hover_at(pos);
+    harness.run_steps(3); // 0.75 s on "aaa"
+    harness.state_mut().sort_desc = true; // "bbb" now sits under the pointer
+    harness.run_steps(2); // 1.25 s since the first hover, 0.5 s on "bbb"
+    assert!(harness.query_by_label_contains("7 User").is_none());
+    harness.run_steps(4);
+    harness.get_by_label_contains("7 User");
 }
