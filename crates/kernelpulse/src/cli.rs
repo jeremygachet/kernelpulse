@@ -2,6 +2,8 @@
 //! text, so that an option cannot be forgotten in the help. The help follows the language of the
 //! system.
 
+use kernelpulse_ai::keys::SecretStore;
+use kernelpulse_ai::provider::ProviderKind;
 use kernelpulse_core::lang::{Lang, lang_from_locale};
 
 /// Program name shown by `--help` and `--version`.
@@ -13,6 +15,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What an option does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    DeleteApiKeys,
     Help,
     Version,
 }
@@ -31,6 +34,13 @@ pub struct Opt {
 
 /// Every option of the interface.
 pub const OPTIONS: &[Opt] = &[
+    Opt {
+        flag: "--delete-api-keys",
+        short: None,
+        kind: Kind::DeleteApiKeys,
+        en: "Delete the API keys kept in the system keyring and exit.",
+        fr: "Supprimer les clés d'API conservées dans le trousseau du système et quitter.",
+    },
     Opt {
         flag: "--help",
         short: Some("-h"),
@@ -52,12 +62,15 @@ pub const OPTIONS: &[Opt] = &[
 pub enum Parsed {
     /// Open the window.
     Run,
+    /// Empty the keyring, for `kernelpulse-collector --uninstall --purge-data`: the collector
+    /// does not carry the keyring code itself.
+    DeleteApiKeys,
     Help,
     Version,
 }
 
-/// Reads the arguments that follow the program name. `--help` wins over `--version`; anything
-/// unknown is an error.
+/// Reads the arguments that follow the program name. `--help` wins over `--version`, which wins
+/// over the rest; anything unknown is an error.
 pub fn parse(args: &[String]) -> Result<Parsed, String> {
     let mut parsed = Parsed::Run;
     for arg in args {
@@ -69,10 +82,25 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         };
         parsed = match (opt.kind, parsed) {
             (Kind::Help, _) | (_, Parsed::Help) => Parsed::Help,
-            (Kind::Version, _) => Parsed::Version,
+            (Kind::Version, _) | (_, Parsed::Version) => Parsed::Version,
+            (Kind::DeleteApiKeys, _) => Parsed::DeleteApiKeys,
         };
     }
     Ok(parsed)
+}
+
+/// Deletes the stored key of every provider. One failure does not stop the others.
+pub fn delete_api_keys(store: &dyn SecretStore) -> Result<(), String> {
+    let failures: Vec<String> = ProviderKind::ALL
+        .iter()
+        .filter_map(|&kind| store.delete(kind).err())
+        .map(|e| format!("{e:#}"))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
 }
 
 /// Column at which the descriptions of the help text are wrapped.
