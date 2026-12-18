@@ -1,5 +1,5 @@
-//! Per-application activity history (timeline): which applications ran around an instant, which
-//! one weighed most over a period, and the disk activity curve of the timeline.
+//! Per-application activity history (timeline): which applications ran around an instant, and
+//! which one weighed most over a period.
 //!
 //! Like [`Store::top_consumers`], every query reads the raw samples and the minute and hour
 //! roll-ups that overlap the period, each weighted by the number of samples it stands for.
@@ -38,29 +38,6 @@ impl Store {
     pub fn top_app_in(&self, range: (f64, f64)) -> Result<Option<AppUsage>> {
         let (from, to) = (range.0.min(range.1), range.0.max(range.1));
         Ok(self.apps_between(from, to)?.into_iter().next())
-    }
-
-    /// Disk activity (read + write rate, bytes per second) of the programs the collector
-    /// records, downsampled to `buckets` points: `(ts, bytes per second)`. A program outside the
-    /// recorded top consumers is not counted, so this is a lower bound of the whole disk.
-    pub fn io_curve(&self, since: f64, until: f64, buckets: usize) -> Result<Vec<(f64, f64)>> {
-        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let mut stmt = self.conn.prepare(
-            "WITH u(ts, bps, w) AS (
-                 SELECT ts, SUM(read_bps + write_bps), 1 FROM process_samples
-                 WHERE ts >= ?1 AND ts <= ?3 GROUP BY ts
-                 UNION ALL
-                 SELECT ts, SUM(avg_read_bps + avg_write_bps), MAX(n) FROM process_minute
-                 WHERE ts >= ?1 AND ts <= ?3 GROUP BY ts
-                 UNION ALL
-                 SELECT ts, SUM(avg_read_bps + avg_write_bps), MAX(n) FROM process_hour
-                 WHERE ts >= ?1 AND ts <= ?3 GROUP BY ts
-             )
-             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w), SUM(bps * w) / SUM(w)
-             FROM u GROUP BY b ORDER BY b",
-        )?;
-        let rows = stmt.query_map(params![since, width, until], |r| Ok((r.get(1)?, r.get(2)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Programs sampled in `[from, to]`, ordered by mean CPU (then by name, so that the order is

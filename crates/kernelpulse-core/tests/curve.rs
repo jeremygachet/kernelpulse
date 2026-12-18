@@ -145,7 +145,7 @@ fn lists_stop_at_the_end_of_the_period() {
                 ts,
                 pid: 1,
                 name: name.into(),
-                kind: ProcEventKind::Start,
+                kind: ProcEventKind::Started,
                 lifetime: 0.0,
                 cmd: String::new(),
             }])
