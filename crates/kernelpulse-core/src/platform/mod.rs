@@ -3,6 +3,7 @@
 
 pub mod child_kill;
 pub mod console;
+pub mod detached;
 pub mod file_stamp;
 pub mod fs_perms;
 pub mod idle;

@@ -83,11 +83,7 @@ impl PeerPolicy {
     /// the one registered for autostart. `KERNELPULSE_CONFIG_DIR` (tests) moves the folder
     /// where `autostart.json` is looked for.
     pub fn default_for_gui(env: &dyn Fn(&str) -> Option<String>) -> Self {
-        let config_dir = match env("KERNELPULSE_CONFIG_DIR") {
-            Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-            _ => crate::config::project_dirs().map(|d| d.config_dir().to_path_buf()),
-        };
-        let record = config_dir.and_then(|dir| {
+        let record = crate::config::config_dir_with(env).and_then(|dir| {
             let text = std::fs::read_to_string(AutostartRecord::path(&dir)).ok()?;
             serde_json::from_str::<AutostartRecord>(&text).ok()
         });

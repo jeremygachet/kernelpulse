@@ -24,7 +24,8 @@ use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
 use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
-use kernelpulse_core::model::{Pid, ProcEvent, Snapshot};
+use kernelpulse_core::model::{Pid, ProcEvent, Snapshot, now_ts};
+use kernelpulse_core::platform::shutdown::{StopReason, stop_reason};
 use kernelpulse_core::sampler::Sampler;
 
 use crate::data_dir_with_env;
@@ -272,6 +273,8 @@ pub struct Collector {
     last_maintenance_ts: Option<f64>,
     /// Read when the database opens and after each write or maintenance, not at every cycle.
     store_bytes: u64,
+    /// Whether this run is marked in the history (see [`Collector::track_run`]).
+    run_tracked: bool,
     pid: u32,
 }
 
@@ -302,6 +305,7 @@ impl Collector {
             maintenance_started: false,
             last_maintenance_ts: None,
             store_bytes: 0,
+            run_tracked: false,
             pid: std::process::id(),
         };
         collector.open_store();
@@ -319,12 +323,44 @@ impl Collector {
         self.notifications = Notifications::new(notifier);
     }
 
+    /// Marks this run in the history until [`Collector::finish`], so that the next collector can
+    /// tell that this one was killed; the log says so when the previous one was. Only for the
+    /// collector that stays: `--once` may run next to it.
+    pub fn track_run(&mut self) {
+        self.run_tracked = true;
+        self.mark_run();
+    }
+
+    /// Does nothing without a database: the mark is set when it opens.
+    fn mark_run(&self) {
+        let Some(store) = self.store.as_ref().filter(|_| self.run_tracked) else {
+            return;
+        };
+        match store.begin_run(now_ts()) {
+            Ok(false) => {}
+            Ok(true) => {
+                let last = store
+                    .last_record_ts()
+                    .ok()
+                    .flatten()
+                    .and_then(|ts| store.utc_text(ts).ok());
+                log::warn!(
+                    "the previous collector did not stop cleanly (killed, crash or power loss); \
+                     last record in the history: {}",
+                    last.as_deref().unwrap_or("none")
+                );
+            }
+            Err(e) => log::warn!("cannot mark the run in the history: {e:#}"),
+        }
+    }
+
     fn open_store(&mut self) {
         match Store::open(&self.db_path) {
             Ok(store) => {
                 self.store_bytes = store.size_bytes().unwrap_or(0);
                 self.store = Some(store);
                 self.open_error = None;
+                self.mark_run();
             }
             Err(e) => self.open_error = Some(format!("{e:#}")),
         }
@@ -675,6 +711,11 @@ impl Collector {
         if left > 0 {
             log::warn!("{left} history rows could not be written before stopping");
         }
+        if let Some(store) = self.store.as_ref().filter(|_| self.run_tracked)
+            && let Err(e) = store.end_run()
+        {
+            log::warn!("cannot mark the clean stop in the history: {e:#}");
+        }
         self.refresh_store_error();
         self.ctx
             .live
@@ -742,6 +783,7 @@ pub fn run_with(
     let shutdown = ctx.shutdown.clone();
     let cadence = ctx.cadence.clone();
     let mut collector = Collector::new(ctx, db_path, source);
+    collector.track_run();
     let start = Instant::now();
     if wait_for(&shutdown, || start + FIRST_SAMPLE_DELAY) {
         loop {
@@ -758,6 +800,8 @@ pub fn run_with(
             }
         }
     }
+    // Before the last write, which the end of the session may cut short.
+    log::info!("stopping: {}", stop_reason().unwrap_or(StopReason::Request));
     collector.finish();
     Ok(())
 }

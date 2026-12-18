@@ -614,9 +614,14 @@ pub fn config_path() -> Option<PathBuf> {
 
 /// Like [`config_path`], with the environment injected (no `set_var` anywhere).
 pub fn config_path_with(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    config_dir_with(env).map(|dir| dir.join("settings.json"))
+}
+
+/// The folder of `settings.json` and `autostart.json`, with the environment injected.
+pub fn config_dir_with(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     match env("KERNELPULSE_CONFIG_DIR") {
-        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir).join("settings.json")),
-        _ => project_dirs().map(|d| d.config_dir().join("settings.json")),
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => project_dirs().map(|d| d.config_dir().to_path_buf()),
     }
 }
 
