@@ -62,6 +62,135 @@ impl Default for Thresholds {
     }
 }
 
+/// Ranges of the thresholds offered by the settings screen. The sensitivity levels stay inside.
+pub mod threshold_range {
+    use std::ops::RangeInclusive;
+
+    const MIB: f64 = 1024.0 * 1024.0;
+
+    pub const CPU_PCT: RangeInclusive<f32> = 10.0..=800.0;
+    /// How long a load must last (CPU and disk).
+    pub const SUSTAINED_SECS: RangeInclusive<f64> = 5.0..=600.0;
+    pub const MEM_SHARE_WARN: RangeInclusive<f64> = 0.05..=0.9;
+    pub const MEM_SHARE_CRIT: RangeInclusive<f64> = 0.1..=0.95;
+    pub const LEAK_WINDOW_SECS: RangeInclusive<f64> = 60.0..=3600.0;
+    pub const LEAK_BYTES_PER_MIN: RangeInclusive<f64> = 0.1 * MIB..=500.0 * MIB;
+    pub const IO_BPS: RangeInclusive<f64> = MIB..=2000.0 * MIB;
+    pub const STUCK_SECS: RangeInclusive<f64> = 1.0..=300.0;
+    pub const CRASH_LOOP_COUNT: RangeInclusive<usize> = 2..=50;
+    pub const CRASH_LOOP_WINDOW_SECS: RangeInclusive<f64> = 10.0..=1800.0;
+    pub const MAX_CHILDREN: RangeInclusive<usize> = 10..=5000;
+}
+
+/// How easily a problem is reported: one choice for all the thresholds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sensitivity {
+    Low,
+    /// The default thresholds.
+    Normal,
+    High,
+    /// Any other values chosen by the user.
+    Custom,
+}
+
+impl Sensitivity {
+    /// The level whose thresholds are `t`; `Custom` when it is none of them.
+    pub fn of(t: &Thresholds) -> Self {
+        [Self::Low, Self::Normal, Self::High]
+            .into_iter()
+            .find(|level| level.thresholds().as_ref() == Some(t))
+            .unwrap_or(Self::Custom)
+    }
+
+    /// Thresholds of the level; `None` for `Custom`, which has no values of its own.
+    pub fn thresholds(self) -> Option<Thresholds> {
+        match self {
+            Self::Low => Some(scaled_thresholds(1.5, 2.0, 0.10)),
+            Self::Normal => Some(Thresholds::default()),
+            Self::High => Some(scaled_thresholds(0.7, 0.5, -0.10)),
+            Self::Custom => None,
+        }
+    }
+}
+
+/// The default thresholds with the rates and counts multiplied by `amount`, the durations by
+/// `duration`, and `share` added to the shares of the memory. Rounded to what a person would
+/// type, and kept inside the ranges of the settings screen.
+fn scaled_thresholds(amount: f64, duration: f64, share: f64) -> Thresholds {
+    use threshold_range as range;
+    let within = |v: f64, r: std::ops::RangeInclusive<f64>| v.clamp(*r.start(), *r.end());
+    let count = |v: usize, r: std::ops::RangeInclusive<usize>| {
+        ((v as f64 * amount).round() as usize).clamp(*r.start(), *r.end())
+    };
+    let shifted = |v: f64, r| within(((v + share) * 100.0).round() / 100.0, r);
+    let d = Thresholds::default();
+    Thresholds {
+        cpu_sustained_pct: ((f64::from(d.cpu_sustained_pct) * amount).round() as f32)
+            .clamp(*range::CPU_PCT.start(), *range::CPU_PCT.end()),
+        cpu_sustained_secs: within(d.cpu_sustained_secs * duration, range::SUSTAINED_SECS),
+        mem_share_warn: shifted(d.mem_share_warn, range::MEM_SHARE_WARN),
+        mem_share_crit: shifted(d.mem_share_crit, range::MEM_SHARE_CRIT),
+        leak_window_secs: within(d.leak_window_secs * duration, range::LEAK_WINDOW_SECS),
+        leak_min_bytes_per_min: within(
+            (d.leak_min_bytes_per_min * amount).round(),
+            range::LEAK_BYTES_PER_MIN,
+        ),
+        io_bps: within((d.io_bps * amount).round(), range::IO_BPS),
+        io_sustained_secs: within(d.io_sustained_secs * duration, range::SUSTAINED_SECS),
+        stuck_secs: within(d.stuck_secs * duration, range::STUCK_SECS),
+        crash_loop_count: count(d.crash_loop_count, range::CRASH_LOOP_COUNT),
+        // Not scaled: a longer window catches more exits, so it would work against the count.
+        crash_loop_window_secs: d.crash_loop_window_secs,
+        max_children: count(d.max_children, range::MAX_CHILDREN),
+    }
+}
+
+/// How closely the computer is watched: one choice for the refresh of the window, the interval
+/// between two recorded measurements, and the length of the live graphs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Responsiveness {
+    Economy,
+    /// The default values.
+    Balanced,
+    Responsive,
+    /// Any other values chosen by the user.
+    Custom,
+}
+
+impl Responsiveness {
+    /// (`refresh_ms`, `persist_every_secs`, `memory_window_secs`); `None` for `Custom`, which
+    /// has no values of its own.
+    fn values(self) -> Option<(u64, f64, f64)> {
+        match self {
+            Self::Economy => Some((3000, 30.0, 300.0)),
+            Self::Balanced => {
+                let d = Settings::default();
+                Some((d.refresh_ms, d.persist_every_secs, d.memory_window_secs))
+            }
+            Self::Responsive => Some((500, 5.0, 1200.0)),
+            Self::Custom => None,
+        }
+    }
+
+    /// The level whose values `s` has; `Custom` when it is none of them.
+    pub fn of(s: &Settings) -> Self {
+        let current = (s.refresh_ms, s.persist_every_secs, s.memory_window_secs);
+        [Self::Economy, Self::Balanced, Self::Responsive]
+            .into_iter()
+            .find(|level| level.values() == Some(current))
+            .unwrap_or(Self::Custom)
+    }
+
+    /// Gives `s` the values of the level; `Custom` changes nothing.
+    pub fn apply_to(self, s: &mut Settings) {
+        if let Some((refresh_ms, persist_every_secs, memory_window_secs)) = self.values() {
+            s.refresh_ms = refresh_ms;
+            s.persist_every_secs = persist_every_secs;
+            s.memory_window_secs = memory_window_secs;
+        }
+    }
+}
+
 /// An AI provider. Serialized in snake case, which makes it usable as a JSON map key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
