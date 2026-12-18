@@ -745,6 +745,7 @@ fn snapshot_extras_roundtrip_and_default_to_not_measured() {
             per_process: Some(BTreeMap::from([(7, 40.0), (9, 2.5)])),
         }),
         connections: Some(BTreeMap::from([(7, 12)])),
+        connections_partial: true,
         access: Some(vec![AppAccess {
             app: "/opt/call".into(),
             kind: AccessKind::Camera,
@@ -756,4 +757,11 @@ fn snapshot_extras_roundtrip_and_default_to_not_measured() {
     let bytes = postcard::to_stdvec(&snapshot).expect("encode snapshot");
     let back: Snapshot = postcard::from_bytes(&bytes).expect("decode snapshot");
     assert_eq!(back, snapshot);
+
+    let mut extras = snapshot.extras;
+    assert_eq!(extras.connections_of(7), Some(12));
+    assert_eq!(extras.connections_of(8), None, "unreadable is not idle");
+    extras.connections_partial = false;
+    assert_eq!(extras.connections_of(8), Some(0));
+    assert_eq!(SnapshotExtras::default().connections_of(7), None);
 }

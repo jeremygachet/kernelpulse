@@ -20,6 +20,11 @@ impl AccessSampler {
         None
     }
 
+    /// Whether the last [`Self::connections`] left out processes it could not read.
+    pub fn connections_partial(&self) -> bool {
+        false
+    }
+
     /// Camera, microphone and location use. `now_mono` as for [`Self::connections`].
     pub fn access(&mut self, now_mono: f64) -> Option<Vec<AppAccess>> {
         let _ = now_mono;
