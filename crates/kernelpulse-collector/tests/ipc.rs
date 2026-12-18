@@ -139,7 +139,11 @@ impl SnapshotSource for FixedSource {
             mem_used: 1 << 30,
             ..SystemStats::default()
         };
-        Snapshot { system, processes }
+        Snapshot {
+            system,
+            processes,
+            extras: Default::default(),
+        }
     }
 }
 

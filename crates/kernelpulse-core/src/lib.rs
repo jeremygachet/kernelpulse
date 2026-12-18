@@ -5,10 +5,12 @@
 
 #![deny(unsafe_code)]
 
+pub mod access;
 pub mod actions;
 pub mod analyzer;
 pub mod config;
 pub mod diag;
+pub mod gpu_usage;
 pub mod history;
 pub mod identity;
 pub mod ipc;

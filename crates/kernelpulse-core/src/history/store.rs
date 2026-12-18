@@ -882,6 +882,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         for t in 0..10 {
             let snap = Snapshot {
+                extras: Default::default(),
                 system: SystemStats {
                     ts: t as f64,
                     cpu_total: 50.0,
@@ -923,6 +924,7 @@ mod tests {
     fn maintenance_rolls_up_old_samples_and_reports_size() {
         let mut store = Store::open_in_memory().unwrap();
         let snap = Snapshot {
+            extras: Default::default(),
             system: SystemStats {
                 ts: 1.0,
                 ..Default::default()

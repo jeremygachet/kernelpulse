@@ -1681,6 +1681,7 @@ mod tests {
         let mut h = History::new(600.0);
         for i in 0..40 {
             let snap = Snapshot {
+                extras: Default::default(),
                 system: SystemStats {
                     ts: i as f64,
                     ..Default::default()
@@ -2002,6 +2003,7 @@ mod tests {
         fn step(&mut self, dt: f64, procs: Vec<ProcInfo>) -> Vec<Anomaly> {
             self.ts += dt;
             let snap = Snapshot {
+                extras: Default::default(),
                 system: SystemStats {
                     ts: self.ts,
                     ..Default::default()

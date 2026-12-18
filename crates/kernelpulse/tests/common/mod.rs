@@ -368,7 +368,11 @@ pub fn fixture_snapshot() -> Snapshot {
         os_name: "TestOS 1.0".to_string(),
         ..Default::default()
     };
-    Snapshot { system, processes }
+    Snapshot {
+        system,
+        processes,
+        extras: Default::default(),
+    }
 }
 
 /// A database path unique to this call, inside the system temporary directory.

@@ -55,6 +55,7 @@ fn process(pid: u32, cmd_len: usize) -> ProcInfo {
 
 fn snapshot(ts: f64, processes: usize, cmd_len: usize) -> Snapshot {
     Snapshot {
+        extras: Default::default(),
         system: SystemStats {
             ts,
             ..SystemStats::default()
