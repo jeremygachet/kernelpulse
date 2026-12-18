@@ -14,6 +14,7 @@ use super::super::theme::{self, Level};
 use super::super::widgets::fmt_num;
 use super::app_card;
 use super::list_layout::{ListColumn, ListLayout};
+use super::preview::{self, Preview};
 use super::row_menu::{self, RowAction};
 use crate::tr;
 use kernelpulse_core::actions::ChildIndex;
@@ -99,6 +100,12 @@ pub struct AppRow {
     /// Memory used, in % of the RAM.
     pub mem_pct: f32,
     pub impact: Impact,
+    /// Bytes read and written per second.
+    pub disk_bps: f64,
+    /// Network connections; `None` when they were not measured.
+    pub connections: Option<u32>,
+    /// The last minutes (filled in from the history, see [`preview::fill`]).
+    pub preview: Preview,
 }
 
 /// The applications behind `procs`, the ones that weigh most first.
@@ -149,6 +156,9 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
                 mem_bytes,
                 mem_pct,
                 impact: Impact::classify(cpu_pct, mem_pct),
+                disk_bps: members.iter().map(|p| p.read_bps + p.write_bps).sum(),
+                connections: None,
+                preview: Preview::default(),
             }
         })
         .collect();
@@ -246,6 +256,10 @@ pub fn sort_rows(
             ListColumn::App => name_a.cmp(name_b),
             ListColumn::Signature => signature_a.cmp(signature_b),
             ListColumn::Processes => a.total.cmp(&b.total),
+            ListColumn::Cpu => a.cpu_pct.total_cmp(&b.cpu_pct),
+            ListColumn::Memory => a.mem_bytes.cmp(&b.mem_bytes),
+            ListColumn::Disk => a.disk_bps.total_cmp(&b.disk_bps),
+            ListColumn::Network => a.connections.cmp(&b.connections),
             ListColumn::Impact | ListColumn::Description | ListColumn::Actions => a
                 .impact
                 .cmp(&b.impact)
@@ -253,7 +267,12 @@ pub fn sort_rows(
                 .then(a.mem_bytes.cmp(&b.mem_bytes)),
         };
         let order = if sort.desc { order.reverse() } else { order };
-        order.then_with(|| a.name.cmp(&b.name))
+        // What was not measured comes last in both directions.
+        let unknown = |r: &AppRow| sort.column == ListColumn::Network && r.connections.is_none();
+        unknown(a)
+            .cmp(&unknown(b))
+            .then(order)
+            .then_with(|| a.name.cmp(&b.name))
     });
     keyed.into_iter().map(|(_, _, row)| row).collect()
 }
@@ -318,6 +337,10 @@ fn header_key(column: ListColumn) -> Option<(&'static str, bool)> {
         ListColumn::Processes => Some(("simple.apps.col.processes", true)),
         ListColumn::Signature => Some(("simple.apps.col.signature", true)),
         ListColumn::Impact => Some(("simple.apps.col.impact", true)),
+        ListColumn::Cpu => Some(("simple.apps.col.cpu", true)),
+        ListColumn::Memory => Some(("simple.apps.col.memory", true)),
+        ListColumn::Disk => Some(("simple.apps.col.disk", true)),
+        ListColumn::Network => Some(("simple.apps.col.network", true)),
         ListColumn::Description => Some(("simple.apps.col.description", false)),
         ListColumn::Actions => None,
     }
@@ -452,6 +475,11 @@ pub fn show_row(
                 if let Some(description) = &identity.description {
                     let text = RichText::new(description.get(lang)).weak();
                     ui.add(egui::Label::new(text).truncate());
+                }
+            }
+            ListColumn::Cpu | ListColumn::Memory | ListColumn::Disk | ListColumn::Network => {
+                if let Some((key, _)) = header_key(column) {
+                    preview::cell(ui, row, column, tr!(key), lang);
                 }
             }
             ListColumn::Actions => action = actions_cell(ui, row, identity),
@@ -627,7 +655,7 @@ fn icon_badge(ui: &mut egui::Ui, level: Level, word: &str) -> egui::Response {
 }
 
 /// Makes the screen reader say `name` instead of the text drawn by `label`.
-fn name_label(label: &egui::Response, name: &str) {
+pub(super) fn name_label(label: &egui::Response, name: &str) {
     // The name of a text is its value.
     label.ctx.accesskit_node_builder(label.id, |node| {
         node.set_value(name);

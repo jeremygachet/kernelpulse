@@ -7,6 +7,7 @@ pub mod app_card;
 pub mod app_list;
 mod events_window;
 pub mod list_layout;
+mod preview;
 pub mod row_menu;
 
 use std::collections::{HashMap, HashSet};
@@ -32,6 +33,7 @@ use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
 use kernelpulse_core::diag::activity::idle_capability;
+use kernelpulse_core::history::History;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
@@ -316,15 +318,22 @@ impl SimpleUi {
     }
 
     /// Rebuilds the rows when `snapshot` changed.
-    fn refresh_rows(&mut self, snapshot: &Snapshot) {
+    fn refresh_rows(&mut self, snapshot: &Snapshot, history: &History) {
         let key = snapshot_fingerprint(snapshot);
         if self.rows.as_ref().is_some_and(|(k, _)| *k == key) {
             return;
         }
-        let rows = build_rows(
+        let mut rows = build_rows(
             &snapshot.processes,
             &snapshot.system,
             super::confirm::own_pid(),
+        );
+        preview::fill(
+            &mut rows,
+            history,
+            &snapshot.extras,
+            snapshot.system.per_core.len(),
+            snapshot.system.mem_total,
         );
         self.rows_builds += 1;
         self.rows = Some((key, rows));
@@ -449,7 +458,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
     let (anomalies, now, mem_total, mode) = {
         let Ok(g) = shared.lock() else { return };
-        app.simple.refresh_rows(&g.snapshot);
+        app.simple.refresh_rows(&g.snapshot, &g.history);
         let mut anomalies: Vec<_> = g
             .analyzer
             .active

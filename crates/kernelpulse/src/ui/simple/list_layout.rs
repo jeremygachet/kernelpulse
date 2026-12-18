@@ -21,6 +21,11 @@ pub enum ListColumn {
     Processes,
     Signature,
     Impact,
+    Cpu,
+    Memory,
+    Disk,
+    /// Number of connections.
+    Network,
     Description,
     /// The buttons at the right end of the row.
     Actions,
@@ -28,19 +33,27 @@ pub enum ListColumn {
 
 impl ListColumn {
     /// Every column, from left to right.
-    pub const ALL: [ListColumn; 6] = [
+    pub const ALL: [ListColumn; 10] = [
         ListColumn::App,
         ListColumn::Processes,
         ListColumn::Signature,
         ListColumn::Impact,
+        ListColumn::Cpu,
+        ListColumn::Memory,
+        ListColumn::Disk,
+        ListColumn::Network,
         ListColumn::Description,
         ListColumn::Actions,
     ];
 
     /// The columns left out one after the other when even the shortest name does not fit.
-    const DROPPED: [ListColumn; 3] = [
+    const DROPPED: [ListColumn; 7] = [
+        ListColumn::Network,
+        ListColumn::Disk,
+        ListColumn::Memory,
         ListColumn::Signature,
         ListColumn::Processes,
+        ListColumn::Cpu,
         ListColumn::Impact,
     ];
 
@@ -53,6 +66,10 @@ impl ListColumn {
             ListColumn::Signature | ListColumn::Impact if compact => 32.0,
             ListColumn::Signature => 96.0,
             ListColumn::Impact => 84.0,
+            ListColumn::Cpu => 80.0,
+            ListColumn::Memory => 92.0,
+            ListColumn::Disk => 92.0,
+            ListColumn::Network => 64.0,
             ListColumn::Actions => 112.0,
         }
     }
