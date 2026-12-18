@@ -478,47 +478,94 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_reading_does_not_stop_the_measure() {
+        for secs in [3, 10, 600] {
+            assert_eq!(pause(5.0, Duration::from_secs(secs)), 60.0);
+        }
+    }
+
+    /// Keys of `exe` on a Windows whose only other trusted folder is `D:\WindowsApps`.
+    fn on_windows(exe: &str) -> AppKeys {
+        AppKeys::windows(exe, r"C:\Windows", |root| {
+            root.eq_ignore_ascii_case(r"D:\WindowsApps")
+        })
+    }
+
+    #[test]
     fn an_application_matches_by_its_full_path() {
-        let windows = AppKeys::new(r"C:\Program Files\Réunion\App.exe", true);
+        let windows = on_windows(r"C:\Program Files\Réunion\App.exe");
         assert!(windows.matches(r"c:\program files\RÉUNION\app.EXE"));
         assert!(!windows.matches("App.exe"));
         assert!(!windows.matches(r"C:\Temp\App.exe"));
         assert!(!windows.matches(""));
 
-        let linux = AppKeys::new("/usr/bin/cheese", false);
+        let linux = AppKeys::exact("/usr/bin/cheese");
         assert!(linux.matches("/usr/bin/cheese"));
         assert!(!linux.matches("/usr/bin/Cheese"));
         assert!(!linux.matches("cheese"));
         // Without a path, nothing matches, not even a record without a name.
-        assert!(!AppKeys::new("", false).matches(""));
+        assert!(!AppKeys::exact("").matches(""));
     }
 
+    /// The record of `C:\Tools#A\x.exe` reads like the one of `C:\Tools\A\x.exe`.
     #[test]
-    fn a_hash_sign_in_a_path_still_matches_its_record() {
-        let app = AppKeys::new(r"C:\dev\C#\app.exe", true);
-        assert!(app.matches(&record_path("C:#dev#C##app.exe")));
+    fn a_path_with_a_hash_sign_matches_nothing() {
+        let app = on_windows(r"C:\Tools#A\x.exe");
+        assert!(!app.matches(r"C:\Tools\A\x.exe"));
+        assert!(!app.matches(r"C:\Tools#A\x.exe"));
     }
+
+    const CAMERA: &str = "Microsoft.WindowsCamera_8wekyb3d8bbwe";
+    const CAMERA_FOLDER: &str = "Microsoft.WindowsCamera_2025.1.2.0_arm64__8wekyb3d8bbwe";
 
     #[test]
     fn a_packaged_application_matches_by_its_folder() {
-        let family = "Microsoft.WindowsCamera_8wekyb3d8bbwe";
-        let folder = "Microsoft.WindowsCamera_2025.1.2.0_arm64__8wekyb3d8bbwe";
         for root in [r"C:\Program Files\WindowsApps", r"d:\windowsapps"] {
-            let exe = format!(r"{root}\{folder}\bin\Camera.exe");
-            assert_eq!(package_family(&exe).as_deref(), Some(family), "{exe}");
-            assert!(AppKeys::new(&exe, true).matches(&family.to_uppercase()));
+            let app = on_windows(&format!(r"{root}\{CAMERA_FOLDER}\bin\Camera.exe"));
+            assert_eq!(app.package.as_deref(), Some(CAMERA), "{root}");
+            assert!(app.matches(&CAMERA.to_uppercase()));
         }
         for exe in [
-            // Anyone can create such a folder elsewhere.
-            format!(r"C:\Temp\WindowsApps\{folder}\Camera.exe"),
-            format!(r"C:\Program Files\WindowsApps\{folder}"),
-            format!(r"C:\Program Files\WindowsApps\{family}\Camera.exe"),
-            format!(r"C:\Program Files\Other\{folder}\Camera.exe"),
+            format!(r"C:\Program Files\WindowsApps\{CAMERA_FOLDER}"),
+            format!(r"C:\Program Files\WindowsApps\{CAMERA}\Camera.exe"),
+            format!(r"C:\Program Files\Other\{CAMERA_FOLDER}\Camera.exe"),
         ] {
-            assert_eq!(package_family(&exe), None, "{exe}");
+            assert_eq!(on_windows(&exe).package, None, "{exe}");
         }
-        let windows_path = format!(r"C:\WindowsApps\{folder}\Camera.exe");
-        assert!(!AppKeys::new(&windows_path, false).matches(family));
+        let exact = AppKeys::exact(&format!(r"D:\WindowsApps\{CAMERA_FOLDER}\Camera.exe"));
+        assert!(!exact.matches(CAMERA));
+    }
+
+    /// Any user may create these folders, and put a program of their own in them.
+    #[test]
+    fn a_look_alike_folder_gives_no_package() {
+        for root in [
+            r"C:\WindowsApps",
+            r"C:\Temp\WindowsApps",
+            r"E:\WindowsApps",
+            r"E:\Program Files\WindowsApps",
+            r"\\server\share\WindowsApps",
+        ] {
+            let exe = format!(r"{root}\{CAMERA_FOLDER}\Camera.exe");
+            assert_eq!(on_windows(&exe).package, None, "{exe}");
+        }
+    }
+
+    #[test]
+    fn the_packages_of_the_windows_folder_match_too() {
+        let settings = on_windows(r"C:\WINDOWS\ImmersiveControlPanel\SystemSettings.exe");
+        assert!(settings.matches("windows.immersivecontrolpanel_cw5n1h2txyewy"));
+        let search = on_windows(r"c:\windows\SystemApps\Microsoft.Search_cw5n1h2txyewy\S.exe");
+        assert!(search.matches("Microsoft.Search_cw5n1h2txyewy"));
+        for exe in [
+            r"C:\Windows\SystemApps\Microsoft.Search_cw5n1h2txyewy",
+            r"C:\Windows\SystemApps\NoPublisher\S.exe",
+            r"C:\Windows\Temp\Microsoft.Search_cw5n1h2txyewy\S.exe",
+            r"C:\Windows2\SystemApps\Microsoft.Search_cw5n1h2txyewy\S.exe",
+            r"D:\Windows\SystemApps\Microsoft.Search_cw5n1h2txyewy\S.exe",
+        ] {
+            assert_eq!(on_windows(exe).package, None, "{exe}");
+        }
     }
 
     #[test]
@@ -535,7 +582,7 @@ mod tests {
     fn linux_sources_say_what_is_missing() {
         let s = linux_sources(false, true, true, true);
         assert_eq!(s.connections, Source::Limited("needs_admin"));
-        assert_eq!(s.camera, Source::Limited("needs_admin"));
+        assert_eq!(s.camera, Source::Limited("through_video_devices"));
         assert_eq!(s.microphone, Source::Limited("through_sound_server"));
         assert_eq!(s.location, Source::Missing("not_supported_on_os"));
 
@@ -543,10 +590,8 @@ mod tests {
         assert_eq!(s.connections, Source::Missing("access_denied"));
         assert_eq!(s.camera, Source::Missing("no_device_detected"));
         assert_eq!(s.microphone, Source::Missing("no_device_detected"));
-        assert_eq!(
-            linux_sources(true, true, true, true).camera,
-            Source::Complete
-        );
+        let root = linux_sources(true, true, true, true);
+        assert_eq!(root.connections, Source::Complete);
     }
 
     #[test]
@@ -574,7 +619,7 @@ mod tests {
     #[cfg(windows)]
     mod windows {
         use super::*;
-        use crate::platform::consent::ConsentRecord;
+        use crate::platform::consent::{ConsentRecord, Reading};
 
         /// 2026-01-01 00:00:00 UTC.
         const T: f64 = 1_767_225_600.0;
@@ -589,7 +634,7 @@ mod tests {
                 start: filetime(T),
                 stop,
             };
-            from_consent(AccessKind::Microphone, &record, boot)
+            from_consent(AccessKind::Microphone, &record, r"C:\a\b.exe".into(), boot)
         }
 
         #[test]
@@ -615,6 +660,98 @@ mod tests {
             assert!(!access(None, None).in_use);
         }
 
+        /// The clock was late by an hour when the computer started, then corrected: the start
+        /// of the computer, worked out again, would come after the start of the use.
+        #[test]
+        fn a_clock_correction_does_not_end_a_use_in_progress() {
+            let boot = earliest(None, Some(T - 60.0));
+            let corrected = earliest(boot, Some(T + 3600.0));
+            assert_eq!(corrected, Some(T - 60.0));
+            assert!(access(Some(0), corrected).in_use);
+            assert_eq!(earliest(corrected, None), corrected);
+        }
+
+        #[test]
+        fn a_record_that_could_name_two_files_keeps_its_name() {
+            let disk = |paths: &'static [&'static str]| move |p: &str| paths.contains(&p);
+            let name = "C:#Tools#A#x.exe";
+            let plain = [r"C:\Tools", r"C:\Tools\A", r"C:\Tools\A\x.exe"];
+            let plain: &'static [&'static str] = Vec::leak(plain.to_vec());
+            assert_eq!(record_path(name, &disk(plain)), r"C:\Tools\A\x.exe");
+            // The program was removed since: still the only reading that was ever seen.
+            assert_eq!(record_path(name, &|_| false), r"C:\Tools\A\x.exe");
+            // A folder with a `#` that does not lead to the file does not count.
+            assert_eq!(
+                record_path(name, &disk(&[r"C:\Tools#A"])),
+                r"C:\Tools\A\x.exe"
+            );
+            for other in [
+                &[r"C:\Tools#A", r"C:\Tools#A\x.exe"][..],
+                &[r"C:\Tools", r"C:\Tools\A#x.exe"],
+                &[r"C:\Tools#A#x.exe"],
+            ] {
+                assert_eq!(record_path(name, &disk(other)), name, "{other:?}");
+            }
+            let sharp = "C:#dev#C##app.exe";
+            let there = disk(&[r"C:\dev", r"C:\dev\C#", r"C:\dev\C#\app.exe"]);
+            assert_eq!(record_path(sharp, &there), sharp);
+            assert_eq!(record_path(CAMERA, &|_| true), CAMERA);
+        }
+
+        #[test]
+        fn an_application_of_both_stores_is_listed_once() {
+            let mut found = Vec::new();
+            let old = AppAccess {
+                last_start: Some(5.0),
+                ..record("App")
+            };
+            let recent = AppAccess {
+                last_start: Some(9.0),
+                ..record("app")
+            };
+            let in_use = AppAccess {
+                last_start: Some(7.0),
+                in_use: true,
+                ..record("APP")
+            };
+            merge(&mut found, old.clone());
+            merge(&mut found, recent.clone());
+            assert_eq!(found, [recent.clone()]);
+            merge(&mut found, old);
+            assert_eq!(found, [recent.clone()]);
+            merge(&mut found, in_use.clone());
+            merge(&mut found, recent);
+            assert_eq!(found, [in_use]);
+            let microphone = AppAccess {
+                kind: AccessKind::Microphone,
+                ..record("app")
+            };
+            merge(&mut found, microphone);
+            assert_eq!(found.len(), 2);
+        }
+
+        #[test]
+        fn a_refused_store_is_told() {
+            let store = |found: bool, refused| Reading {
+                records: found.then(Vec::new),
+                refused,
+            };
+            let source = |user, machine| consent_source(&[user, machine]);
+            let complete = source(store(true, false), store(false, false));
+            assert_eq!(complete, Source::Limited("some_apps_unmatched"));
+            let partly = Source::Limited("records_partly_refused");
+            assert_eq!(source(store(true, false), store(false, true)), partly);
+            assert_eq!(source(store(true, true), store(true, false)), partly);
+            assert_eq!(
+                source(store(false, true), store(false, false)),
+                Source::Missing("access_denied")
+            );
+            assert_eq!(
+                source(store(false, false), store(false, false)),
+                Source::Missing("no_access_records")
+            );
+        }
+
         /// Reads the real records and tables of this machine, read only, and prints only how
         /// many there are and how long it takes:
         /// `cargo test --release -p kernelpulse-core --lib access_cost -- --ignored --nocapture`.
@@ -634,10 +771,18 @@ mod tests {
             time("connections (processes)", &|| {
                 imp::connections().expect("tables").len()
             });
+            let start = Instant::now();
+            let mut reader = imp::Records::default();
+            let records = reader.read().expect("records");
+            let names = records.iter().filter(|a| a.app.contains('#')).count();
+            println!(
+                "first access reading: {:?}, {names} ambiguous",
+                start.elapsed()
+            );
+            let reader = std::cell::RefCell::new(reader);
             time("access (records)", &|| {
-                imp::access().expect("records").len()
+                reader.borrow_mut().read().expect("records").len()
             });
-            let records = imp::access().expect("records");
             let in_use = records.iter().filter(|a| a.in_use).count();
             println!("in use now: {in_use}; sources: {:?}", sources());
         }

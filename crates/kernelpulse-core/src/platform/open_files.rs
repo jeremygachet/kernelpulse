@@ -244,13 +244,22 @@ mod tests {
             (13, "/dev/snd/pcmC0D0c"),
             (14, "/dev/null"),
         ]
-        .map(|(pid, target)| (pid, target.to_string()));
+        .map(|(pid, target)| Ok((pid, target.to_string())));
         let found = gather(files.clone(), Some(&HashSet::from([102, 103])));
         assert_eq!(found.connections, Some(BTreeMap::from([(10, 2), (11, 1)])));
         assert_eq!(found.cameras, BTreeSet::from([12]));
         assert_eq!(found.captures, BTreeSet::from([13]));
+        assert!(!found.partial);
         // Unreadable tables are not "no connection".
         assert_eq!(gather(files, None).connections, None);
+    }
+
+    #[test]
+    fn a_refused_process_makes_the_reading_partial() {
+        let files = [Err(Refused), Ok((10, "socket:[102]".to_string()))];
+        let found = gather(files, Some(&HashSet::from([102])));
+        assert!(found.partial);
+        assert_eq!(found.connections, Some(BTreeMap::from([(10, 1)])));
     }
 
     #[test]

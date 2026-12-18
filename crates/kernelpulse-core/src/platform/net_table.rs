@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn a_growing_table_is_read_again() {
         let calls = std::cell::Cell::new(0);
-        let read: Option<Vec<MIB_UDPROW_OWNER_PID>> = read_table(|buf, size| {
+        let read: Result<Vec<MIB_UDPROW_OWNER_PID>, u32> = read_table(|buf, size| {
             calls.set(calls.get() + 1);
             if calls.get() < 3 {
                 *size = 16 * calls.get();
@@ -155,7 +155,26 @@ mod tests {
             read.expect("table").first().map(|r| r.dwOwningPid),
             Some(77)
         );
-        assert!(read_table::<MIB_UDPROW_OWNER_PID>(|_, _| 5).is_none());
+        let refused = read_table::<MIB_UDPROW_OWNER_PID>(|_, _| 5);
+        assert_eq!(refused.err(), Some(5));
+    }
+
+    #[test]
+    fn only_an_unsupported_table_means_no_ipv6() {
+        assert_eq!(
+            if_supported::<u8>(Err(ERROR_NOT_SUPPORTED)),
+            Some(Vec::new())
+        );
+        assert_eq!(if_supported::<u8>(Err(5)), None);
+        assert_eq!(if_supported(Ok(vec![1])), Some(vec![1]));
+    }
+
+    #[test]
+    fn a_udp_port_open_to_both_protocols_counts_once() {
+        let tcp = [10, 10, 11];
+        let udp = [(10, 5353), (10, 5353), (10, 500), (12, 5353)];
+        let counts = count(tcp.into_iter(), udp.into_iter());
+        assert_eq!(counts, BTreeMap::from([(10, 4), (11, 1), (12, 1)]));
     }
 
     /// Loopback sockets of this very process: both ends of a TCP connection and a UDP endpoint

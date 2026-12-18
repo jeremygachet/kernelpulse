@@ -136,8 +136,10 @@ pub fn is_recorded(root: &str, capability: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::System::Registry::{
-        REG_OPTION_VOLATILE, REG_QWORD, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+        KEY_QUERY_VALUE, REG_OPTION_VOLATILE, REG_QWORD, RegCreateKeyExW, RegDeleteTreeW,
+        RegSetValueExW,
     };
 
     use super::*;
@@ -206,9 +208,10 @@ mod tests {
         // Allowed, but never used.
         store.create(r"webcam\Never_8wekyb");
 
-        let records = read(&store.0, "webcam").expect("the capability is recorded");
+        let reading = read(Hive::User, &store.0, "webcam");
+        assert!(!reading.refused);
         assert_eq!(
-            records,
+            reading.records.expect("the capability is recorded"),
             [
                 ConsentRecord {
                     app: "Cam_8wekyb".into(),
@@ -228,9 +231,57 @@ mod tests {
     fn a_capability_without_key_is_not_an_empty_list() {
         let store = TestStore::new("absent");
         store.create("microphone");
-        assert_eq!(read(&store.0, "webcam"), None);
-        assert!(!is_recorded(&store.0, "webcam"));
-        assert_eq!(read(&store.0, "microphone"), Some(Vec::new()));
-        assert!(is_recorded(&store.0, "microphone"));
+        assert_eq!(
+            read(Hive::User, &store.0, "webcam"),
+            Reading {
+                records: None,
+                refused: false,
+            }
+        );
+        assert_eq!(
+            read(Hive::User, &store.0, "microphone"),
+            Reading {
+                records: Some(Vec::new()),
+                refused: false,
+            }
+        );
+    }
+
+    /// A key that may not be listed is refused, not empty: here a handle without the right to
+    /// list, which fails as a key of another user would.
+    #[test]
+    fn a_refused_key_is_not_an_empty_list() {
+        let store = TestStore::new("refused");
+        store.set(r"webcam\Cam_8wekyb", "LastUsedTimeStart", 10);
+        let path = wide(&format!(r"{}\webcam", store.0));
+        let mut key: HKEY = null_mut();
+        // SAFETY: `path` is NUL-terminated and outlives the call; `key` is a valid out-pointer.
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                path.as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut key,
+            )
+        };
+        assert_eq!(rc, ERROR_SUCCESS);
+        let key = Key(key);
+        assert_eq!(key.child(0), Err(ERROR_ACCESS_DENIED));
+        assert_eq!(
+            read_key(&key),
+            Reading {
+                records: None,
+                refused: true,
+            }
+        );
+    }
+
+    #[test]
+    fn only_a_missing_key_counts_as_absent() {
+        assert_eq!(existing(ERROR_SUCCESS), Ok(Some(())));
+        assert_eq!(existing(ERROR_FILE_NOT_FOUND), Ok(None));
+        assert_eq!(existing(ERROR_PATH_NOT_FOUND), Ok(None));
+        assert_eq!(existing(ERROR_ACCESS_DENIED), Err(ERROR_ACCESS_DENIED));
     }
 }
