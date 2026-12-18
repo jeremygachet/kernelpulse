@@ -621,3 +621,97 @@ fn run(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernelpulse_core::analyzer::{AnomalyKind, Severity};
+    use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
+    use kernelpulse_core::model::{ProcInfo, ProcState};
+
+    const EXE: &str = "/opt/tool/tool";
+
+    fn view(alerts: Vec<Anomaly>) -> LiveView {
+        let process = ProcInfo {
+            pid: 7,
+            ppid: Some(1),
+            name: "tool".into(),
+            exe: Some(EXE.into()),
+            cmd: vec![],
+            user: None,
+            state: ProcState::Sleeping,
+            cpu: 0.0,
+            mem: 0,
+            vmem: 0,
+            threads: None,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: 1,
+            run_time: 0,
+            nice: None,
+        };
+        LiveView {
+            snapshot: Snapshot {
+                processes: vec![process],
+                ..Snapshot::default()
+            },
+            anomalies: Some(alerts),
+            events: vec![],
+            status: None,
+        }
+    }
+
+    fn alert(kind: AnomalyKind) -> Anomaly {
+        Anomaly {
+            pid: 7,
+            name: "tool".into(),
+            kind,
+            severity: Severity::Warning,
+            message: String::new(),
+            since: 1.0,
+        }
+    }
+
+    fn rule() -> IgnoreRule {
+        IgnoreRule {
+            display_name: "tool".into(),
+            exe_path: EXE.into(),
+            binding: IgnoreBinding::Sha256("ab".repeat(32)),
+            kind: None,
+        }
+    }
+
+    fn kinds(shared: &Shared) -> Vec<AnomalyKind> {
+        shared.analyzer.active.iter().map(|a| a.kind).collect()
+    }
+
+    #[test]
+    fn a_late_collector_message_does_not_bring_back_an_ignored_alert() {
+        let both = || {
+            view(vec![
+                alert(AnomalyKind::MemoryHog),
+                alert(AnomalyKind::Impersonation),
+            ])
+        };
+        let mut shared = Shared::new(600.0);
+        let cfg = Settings {
+            ignore: vec![rule()],
+            ..Settings::default()
+        };
+        let now = Instant::now();
+        shared.apply_at(both(), &cfg, now);
+        shared.hide_program(&rule(), now);
+        // The collector, still hashing the file, publishes the alert again.
+        shared.apply_at(both(), &cfg, now + Duration::from_secs(5));
+        assert_eq!(kinds(&shared), vec![AnomalyKind::Impersonation]);
+        // Long after, the collector is the authority again.
+        shared.apply_at(both(), &cfg, now + IGNORE_GRACE + Duration::from_secs(1));
+        assert_eq!(kinds(&shared).len(), 2);
+        // A rule the user removed meanwhile hides nothing.
+        let mut shared = Shared::new(600.0);
+        shared.apply_at(both(), &cfg, now);
+        shared.hide_program(&rule(), now);
+        shared.apply_at(both(), &Settings::default(), now + Duration::from_secs(5));
+        assert_eq!(kinds(&shared).len(), 2);
+    }
+}

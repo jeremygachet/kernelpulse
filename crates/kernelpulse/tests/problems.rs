@@ -203,6 +203,43 @@ fn all_kinds_rule_does_not_cover_impersonation() {
     assert_eq!(left, vec![AnomalyKind::Impersonation]);
 }
 
+fn active_kinds(app: &App) -> Vec<AnomalyKind> {
+    let g = app.collector.shared.lock().expect("shared state");
+    g.analyzer.active.iter().map(|a| a.kind).collect()
+}
+
+#[test]
+fn ignoring_leaves_the_other_alerts_of_the_list_in_place() {
+    // The alerts come from the collector: the analyzer holds no episode.
+    let (mut app, exe) = app_with_real_exe(
+        "unrelated",
+        vec![
+            anomaly(801, "firefox", AnomalyKind::MemoryHog),
+            anomaly(802, "svchost.exe", AnomalyKind::Impersonation),
+            anomaly(802, "svchost.exe", AnomalyKind::CpuHog),
+        ],
+    );
+    app.ignore_program(&exe, &identity(Signature::Unsigned), None)
+        .expect("ignore");
+    let _ = std::fs::remove_file(&exe);
+    assert_eq!(
+        active_kinds(&app),
+        vec![AnomalyKind::Impersonation, AnomalyKind::CpuHog]
+    );
+}
+
+#[test]
+fn ignoring_one_program_keeps_a_grouped_alert_until_it_is_recomputed() {
+    let mut group = anomaly(802, "svchost.exe", AnomalyKind::NewApplication);
+    group.message = "3 new programs in /opt/x\n/opt/x/a\n/opt/x/b\n/opt/x/c".into();
+    let (mut app, exe) = app_with_real_exe("group", vec![group]);
+    // The program of process 801 is not the one the alert stands for.
+    app.ignore_program(&exe, &identity(Signature::Unsigned), None)
+        .expect("ignore");
+    let _ = std::fs::remove_file(&exe);
+    assert_eq!(active_kinds(&app), vec![AnomalyKind::NewApplication]);
+}
+
 #[test]
 fn ignore_button_disabled_without_exe_path() {
     // PID 999999 is not in the history: the executable path is unknown.

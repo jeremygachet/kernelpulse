@@ -3155,7 +3155,7 @@ mod tests {
     fn hide_program_takes_a_member_out_of_a_group_at_once() {
         let (mut rig, _) = group_of_three();
         let r = ignore_tool(1).ignore.remove(0);
-        rig.a.hide_program(&r);
+        rig.a.hide_program(&rig.h, &r);
         let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
         assert_eq!(apps.len(), 1);
         assert!(
@@ -3164,6 +3164,123 @@ mod tests {
             apps[0].message
         );
         assert!(!apps[0].message.contains("tool-001"));
+    }
+
+    #[test]
+    fn hide_program_filters_the_alerts_without_rebuilding_them_from_episodes() {
+        // With a collector the analyzer holds the alerts it was given and no episode.
+        let (a, _) = analyzer_with(Some("Acme Corp"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let running = vec![tool_in(DEPS, 0), tool_in(DEPS, 1)];
+        rig.step(5.0, running.clone());
+        let alert = |p: &ProcInfo, kind| Anomaly {
+            pid: p.pid,
+            name: p.name.clone(),
+            kind,
+            severity: Severity::Warning,
+            message: "injected".into(),
+            since: 1.0,
+        };
+        let group = Anomaly {
+            message: format!("2 new programs in {DEPS}\n{DEPS}/tool-000\n{DEPS}/tool-001"),
+            ..alert(&running[1], AnomalyKind::NewApplication)
+        };
+        rig.a.active = vec![
+            alert(&running[0], AnomalyKind::Impersonation),
+            alert(&running[0], AnomalyKind::MemoryHog),
+            alert(&running[1], AnomalyKind::MemoryHog),
+            group.clone(),
+        ];
+        let rule_for = |i: u32, kind| {
+            rule(
+                &format!("{DEPS}/tool-{i:03}"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                kind,
+            )
+        };
+        // Every kind on tool-000: its hog goes, the impersonation and the others stay.
+        rig.a.hide_program(&rig.h, &rule_for(0, None));
+        assert_eq!(rig.a.active.len(), 3, "{:?}", rig.a.active);
+        assert!(rig.a.active.iter().any(|a| a.kind == AnomalyKind::Impersonation));
+        // The group stays: the interface does not know its members.
+        let rule = rule_for(1, None);
+        rig.a.hide_program(&rig.h, &rule);
+        assert_eq!(kinds(&rig.a), vec![AnomalyKind::Impersonation, AnomalyKind::NewApplication]);
+        // A lone new application of that program goes.
+        rig.a.active = vec![Anomaly {
+            message: "first time seen".into(),
+            ..group
+        }];
+        rig.a.hide_program(&rig.h, &rule);
+        assert!(rig.a.active.is_empty());
+    }
+
+    #[test]
+    fn an_unrelated_rule_leaves_a_group_alone_whoever_was_seen_last() {
+        let (mut rig, running) = group_of_three();
+        // The oldest member is seen again: it is the one the alert shows now.
+        let again = vec![new_app(&running[0], &Signature::Unsigned, rig.ts)];
+        admit_new(&mut rig, running.clone(), again);
+        let before = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].clone();
+        assert_eq!(before.pid, running[0].pid);
+        rig.cfg = settings_with(vec![rule(
+            "/somewhere/else",
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )]);
+        rig.step(5.0, running.clone());
+        let after = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].clone();
+        assert_eq!(after, before);
+        // Removing another member keeps the re-seen one as the one shown.
+        rig.cfg = ignore_tool(1);
+        rig.step(5.0, running.clone());
+        let after = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].clone();
+        assert_eq!(after.pid, running[0].pid);
+    }
+
+    #[test]
+    fn a_more_serious_member_is_new_again_after_the_worst_one_was_ignored() {
+        let (a, _) = analyzer_with(Some("Acme Corp"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = vec![tool_in(DEPS, 0), tool_in(DEPS, 1)];
+        let found = vec![new_app(&running[0], &Signature::Unsigned, rig.ts)];
+        admit_new(&mut rig, running.clone(), found);
+        let found = vec![new_app(&running[1], &signed(), rig.ts)];
+        admit_new(&mut rig, running.clone(), found);
+        rig.cfg = ignore_tool(0);
+        rig.step(5.0, running.clone());
+        running.push(tool_in(DEPS, 2));
+        let found = vec![new_app(&running[2], &Signature::Unsigned, rig.ts)];
+        let kept = admit_new(&mut rig, running, found);
+        assert_eq!(kept.len(), 1, "an unsigned program is worse than what is left");
+    }
+
+    #[test]
+    fn a_group_larger_than_its_memory_survives_while_programs_are_counted() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..70 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &signed(), rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let shown = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].pid;
+        assert_eq!(shown, running[69].pid);
+        // Ignore every program the group remembers: six are only counted, the alert stays.
+        let rules: Vec<_> = rig
+            .a
+            .episodes
+            .values()
+            .flat_map(|e| e.group.iter().flat_map(|g| g.members.iter()))
+            .map(|m| rule(&m.path, IgnoreBinding::Publisher("x".into()), None))
+            .collect();
+        assert_eq!(rules.len(), 64);
+        rig.cfg = settings_with(rules);
+        rig.step(5.0, running);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].message.contains("6 new programs"), "{}", apps[0].message);
     }
 
     #[test]
