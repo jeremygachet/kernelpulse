@@ -283,8 +283,8 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 11 |
-| En revue (agent neuf) | 0 |
+| En cours (agent) | 10 |
+| En revue (agent neuf) | 1 |
 | Fusionné | 1 |
 | Bloqué | 0 |
 | Abandonné | 0 |
@@ -294,8 +294,8 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | E0 | Contrat partagé : mesures facultatives d'un relevé (GPU, connexions, accès), protocole 3 | Contrôleur | S | — | Fusionné | lot2-E0-contract | — | 2026-12-18 17:45 | — |
-| E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | En cours (agent) | lot2-E1-ignore | — | 2026-12-18 17:45 | — |
-| E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | En cours (agent) | lot2-E2-collector-stop | — | 2026-12-18 17:45 | — |
+| E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | En cours (agent) | lot2-E1-ignore | — | 2026-12-18 19:00 | Relecture 1 : 5 constats (1 critique : un clic vidait la liste quand le collecteur alimente l'interface) ; correction en cours |
+| E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | En revue (agent neuf) | lot2-E2-collector-stop | — | 2026-12-18 19:00 | En revue |
 | E3 | Analyse IA : un clic, fiche courte, conversation, rendu | Opus | L | E0 | En cours (agent) | lot2-E3-ai-chat | — | 2026-12-18 17:45 | — |
 | E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | En cours (agent) | lot2-E4-settings | — | 2026-12-18 17:45 | — |
 | E5 | Vue avancée : clics, valeurs des groupes, affichage du GPU | Sonnet | M | E0 | En cours (agent) | lot2-E5-advanced-table | — | 2026-12-18 17:45 | — |
@@ -304,7 +304,7 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 | E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Opus | L | E0 | En cours (agent) | lot2-E8-simple-list | — | 2026-12-18 17:45 | — |
 | E9 | Fiche détail du mode simple | Sonnet | M | E0 | En cours (agent) | lot2-E9-detail-sheet | — | 2026-12-18 17:45 | — |
 | E10 | Période affichée, commune aux deux modes | Opus | M | E0 | En cours (agent) | lot2-E10-period | — | 2026-12-18 17:45 | — |
-| E11 | Installation et désinstallation propres | Opus | M | E0 | En cours (agent) | lot2-E11-uninstall | — | 2026-12-18 17:45 | — |
+| E11 | Installation et désinstallation propres | Opus | M | E0 | En cours (agent) | lot2-E11-uninstall | — | 2026-12-18 19:00 | Relecture 1 : 4 constats (installation interrompue à mi-chemin) ; suppression jugée sûre ; correction en cours. 84c7ed5 déjà fusionné (tests hors de la vraie clé Run) |
 | E12 | Documentation transverse, revue d'ensemble, build et installation | Opus | M | E1 à E11 | Backlog | lot2-E12-docs | — | 2026-12-18 17:45 | — |
 
 ## À planifier
@@ -669,3 +669,4 @@ Le plus récent en dernier.
 - 2026-12-17 14:33 — « À planifier » : entrée « Analyse IA » du 2026-12-14 complétée à la demande de Jeremy (analyse par défaut en un clic avec une fiche courte, puis conversation de suivi ; recoupe G8 et G13) ; compteurs inchangés
 - 2026-12-18 17:14 — « À planifier » : 2 demandes ajoutées avec l'accord de Jeremy (« Ignorer à l'avenir » qui réapparaît ; trace des arrêts du collecteur et relance depuis l'interface) ; compteurs inchangés
 - 2026-12-18 17:45 — Lot 2 planifié et lancé à la demande de Jeremy : 15 évolutions en 13 tâches ; E0 fusionnée (5784516) ; E1 à E11 : En cours (agent), en parallèle
+- 2026-12-18 19:00 — Lot 2 : la suite de référence lancée avant les travaux avait remplacé la vraie entrée de démarrage du collecteur (défaut ancien du test `autostart` sous Windows) ; entrée réparée par `--install-autostart`, test corrigé et fusionné (84c7ed5). Référence avant lot 2 sous Windows ARM64 : 991 tests réussis, 35 en échec. Erreurs clippy propres à Windows corrigées (f84b45f)
