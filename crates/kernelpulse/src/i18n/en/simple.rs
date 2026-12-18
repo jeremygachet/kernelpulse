@@ -49,6 +49,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("simple.card.access.in_use", "in use now"),
     ("simple.card.access.last", "last used {when}"),
+    (
+        "simple.card.access.limited",
+        "{state} (information incomplete)",
+    ),
     ("simple.card.access.line", "{kind}: {state}"),
     ("simple.card.access.location", "Location"),
     ("simple.card.access.microphone", "Microphone"),
@@ -65,9 +69,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.card.file.loading", "Reading the file…"),
     ("simple.card.file.modified", "Modified: {when}"),
     ("simple.card.file.name", "Name: {name}"),
+    (
+        "simple.card.file.no_path",
+        "The location of this program is unknown, so its file cannot be described.",
+    ),
     ("simple.card.file.size", "Size: {size}"),
     ("simple.card.file.unreadable", "The file cannot be read."),
     ("simple.card.file.version", "Version: {version}"),
+    ("simple.card.launch_failed", "The system could not do that."),
     (
         "simple.card.mixed_files",
         "These processes run from different files, so no publisher is shown.",

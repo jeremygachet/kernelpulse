@@ -119,3 +119,54 @@ fn explorer_selects_the_file() {
     // A quote cannot end the argument early: it is not a valid character of a Windows path.
     assert!(!explorer_select_args(Path::new("C:\\a\"b.exe")).contains("a\"b"));
 }
+
+#[test]
+fn first_seen_is_kept_for_a_file_that_cannot_be_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("gone.exe");
+    let db = dir.path().join("history.db");
+    let store = Store::open(&db).expect("store");
+    store
+        .observe_executable(&gone, "gone.exe", 1, 5.0, 1_700_000_000.0)
+        .expect("observe");
+    drop(store);
+    let info = read_file_info(&gone, Some(&db));
+    assert_eq!(info.size, None);
+    assert_eq!(info.first_seen, Some(1_700_000_000.0));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_path_past_the_old_limit_gets_the_extended_form() {
+    use kernelpulse_core::platform::shell::extended_path;
+    let long = format!(r"C:\{}\a.exe", "d".repeat(300));
+    assert_eq!(
+        extended_path(Path::new(&long)).to_string_lossy(),
+        format!(r"\\?\{long}")
+    );
+    let unc = format!(r"\\server\{}\a.exe", "d".repeat(300));
+    assert!(
+        extended_path(Path::new(&unc))
+            .to_string_lossy()
+            .starts_with(r"\\?\UNC\server")
+    );
+    let short = Path::new(r"C:\Windows\notepad.exe");
+    assert_eq!(extended_path(short), short);
+}
+
+/// A system file signed through a catalog gives its version and the country of its signer.
+/// Read-only; skipped where the file does not exist.
+#[cfg(windows)]
+#[test]
+fn a_signed_system_file_has_a_version_and_a_country() {
+    let windir = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
+    let Some(exe) = windir.map(|w| w.join("System32").join("notepad.exe")) else {
+        return;
+    };
+    if !exe.exists() {
+        return;
+    }
+    let info = read_file_info(&exe, None);
+    assert!(info.version.is_some(), "{info:?}");
+    assert_eq!(info.signer_country.as_deref(), Some("US"), "{info:?}");
+}

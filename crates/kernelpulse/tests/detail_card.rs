@@ -5,6 +5,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
@@ -16,8 +17,9 @@ use kernelpulse::ui::App;
 use kernelpulse::ui::simple::IdentityProvider;
 use kernelpulse::ui::simple::app_card::{self, CardFacts, CardMeasures};
 use kernelpulse::ui::simple::app_list::build_rows;
-use kernelpulse::ui::simple::file_details::FileInfoProvider;
+use kernelpulse::ui::simple::file_details::{FileInfoProvider, FileState};
 use kernelpulse::ui::tour::model::TOUR_VERSION;
+use kernelpulse_core::access::{AccessSources, Source};
 use kernelpulse_core::config::{Offer, Settings, ThemePref, TutorialState, UiMode};
 use kernelpulse_core::identity::file_info::FileInfo;
 use kernelpulse_core::identity::{AppIdentity, Signature};
@@ -50,6 +52,19 @@ impl IdentityProvider for Plain {
 #[derive(Clone, Default)]
 struct Files {
     calls: Arc<Mutex<Vec<String>>>,
+    /// The launches fail.
+    fail: bool,
+    /// What the machine offers for access records (all complete by default).
+    sources: Option<AccessSources>,
+}
+
+impl Files {
+    fn launched(&self, what: String) -> Option<Receiver<bool>> {
+        self.calls.lock().unwrap().push(what);
+        let (answer, result) = channel();
+        answer.send(!self.fail).unwrap();
+        Some(result)
+    }
 }
 
 impl FileInfoProvider for Files {
@@ -65,18 +80,21 @@ impl FileInfoProvider for Files {
         }
     }
 
-    fn open_location(&self, exe: &Path) {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("open {}", exe.display()));
+    fn access_sources(&self) -> AccessSources {
+        self.sources.unwrap_or(AccessSources {
+            connections: Source::Complete,
+            camera: Source::Complete,
+            microphone: Source::Complete,
+            location: Source::Complete,
+        })
     }
 
-    fn show_properties(&self, exe: &Path) {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("props {}", exe.display()));
+    fn open_location(&self, exe: &Path) -> Option<Receiver<bool>> {
+        self.launched(format!("open {}", exe.display()))
+    }
+
+    fn show_properties(&self, exe: &Path) -> Option<Receiver<bool>> {
+        self.launched(format!("props {}", exe.display()))
     }
 
     fn has_properties(&self) -> bool {
@@ -312,28 +330,56 @@ fn sheet_fits_the_narrowest_side_panel() {
         .clone();
     let identity = Plain.identify(Path::new(FIREFOX_EXE), Lang::En);
     let measures = CardMeasures::new(&snapshot, &row);
-    let info = Files::default().read(&PathBuf::from(FIREFOX_EXE));
+    let info = FileState::Ready(Files::default().read(&PathBuf::from(FIREFOX_EXE)));
     const WIDTH: f32 = 280.0;
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(WIDTH, 1400.0))
-        .with_context_setup(|ctx| kernelpulse::ui::init_context(ctx, ThemePref::Dark, 1.0))
-        .build_ui(move |ui| {
-            i18n::set_lang(Lang::Fr);
-            let facts = CardFacts {
-                measures: &measures,
-                file: Some(&info),
-                can_show_properties: true,
-            };
-            app_card::show(ui, &row, &identity, Lang::Fr, &facts);
-        });
-    h.run();
-    for node in h.query_all_by_label_contains("") {
-        let rect = node.rect();
-        assert!(
-            rect.max.x <= WIDTH + 0.5 && rect.min.x >= -0.5,
-            "{:?} leaves the {WIDTH} px panel: {rect:?}",
-            text_of(&node)
-        );
+    // A long name, the biggest text scale, both languages: nothing leaves the panel and the name
+    // never runs under the dismiss button.
+    for (lang, scale) in [
+        (Lang::En, 1.0),
+        (Lang::Fr, 1.0),
+        (Lang::En, 1.5),
+        (Lang::Fr, 1.5),
+    ] {
+        let mut identity = identity.clone();
+        identity.display_name = "A_very_long_program_name_without_any_space_at_all.exe".into();
+        let (row, measures, info) = (row.clone(), measures.clone(), info.clone());
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(WIDTH, 2400.0))
+            .with_context_setup(move |ctx| {
+                kernelpulse::ui::init_context(ctx, ThemePref::Dark, scale)
+            })
+            .build_ui(move |ui| {
+                i18n::set_lang(lang);
+                let facts = CardFacts {
+                    measures: &measures,
+                    file: &info,
+                    sources: None,
+                    launch_failed: true,
+                    can_show_properties: true,
+                };
+                app_card::show(ui, &row, &identity, lang, &facts);
+            });
+        h.run();
+        for node in h.query_all_by_label_contains("") {
+            let rect = node.rect();
+            assert!(
+                rect.max.x <= WIDTH + 0.5 && rect.min.x >= -0.5,
+                "{lang:?} x{scale}: {:?} leaves the {WIDTH} px panel: {rect:?}",
+                text_of(&node)
+            );
+        }
+        let dismiss = if lang == Lang::En {
+            "Close the details"
+        } else {
+            "Fermer les détails"
+        };
+        let button = h.get_by_role_and_label(Role::Button, dismiss).rect();
+        for node in h.query_all_by_label_contains("A_very_long") {
+            assert!(
+                !node.rect().intersects(button),
+                "{lang:?} x{scale}: the name runs under the dismiss button"
+            );
+        }
     }
 }
 
@@ -408,6 +454,128 @@ fn connections_known_for_some_instances_are_partial_and_none_known_is_not_measur
         texts(&h)
             .iter()
             .any(|t| t.starts_with("Connections") && t.contains("Not measured")),
+        "{:?}",
+        texts(&h)
+    );
+}
+
+#[test]
+fn a_failed_launch_tells_the_user() {
+    let files = Files {
+        fail: true,
+        ..Files::default()
+    };
+    let mut h = open_card(app(&files));
+    assert!(!on_screen(&h, "The system could not do that."));
+    h.get_by_role_and_label(Role::Button, "Open location")
+        .click();
+    h.run();
+    h.run();
+    assert!(
+        on_screen(&h, "The system could not do that."),
+        "{:?}",
+        texts(&h)
+    );
+}
+
+#[test]
+fn access_is_collected_over_every_file_the_instances_run_from() {
+    let files = Files::default();
+    let mut snap = snapshot();
+    for p in &mut snap.processes {
+        if p.pid == 802 {
+            p.exe = Some("/opt/other/firefox".into());
+        }
+    }
+    snap.extras.access = Some(vec![AppAccess {
+        app: "/opt/other/firefox".into(),
+        kind: AccessKind::Camera,
+        last_start: Some(common::FIXTURE_TS - 100.0),
+        last_stop: None,
+        in_use: true,
+    }]);
+    let mut app = App::new_for_test(settings(), snap, common::temp_db_path());
+    app.set_identity_provider(Box::new(Plain));
+    app.set_file_info_provider(Box::new(files));
+    app.simple.identity_lookup_inline = true;
+    let h = open_card(app);
+    assert!(on_screen(&h, "Camera: in use now"), "{:?}", texts(&h));
+}
+
+#[test]
+fn access_without_any_known_path_is_not_measured_and_the_file_says_why() {
+    let files = Files::default();
+    let mut snap = snapshot();
+    for p in &mut snap.processes {
+        if p.name == "firefox" {
+            p.exe = None;
+        }
+    }
+    snap.extras.access = Some(vec![]);
+    let mut app = App::new_for_test(settings(), snap, common::temp_db_path());
+    app.set_identity_provider(Box::new(Plain));
+    app.set_file_info_provider(Box::new(files));
+    app.simple.identity_lookup_inline = true;
+    let h = open_card(app);
+    assert!(
+        texts(&h).iter().any(|t| t == "Not measured"),
+        "{:?}",
+        texts(&h)
+    );
+    assert!(
+        on_screen(&h, "location of this program is unknown"),
+        "{:?}",
+        texts(&h)
+    );
+}
+
+#[test]
+fn a_kind_without_source_is_not_measured_and_a_limited_one_is_incomplete() {
+    let files = Files {
+        sources: Some(AccessSources {
+            connections: Source::Complete,
+            camera: Source::Limited("through_video_devices"),
+            microphone: Source::Complete,
+            location: Source::Missing("not_supported_on_os"),
+        }),
+        ..Files::default()
+    };
+    let app = app(&files);
+    inject(&app, |s| s.extras.access = Some(vec![]));
+    let h = open_card(app);
+    let all = texts(&h);
+    assert!(all.iter().any(|t| t == "Location: Not measured"), "{all:?}");
+    assert!(
+        all.iter()
+            .any(|t| t == "Camera: nothing seen (information incomplete)"),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|t| t == "Microphone: nothing seen"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn french_says_in_use_the_same_way_for_every_kind() {
+    let files = Files::default();
+    let mut s = settings();
+    s.language = Some(Lang::Fr);
+    let mut snap = snapshot();
+    snap.extras.access = Some(vec![AppAccess {
+        app: FIREFOX_EXE.into(),
+        kind: AccessKind::Microphone,
+        last_start: Some(1.0),
+        last_stop: None,
+        in_use: true,
+    }]);
+    let mut app = App::new_for_test(s, snap, common::temp_db_path());
+    app.set_identity_provider(Box::new(Plain));
+    app.set_file_info_provider(Box::new(files));
+    app.simple.identity_lookup_inline = true;
+    let h = open_card(app);
+    assert!(
+        on_screen(&h, "Micro : en cours d'utilisation"),
         "{:?}",
         texts(&h)
     );

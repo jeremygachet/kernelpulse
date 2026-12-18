@@ -35,6 +35,9 @@ pub fn read_file_info(exe: &Path, history: Option<&Path>) -> FileInfo {
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map(|d| d.as_secs_f64())
     };
+    // Past the old 260-character limit the version and the signature only read in the extended
+    // form of the path.
+    let long = shell::extended_path(exe);
     let first_seen = history
         .and_then(|db| Store::open_read_only(db).ok())
         .and_then(|store| store.first_seen(exe).ok().flatten());
@@ -43,12 +46,12 @@ pub fn read_file_info(exe: &Path, history: Option<&Path>) -> FileInfo {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        version: shell::file_version(exe),
+        version: shell::file_version(&long),
         size: meta.as_ref().map(|m| m.len()),
         created: meta.as_ref().and_then(|m| unix(m.created())),
         modified: meta.as_ref().and_then(|m| unix(m.modified())),
         first_seen,
-        signer_country: wintrust::signer_country(exe).and_then(|c| country_code(&c)),
+        signer_country: wintrust::signer_country(&long).and_then(|c| country_code(&c)),
     }
 }
 

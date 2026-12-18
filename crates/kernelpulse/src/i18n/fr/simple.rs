@@ -47,8 +47,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "simple.card.access.end_unknown",
         "débuté {when}, fin inconnue",
     ),
-    ("simple.card.access.in_use", "utilisée en ce moment"),
+    ("simple.card.access.in_use", "en cours d'utilisation"),
     ("simple.card.access.last", "dernier accès {when}"),
+    (
+        "simple.card.access.limited",
+        "{state} (information incomplète)",
+    ),
     ("simple.card.access.line", "{kind} : {state}"),
     ("simple.card.access.location", "Position"),
     ("simple.card.access.microphone", "Micro"),
@@ -65,9 +69,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.card.file.loading", "Lecture du fichier…"),
     ("simple.card.file.modified", "Modifié le : {when}"),
     ("simple.card.file.name", "Nom : {name}"),
+    (
+        "simple.card.file.no_path",
+        "L'emplacement de ce programme est inconnu : son fichier ne peut pas être décrit.",
+    ),
     ("simple.card.file.size", "Taille : {size}"),
     ("simple.card.file.unreadable", "Le fichier est illisible."),
     ("simple.card.file.version", "Version : {version}"),
+    (
+        "simple.card.launch_failed",
+        "Le système n'a pas pu le faire.",
+    ),
     (
         "simple.card.mixed_files",
         "Ces processus s'exécutent depuis des fichiers différents : aucun éditeur n'est affiché.",

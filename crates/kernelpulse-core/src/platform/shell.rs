@@ -2,7 +2,9 @@
 //!
 //! The functions exist on every platform and answer `None` outside Windows.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 
 /// Strings of the version resource of an executable.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,22 +43,66 @@ pub fn explorer_select_args(file: &Path) -> String {
     format!("/select,\"{}\"", file.to_string_lossy().replace('"', ""))
 }
 
-/// Opens the folder that holds `file`, in the file manager. `false` when it could not start.
-pub fn open_location(file: &Path) -> bool {
-    imp::open_location(file)
+/// The form of `path` that Windows accepts beyond the 260 characters of the old limit (`\\?\`
+/// prefix). Short paths, relative ones and other systems are returned as they are.
+pub fn extended_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if text.len() >= 260 && !text.starts_with(r"\\?\") {
+            if let Some(unc) = text.strip_prefix(r"\\") {
+                return PathBuf::from(format!(r"\\?\UNC\{unc}"));
+            }
+            if text.as_bytes().get(1) == Some(&b':') {
+                return PathBuf::from(format!(r"\\?\{text}"));
+            }
+        }
+    }
+    path.to_path_buf()
 }
 
-/// Shows the properties window of the system for `file` (Windows only). `false` when it could
-/// not be shown, and always outside Windows.
-pub fn show_properties(file: &Path) -> bool {
-    imp::show_properties(file)
+/// Only one launch at a time: a second click while one is under way starts nothing.
+static LAUNCHING: AtomicBool = AtomicBool::new(false);
+
+/// Runs `job` on a dedicated thread (the system calls can take long, and some need a thread of
+/// their own to live on). `None` when a launch is already under way or no thread could start;
+/// otherwise the receiver gets `true` when the job succeeded, `false` when it failed.
+fn launch(file: &Path, job: fn(&Path) -> bool) -> Option<Receiver<bool>> {
+    if LAUNCHING.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    let (answer, result) = channel();
+    let file = file.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("shell-launch".into())
+        .spawn(move || {
+            let ok = imp::on_com_thread(|| job(&file));
+            LAUNCHING.store(false, Ordering::SeqCst);
+            let _ = answer.send(ok);
+        });
+    if spawned.is_err() {
+        LAUNCHING.store(false, Ordering::SeqCst);
+        return None;
+    }
+    Some(result)
+}
+
+/// Opens the folder that holds `file`, in the file manager, off the calling thread.
+pub fn open_location(file: &Path) -> Option<Receiver<bool>> {
+    launch(file, imp::open_location)
+}
+
+/// Shows the properties window of the system for `file` (Windows only), off the calling thread:
+/// the answer comes when the window is closed, or at once when it could not be shown.
+pub fn show_properties(file: &Path) -> Option<Receiver<bool>> {
+    launch(file, imp::show_properties)
 }
 
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
@@ -65,9 +111,13 @@ mod imp {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
     use windows_sys::Win32::UI::Shell::{
-        SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-        SHGetFileInfoW, ShellExecuteExW, ShellExecuteW,
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+        SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW, ShellExecuteExW, ShellExecuteW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DestroyIcon, GetIconInfo, ICONINFO, SW_SHOWNORMAL,
@@ -166,10 +216,35 @@ mod imp {
             })
     }
 
+    /// Runs `f` on a thread that is an apartment of COM, as the shell expects.
+    pub fn on_com_thread<R>(f: impl FnOnce() -> R) -> R {
+        // SAFETY: plain call; the thread is not yet initialised for COM.
+        let initialised =
+            unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) } >= 0;
+        let result = f();
+        if initialised {
+            // SAFETY: balances the successful `CoInitializeEx` above on this same thread.
+            unsafe { CoUninitialize() };
+        }
+        result
+    }
+
+    /// `explorer.exe` by its full path (the one of the Windows folder), never found by name.
+    fn explorer_path() -> Option<PathBuf> {
+        let mut dir = [0u16; 260];
+        // SAFETY: the buffer is 260 UTF-16 units long, as announced.
+        let len = unsafe { GetWindowsDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
+        (len > 0 && len < dir.len())
+            .then(|| PathBuf::from(String::from_utf16_lossy(&dir[..len])).join("explorer.exe"))
+    }
+
     pub fn open_location(file: &Path) -> bool {
+        let Some(explorer) = explorer_path() else {
+            return false;
+        };
         let args = wide_str(&super::explorer_select_args(file));
         let verb = wide_str("open");
-        let program = wide_str("explorer.exe");
+        let program: Vec<u16> = explorer.as_os_str().encode_wide().chain([0]).collect();
         // SAFETY: the three strings are NUL-terminated UTF-16 buffers that outlive the call; the
         // other arguments are null (no parent window, no working directory) or a plain flag.
         let result = unsafe {
@@ -192,7 +267,9 @@ mod imp {
         // SAFETY: the structure is plain data for which all-zero is "nothing set".
         let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_INVOKEIDLIST;
+        // No error window of the shell, and the call lives as long as the property sheet: the
+        // sheet needs the thread that opened it.
+        info.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
         info.lpVerb = verb.as_ptr();
         info.lpFile = path.as_ptr();
         info.nShow = SW_SHOWNORMAL;
@@ -385,8 +462,11 @@ mod imp {
         None
     }
 
-    /// The folder of the file, handed to the desktop's own opener. Detached: nothing is waited
-    /// for, nothing is read back.
+    pub fn on_com_thread<R>(f: impl FnOnce() -> R) -> R {
+        f()
+    }
+
+    /// The folder of the file, handed to the desktop's own opener.
     pub fn open_location(file: &Path) -> bool {
         let Some(folder) = file.parent().filter(|p| !p.as_os_str().is_empty()) else {
             return false;
@@ -396,14 +476,8 @@ mod imp {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|mut child| {
-                // Reaped on the side, so that the finished opener is not left as a zombie.
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            })
-            .is_ok()
+            .status()
+            .is_ok_and(|status| status.success())
     }
 
     pub fn show_properties(_file: &Path) -> bool {

@@ -10,8 +10,9 @@ use super::super::theme::{self, Level};
 use super::super::widgets::{fmt_bytes, fmt_rate};
 use super::super::{app_icon, icons, local_time};
 use super::app_list::{AppRow, instances_text, percent_text};
+use super::file_details::FileState;
 use crate::tr;
-use kernelpulse_core::access::access_of;
+use kernelpulse_core::access::{AccessSources, Source, access_of};
 use kernelpulse_core::identity::file_info::FileInfo;
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
@@ -98,11 +99,27 @@ impl CardMeasures {
                 }),
             connections,
             connections_partial,
-            access: extras.access.as_ref().map(|records| {
-                row.exe
-                    .as_deref()
-                    .map(|exe| access_of(records, exe).cloned().collect())
-                    .unwrap_or_default()
+            // The records of every file the instances run from; with no known path nothing can
+            // be said, which is "not measured" and not "nothing seen".
+            access: extras.access.as_ref().and_then(|records| {
+                let mut exes: Vec<&str> = snapshot
+                    .processes
+                    .iter()
+                    .filter(|p| row.pids.contains(&p.pid))
+                    .filter_map(|p| p.exe.as_deref())
+                    .collect();
+                exes.sort_unstable();
+                exes.dedup();
+                if exes.is_empty() {
+                    return None;
+                }
+                let mut found: Vec<AppAccess> = Vec::new();
+                for record in exes.iter().flat_map(|exe| access_of(records, exe)) {
+                    if !found.contains(record) {
+                        found.push(record.clone());
+                    }
+                }
+                Some(found)
             }),
         }
     }
@@ -111,8 +128,12 @@ impl CardMeasures {
 /// What the card shows besides the row and the identity.
 pub struct CardFacts<'a> {
     pub measures: &'a CardMeasures,
-    /// The file of the program; `None` while it is being read.
-    pub file: Option<&'a FileInfo>,
+    /// The file of the program.
+    pub file: &'a FileState,
+    /// What the machine offers for the access records; `None` until it is known.
+    pub sources: Option<AccessSources>,
+    /// The last click on Open location or System properties failed.
+    pub launch_failed: bool,
     /// The system has a properties window to open.
     pub can_show_properties: bool,
 }
@@ -154,9 +175,20 @@ fn when(ts: f64) -> String {
     local_time::format_local(ts, "%Y-%m-%d %H:%M")
 }
 
-/// The state of one kind of access, from the records of the program.
-fn access_state(records: &[AppAccess], kind: AccessKind) -> String {
+/// The state of one kind of access, from the records of the program and what this machine can
+/// see of that kind: "nothing seen" is only said where something could have been seen.
+fn access_state(records: &[AppAccess], kind: AccessKind, source: Option<Source>) -> String {
     let own: Vec<&AppAccess> = records.iter().filter(|a| a.kind == kind).collect();
+    if own.is_empty() {
+        return match source {
+            Some(Source::Missing(_)) => tr!("simple.card.not_measured").to_string(),
+            Some(Source::Limited(_)) => tr!(
+                "simple.card.access.limited",
+                state = tr!("simple.card.access.none")
+            ),
+            _ => tr!("simple.card.access.none").to_string(),
+        };
+    }
     if own.iter().any(|a| a.in_use) {
         return tr!("simple.card.access.in_use").to_string();
     }
@@ -178,21 +210,33 @@ fn access_state(records: &[AppAccess], kind: AccessKind) -> String {
     }
 }
 
-fn access_block(ui: &mut egui::Ui, measures: &CardMeasures) {
+fn access_block(ui: &mut egui::Ui, measures: &CardMeasures, sources: Option<AccessSources>) {
     ui.strong(tr!("simple.card.section.access"));
     let Some(records) = &measures.access else {
         ui.label(tr!("simple.card.not_measured"));
         return;
     };
-    for (kind, name) in [
-        (AccessKind::Camera, tr!("simple.card.access.camera")),
-        (AccessKind::Microphone, tr!("simple.card.access.microphone")),
-        (AccessKind::Location, tr!("simple.card.access.location")),
+    for (kind, name, source) in [
+        (
+            AccessKind::Camera,
+            tr!("simple.card.access.camera"),
+            sources.map(|s| s.camera),
+        ),
+        (
+            AccessKind::Microphone,
+            tr!("simple.card.access.microphone"),
+            sources.map(|s| s.microphone),
+        ),
+        (
+            AccessKind::Location,
+            tr!("simple.card.access.location"),
+            sources.map(|s| s.location),
+        ),
     ] {
         ui.label(tr!(
             "simple.card.access.line",
             kind = name,
-            state = access_state(records, kind)
+            state = access_state(records, kind, source)
         ));
     }
 }
@@ -200,10 +244,15 @@ fn access_block(ui: &mut egui::Ui, measures: &CardMeasures) {
 /// The lines of the "File" block that the facts allow.
 fn file_lines(info: &FileInfo) -> Vec<String> {
     if info.size.is_none() && info.modified.is_none() {
-        return vec![
+        // The file cannot be read, but the history still knows when it first appeared.
+        let mut lines = vec![
             tr!("simple.card.file.name", name = info.file_name),
             tr!("simple.card.file.unreadable").to_string(),
         ];
+        if let Some(ts) = info.first_seen {
+            lines.push(tr!("simple.card.file.first_seen", when = when(ts)));
+        }
+        return lines;
     }
     let mut lines = vec![tr!("simple.card.file.name", name = info.file_name)];
     if let Some(version) = &info.version {
@@ -234,17 +283,23 @@ pub fn show(
 ) -> Option<CardAction> {
     let mut action = None;
     ui.horizontal(|ui| {
-        app_icon::show(
-            ui,
-            identity.icon_key.as_deref(),
-            &identity.display_name,
-            40.0,
-        );
-        ui.add(egui::Label::new(RichText::new(&identity.display_name).heading()).wrap());
+        // The dismiss button takes its width first: a long name is cut, never run under it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if theme::icon_button(ui, icons::X, tr!("simple.card.dismiss")).clicked() {
                 action = Some(CardAction::Dismiss);
             }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                app_icon::show(
+                    ui,
+                    identity.icon_key.as_deref(),
+                    &identity.display_name,
+                    40.0,
+                );
+                ui.add(
+                    egui::Label::new(RichText::new(&identity.display_name).heading()).truncate(),
+                )
+                .on_hover_text(&identity.display_name);
+            });
         });
     });
     ui.horizontal_wrapped(|ui| {
@@ -321,7 +376,7 @@ pub fn show(
     ui.separator();
     ui.strong(tr!("simple.card.section.file"));
     match facts.file {
-        Some(info) => {
+        FileState::Ready(info) => {
             for line in file_lines(info) {
                 ui.label(line);
             }
@@ -329,10 +384,13 @@ pub fn show(
                 ui.label(tr!("simple.card.file.country", country = country));
             }
         }
-        None if row.exe.is_some() => {
+        FileState::Loading if row.exe.is_some() => {
             ui.label(RichText::new(tr!("simple.card.file.loading")).weak());
         }
-        None => {}
+        FileState::Unreadable => {
+            ui.label(tr!("simple.card.file.unreadable"));
+        }
+        FileState::Loading => {}
     }
     if let Some(exe) = &row.exe {
         ui.label(RichText::new(tr!("simple.card.path", path = exe)).weak());
@@ -344,13 +402,20 @@ pub fn show(
                 action = Some(CardAction::Properties);
             }
         });
+        if facts.launch_failed {
+            ui.label(format!(
+                "{} {}",
+                Level::Warn.icon(),
+                tr!("simple.card.launch_failed")
+            ));
+        }
     } else if row.mixed_exe {
         ui.label(RichText::new(tr!("simple.card.mixed_files")).weak());
+    } else {
+        ui.label(RichText::new(tr!("simple.card.file.no_path")).weak());
     }
 
-    if row.exe.is_some() {
-        ui.separator();
-        access_block(ui, measures);
-    }
+    ui.separator();
+    access_block(ui, measures, facts.sources);
     action
 }

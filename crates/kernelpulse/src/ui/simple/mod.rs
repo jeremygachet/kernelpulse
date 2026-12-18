@@ -25,7 +25,7 @@ use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
 use app_card::{CardAction, CardFacts, CardMeasures};
 use app_list::{AppRow, ROW_HEIGHT, build_rows};
-use file_details::{FileCache, FileInfoProvider, NoFiles};
+use file_details::{FileCache, FileInfoProvider, FileState, NoFiles};
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
@@ -473,13 +473,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app.simple
                             .identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let inline = app.simple.identity_lookup_inline;
-                    let file = row
+                    let file = match row.exe.as_deref() {
+                        Some(exe) => app.simple.files.info(ui.ctx(), inline, exe),
+                        None => FileState::Loading,
+                    };
+                    let launch_failed = row
                         .exe
                         .as_deref()
-                        .and_then(|exe| app.simple.files.info(ui.ctx(), inline, exe));
+                        .is_some_and(|exe| app.simple.files.launch_failed(ui.ctx(), exe));
+                    let sources = app.simple.files.access_sources(ui.ctx(), inline);
                     let facts = CardFacts {
                         measures,
-                        file: file.as_ref(),
+                        file: &file,
+                        sources,
+                        launch_failed,
                         can_show_properties: app.simple.files.provider().has_properties(),
                     };
                     card_action =
@@ -650,12 +657,9 @@ fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {
             let Some(exe) = row.exe.as_deref().map(Path::new) else {
                 return;
             };
-            let files = app.simple.files.provider();
-            if action == CardAction::OpenLocation {
-                files.open_location(exe);
-            } else {
-                files.show_properties(exe);
-            }
+            app.simple
+                .files
+                .launch(&exe.to_string_lossy(), action == CardAction::Properties);
         }
     }
 }

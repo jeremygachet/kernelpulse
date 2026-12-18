@@ -45,8 +45,8 @@ pub fn verify_catalog(exe: &Path) -> CatalogResult {
     imp::verify_catalog(exe)
 }
 
-/// Country (`C=` attribute) of the certificate that signed `exe`, when the embedded signature is
-/// valid and the certificate states one. Raw text from the certificate: the caller checks it.
+/// Country (`C=` attribute) of the certificate that signed `exe`, when its signature (embedded, or
+/// through a security catalog) is valid and the certificate states one. Raw text from the certificate: the caller checks it.
 pub fn signer_country(exe: &Path) -> Option<String> {
     imp::signer_country(exe)
 }
@@ -94,6 +94,12 @@ mod imp {
 
     fn wide_str(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
+    }
+
+    thread_local! {
+        /// Country of the certificate of the catalog that last validated a file on this thread.
+        static CATALOG_COUNTRY: std::cell::RefCell<Option<String>> =
+            const { std::cell::RefCell::new(None) };
     }
 
     /// Outcome of one `WinVerifyTrust` run.
@@ -238,10 +244,14 @@ mod imp {
             return None;
         }
         let trust = trust_file(exe);
-        if trust.status == 0 {
-            trust.country
-        } else {
-            None
+        if trust.status == 0 && trust.country.is_some() {
+            return trust.country;
+        }
+        // Catalog-signed system files (notepad, cmd...) carry no embedded signature.
+        CATALOG_COUNTRY.with(|c| *c.borrow_mut() = None);
+        match verify_catalog(exe) {
+            CatalogResult::Signed { .. } => CATALOG_COUNTRY.with(|c| c.borrow_mut().take()),
+            _ => None,
         }
     }
 
@@ -470,7 +480,10 @@ mod imp {
         // hash, handles) all outlive the call.
         let trust = unsafe { run_wintrust(&mut data) };
         match (trust.status, trust.signer) {
-            (0, Some(signer)) => CatalogResult::Signed { signer },
+            (0, Some(signer)) => {
+                CATALOG_COUNTRY.with(|c| *c.borrow_mut() = trust.country);
+                CatalogResult::Signed { signer }
+            }
             _ => CatalogResult::Invalid,
         }
     }

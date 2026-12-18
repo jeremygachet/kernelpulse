@@ -65,11 +65,6 @@ impl AccessSampler {
         }
     }
 
-    /// Whether the last [`Self::connections`] left out processes it could not read.
-    pub fn connections_partial(&self) -> bool {
-        false
-    }
-
     /// Camera, microphone and location use. `now_mono` as for [`Self::connections`].
     pub fn access(&mut self, now_mono: f64) -> Option<Vec<AppAccess>> {
         #[cfg(target_os = "linux")]
@@ -969,18 +964,4 @@ mod tests {
             println!("in use now: {in_use}; sources: {:?}", sources());
         }
     }
-}
-
-/// The records of the application whose executable is `exe`. Windows paths do not differ by case.
-pub fn access_of<'a>(
-    records: &'a [AppAccess],
-    exe: &'a str,
-) -> impl Iterator<Item = &'a AppAccess> + 'a {
-    records.iter().filter(move |a| {
-        if cfg!(windows) {
-            a.app.eq_ignore_ascii_case(exe)
-        } else {
-            a.app == exe
-        }
-    })
 }
