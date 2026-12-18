@@ -278,6 +278,9 @@ impl App {
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
+        app.set_file_info_provider(Box::new(simple::file_details::SystemFiles::new(
+            app.db_path.clone(),
+        )));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -441,6 +444,14 @@ impl App {
         self.identity_provider = Arc::from(provider);
         self.simple
             .set_identity_provider(self.identity_provider.clone());
+    }
+
+    /// Replaces where the facts about a program's file come from (tests script it).
+    pub fn set_file_info_provider(
+        &mut self,
+        provider: Box<dyn simple::file_details::FileInfoProvider>,
+    ) {
+        self.simple.set_file_info_provider(Arc::from(provider));
     }
 
     /// The interface mode: the chosen one; the simple mode until the user has chosen.

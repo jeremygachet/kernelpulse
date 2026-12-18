@@ -28,7 +28,10 @@ fn reads_name_size_and_dates_of_a_file() {
     assert_eq!(info.file_name, "tool.exe");
     assert_eq!(info.size, Some(1234));
     let modified = info.modified.expect("modification time");
-    assert!(modified > 1_600_000_000.0, "a plausible Unix time: {modified}");
+    assert!(
+        modified > 1_600_000_000.0,
+        "a plausible Unix time: {modified}"
+    );
     assert_eq!(info.first_seen, None, "no history, no first sighting");
     assert_eq!(info.version, None, "a plain file has no version resource");
     assert_eq!(info.signer_country, None);
@@ -87,7 +90,9 @@ fn access_of_one_application_only() {
         record("/usr/bin/other", AccessKind::Camera),
         record("/usr/bin/zoom", AccessKind::Microphone),
     ];
-    let kinds: Vec<_> = access_of(&records, "/usr/bin/zoom").map(|a| a.kind).collect();
+    let kinds: Vec<_> = access_of(&records, "/usr/bin/zoom")
+        .map(|a| a.kind)
+        .collect();
     assert_eq!(kinds, [AccessKind::Camera, AccessKind::Microphone]);
     assert_eq!(access_of(&records, "/usr/bin/none").count(), 0);
 }
@@ -95,7 +100,10 @@ fn access_of_one_application_only() {
 #[cfg(windows)]
 #[test]
 fn access_paths_compare_without_case_on_windows() {
-    let records = vec![record(r"C:\Program Files\Zoom\Zoom.exe", AccessKind::Camera)];
+    let records = vec![record(
+        r"C:\Program Files\Zoom\Zoom.exe",
+        AccessKind::Camera,
+    )];
     assert_eq!(
         access_of(&records, r"c:\program files\zoom\zoom.exe").count(),
         1

@@ -45,8 +45,15 @@ pub fn verify_catalog(exe: &Path) -> CatalogResult {
     imp::verify_catalog(exe)
 }
 
+/// Country (`C=` attribute) of the certificate that signed `exe`, when the embedded signature is
+/// valid and the certificate states one. Raw text from the certificate: the caller checks it.
+pub fn signer_country(exe: &Path) -> Option<String> {
+    imp::signer_country(exe)
+}
+
 #[cfg(windows)]
 mod imp {
+    use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
@@ -60,7 +67,7 @@ mod imp {
         CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
     };
     use windows_sys::Win32::Security::Cryptography::{
-        CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+        CERT_NAME_ATTR_TYPE, CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
     };
     use windows_sys::Win32::Security::WinTrust::{
         WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
@@ -78,6 +85,8 @@ mod imp {
     /// WinTrust provider flags: no network access for revocation or URL retrieval.
     const WTD_CACHE_ONLY_URL_RETRIEVAL: u32 = 4096;
     const WTD_REVOCATION_CHECK_NONE: u32 = 16;
+    /// `szOID_COUNTRY_NAME`, NUL-terminated.
+    const OID_COUNTRY_NAME: &[u8] = b"2.5.4.6\0";
 
     fn wide(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain([0]).collect()
@@ -93,6 +102,7 @@ mod imp {
         /// Error code to inspect when `status` is `TRUST_E_NOSIGNATURE`.
         last_error: u32,
         signer: Option<String>,
+        country: Option<String>,
     }
 
     /// Runs `WinVerifyTrust` on `data` (already filled with the subject) and extracts the
@@ -118,13 +128,26 @@ mod imp {
             );
             (status, GetLastError())
         };
-        let signer = if status == 0 {
+        let (signer, country) = if status == 0 {
             // SAFETY: the state handle was just produced by the VERIFY action above and is
             // released by the CLOSE action below; the provider data it points to is owned by
             // the state and only read here.
-            unsafe { signer_name(data.hWVTStateData) }
+            unsafe {
+                (
+                    signer_string(
+                        data.hWVTStateData,
+                        CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                        std::ptr::null(),
+                    ),
+                    signer_string(
+                        data.hWVTStateData,
+                        CERT_NAME_ATTR_TYPE,
+                        OID_COUNTRY_NAME.as_ptr().cast(),
+                    ),
+                )
+            }
         } else {
-            None
+            (None, None)
         };
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         // SAFETY: closes the state opened above, with the same data block.
@@ -139,14 +162,17 @@ mod imp {
             status,
             last_error,
             signer,
+            country,
         }
     }
 
-    /// Display name of the certificate that signed the verified subject.
+    /// One string of the certificate that signed the verified subject: its display name, or an
+    /// attribute of its subject named by `para` (see `CertGetNameStringW`).
     ///
     /// # Safety
-    /// `state` must be the live state handle of a successful `WTD_STATEACTION_VERIFY`.
-    unsafe fn signer_name(state: HANDLE) -> Option<String> {
+    /// `state` must be the live state handle of a successful `WTD_STATEACTION_VERIFY`, and `para`
+    /// what `kind` expects (null, or a NUL-terminated OID for `CERT_NAME_ATTR_TYPE`).
+    unsafe fn signer_string(state: HANDLE, kind: u32, para: *const c_void) -> Option<String> {
         // SAFETY: all returned pointers belong to the provider state and are checked for null
         // before use; they stay valid until the state is closed by the caller.
         unsafe {
@@ -165,9 +191,9 @@ mod imp {
             let mut name = [0u16; 256];
             let len = CertGetNameStringW(
                 (*cert).pCert,
-                CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                kind,
                 0,
-                std::ptr::null(),
+                para,
                 name.as_mut_ptr(),
                 name.len() as u32,
             );
@@ -189,10 +215,8 @@ mod imp {
         .any(|&e| e as u32 == code)
     }
 
-    pub fn verify_direct(exe: &Path) -> DirectResult {
-        if std::fs::metadata(exe).is_err() {
-            return DirectResult::Unavailable;
-        }
+    /// `WinVerifyTrust` on the embedded signature of `exe`.
+    fn trust_file(exe: &Path) -> Trust {
         let path = wide(exe);
         let mut file = WINTRUST_FILE_INFO {
             cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -206,7 +230,26 @@ mod imp {
         };
         data.Anonymous.pFile = &mut file;
         // SAFETY: `data` is initialised and points to `file` and `path`, which outlive the call.
-        let trust = unsafe { run_wintrust(&mut data) };
+        unsafe { run_wintrust(&mut data) }
+    }
+
+    pub fn signer_country(exe: &Path) -> Option<String> {
+        if std::fs::metadata(exe).is_err() {
+            return None;
+        }
+        let trust = trust_file(exe);
+        if trust.status == 0 {
+            trust.country
+        } else {
+            None
+        }
+    }
+
+    pub fn verify_direct(exe: &Path) -> DirectResult {
+        if std::fs::metadata(exe).is_err() {
+            return DirectResult::Unavailable;
+        }
+        let trust = trust_file(exe);
         if trust.status == 0 {
             return match trust.signer {
                 Some(signer) => DirectResult::Signed { signer },
@@ -445,5 +488,9 @@ mod imp {
 
     pub fn verify_catalog(_exe: &Path) -> CatalogResult {
         CatalogResult::Unavailable
+    }
+
+    pub fn signer_country(_exe: &Path) -> Option<String> {
+        None
     }
 }

@@ -26,3 +26,17 @@ impl AccessSampler {
         None
     }
 }
+
+/// The records of the application whose executable is `exe`. Windows paths do not differ by case.
+pub fn access_of<'a>(
+    records: &'a [AppAccess],
+    exe: &'a str,
+) -> impl Iterator<Item = &'a AppAccess> + 'a {
+    records.iter().filter(move |a| {
+        if cfg!(windows) {
+            a.app.eq_ignore_ascii_case(exe)
+        } else {
+            a.app == exe
+        }
+    })
+}

@@ -30,6 +30,28 @@ pub fn icon_rgba(exe: &Path) -> Option<RgbaIcon> {
     imp::icon_rgba(exe)
 }
 
+/// `FileVersion` of `exe` (else its `ProductVersion`), as the file states it. Windows only.
+pub fn file_version(exe: &Path) -> Option<String> {
+    imp::file_version(exe)
+}
+
+/// Argument that makes `explorer.exe` open the folder of `file` with the file selected. Quotes
+/// are dropped: they cannot be part of a Windows path, and one would end the argument early.
+pub fn explorer_select_args(file: &Path) -> String {
+    format!("/select,\"{}\"", file.to_string_lossy().replace('"', ""))
+}
+
+/// Opens the folder that holds `file`, in the file manager. `false` when it could not start.
+pub fn open_location(file: &Path) -> bool {
+    imp::open_location(file)
+}
+
+/// Shows the properties window of the system for `file` (Windows only). `false` when it could
+/// not be shown, and always outside Windows.
+pub fn show_properties(file: &Path) -> bool {
+    imp::show_properties(file)
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
@@ -43,8 +65,13 @@ mod imp {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
-    use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+        SHGetFileInfoW, ShellExecuteExW, ShellExecuteW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, GetIconInfo, ICONINFO, SW_SHOWNORMAL,
+    };
 
     use super::{RgbaIcon, VersionStrings};
 
@@ -111,7 +138,8 @@ mod imp {
         result
     }
 
-    pub fn version_strings(exe: &Path) -> Option<VersionStrings> {
+    /// The version resource of `exe`, in a buffer the other functions of this module read.
+    fn version_block(exe: &Path) -> Option<Vec<u32>> {
         let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
         let mut handle = 0u32;
         // SAFETY: `path` is a NUL-terminated UTF-16 buffer.
@@ -123,9 +151,57 @@ mod imp {
         let mut block = vec![0u32; (size as usize).div_ceil(4)];
         // SAFETY: `block` is at least `size` bytes long.
         let ok = unsafe { GetFileVersionInfoW(path.as_ptr(), 0, size, block.as_mut_ptr().cast()) };
-        if ok == 0 {
-            return None;
-        }
+        (ok != 0).then_some(block)
+    }
+
+    pub fn file_version(exe: &Path) -> Option<String> {
+        let block = version_block(exe)?;
+        let translations = translations(&block);
+        ["FileVersion", "ProductVersion"]
+            .into_iter()
+            .find_map(|name| {
+                translations
+                    .iter()
+                    .find_map(|translation| query_string(&block, translation, name))
+            })
+    }
+
+    pub fn open_location(file: &Path) -> bool {
+        let args = wide_str(&super::explorer_select_args(file));
+        let verb = wide_str("open");
+        let program = wide_str("explorer.exe");
+        // SAFETY: the three strings are NUL-terminated UTF-16 buffers that outlive the call; the
+        // other arguments are null (no parent window, no working directory) or a plain flag.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                program.as_ptr(),
+                args.as_ptr(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Documented: a value above 32 is a success.
+        result as isize > 32
+    }
+
+    pub fn show_properties(file: &Path) -> bool {
+        let path: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+        let verb = wide_str("properties");
+        // SAFETY: the structure is plain data for which all-zero is "nothing set".
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_INVOKEIDLIST;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = path.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        // SAFETY: `info` is filled in and points to `verb` and `path`, which outlive the call.
+        unsafe { ShellExecuteExW(&mut info) != 0 }
+    }
+
+    pub fn version_strings(exe: &Path) -> Option<VersionStrings> {
+        let block = version_block(exe)?;
         let mut strings = VersionStrings::default();
         for translation in translations(&block) {
             strings.file_description = strings
@@ -303,5 +379,34 @@ mod imp {
 
     pub fn icon_rgba(_exe: &Path) -> Option<RgbaIcon> {
         None
+    }
+
+    pub fn file_version(_exe: &Path) -> Option<String> {
+        None
+    }
+
+    /// The folder of the file, handed to the desktop's own opener. Detached: nothing is waited
+    /// for, nothing is read back.
+    pub fn open_location(file: &Path) -> bool {
+        let Some(folder) = file.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return false;
+        };
+        std::process::Command::new("xdg-open")
+            .arg(folder)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|mut child| {
+                // Reaped on the side, so that the finished opener is not left as a zombie.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            })
+            .is_ok()
+    }
+
+    pub fn show_properties(_file: &Path) -> bool {
+        false
     }
 }

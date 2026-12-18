@@ -1,16 +1,21 @@
-//! Simple mode: one application card (signature badge, details, Close and Explain with AI).
+//! Simple mode: the detail sheet of one application: actions, consumption tiles, an "About"
+//! block, a "File" block and the last uses of camera, microphone and location.
 
-use eframe::egui::{self, RichText};
+use eframe::egui::text::LayoutJob;
+use eframe::egui::{self, RichText, TextFormat};
 
 use super::super::confirm::destructive_button;
 use super::super::help::{HelpTopic, SimpleTopic, help_icon};
 use super::super::theme::{self, Level};
-use super::super::widgets::fmt_bytes;
-use super::super::{app_icon, icons};
+use super::super::widgets::{fmt_bytes, fmt_rate};
+use super::super::{app_icon, icons, local_time};
 use super::app_list::{AppRow, instances_text, percent_text};
 use crate::tr;
+use kernelpulse_core::access::access_of;
+use kernelpulse_core::identity::file_info::FileInfo;
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
+use kernelpulse_core::model::{AccessKind, AppAccess, Snapshot};
 
 /// The badge of what is known about the publisher: icon and word, never the colour alone. A valid
 /// signature says who published the program, not that it is safe: the badge says so in its
@@ -25,6 +30,9 @@ pub fn verified_badge(ui: &mut egui::Ui, signature: &Signature) -> egui::Respons
     }
 }
 
+/// Tiles per row: two fit the narrowest side panel (280 px).
+const TILE_COLUMNS: usize = 2;
+
 /// What the user asked for on the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardAction {
@@ -34,6 +42,173 @@ pub enum CardAction {
     Explain,
     /// Hide the card.
     Dismiss,
+    /// Show the folder of the program in the file manager.
+    OpenLocation,
+    /// Show the properties window of the system for the program file.
+    Properties,
+}
+
+/// The measures of the card that the rows do not carry. `None` is "not measured" (no source on
+/// this machine), which is not the same as zero.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardMeasures {
+    /// Read plus write rate of all the instances.
+    pub disk_bps: f64,
+    /// GPU use of all the instances, in % (at most 100).
+    pub gpu_pct: Option<f32>,
+    /// Connections of all the instances.
+    pub connections: Option<u32>,
+    /// Records of camera, microphone and location use of the program.
+    pub access: Option<Vec<AppAccess>>,
+}
+
+impl CardMeasures {
+    /// The measures of `row` in `snapshot`.
+    pub fn new(snapshot: &Snapshot, row: &AppRow) -> Self {
+        let disk_bps = snapshot
+            .processes
+            .iter()
+            .filter(|p| row.pids.contains(&p.pid))
+            .map(|p| p.read_bps + p.write_bps)
+            .sum();
+        let extras = &snapshot.extras;
+        Self {
+            disk_bps,
+            gpu_pct: extras.gpu.as_ref().map(|gpu| {
+                row.pids
+                    .iter()
+                    .filter_map(|pid| gpu.per_process.get(pid))
+                    .sum::<f32>()
+                    .min(100.0)
+            }),
+            connections: extras
+                .connections
+                .as_ref()
+                .map(|c| row.pids.iter().filter_map(|pid| c.get(pid)).sum()),
+            access: extras.access.as_ref().map(|records| {
+                row.exe
+                    .as_deref()
+                    .map(|exe| access_of(records, exe).cloned().collect())
+                    .unwrap_or_default()
+            }),
+        }
+    }
+}
+
+/// What the card shows besides the row and the identity.
+pub struct CardFacts<'a> {
+    pub measures: &'a CardMeasures,
+    /// The file of the program; `None` while it is being read.
+    pub file: Option<&'a FileInfo>,
+    /// The system has a properties window to open.
+    pub can_show_properties: bool,
+}
+
+/// One consumption tile: a small title over the value, as one text for screen readers.
+fn tile(ui: &mut egui::Ui, title: &str, value: &str, width: f32) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        let margin = egui::Frame::group(ui.style()).total_margin().sum().x;
+        ui.set_width(width - margin);
+        let mut job = LayoutJob::default();
+        job.append(
+            title,
+            0.0,
+            TextFormat {
+                color: ui.visuals().weak_text_color(),
+                font_id: egui::TextStyle::Small.resolve(ui.style()),
+                ..TextFormat::default()
+            },
+        );
+        job.append(
+            &format!("\n{value}"),
+            0.0,
+            TextFormat {
+                color: ui.visuals().strong_text_color(),
+                font_id: egui::TextStyle::Body.resolve(ui.style()),
+                ..TextFormat::default()
+            },
+        );
+        ui.add(egui::Label::new(job).wrap());
+    });
+}
+
+fn measured<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
+    value.map_or_else(|| tr!("simple.card.not_measured").to_string(), text)
+}
+
+/// Date and time of a Unix timestamp, in the local time zone.
+fn when(ts: f64) -> String {
+    local_time::format_local(ts, "%Y-%m-%d %H:%M")
+}
+
+/// The state of one kind of access, from the records of the program.
+fn access_state(records: &[AppAccess], kind: AccessKind) -> String {
+    let own: Vec<&AppAccess> = records.iter().filter(|a| a.kind == kind).collect();
+    if own.iter().any(|a| a.in_use) {
+        return tr!("simple.card.access.in_use").to_string();
+    }
+    // The latest record: an access that began and has no known end says so.
+    let Some(latest) = own
+        .iter()
+        .filter(|a| a.last_start.is_some() || a.last_stop.is_some())
+        .max_by(|a, b| {
+            let at = |x: &AppAccess| x.last_stop.or(x.last_start).unwrap_or(0.0);
+            at(a).total_cmp(&at(b))
+        })
+    else {
+        return tr!("simple.card.access.none").to_string();
+    };
+    match (latest.last_start, latest.last_stop) {
+        (Some(start), None) => tr!("simple.card.access.end_unknown", when = when(start)),
+        (_, Some(stop)) => tr!("simple.card.access.last", when = when(stop)),
+        (None, None) => unreachable!("filtered above"),
+    }
+}
+
+fn access_block(ui: &mut egui::Ui, measures: &CardMeasures) {
+    ui.strong(tr!("simple.card.section.access"));
+    let Some(records) = &measures.access else {
+        ui.label(tr!("simple.card.not_measured"));
+        return;
+    };
+    for (kind, name) in [
+        (AccessKind::Camera, tr!("simple.card.access.camera")),
+        (AccessKind::Microphone, tr!("simple.card.access.microphone")),
+        (AccessKind::Location, tr!("simple.card.access.location")),
+    ] {
+        ui.label(tr!(
+            "simple.card.access.line",
+            kind = name,
+            state = access_state(records, kind)
+        ));
+    }
+}
+
+/// The lines of the "File" block that the facts allow.
+fn file_lines(info: &FileInfo) -> Vec<String> {
+    if info.size.is_none() && info.modified.is_none() {
+        return vec![
+            tr!("simple.card.file.name", name = info.file_name),
+            tr!("simple.card.file.unreadable").to_string(),
+        ];
+    }
+    let mut lines = vec![tr!("simple.card.file.name", name = info.file_name)];
+    if let Some(version) = &info.version {
+        lines.push(tr!("simple.card.file.version", version = version));
+    }
+    if let Some(size) = info.size {
+        lines.push(tr!("simple.card.file.size", size = fmt_bytes(size)));
+    }
+    if let Some(ts) = info.created {
+        lines.push(tr!("simple.card.file.created", when = when(ts)));
+    }
+    if let Some(ts) = info.modified {
+        lines.push(tr!("simple.card.file.modified", when = when(ts)));
+    }
+    if let Some(ts) = info.first_seen {
+        lines.push(tr!("simple.card.file.first_seen", when = when(ts)));
+    }
+    lines
 }
 
 /// Draws the card of `row`.
@@ -42,6 +217,7 @@ pub fn show(
     row: &AppRow,
     identity: &AppIdentity,
     lang: Lang,
+    facts: &CardFacts<'_>,
 ) -> Option<CardAction> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -51,34 +227,14 @@ pub fn show(
             &identity.display_name,
             40.0,
         );
-        ui.heading(&identity.display_name);
+        ui.add(egui::Label::new(RichText::new(&identity.display_name).heading()).wrap());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if theme::icon_button(ui, icons::X, tr!("simple.card.dismiss")).clicked() {
                 action = Some(CardAction::Dismiss);
             }
         });
     });
-    ui.horizontal(|ui| {
-        verified_badge(ui, &identity.signature);
-        theme::badge(ui, row.impact.level(), tr!(row.impact.label_key()));
-        ui.label(instances_text(row.instances));
-        help_icon(ui, HelpTopic::Simple(SimpleTopic::Badges));
-    });
-    if let Some(description) = &identity.description {
-        ui.label(description.get(lang));
-    }
-    if let Some(publisher) = &identity.publisher {
-        ui.label(tr!("simple.card.publisher", publisher = publisher));
-    }
-    if let Some(exe) = &row.exe {
-        ui.label(RichText::new(tr!("simple.card.path", path = exe)).weak());
-    } else if row.mixed_exe {
-        ui.label(RichText::new(tr!("simple.card.mixed_files")).weak());
-    }
-    ui.label(tr!("simple.card.cpu", pct = percent_text(row.cpu_pct)));
-    ui.label(tr!("simple.card.memory", size = fmt_bytes(row.mem_bytes)));
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if destructive_button(ui, tr!("simple.card.close"), true).clicked() {
             action = Some(CardAction::Close);
         }
@@ -86,5 +242,96 @@ pub fn show(
             action = Some(CardAction::Explain);
         }
     });
+    ui.horizontal_wrapped(|ui| {
+        verified_badge(ui, &identity.signature);
+        theme::badge(ui, row.impact.level(), tr!(row.impact.label_key()));
+        ui.label(instances_text(row.instances));
+        help_icon(ui, HelpTopic::Simple(SimpleTopic::Badges));
+    });
+    ui.add_space(4.0);
+
+    let measures = facts.measures;
+    let width =
+        ((ui.available_width() - ui.spacing().item_spacing.x) / TILE_COLUMNS as f32).floor();
+    let tiles = [
+        (tr!("simple.card.tile.cpu"), percent_text(row.cpu_pct)),
+        (tr!("simple.card.tile.memory"), fmt_bytes(row.mem_bytes)),
+        (tr!("simple.card.tile.disk"), fmt_rate(measures.disk_bps)),
+        (
+            tr!("simple.card.tile.gpu"),
+            measured(measures.gpu_pct, percent_text),
+        ),
+        (
+            tr!("simple.card.tile.connections"),
+            measured(measures.connections, |n| n.to_string()),
+        ),
+    ];
+    egui::Grid::new("card_tiles")
+        .num_columns(TILE_COLUMNS)
+        .show(ui, |ui| {
+            for (i, (title, value)) in tiles.iter().enumerate() {
+                tile(ui, title, value, width);
+                if i % TILE_COLUMNS == TILE_COLUMNS - 1 {
+                    ui.end_row();
+                }
+            }
+        });
+    ui.add_space(2.0);
+    tile(
+        ui,
+        tr!("simple.card.tile.network"),
+        tr!("simple.card.not_measured"),
+        ui.available_width(),
+    );
+    ui.label(
+        RichText::new(tr!("simple.card.network_reason"))
+            .small()
+            .weak(),
+    );
+
+    ui.separator();
+    ui.strong(tr!("simple.card.section.about"));
+    match &identity.description {
+        Some(description) => ui.label(description.get(lang)),
+        None => ui.label(RichText::new(tr!("simple.card.about.none")).weak()),
+    };
+    if let Some(publisher) = &identity.publisher {
+        ui.label(tr!("simple.card.publisher", publisher = publisher));
+    }
+
+    ui.separator();
+    ui.strong(tr!("simple.card.section.file"));
+    match facts.file {
+        Some(info) => {
+            for line in file_lines(info) {
+                ui.label(line);
+            }
+            if let Some(country) = &info.signer_country {
+                ui.label(tr!("simple.card.file.country", country = country));
+            }
+        }
+        None if row.exe.is_some() => {
+            ui.label(RichText::new(tr!("simple.card.file.loading")).weak());
+        }
+        None => {}
+    }
+    if let Some(exe) = &row.exe {
+        ui.label(RichText::new(tr!("simple.card.path", path = exe)).weak());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr!("simple.card.open_location")).clicked() {
+                action = Some(CardAction::OpenLocation);
+            }
+            if facts.can_show_properties && ui.button(tr!("simple.card.properties")).clicked() {
+                action = Some(CardAction::Properties);
+            }
+        });
+    } else if row.mixed_exe {
+        ui.label(RichText::new(tr!("simple.card.mixed_files")).weak());
+    }
+
+    if row.exe.is_some() {
+        ui.separator();
+        access_block(ui, measures);
+    }
     action
 }

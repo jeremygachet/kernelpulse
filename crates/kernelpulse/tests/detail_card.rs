@@ -66,11 +66,17 @@ impl FileInfoProvider for Files {
     }
 
     fn open_location(&self, exe: &Path) {
-        self.calls.lock().unwrap().push(format!("open {}", exe.display()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("open {}", exe.display()));
     }
 
     fn show_properties(&self, exe: &Path) {
-        self.calls.lock().unwrap().push(format!("props {}", exe.display()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("props {}", exe.display()));
     }
 
     fn has_properties(&self) -> bool {
@@ -95,9 +101,17 @@ fn settings() -> Settings {
 /// The fixture with two more `firefox` processes (three instances).
 fn snapshot() -> Snapshot {
     let mut snapshot = common::fixture_snapshot();
-    let firefox = snapshot.processes.iter().find(|p| p.pid == 801).expect("firefox").clone();
+    let firefox = snapshot
+        .processes
+        .iter()
+        .find(|p| p.pid == 801)
+        .expect("firefox")
+        .clone();
     for pid in [802, 803] {
-        snapshot.processes.push(kernelpulse_core::model::ProcInfo { pid, ..firefox.clone() });
+        snapshot.processes.push(kernelpulse_core::model::ProcInfo {
+            pid,
+            ..firefox.clone()
+        });
     }
     snapshot
 }
@@ -199,15 +213,23 @@ fn measured_values_are_summed_over_the_instances() {
     });
     let h = open_card(app);
     let all = texts(&h);
-    assert!(all.iter().any(|t| t.starts_with("GPU") && t.contains("15")), "{all:?}");
-    assert!(all.iter().any(|t| t.starts_with("Connections") && t.ends_with('7')), "{all:?}");
-    assert!(all.iter().any(|t| t == "Camera: in use now"), "{all:?}");
     assert!(
-        all.iter().any(|t| t.starts_with("Microphone: last used 2023-11-1")),
+        all.iter().any(|t| t.starts_with("GPU") && t.contains("15")),
         "{all:?}"
     );
     assert!(
-        all.iter().any(|t| t == "Location: no access recorded"),
+        all.iter()
+            .any(|t| t.starts_with("Connections") && t.ends_with('7')),
+        "{all:?}"
+    );
+    assert!(all.iter().any(|t| t == "Camera: in use now"), "{all:?}");
+    assert!(
+        all.iter()
+            .any(|t| t.starts_with("Microphone: last used 2023-11-1")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter().any(|t| t == "Location: nothing seen"),
         "another program's access is not this one's: {all:?}"
     );
 }
@@ -219,25 +241,34 @@ fn file_block_shows_what_is_known_about_the_file() {
     for expected in [
         "Name: firefox",
         "Version: 1.2.3.4",
-        "Size: 2.0 KB",
+        "Size: 2.0 KiB",
         "Created: 2022-1",
         "Modified: 2023-10-",
         "First seen by KernelPulse: 2023-11-0",
         "Certificate country: FR",
         "Location: /usr/bin/firefox",
     ] {
-        assert!(on_screen(&h, expected), "{expected:?} missing in {:?}", texts(&h));
+        assert!(
+            on_screen(&h, expected),
+            "{expected:?} missing in {:?}",
+            texts(&h)
+        );
     }
-    assert!(on_screen(&h, "No plain-language description"), "about block");
+    assert!(
+        on_screen(&h, "No plain-language description"),
+        "about block"
+    );
 }
 
 #[test]
 fn location_and_properties_buttons_call_the_system_once() {
     let files = Files::default();
     let mut h = open_card(app(&files));
-    h.get_by_role_and_label(Role::Button, "Open location").click();
+    h.get_by_role_and_label(Role::Button, "Open location")
+        .click();
     h.run();
-    h.get_by_role_and_label(Role::Button, "System properties").click();
+    h.get_by_role_and_label(Role::Button, "System properties")
+        .click();
     h.run();
     assert_eq!(
         *files.calls.lock().unwrap(),
@@ -261,7 +292,11 @@ fn texts_exist_in_french() {
     h.run();
     h.get_by_role_and_label(Role::Button, "firefox").click();
     h.run();
-    for expected in ["Ouvrir l'emplacement", "Propriétés du système", "Non mesuré"] {
+    for expected in [
+        "Ouvrir l'emplacement",
+        "Propriétés du système",
+        "Non mesuré",
+    ] {
         assert!(on_screen(&h, expected), "{expected:?} missing");
     }
 }
@@ -270,7 +305,11 @@ fn texts_exist_in_french() {
 fn sheet_fits_the_narrowest_side_panel() {
     let snapshot = snapshot();
     let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
-    let row = rows.iter().find(|r| r.name == "firefox").expect("firefox").clone();
+    let row = rows
+        .iter()
+        .find(|r| r.name == "firefox")
+        .expect("firefox")
+        .clone();
     let identity = Plain.identify(Path::new(FIREFOX_EXE), Lang::En);
     let measures = CardMeasures::new(&snapshot, &row);
     let info = Files::default().read(&PathBuf::from(FIREFOX_EXE));
@@ -296,4 +335,27 @@ fn sheet_fits_the_narrowest_side_panel() {
             text_of(&node)
         );
     }
+}
+
+#[test]
+fn an_access_without_known_end_says_so() {
+    let files = Files::default();
+    let app = app(&files);
+    inject(&app, |s| {
+        s.extras.access = Some(vec![AppAccess {
+            app: FIREFOX_EXE.into(),
+            kind: AccessKind::Location,
+            last_start: Some(common::FIXTURE_TS - 100.0),
+            last_stop: None,
+            in_use: false,
+        }]);
+    });
+    let h = open_card(app);
+    assert!(
+        texts(&h)
+            .iter()
+            .any(|t| t.starts_with("Location: started 2023-11-1") && t.ends_with("end unknown")),
+        "{:?}",
+        texts(&h)
+    );
 }
