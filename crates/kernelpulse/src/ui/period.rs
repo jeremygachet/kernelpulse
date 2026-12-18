@@ -51,7 +51,7 @@ const HANDLE: f32 = 6.0;
 /// must not move under the mouse when their texts change.
 const CONTROLS_WIDTH: f32 = 520.0;
 /// Under this width the band goes on a line of its own.
-const ONE_LINE_WIDTH: f32 = CONTROLS_WIDTH + 200.0;
+pub const ONE_LINE_WIDTH: f32 = CONTROLS_WIDTH + 200.0;
 const STORAGE_KEY: &str = "kernelpulse.period";
 
 // ---------------------------------------------------------------------------------------------

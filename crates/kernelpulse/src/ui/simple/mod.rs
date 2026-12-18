@@ -477,9 +477,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let timeline_title = ui.horizontal(|ui| {
             ui.strong(tr!("timeline.simple_title"));
             help_icon(ui, HelpTopic::Simple(SimpleTopic::Timeline));
+            // On the title line when there is room: the list below keeps its height.
+            (ui.available_width() >= period::ONE_LINE_WIDTH)
+                .then(|| app.period.show(ui, &env, &live))
         });
         tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
-        if app.period.show(ui, &env, &live) {
+        let on_title_line = timeline_title.inner;
+        if on_title_line.unwrap_or_else(|| app.period.show(ui, &env, &live)) {
             app.tab = Tab::Settings;
         }
         if app.period.nothing_recorded() && !matches!(mode, SourceMode::Collector) {
