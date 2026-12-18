@@ -14,5 +14,6 @@ pub mod proc_ctl;
 pub mod session_end;
 pub mod shell;
 pub mod shutdown;
+pub mod startup_entry;
 pub mod user;
 pub mod wintrust;

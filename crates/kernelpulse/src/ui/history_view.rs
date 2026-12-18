@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::collector_start::StartAdvice;
 use super::help::next_step::{ErrorKind, next_step};
 use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
 use super::simple::AUTOSTART_COMMAND;
@@ -293,17 +294,18 @@ fn pending_notes(ui: &mut egui::Ui, pending: Option<&Result<PendingRows, String>
 }
 
 /// Nothing recorded yet: what is missing, and how to start the collector: the exact command to
-/// copy while it does not start with the session (`advise_autostart`), the button of the banner
-/// otherwise. Nothing is started from here.
-fn empty_history(ui: &mut egui::Ui, advise_autostart: bool) {
+/// copy, or where the button of the banner is. Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
     ui.add_space(8.0);
     ui.label(format!(
         "{} {}",
         Level::Info.icon(),
         tr!("history.empty.title")
     ));
-    if !advise_autostart {
-        ui.label(tr!("history.empty.start"));
+    if advice != StartAdvice::Command {
+        if advice == StartAdvice::Button {
+            ui.label(tr!("history.empty.start"));
+        }
         return;
     }
     ui.label(tr!("history.empty.command"));
@@ -324,7 +326,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or((0, 0.0));
     let db_path = app.db_path.clone();
     let control = app.retention_ui.write_control.clone();
-    let advise_autostart = app.collector_start.advise_autostart();
+    let advice = app.collector_start.advice();
     let h = &mut app.history;
     let pending_changed = h.poll_pending(&control, sample_ts, ui.ctx());
     // Automatic reload every 15 s, and when new waiting rows arrived.
@@ -372,7 +374,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         pending_notes(ui, h.pending.as_ref());
         if h.is_empty() {
-            empty_history(ui, advise_autostart);
+            empty_history(ui, advice);
             return;
         }
 

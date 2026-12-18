@@ -41,7 +41,8 @@ fn a_detached_program_outlives_its_starter_and_holds_none_of_its_pipes() {
     let myself = std::env::current_exe().unwrap();
     if let Some(folder) = std::env::var_os(FOLDER).map(PathBuf::from) {
         if std::env::args().len() > 1 {
-            // The interface: starts the collector, then ends.
+            // The interface: starts the collector, then ends without waiting for it.
+            #[allow(clippy::zombie_processes)]
             spawn_detached(&myself).expect("the detached program starts");
         } else {
             // The collector: runs until the launcher has looked at it.

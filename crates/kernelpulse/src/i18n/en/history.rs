@@ -28,7 +28,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("history.empty.copy", "Copy the command"),
     (
         "history.empty.start",
-        "If the collector is stopped, \"Start the collector\" is at the top of the window.",
+        "To start the collector, the button \"Start the collector\" is at the top of the window.",
     ),
     ("history.empty.title", "No history yet."),
     ("history.event.end", "end"),

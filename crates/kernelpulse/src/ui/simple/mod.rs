@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::collector_start::StartAdvice;
 use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
 use super::live::SourceMode;
 use super::theme::Level;
@@ -449,7 +450,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
 
-    let advise_autostart = app.collector_start.advise_autostart();
+    let advice = app.collector_start.advice();
     let mut clicked: Option<String> = None;
     let mut kill: Option<AppRow> = None;
     egui::CentralPanel::default().show(ui, |ui| {
@@ -474,7 +475,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
         let no_history = simple.data.curves.iter().all(Vec::is_empty);
         if no_history && !matches!(mode, SourceMode::Collector) {
-            empty_history(ui, advise_autostart);
+            empty_history(ui, advice);
         }
         timeline::show(ui, &mut simple.timeline, &simple.data, &env);
         ui.add_space(8.0);
@@ -533,16 +534,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Empty timeline while no collector records: what is missing, and how to start the collector:
-/// the exact command to copy while it does not start with the session (`advise_autostart`), the
-/// button of the banner otherwise. Nothing is started from here.
-fn empty_history(ui: &mut egui::Ui, advise_autostart: bool) {
+/// the exact command to copy, or where the button of the banner is. Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
     ui.label(format!(
         "{} {}",
         Level::Info.icon(),
         tr!("timeline.empty.title")
     ));
-    if !advise_autostart {
-        ui.label(tr!("timeline.empty.start"));
+    if advice != StartAdvice::Command {
+        if advice == StartAdvice::Button {
+            ui.label(tr!("timeline.empty.start"));
+        }
         ui.add_space(4.0);
         return;
     }

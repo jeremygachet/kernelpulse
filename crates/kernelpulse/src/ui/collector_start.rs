@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
-use kernelpulse_core::config::{AutostartRecord, config_dir_with};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::client::COLLECTOR_EXE;
 use kernelpulse_core::platform::detached::spawn_detached;
+use kernelpulse_core::platform::startup_entry;
 
 use super::help::next_step::{ErrorKind, with_next_step};
 use super::live::{FallbackReason, SourceMode};
@@ -99,7 +99,7 @@ impl CollectorControl for NoCollectorControl {
 /// The collector installed next to the interface.
 pub struct SystemCollector {
     folder: Option<PathBuf>,
-    config_dir: Option<PathBuf>,
+    autostart: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl SystemCollector {
@@ -107,12 +107,19 @@ impl SystemCollector {
         let folder = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf));
-        Self::in_folders(folder, config_dir_with(&|k| std::env::var(k).ok()))
+        Self::with(folder, startup_entry::exists)
     }
 
-    /// With the folder of the programs and the one of the settings given.
-    pub fn in_folders(folder: Option<PathBuf>, config_dir: Option<PathBuf>) -> Self {
-        Self { folder, config_dir }
+    /// With the folder of the programs, and what tells whether the automatic start is installed
+    /// (tests never look at the real entry).
+    pub fn with(
+        folder: Option<PathBuf>,
+        autostart: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            folder,
+            autostart: Box::new(autostart),
+        }
     }
 }
 
@@ -128,11 +135,8 @@ impl CollectorControl for SystemCollector {
         start_in_folder(folder, EARLY_EXIT_WATCH, spawn_detached)
     }
 
-    /// The record is written by the installation of the automatic start and removed with it.
     fn autostart_installed(&self) -> bool {
-        self.config_dir
-            .as_deref()
-            .is_some_and(|dir| AutostartRecord::path(dir).exists())
+        (self.autostart)()
     }
 }
 
@@ -192,6 +196,17 @@ enum Start {
     Failed(StartError),
 }
 
+/// How a screen without history can tell to start the collector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartAdvice {
+    /// The command that installs the automatic start, which is missing.
+    Command,
+    /// The button of the banner.
+    Button,
+    /// Nothing: there is no button, and the command would not help.
+    None,
+}
+
 /// State of the banner.
 pub struct CollectorStart {
     control: Arc<dyn CollectorControl>,
@@ -199,6 +214,8 @@ pub struct CollectorStart {
     facts_at: Option<Instant>,
     facts_rx: Option<Receiver<Facts>>,
     start: Start,
+    /// The banner, so its button, is shown.
+    absent: bool,
     /// Longest wait for a started collector to answer.
     pub answer_timeout: Duration,
     /// The system is asked on the calling thread instead of a worker (tests only: it makes the
@@ -214,6 +231,7 @@ impl CollectorStart {
             facts_at: None,
             facts_rx: None,
             start: Start::Idle,
+            absent: false,
             answer_timeout: ANSWER_TIMEOUT,
             inline: false,
         }
@@ -225,10 +243,16 @@ impl CollectorStart {
         self.forget_facts();
     }
 
-    /// Whether the command that installs the automatic start is of any use: false while it is
-    /// not known yet, rather than a wrong advice for a moment.
-    pub(super) fn advise_autostart(&self) -> bool {
-        self.facts.is_some_and(|f| !f.autostart_installed)
+    /// What an empty history advises. While the facts are not known yet the command is left out,
+    /// rather than given for a moment when it is of no use.
+    pub(super) fn advice(&self) -> StartAdvice {
+        if self.facts.is_some_and(|f| !f.autostart_installed) {
+            StartAdvice::Command
+        } else if self.absent {
+            StartAdvice::Button
+        } else {
+            StartAdvice::None
+        }
     }
 
     fn forget_facts(&mut self) {
@@ -240,7 +264,8 @@ impl CollectorStart {
     /// Follows the source of the data, once per frame: reads the facts while no collector is
     /// connected, and watches a start that was asked for.
     pub(super) fn update(&mut self, ctx: &egui::Context, mode: SourceMode, db_path: &Path) {
-        if mode != SourceMode::InProcess(FallbackReason::NoCollector) {
+        self.absent = mode == SourceMode::InProcess(FallbackReason::NoCollector);
+        if !self.absent {
             self.start = Start::Idle;
         }
         if matches!(mode, SourceMode::Collector | SourceMode::Connecting) {
@@ -347,7 +372,7 @@ impl CollectorStart {
                 RichText::new(format!("{} {}", level.icon(), e.text())).color(level.color(&t)),
             );
         }
-        if self.advise_autostart() {
+        if self.advice() == StartAdvice::Command {
             ui.label(tr!("common.banner.autostart_advice"));
         }
         if clicked {
