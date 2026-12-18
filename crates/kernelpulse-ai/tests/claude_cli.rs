@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kernelpulse_ai::claude_cli::ClaudeCliProvider;
-use kernelpulse_ai::{AiError, AiProvider};
+use kernelpulse_ai::context::transcript;
+use kernelpulse_ai::{AiError, AiProvider, Turn};
 
 /// Links the fake CLI into a fresh directory with the given mode.
 fn fake(mode: &str) -> (tempfile::TempDir, PathBuf) {
@@ -46,7 +47,7 @@ fn cli_missing_reports_not_installed() {
         PathBuf::from("/nonexistent/dir/claude"),
         Duration::from_secs(5),
     );
-    let err = p.analyze("sys", "ctx").unwrap_err();
+    let err = p.converse("sys", "ctx", &[]).unwrap_err();
     assert_eq!(err.downcast_ref::<AiError>(), Some(&AiError::NotInstalled));
 }
 
@@ -54,7 +55,7 @@ fn cli_missing_reports_not_installed() {
 fn cli_success_parses_result() {
     let (_d, bin) = fake("success");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    let r = p.analyze("sys", "ctx").unwrap();
+    let r = p.converse("sys", "ctx", &[]).unwrap();
     assert_eq!(r.text, "hello report");
     assert_eq!(r.model, "claude-fake-1");
     assert_eq!((r.input_tokens, r.output_tokens), (3, 5));
@@ -64,7 +65,7 @@ fn cli_success_parses_result() {
 fn cli_nonzero_exit_reports_stderr() {
     let (_d, bin) = fake("fail");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    let err = p.analyze("sys", "ctx").unwrap_err();
+    let err = p.converse("sys", "ctx", &[]).unwrap_err();
     match err.downcast_ref::<AiError>() {
         Some(AiError::CliFailed(msg)) => {
             assert!(msg.contains("boom"), "{msg}");
@@ -79,7 +80,7 @@ fn cli_timeout_kills_child() {
     let (d, bin) = fake("hang");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(1));
     let start = Instant::now();
-    let err = p.analyze("sys", "ctx").unwrap_err();
+    let err = p.converse("sys", "ctx", &[]).unwrap_err();
     assert!(
         start.elapsed() < Duration::from_secs(3),
         "{:?}",
@@ -97,7 +98,7 @@ fn cli_timeout_kills_child() {
 fn cli_success_stops_helpers_left_behind() {
     let (d, bin) = fake("leftover");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    let report = p.analyze("sys", "ctx").unwrap();
+    let report = p.converse("sys", "ctx", &[]).unwrap();
     assert_eq!(report.text, "hello report");
     let helper = read(&d, "child.pid");
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -117,16 +118,29 @@ fn cli_success_stops_helpers_left_behind() {
 fn prompt_sent_on_stdin_not_args() {
     let (d, bin) = fake("success");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    p.analyze("the system prompt", "DOSSIER-MARKER-42").unwrap();
+    p.converse("the system prompt", "DOSSIER-MARKER-42", &[])
+        .unwrap();
     assert!(!read(&d, "args").contains("DOSSIER-MARKER-42"));
     assert!(read(&d, "stdin").contains("DOSSIER-MARKER-42"));
+}
+
+#[test]
+fn every_turn_is_sent_on_stdin_without_a_session() {
+    let (d, bin) = fake("success");
+    let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
+    let turns = [Turn::assistant("the sheet"), Turn::user("why?")];
+    p.converse("sys", "the dossier", &turns).unwrap();
+    assert_eq!(read(&d, "stdin"), transcript("the dossier", &turns));
+    let args = read(&d, "args");
+    assert!(!args.contains("the sheet") && !args.contains("why?"));
+    assert!(args.lines().any(|a| a == "--no-session-persistence"));
 }
 
 #[test]
 fn system_prompt_sent_via_file_not_args() {
     let (d, bin) = fake("success");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    p.analyze("SYSTEM-MARKER-7 & whoami", "ctx").unwrap();
+    p.converse("SYSTEM-MARKER-7 & whoami", "ctx", &[]).unwrap();
     let args = read(&d, "args");
     assert!(
         !args.contains("SYSTEM-MARKER-7"),
@@ -146,7 +160,7 @@ fn system_prompt_sent_via_file_not_args() {
 fn cli_runs_with_no_tools() {
     let (d, bin) = fake("success");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    p.analyze("sys", "ctx").unwrap();
+    p.converse("sys", "ctx", &[]).unwrap();
     let args: Vec<String> = read(&d, "args").lines().map(String::from).collect();
     let i = args.iter().position(|a| a == "--tools").expect("--tools");
     assert_eq!(args[i + 1], "", "tools must be disabled");
@@ -159,7 +173,7 @@ fn cli_runs_with_no_tools() {
 fn cli_runs_in_empty_temp_dir() {
     let (d, bin) = fake("success");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    p.analyze("sys", "ctx").unwrap();
+    p.converse("sys", "ctx", &[]).unwrap();
     let cwd = PathBuf::from(read(&d, "cwd").trim());
     assert!(cwd.starts_with(std::env::temp_dir().canonicalize().unwrap()));
     assert_ne!(cwd, std::env::current_dir().unwrap());
@@ -186,7 +200,7 @@ fn successful_run_keeps_output_when_a_descendant_holds_the_pipes() {
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
     let start = Instant::now();
     let r = p
-        .analyze("sys", "ctx")
+        .converse("sys", "ctx", &[])
         .expect("the answer must not be lost");
     assert_eq!(r.text, "hello report");
     assert!(
@@ -207,7 +221,7 @@ fn oversized_output_is_a_size_error_not_a_timeout() {
     let (_d, bin) = fake("flood");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(3));
     let start = Instant::now();
-    let err = p.analyze("sys", "ctx").unwrap_err();
+    let err = p.converse("sys", "ctx", &[]).unwrap_err();
     assert!(
         start.elapsed() < Duration::from_secs(2),
         "{:?}",
@@ -224,7 +238,10 @@ fn reported_model_is_the_most_used_one() {
     // CR62: `modelUsage` keys are alphabetical, the first one is arbitrary.
     let (_d, bin) = fake("multimodel");
     let p = ClaudeCliProvider::new(bin, Duration::from_secs(10));
-    assert_eq!(p.analyze("sys", "ctx").unwrap().model, "claude-z-main");
+    assert_eq!(
+        p.converse("sys", "ctx", &[]).unwrap().model,
+        "claude-z-main"
+    );
 }
 
 /// T23-07: only absolute `PATH` entries may select a CLI, so a `claude` file sitting in the

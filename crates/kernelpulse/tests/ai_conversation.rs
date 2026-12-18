@@ -1,0 +1,505 @@
+//! The AI tab: the analysis in one click, then the conversation. What leaves the computer, when,
+//! and what the page shows of it.
+
+mod common;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, OutputCommand};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use kernelpulse::i18n;
+use kernelpulse::ui::{App, Tab};
+use kernelpulse_ai::keys::{MemoryStore, SecretStore};
+use kernelpulse_ai::{AiError, AiProvider, AiReport, ProviderKind, Turn, system_prompt};
+use kernelpulse_core::lang::Lang;
+
+const SHEET: &str = "\
+## In short
+A web browser, behaving as usual.
+
+## What it is
+Firefox, by Mozilla.
+
+## Going further
+- Why so many tabs?
+- Can I limit its memory?
+";
+
+/// One request received by the fake provider.
+#[derive(Debug, Clone)]
+struct Request {
+    system: String,
+    dossier: String,
+    turns: Vec<Turn>,
+}
+
+#[derive(Default)]
+struct Log {
+    /// Providers built: nothing can be sent without one.
+    builds: AtomicUsize,
+    requests: Mutex<Vec<Request>>,
+    /// The next request fails.
+    fail_next: Mutex<bool>,
+}
+
+impl Log {
+    fn count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+
+    fn last(&self) -> Request {
+        self.requests.lock().unwrap().last().cloned().unwrap()
+    }
+}
+
+struct Fake(Arc<Log>);
+
+impl AiProvider for Fake {
+    fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> anyhow::Result<AiReport> {
+        self.0.requests.lock().unwrap().push(Request {
+            system: system.into(),
+            dossier: dossier.into(),
+            turns: turns.to_vec(),
+        });
+        if std::mem::take(&mut *self.0.fail_next.lock().unwrap()) {
+            return Err(AiError::Timeout.into());
+        }
+        let text = match turns.len() {
+            0 => SHEET.to_string(),
+            n => format!("Answer number {}.", n / 2),
+        };
+        Ok(AiReport {
+            text,
+            model: "fake-model".into(),
+            input_tokens: 10,
+            output_tokens: 20,
+        })
+    }
+
+    fn test_connection(&self) -> anyhow::Result<String> {
+        unreachable!("the AI tab never tests the connection")
+    }
+}
+
+fn ai_app(lang: Lang) -> (App, Arc<Log>) {
+    let mut settings = common::test_settings(None);
+    settings.language = Some(lang);
+    let mut app = App::new_for_test(settings, common::fixture_snapshot(), common::temp_db_path());
+    app.tab = Tab::Ai;
+    app.ai.target = Some(801);
+    let store = Arc::new(MemoryStore::default());
+    store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
+    app.ai.set_store(store);
+    let log = Arc::new(Log::default());
+    let l = log.clone();
+    app.ai.set_provider_builder(Arc::new(move |_, _| {
+        l.builds.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Fake(l.clone())) as Box<dyn AiProvider>)
+    }));
+    (app, log)
+}
+
+type H = Harness<'static, App>;
+
+fn wait_until(h: &mut H, what: &str, cond: impl Fn(&H) -> bool) {
+    // `step`, not `run`: a running request shows a spinner, which keeps repainting.
+    for _ in 0..500 {
+        h.step();
+        if cond(h) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+fn text_of<'t>(node: &impl NodeT<'t>) -> String {
+    let n = node.accesskit_node();
+    n.value().or_else(|| n.label()).unwrap_or_default()
+}
+
+fn shown(h: &H, text: &str) -> bool {
+    h.query_all_by_label_contains(text).next().is_some()
+}
+
+/// Whether the button whose text ends with `label` exists and can be clicked.
+fn enabled(h: &H, label: &str) -> bool {
+    h.query_all_by_role(Role::Button)
+        .any(|b| text_of(&b).ends_with(label) && !b.accesskit_node().is_disabled())
+}
+
+fn click(h: &mut H, label: &str) {
+    wait_until(h, label, |h| enabled(h, label));
+    h.query_all_by_role(Role::Button)
+        .find(|b| text_of(b).ends_with(label))
+        .expect("the button")
+        .click();
+    h.step();
+    h.step();
+}
+
+/// Clicks "Analyze firefox" and waits for the sheet.
+fn analyze(h: &mut H) {
+    click(h, "Analyze firefox");
+    wait_until(h, "the sheet", |h| shown(h, "Report for"));
+}
+
+fn type_question(h: &mut H, text: &str) {
+    h.get_by_role(Role::TextInput).focus();
+    h.step();
+    h.get_by_role(Role::TextInput).type_text(text);
+    h.step();
+    h.step();
+}
+
+fn ask(h: &mut H, log: &Log, text: &str) {
+    let answered = log.count();
+    type_question(h, text);
+    click(h, "Send");
+    wait_until(h, "the answer", |h| {
+        log.count() == answered + 1 && !h.state().ai.is_running()
+    });
+}
+
+#[test]
+fn opening_the_page_prepares_the_dossier_and_sends_nothing() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    wait_until(&mut h, "the analysis is possible", |h| {
+        enabled(h, "Analyze firefox")
+    });
+    for _ in 0..20 {
+        h.step();
+    }
+    assert!(h.state().ai.dossier().unwrap().contains("firefox"));
+    assert_eq!(log.builds.load(Ordering::SeqCst), 0, "a provider was built");
+    assert_eq!(log.count(), 0);
+}
+
+#[test]
+fn one_click_sends_exactly_the_dossier_that_can_be_read() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    h.run();
+    h.get_by_label_contains("See what will be sent").click();
+    h.run();
+    h.get_by_label("Exact text").click();
+    h.run();
+    let dossier = h.state().ai.dossier().unwrap().to_string();
+    assert!(dossier.contains("<<<UNTRUSTED_DATA"), "{dossier}");
+    h.get_by_label(&dossier);
+    h.get_by_label(&system_prompt(Lang::En));
+
+    analyze(&mut h);
+    assert_eq!(log.count(), 1);
+    let sent = log.last();
+    assert_eq!(sent.dossier, dossier);
+    assert_eq!(sent.system, system_prompt(Lang::En));
+    assert!(sent.turns.is_empty());
+    // The summary and the rest of the sheet are shown.
+    assert!(shown(&h, "A web browser, behaving as usual."));
+    assert!(shown(&h, "Firefox, by Mozilla."));
+}
+
+#[test]
+fn readable_dossier_has_no_marker_and_says_so() {
+    let (app, _) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    h.run();
+    h.get_by_label_contains("See what will be sent").click();
+    h.run();
+    assert!(shown(&h, "Process dossier"));
+    assert!(shown(&h, "- Name: firefox"));
+    assert!(!shown(&h, "UNTRUSTED_DATA"));
+    assert!(shown(&h, "technical markers"));
+    // The estimate is announced as one.
+    assert!(shown(&h, "\u{2248}"));
+}
+
+#[test]
+fn a_suggested_question_only_fills_the_field() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    click(&mut h, "Can I limit its memory?");
+    for _ in 0..20 {
+        h.step();
+    }
+    assert_eq!(h.state().ai.question(), "Can I limit its memory?");
+    assert_eq!(log.count(), 1, "a suggestion sent a request");
+    assert!(
+        h.state().pending.is_none(),
+        "a suggestion started an action"
+    );
+}
+
+#[test]
+fn fixed_suggestions_replace_missing_ones() {
+    for lang in [Lang::En, Lang::Fr] {
+        let (mut app, _) = ai_app(lang);
+        app.ai.set_result(
+            "firefox (PID 801)".into(),
+            Ok(AiReport {
+                text: "A browser.".into(),
+                model: "m".into(),
+                input_tokens: 1,
+                output_tokens: 1,
+            }),
+        );
+        let mut h = common::harness(app);
+        h.run();
+        for key in [
+            "ai.suggest.memory",
+            "ai.suggest.close",
+            "ai.suggest.startup",
+        ] {
+            h.get_by_role_and_label(Role::Button, i18n::lookup(lang, key).expect(key));
+        }
+    }
+}
+
+#[test]
+fn every_question_carries_the_frozen_dossier_and_all_the_turns() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    let dossier = log.last().dossier;
+    // The process changes meanwhile: the conversation keeps the dossier that was read.
+    h.state()
+        .collector
+        .shared
+        .lock()
+        .unwrap()
+        .snapshot
+        .processes
+        .iter_mut()
+        .for_each(|p| p.cpu = 99.0);
+    ask(&mut h, &log, "first question");
+    ask(&mut h, &log, "second question");
+    assert_eq!(log.count(), 3);
+    let sent = log.last();
+    assert_eq!(sent.dossier, dossier);
+    assert_eq!(
+        sent.turns,
+        [
+            Turn::assistant(SHEET),
+            Turn::user("first question"),
+            Turn::assistant("Answer number 1."),
+            Turn::user("second question"),
+        ]
+    );
+    for text in [
+        "first question",
+        "Answer number 1.",
+        "second question",
+        "Answer number 2.",
+    ] {
+        assert!(shown(&h, text), "{text}");
+    }
+    let warning = i18n::lookup(Lang::En, "safety.ai_warning").unwrap();
+    h.get_by_label_contains(warning);
+}
+
+#[test]
+fn the_question_being_typed_is_part_of_the_exact_text() {
+    let (app, _) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    type_question(&mut h, "why <<<so>>> slow?");
+    h.get_by_label_contains("See what will be sent").click();
+    h.run();
+    h.get_by_label("Exact text").click();
+    h.run();
+    assert!(shown(&h, "why < < <so> > > slow?"));
+}
+
+#[test]
+fn the_enter_key_sends_nothing() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    type_question(&mut h, "a question");
+    h.key_press(Key::Enter);
+    for _ in 0..20 {
+        h.step();
+    }
+    assert_eq!(log.count(), 1);
+    assert_eq!(h.state().ai.question(), "a question");
+}
+
+#[test]
+fn the_conversation_stops_at_ten_questions() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    for i in 1..=10 {
+        assert!(shown(&h, &format!("Question {i} of 10")), "question {i}");
+        ask(&mut h, &log, "again?");
+    }
+    h.run();
+    assert_eq!(log.count(), 11);
+    assert!(!enabled(&h, "Send"), "an eleventh question can be sent");
+    assert!(h.query_all_by_role(Role::TextInput).next().is_none());
+    assert!(shown(&h, "limit of 10 questions"));
+}
+
+#[test]
+fn a_new_analysis_refreshes_the_dossier_and_empties_the_thread() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    ask(&mut h, &log, "first question");
+    let before = h.state().ai.dossier().unwrap().to_string();
+    h.state()
+        .collector
+        .shared
+        .lock()
+        .unwrap()
+        .snapshot
+        .processes
+        .iter_mut()
+        .for_each(|p| p.cpu = 99.0);
+    click(&mut h, "New analysis");
+    h.run();
+    assert!(!shown(&h, "first question"));
+    assert!(!shown(&h, "Report for"));
+    assert_ne!(h.state().ai.dossier().unwrap(), before);
+    assert_eq!(log.count(), 2, "a new analysis was sent without a click");
+    analyze(&mut h);
+    assert!(log.last().turns.is_empty());
+}
+
+#[test]
+fn the_conversation_is_lost_when_the_process_changes() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    ask(&mut h, &log, "first question");
+    h.state_mut().ai.target = Some(900);
+    h.run();
+    assert!(!shown(&h, "first question"));
+    assert!(!shown(&h, "Report for"));
+    click(&mut h, "Analyze code");
+    wait_until(&mut h, "the second analysis", |_| log.count() == 3);
+    assert!(log.last().turns.is_empty());
+    assert!(log.last().dossier.contains("(PID 900)"));
+}
+
+/// Figures read long ago are not sent: a dossier nobody used is made again on the next opening.
+#[test]
+fn an_unused_dossier_is_refreshed_when_the_page_is_opened_again() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    h.run();
+    let before = h.state().ai.dossier().unwrap().to_string();
+    h.state_mut().tab = Tab::Processes;
+    h.run();
+    h.state()
+        .collector
+        .shared
+        .lock()
+        .unwrap()
+        .snapshot
+        .processes
+        .iter_mut()
+        .for_each(|p| p.cpu = 99.0);
+    h.state_mut().tab = Tab::Ai;
+    h.run();
+    assert_ne!(h.state().ai.dossier().unwrap(), before);
+    // A conversation, on the other hand, survives a look at another page.
+    analyze(&mut h);
+    h.state_mut().tab = Tab::Processes;
+    h.run();
+    h.state_mut().tab = Tab::Ai;
+    h.run();
+    assert!(shown(&h, "Report for"));
+    assert_eq!(h.state().ai.dossier().unwrap(), log.last().dossier);
+}
+
+#[test]
+fn a_failed_question_goes_back_to_the_field() {
+    let (app, log) = ai_app(Lang::En);
+    let mut h = common::harness(app);
+    analyze(&mut h);
+    *log.fail_next.lock().unwrap() = true;
+    ask(&mut h, &log, "first question");
+    assert!(shown(&h, "Analysis failed"));
+    assert_eq!(h.state().ai.question(), "first question");
+    // Sent again, it appears once in the conversation.
+    click(&mut h, "Send");
+    wait_until(&mut h, "the answer", |h| shown(h, "Answer number 1."));
+    assert_eq!(
+        log.last().turns,
+        [Turn::assistant(SHEET), Turn::user("first question")]
+    );
+}
+
+#[test]
+fn the_dossier_can_be_prepared_on_a_worker() {
+    let (mut app, log) = ai_app(Lang::En);
+    app.ai.set_prepare_inline(false);
+    let mut h = common::harness(app);
+    wait_until(&mut h, "the dossier is ready", |h| {
+        h.state().ai.dossier().is_some()
+    });
+    analyze(&mut h);
+    assert_eq!(log.count(), 1);
+}
+
+/// The header says once that nothing leaves without a click.
+#[test]
+fn the_privacy_sentence_appears_once() {
+    for (lang, sentence) in [
+        (Lang::En, "Nothing is sent"),
+        (Lang::Fr, "Rien n'est envoyé"),
+    ] {
+        let (app, _) = ai_app(lang);
+        let mut h = common::harness(app);
+        h.run();
+        assert_eq!(
+            h.query_all_by_label_contains(sentence).count(),
+            1,
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn a_code_block_can_be_copied() {
+    let (mut app, _) = ai_app(Lang::En);
+    app.ai.set_result(
+        "firefox (PID 801)".into(),
+        Ok(AiReport {
+            text: "Run this:\n```powershell\nGet-Process firefox\nGet-Date\n```".into(),
+            model: "m".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+        }),
+    );
+    let mut h = common::harness(app);
+    h.run();
+    h.get_by_label("Get-Process firefox\nGet-Date");
+    h.query_all_by_role(Role::Button)
+        .find(|b| text_of(b).ends_with("Copy"))
+        .expect("the copy button")
+        .click();
+    let mut copied = None;
+    for _ in 0..5 {
+        h.step();
+        copied = copied.or_else(|| {
+            h.output()
+                .platform_output
+                .commands
+                .iter()
+                .find_map(|c| match c {
+                    OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                })
+        });
+    }
+    assert_eq!(copied.as_deref(), Some("Get-Process firefox\nGet-Date"));
+}
