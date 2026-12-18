@@ -101,7 +101,18 @@ fn uninstall_removes_entry() {
     a.uninstall().expect("second uninstall");
 }
 
-#[cfg(target_os = "linux")]
+/// The entry goes to the injected folder on every system: on Windows these tests must never reach
+/// the real `Run` key, which belongs to the collector installed on the machine.
+#[test]
+fn the_entry_goes_to_the_injected_folder() {
+    let f = Fixture::new();
+    let entries = || fs::read_dir(&f.desktop).unwrap().count();
+    f.autostart().install().expect("install");
+    assert_eq!(entries(), 1);
+    f.autostart().uninstall().expect("uninstall");
+    assert_eq!(entries(), 0);
+}
+
 #[test]
 fn status_reports_state() {
     let f = Fixture::new();
