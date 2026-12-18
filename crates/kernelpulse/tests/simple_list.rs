@@ -5,16 +5,24 @@
 mod common;
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use eframe::Storage as _;
 use eframe::egui::accesskit::{Role, SortDirection};
 use eframe::egui::{self, Rect};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use kernelpulse::ui::App;
+use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::simple::app_list::{AppRow, ListSort, build_rows, sort_rows};
 use kernelpulse::ui::simple::list_layout::{ListColumn, ListLayout};
-use kernelpulse_core::config::UiMode;
+use kernelpulse::ui::{App, icons};
+use kernelpulse_core::actions::{
+    Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
+};
+use kernelpulse_core::config::{Os, UiMode};
+use kernelpulse_core::history::store::Store;
+use kernelpulse_core::model::{ProcEvent, ProcEventKind, ProcInfo};
 
 fn simple_app() -> App {
     let app = common::test_app(None);
@@ -354,5 +362,290 @@ fn the_order_is_remembered() {
         let mut app = simple_app();
         app.restore_state(&storage);
         assert_eq!(app.simple.sort, ListSort::default(), "{text:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Clicks and menu
+// ---------------------------------------------------------------------------------------------
+
+type PriorityCalls = Arc<Mutex<Vec<(u32, i32)>>>;
+type Opened = Arc<Mutex<Vec<PathBuf>>>;
+
+/// Records the priorities and the folders asked for; reaches no real process and opens nothing.
+#[derive(Clone, Default)]
+struct Recorder {
+    priorities: PriorityCalls,
+    opened: Opened,
+}
+
+impl ActionRunner for Recorder {
+    fn os(&self) -> Os {
+        Os::current()
+    }
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan {
+        plan(scope, target, procs, &ProtectedList::empty(), 4_000_000_000)
+    }
+    fn run(&self, _: &ActionRequest, _: &[ProcInfo]) -> Result<TreeReport, ActionError> {
+        panic!("nothing is stopped without a confirmation")
+    }
+    fn set_priority(&self, target: &ProcTarget, nice: i32) -> Result<(), ActionError> {
+        self.priorities
+            .lock()
+            .expect("calls")
+            .push((target.pid, nice));
+        Ok(())
+    }
+    fn open_location(&self, exe: &Path) -> bool {
+        self.opened.lock().expect("calls").push(exe.to_path_buf());
+        true
+    }
+}
+
+fn recorded(mut app: App) -> (Harness<'static, App>, Recorder) {
+    let recorder = Recorder::default();
+    app.set_action_runner(Box::new(recorder.clone()));
+    (run(app), recorder)
+}
+
+fn click_at(harness: &mut Harness<'static, App>, pos: egui::Pos2, button: egui::PointerButton) {
+    harness.hover_at(pos);
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run();
+}
+
+/// Points of the row of `name`: on its name, on the line of the publisher, on the count of its
+/// processes, on its impact badge.
+fn points_of_row(harness: &Harness<'static, App>, name: &str) -> Vec<egui::Pos2> {
+    let row = harness.get_by_role_and_label(Role::Button, name).rect();
+    let below = |label: &str| {
+        let header = harness
+            .query_all_by_role(Role::Button)
+            .find(|n| starts_with(n, label))
+            .expect("a header")
+            .rect();
+        egui::pos2(header.min.x + 12.0, row.center().y + 8.0)
+    };
+    vec![
+        row.center(),
+        egui::pos2(row.min.x + 6.0, row.max.y + 6.0),
+        below("Processes"),
+        below("Impact"),
+    ]
+}
+
+#[test]
+fn a_click_anywhere_on_the_row_selects_it() {
+    let mut harness = run(simple_app());
+    for point in points_of_row(&harness, "cargo") {
+        harness.state_mut().simple.selected = None;
+        harness.run();
+        click_at(&mut harness, point, egui::PointerButton::Primary);
+        assert_eq!(
+            harness.state().simple.selected.as_deref(),
+            Some("cargo"),
+            "click at {point:?}"
+        );
+    }
+}
+
+#[test]
+fn a_right_click_anywhere_on_the_row_opens_the_menu() {
+    let mut harness = run(simple_app());
+    for point in points_of_row(&harness, "cargo") {
+        click_at(&mut harness, point, egui::PointerButton::Secondary);
+        harness.get_by_label_contains("Open file location");
+        assert_eq!(harness.state().simple.selected, None);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("Open file location")
+                .is_none()
+        );
+    }
+}
+
+/// Opens the menu of `name` with its "..." button, then chooses `entry`.
+fn choose(harness: &mut Harness<'static, App>, name: &str, entry: &str) {
+    harness
+        .get_by_role_and_label(Role::Button, &format!("Actions for {name}"))
+        .click();
+    harness.run();
+    harness.get_by_label_contains(entry).click();
+    harness.run();
+}
+
+#[test]
+fn the_menu_kills_after_the_usual_confirmation() {
+    let (mut harness, _) = recorded(simple_app());
+    choose(&mut harness, "cargo", &format!("{} Kill", icons::SKULL));
+    let pending = harness.state().pending.as_ref().expect("a confirmation");
+    assert_eq!(
+        (pending.action, pending.scope),
+        (Action::Kill, Scope::GroupTree)
+    );
+    assert_eq!(pending.name, "cargo");
+}
+
+#[test]
+fn the_menu_button_works_with_the_keyboard() {
+    let mut harness = run(simple_app());
+    harness
+        .get_by_role_and_label(Role::Button, "Actions for cargo")
+        .focus();
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.get_by_label_contains("Open file location");
+}
+
+#[test]
+fn the_menu_shows_the_details() {
+    let mut harness = run(simple_app());
+    choose(&mut harness, "cargo", "Details…");
+    assert_eq!(harness.state().simple.selected.as_deref(), Some("cargo"));
+}
+
+#[test]
+fn the_priority_reaches_every_instance() {
+    let (mut harness, recorder) = recorded(simple_app());
+    harness.set_size(egui::vec2(1440.0, 1600.0));
+    harness.run();
+    let AppRow { name, mut pids, .. } = rows()
+        .into_iter()
+        .find(|r| r.instances > 1)
+        .expect("a program with several instances");
+    choose(&mut harness, &name, "Priority");
+    harness.get_by_label("Lower").click();
+    harness.run();
+    let mut calls = recorder.priorities.lock().expect("calls").clone();
+    calls.sort_unstable();
+    pids.sort_unstable();
+    let expected: Vec<(u32, i32)> = pids.into_iter().map(|pid| (pid, 10)).collect();
+    assert_eq!(calls, expected);
+    harness.get_by_label_contains(&format!("Priority of {name}: lower"));
+}
+
+#[test]
+fn the_file_location_is_opened_by_its_full_path() {
+    let (mut harness, recorder) = recorded(simple_app());
+    let exe = rows()
+        .into_iter()
+        .find(|r| r.name == "cargo")
+        .and_then(|r| r.exe)
+        .expect("the fixture gives the path of cargo");
+    choose(&mut harness, "cargo", "Open file location");
+    assert_eq!(
+        *recorder.opened.lock().expect("calls"),
+        [PathBuf::from(exe)]
+    );
+}
+
+#[test]
+fn an_unavailable_entry_is_greyed_and_says_why() {
+    let app = simple_app();
+    {
+        let mut shared = app.collector.shared.lock().expect("shared");
+        for p in &mut shared.snapshot.processes {
+            if p.name == "cargo" {
+                p.exe = None;
+            }
+        }
+    }
+    let (mut harness, recorder) = recorded(app);
+    harness
+        .get_by_role_and_label(Role::Button, "Actions for cargo")
+        .click();
+    harness.run();
+    {
+        let entry = harness.get_by_label_contains("Open file location");
+        assert!(entry.accesskit_node().is_disabled());
+        assert!(
+            entry.accesskit_node().description().is_some(),
+            "the reason is read too"
+        );
+        entry.click();
+    }
+    harness.run();
+    assert!(recorder.opened.lock().expect("calls").is_empty());
+}
+
+#[test]
+fn the_list_does_not_move_under_an_open_menu() {
+    let mut harness = run(simple_app());
+    harness
+        .get_by_role_and_label(Role::Button, "Actions for cargo")
+        .click();
+    harness.run();
+    let before = names_on_screen(&harness);
+    {
+        let mut shared = harness.state().collector.shared.lock().expect("shared");
+        shared.snapshot.system.ts += 1.0;
+        for p in &mut shared.snapshot.processes {
+            p.cpu = if p.name == "cargo" { 700.0 } else { 0.0 };
+        }
+    }
+    harness.run();
+    assert_eq!(names_on_screen(&harness), before);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    harness.run();
+    assert_eq!(names_on_screen(&harness)[0], "cargo");
+}
+
+#[test]
+fn the_events_of_a_program_are_listed() {
+    let db_path = common::temp_db_path();
+    {
+        let mut store = Store::open(&db_path).expect("temporary database");
+        let event = |name: &str, kind| ProcEvent {
+            ts: common::FIXTURE_TS - 600.0,
+            pid: 960,
+            name: name.into(),
+            kind,
+            lifetime: 0.0,
+            cmd: String::new(),
+        };
+        store
+            .record_events(&[
+                event("cargo", ProcEventKind::Started),
+                event("other", ProcEventKind::Exited),
+            ])
+            .expect("events");
+    }
+    let app = common::test_app_with_db(db_path.clone());
+    app.settings.write().expect("settings").ui_mode = Some(UiMode::Simple);
+    let mut harness = run(app);
+    choose(&mut harness, "cargo", "Events…");
+    harness.get_by_label("Events of cargo");
+    for _ in 0..500 {
+        if harness
+            .query_by_label_contains("Reading the history")
+            .is_none()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.run();
+    }
+    harness.get_by_label_contains("Started");
+    assert!(harness.query_by_label_contains("Stopped").is_none());
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.query_by_label("Events of cargo").is_none());
+    drop(harness);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db_path.clone().into_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
     }
 }
