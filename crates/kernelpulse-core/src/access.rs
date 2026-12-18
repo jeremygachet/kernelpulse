@@ -65,11 +65,6 @@ impl AccessSampler {
         }
     }
 
-    /// Whether the last [`Self::connections`] left out processes it could not read.
-    pub fn connections_partial(&self) -> bool {
-        false
-    }
-
     /// Camera, microphone and location use. `now_mono` as for [`Self::connections`].
     pub fn access(&mut self, now_mono: f64) -> Option<Vec<AppAccess>> {
         #[cfg(target_os = "linux")]
@@ -898,9 +893,9 @@ mod tests {
             };
             merge(&mut found, old.clone());
             merge(&mut found, recent.clone());
-            assert_eq!(found, [recent.clone()]);
+            assert_eq!(found, std::slice::from_ref(&recent));
             merge(&mut found, old);
-            assert_eq!(found, [recent.clone()]);
+            assert_eq!(found, std::slice::from_ref(&recent));
             merge(&mut found, in_use.clone());
             merge(&mut found, recent);
             assert_eq!(found, [in_use]);
