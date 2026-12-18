@@ -1,6 +1,17 @@
+use kernelpulse_core::access::{AccessSources, Source};
 use kernelpulse_core::config::Os;
 use kernelpulse_core::diag::capabilities::{METRIC_KEYS, PlatformEnv, REASON_KEYS, capabilities};
 use kernelpulse_core::diag::{CapStatus, Capability};
+
+/// The same source for the connections and for every kind of access.
+fn access(source: Source) -> AccessSources {
+    AccessSources {
+        connections: source,
+        camera: source,
+        microphone: source,
+        location: source,
+    }
+}
 
 fn env(os: Os) -> PlatformEnv {
     PlatformEnv {
@@ -10,6 +21,7 @@ fn env(os: Os) -> PlatformEnv {
         sensors_available: true,
         gpu_available: true,
         collector_running: true,
+        access: access(Source::Complete),
     }
 }
 
@@ -59,6 +71,48 @@ fn gpu_unavailable_gives_reason() {
     assert_eq!(c.reason.as_deref(), Some("no_gpu_detected"));
 }
 
+/// A source that is missing or limited is told with its reason, each measure on its own.
+#[test]
+fn access_sources_are_told_one_by_one() {
+    let caps = capabilities(&PlatformEnv {
+        access: AccessSources {
+            connections: Source::Complete,
+            camera: Source::Limited("needs_admin"),
+            microphone: Source::Limited("through_sound_server"),
+            location: Source::Missing("not_supported_on_os"),
+        },
+        ..env(Os::Linux)
+    });
+    let told = |key| {
+        let c = find(&caps, key);
+        (c.status, c.reason.as_deref())
+    };
+    assert_eq!(told("net.connections"), (CapStatus::Available, None));
+    assert_eq!(
+        told("access.camera"),
+        (CapStatus::Partial, Some("needs_admin"))
+    );
+    assert_eq!(
+        told("access.microphone"),
+        (CapStatus::Partial, Some("through_sound_server"))
+    );
+    assert_eq!(
+        told("access.location"),
+        (CapStatus::Unavailable, Some("not_supported_on_os"))
+    );
+}
+
+/// The reasons this very machine gives are ones the interface can translate.
+#[test]
+fn the_sources_of_this_machine_have_listed_reasons() {
+    let s = kernelpulse_core::access::sources();
+    for source in [s.connections, s.camera, s.microphone, s.location] {
+        if let Source::Limited(reason) | Source::Missing(reason) = source {
+            assert!(REASON_KEYS.contains(&reason), "unlisted reason {reason}");
+        }
+    }
+}
+
 #[test]
 fn all_keys_are_listed_in_constants() {
     let worst = PlatformEnv {
@@ -68,6 +122,7 @@ fn all_keys_are_listed_in_constants() {
         sensors_available: false,
         gpu_available: false,
         collector_running: false,
+        access: access(Source::Missing("no_access_records")),
     };
     for e in [worst, env(Os::Linux), env(Os::Windows)] {
         let caps = capabilities(&e);
