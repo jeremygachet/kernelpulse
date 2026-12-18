@@ -121,6 +121,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Mémoire utilisée : {used} sur {total}",
     ),
     (
+        "diagnostic.metric.access.camera",
+        "Utilisation de la caméra par programme",
+    ),
+    (
+        "diagnostic.metric.access.location",
+        "Utilisation de la position par programme",
+    ),
+    (
+        "diagnostic.metric.access.microphone",
+        "Utilisation du micro par programme",
+    ),
+    (
         "diagnostic.metric.collector.history",
         "Enregistrement de l'historique",
     ),
@@ -132,6 +144,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.metric.io.other_users",
         "Activité disque des programmes des autres utilisateurs",
+    ),
+    (
+        "diagnostic.metric.net.connections",
+        "Connexions réseau par programme",
     ),
     (
         "diagnostic.metric.sensors.temperature",
@@ -213,6 +229,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "diagnostic.reason.needs_admin",
         "Nécessite les droits d'administrateur",
     ),
+    (
+        "diagnostic.reason.no_access_records",
+        "Windows n'en garde pas la trace sur cet ordinateur",
+    ),
+    (
+        "diagnostic.reason.no_device_detected",
+        "Aucun appareil détecté",
+    ),
     ("diagnostic.reason.no_gpu_detected", "Aucun GPU détecté"),
     (
         "diagnostic.reason.no_sensors_detected",
@@ -221,6 +245,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.reason.not_supported_on_os",
         "Non pris en charge sur ce système d'exploitation",
+    ),
+    (
+        "diagnostic.reason.through_sound_server",
+        "Avec un serveur de son, c'est lui qui apparaît à la place du programme",
     ),
     ("diagnostic.reason.unknown", "Raison {key}"),
     (
