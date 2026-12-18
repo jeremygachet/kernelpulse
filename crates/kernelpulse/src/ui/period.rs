@@ -1102,13 +1102,6 @@ impl PeriodUi {
             format_at(band.1, env.utc_offset_secs, pattern)
         };
         let start = format_at(band.0, env.utc_offset_secs, pattern);
-        for (x, align, text) in [
-            (rect.min.x + 6.0, Align2::LEFT_CENTER, start),
-            (rect.max.x - 6.0, Align2::RIGHT_CENTER, end),
-        ] {
-            let at = egui::pos2(x, rect.center().y);
-            painter.text(at, align, text, font.clone(), t.text_muted);
-        }
         let stroke = Stroke::new(1.0, theme::series_style(&t, Series::Cpu).color);
         let cpu = self.overview.as_ref().map_or(&[][..], |o| &o.cpu);
         for part in segments(cpu) {
@@ -1122,6 +1115,17 @@ impl PeriodUi {
                 let line = part.iter().map(to_pos).collect();
                 painter.add(egui::Shape::line(line, stroke));
             }
+        }
+        for (x, align, text) in [
+            (rect.min.x + 6.0, Align2::LEFT_CENTER, start),
+            (rect.max.x - 6.0, Align2::RIGHT_CENTER, end),
+        ] {
+            let at = egui::pos2(x, rect.center().y);
+            let galley = painter.layout_no_wrap(text, font.clone(), t.text_muted);
+            let place = align.anchor_size(at, galley.size());
+            // Above the curve, on a ground that keeps the text readable.
+            painter.rect_filled(place.expand(1.0), 2.0, t.surface_alt.gamma_multiply(0.85));
+            painter.galley(place.min, galley, t.text_muted);
         }
         painter.rect_filled(frame, 2.0, t.accent.gamma_multiply(0.18));
         painter.rect_stroke(
