@@ -12,6 +12,9 @@ pub enum Kind {
     InstallAutostart,
     UninstallAutostart,
     AutostartStatus,
+    RefreshAutostart,
+    Uninstall,
+    PurgeData,
     Help,
     Version,
 }
@@ -66,6 +69,27 @@ pub const OPTIONS: &[Opt] = &[
         fr: "Dire si le démarrage automatique est installé et si le binaire est inchangé.",
     },
     Opt {
+        flag: "--refresh-autostart",
+        short: None,
+        kind: Kind::RefreshAutostart,
+        en: "After an update: record the new hash of the program if it is the registered one. An automatic start that you switched off stays off.",
+        fr: "Après une mise à jour : enregistrer la nouvelle empreinte du programme s'il est celui qui est inscrit. Un démarrage automatique que vous avez désactivé le reste.",
+    },
+    Opt {
+        flag: "--uninstall",
+        short: None,
+        kind: Kind::Uninstall,
+        en: "Remove the automatic start before the programs are deleted, then exit. The history, the settings and the API keys are kept.",
+        fr: "Supprimer le démarrage automatique avant de supprimer les programmes, puis quitter. L'historique, les réglages et les clés d'API sont conservés.",
+    },
+    Opt {
+        flag: "--purge-data",
+        short: None,
+        kind: Kind::PurgeData,
+        en: "With --uninstall: also delete the history, the settings and the API keys. This cannot be undone.",
+        fr: "Avec --uninstall : supprimer aussi l'historique, les réglages et les clés d'API. C'est définitif.",
+    },
+    Opt {
         flag: "--help",
         short: Some("-h"),
         kind: Kind::Help,
@@ -88,6 +112,10 @@ pub enum Parsed {
     Run(crate::Cli),
     /// One autostart action, then exit.
     Autostart(Kind),
+    /// Remove what is outside the program folder, then exit.
+    Uninstall {
+        purge_data: bool,
+    },
     Help,
     Version,
 }
@@ -99,10 +127,12 @@ fn lookup(arg: &str) -> Option<&'static Opt> {
 }
 
 /// Reads the arguments that follow the program name. `--help` and `--version` win over
-/// everything else; an autostart action must be the only argument; anything unknown is an error.
+/// everything else; an autostart action must be the only argument, `--uninstall` accepts
+/// `--purge-data` only; anything unknown is an error.
 pub fn parse(args: &[String]) -> Result<Parsed, String> {
     let mut cli = crate::Cli::default();
     let mut action = None;
+    let mut purge_data = false;
     let mut help = false;
     let mut version = false;
     for arg in args {
@@ -114,6 +144,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             Kind::Once => cli.once = true,
             Kind::Help => help = true,
             Kind::Version => version = true,
+            Kind::PurgeData => purge_data = true,
             other => action = Some(other),
         }
     }
@@ -124,6 +155,13 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         return Ok(Parsed::Version);
     }
     match action {
+        Some(Kind::Uninstall) if args.len() == 1 + usize::from(purge_data) => {
+            Ok(Parsed::Uninstall { purge_data })
+        }
+        Some(Kind::Uninstall) => {
+            Err("--uninstall can only be combined with --purge-data".to_string())
+        }
+        _ if purge_data => Err("--purge-data needs --uninstall".to_string()),
         Some(kind) if args.len() == 1 => Ok(Parsed::Autostart(kind)),
         Some(_) => Err("an autostart option cannot be combined with other arguments".to_string()),
         None => Ok(Parsed::Run(cli)),
