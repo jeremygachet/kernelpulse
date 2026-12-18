@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod capabilities;
 pub mod inventory;
+pub mod platform_env;
 pub mod procstat;
 
 use serde::{Deserialize, Serialize};

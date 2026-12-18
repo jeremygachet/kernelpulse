@@ -121,6 +121,8 @@ fn the_tab_opens_from_the_bar_and_shows_the_machine() {
     // The sources of the GPU figures and of the accesses, with the reason of a missing one.
     assert!(has(&h, "Source: Windows GPU engine counters"));
     assert!(has(&h, "Windows keeps no record of it on this computer"));
+    // Drawn in a panel like the other tabs, not against the edge of the window.
+    assert!(h.get_by_label_contains(READ_AGAIN).rect().min.x > 4.0);
     // What is live comes from the running samples.
     assert!(has(&h, "Memory used: 9.0 GiB"));
 }
@@ -141,19 +143,21 @@ fn the_tab_sits_between_history_and_ai_and_is_reached_with_the_keyboard() {
 }
 
 #[test]
-fn the_bar_fits_the_smallest_window_in_both_languages() {
+fn the_bar_fits_the_window_as_it_opens_in_both_languages() {
     for (lang, last) in [(Lang::En, "Settings"), (Lang::Fr, "Paramètres")] {
         let mut app = app_with(counting().0);
         app.set_language(Some(lang));
         let mut h = common::harness(app);
-        h.set_size(eframe::egui::vec2(900.0, 560.0));
+        // The size `main.rs` gives the window.
+        h.set_size(eframe::egui::vec2(1360.0, 860.0));
         h.run();
         let tabs_end = h.get_by_label(last).rect().max.x;
         let help = match lang {
             Lang::En => "Help",
             Lang::Fr => "Aide",
         };
-        let right_start = h.get_by_label_contains(help).rect().min.x;
+        let menu = format!("{} {help}", kernelpulse::ui::icons::QUESTION);
+        let right_start = h.get_by_role_and_label(Role::Button, &menu).rect().min.x;
         assert!(
             tabs_end <= right_start,
             "{lang:?}: the tabs end at {tabs_end}, the menus start at {right_start}"

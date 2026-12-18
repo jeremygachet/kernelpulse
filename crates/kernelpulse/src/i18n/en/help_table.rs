@@ -182,7 +182,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.collector.body",
-        "The collector is the small background program that records the history, even when the window is closed. This block tells whether it is running, and shows any warning about writing the history.\n\nWithout it, the window measures by itself and the history is recorded only while the window is open.",
+        "The collector is the small background program that records the history, even when the window is closed. This block tells whether it is running, and shows any warning about writing the history.\n\nWithout it, the window measures by itself, for the display only: nothing is added to the history.",
     ),
     ("help_table.diag.collector.title", "Diagnostic: collector"),
     (

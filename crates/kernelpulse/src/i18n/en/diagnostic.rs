@@ -1,6 +1,10 @@
 //! English catalog, domain `diagnostic`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "diagnostic.activity.none",
+        "Not measured yet: no sample has arrived",
+    ),
     ("diagnostic.activity.title", "Activity"),
     ("diagnostic.ai.check", "Check"),
     ("diagnostic.ai.checking", "Checking..."),
@@ -18,6 +22,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.cap.available", "Available"),
     ("diagnostic.cap.partial", "Limited"),
     ("diagnostic.cap.unavailable", "Unavailable"),
+    (
+        "diagnostic.capabilities.none",
+        "Not measured: this computer could not be read",
+    ),
     ("diagnostic.capabilities.title", "Capabilities"),
     (
         "diagnostic.collector.absent",
@@ -39,6 +47,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.collector.last_sample",
         "Last sample: {age} s ago",
+    ),
+    (
+        "diagnostic.collector.no_status",
+        "Collector connected, its state has not arrived yet",
     ),
     (
         "diagnostic.collector.refused",
@@ -70,6 +82,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.db.size", "Size: {size}"),
     ("diagnostic.db.title", "History database"),
     (
+        "diagnostic.db.unreadable",
+        "Not measured: the database could not be read ({error})",
+    ),
+    (
         "diagnostic.disks.io",
         "Disk throughput: read {read}, write {write}",
     ),
@@ -78,12 +94,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "diagnostic.inv.cores",
         "{physical} physical cores, {logical} logical CPUs",
     ),
+    (
+        "diagnostic.inv.cores_none",
+        "Cores: not measured (no figure from the system)",
+    ),
     ("diagnostic.inv.cpu", "Processor: {name}"),
     (
         "diagnostic.inv.disk",
         "Disk: {name} ({mount}, {fs}, {size})",
     ),
+    ("diagnostic.inv.disk_none", "Disk: none found"),
     ("diagnostic.inv.freq", "Maximum frequency: {mhz} MHz"),
+    (
+        "diagnostic.inv.freq_none",
+        "Maximum frequency: not measured (no figure from the system)",
+    ),
     ("diagnostic.inv.gpu", "Graphics: {name}"),
     (
         "diagnostic.inv.gpu_none",
@@ -96,11 +121,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.inv.host", "Computer: {name}"),
     ("diagnostic.inv.kernel", "Kernel: {name}"),
     ("diagnostic.inv.memory", "Memory: {mem}, swap {swap}"),
+    (
+        "diagnostic.inv.memory_none",
+        "Memory: not measured (no figure from the system)",
+    ),
     ("diagnostic.inv.net", "Network interface: {name}"),
     (
         "diagnostic.inv.net_mac",
         "Network interface: {name} ({mac})",
     ),
+    ("diagnostic.inv.net_none", "Network interface: none found"),
     ("diagnostic.inv.os", "System: {name}"),
     ("diagnostic.inventory.title", "Hardware"),
     (
@@ -108,10 +138,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Available without swapping: {size}",
     ),
     ("diagnostic.mem.cache", "Cache and buffers: {size}"),
+    (
+        "diagnostic.mem.cache_none",
+        "Cache and buffers: not measured (no figure from the system)",
+    ),
     ("diagnostic.mem.swap", "Swap: {used} of {total}"),
     (
         "diagnostic.mem.swap_io",
         "Swap traffic: in {sin}, out {sout}",
+    ),
+    (
+        "diagnostic.mem.swap_io_none",
+        "Swap traffic: not measured (no figure from the system)",
     ),
     ("diagnostic.mem.used", "Memory used: {used} of {total}"),
     ("diagnostic.metric.access.camera", "Camera use by program"),
@@ -140,6 +178,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("diagnostic.metric.unknown", "Metric {key}"),
     ("diagnostic.net.rate", "{name}: received {rx}, sent {tx}"),
+    (
+        "diagnostic.not_measured",
+        "not measured (no answer from the system)",
+    ),
     ("diagnostic.notify.deferred", "Deferred: {n}"),
     (
         "diagnostic.notify.empty",
@@ -176,6 +218,23 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.notify.sent", "Sent: {n}"),
     ("diagnostic.notify.suppressed", "Suppressed: {n}"),
     ("diagnostic.notify.title", "Notifications"),
+    (
+        "diagnostic.notify.unreadable",
+        "Not measured: these figures are kept in the history database, which could not be read",
+    ),
+    (
+        "diagnostic.read_at",
+        "Hardware, capabilities, database and notifications read on {when}. Activity and collector: live.",
+    ),
+    (
+        "diagnostic.read_failed",
+        "The reading stopped before its end. Try again.",
+    ),
+    (
+        "diagnostic.read_none",
+        "Hardware, capabilities, database and notifications: not read. Activity and collector: live.",
+    ),
+    ("diagnostic.reading", "Reading this computer\u{2026}"),
     (
         "diagnostic.reason.access_denied",
         "Access denied by the system",
@@ -227,6 +286,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Through a sound server, the server is shown instead of the program",
     ),
     ("diagnostic.reason.unknown", "Reason {key}"),
+    ("diagnostic.refresh", "Read again"),
     ("diagnostic.report.title", "KernelPulse diagnostic report"),
     ("diagnostic.title", "Diagnostic"),
     (

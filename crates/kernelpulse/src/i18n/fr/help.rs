@@ -23,7 +23,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help.page.ai.title", "Analyse IA"),
     (
         "help.page.getting_started.body",
-        "KernelPulse montre ce que fait votre ordinateur, programme par programme.\n\nL'onglet Processus liste tout ce qui tourne en ce moment : cliquez sur une ligne pour voir ses détails. L'onglet Problèmes liste ce qui paraît inhabituel, Historique montre le passé, l'analyse IA peut expliquer un cas quand vous le demandez, et Réglages regroupe les options.\n\nRien ne change sur votre ordinateur tant que vous ne confirmez pas vous-même une action. Cherchez les icônes ? à côté d'un contrôle pour une courte explication, appuyez sur F1 pour ouvrir cette aide à tout moment, et utilisez le menu Aide pour les raccourcis clavier.",
+        "KernelPulse montre ce que fait votre ordinateur, programme par programme.\n\nL'onglet Processus liste tout ce qui tourne en ce moment : cliquez sur une ligne pour voir ses détails. L'onglet Problèmes liste ce qui paraît inhabituel, Historique montre le passé, Diagnostic dit de quoi est fait cet ordinateur et ce qui peut y être mesuré, l'analyse IA peut expliquer un cas quand vous le demandez, et Réglages regroupe les options.\n\nRien ne change sur votre ordinateur tant que vous ne confirmez pas vous-même une action. Cherchez les icônes ? à côté d'un contrôle pour une courte explication, appuyez sur F1 pour ouvrir cette aide à tout moment, et utilisez le menu Aide pour les raccourcis clavier.",
     ),
     ("help.page.getting_started.title", "Prise en main"),
     (

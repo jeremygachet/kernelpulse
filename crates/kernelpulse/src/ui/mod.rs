@@ -6,6 +6,7 @@ pub mod app_icon;
 pub mod columns;
 pub mod confirm;
 pub mod details_panel;
+pub mod diagnostic_source;
 pub mod diagnostic_view;
 pub mod help;
 mod history_view;
@@ -117,6 +118,7 @@ pub enum Tab {
     Processes,
     Problems,
     History,
+    Diagnostic,
     Ai,
     Settings,
 }
@@ -215,6 +217,8 @@ pub struct App {
     // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
+    /// The Diagnostic tab, and how it reads the machine.
+    pub diagnostic: diagnostic_source::DiagnosticTab,
     pub settings_draft: Settings,
     /// State of the retention section of the settings tab.
     pub retention_ui: retention_view::RetentionUi,
@@ -278,6 +282,8 @@ impl App {
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
+        app.diagnostic
+            .set_reader(Arc::new(diagnostic_source::read_machine));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -332,6 +338,7 @@ impl App {
         );
         // No test depends on the environment of the machine it runs on.
         app.ai.force_key_present(false);
+        app.diagnostic.view.isolate();
         // The clock labels of the timeline do not depend on the machine's time zone.
         app.simple.utc_offset_secs = 0;
         // Identities are looked up inline: the first frame does not depend on a worker thread.
@@ -379,6 +386,8 @@ impl App {
             status: None,
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
+            // Tests never read the machine; `App::new` installs the system reader.
+            diagnostic: diagnostic_source::DiagnosticTab::default(),
             settings_draft: draft,
             retention_ui,
             problems: problems_view::SignatureChecks::default(),
@@ -809,6 +818,11 @@ impl App {
                     };
                     ui.selectable_value(&mut self.tab, Tab::Problems, label);
                     ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
+                    ui.selectable_value(
+                        &mut self.tab,
+                        Tab::Diagnostic,
+                        format!("{} {}", icons::HEARTBEAT, tr!("common.tab.diagnostic")),
+                    );
                     ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
                     ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
                 }
@@ -1012,6 +1026,7 @@ impl eframe::App for App {
             (UiMode::Advanced, Tab::Processes) => process_view::show(self, ui),
             (UiMode::Advanced, Tab::Problems) => problems_view::show_problems(self, ui),
             (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
+            (UiMode::Advanced, Tab::Diagnostic) => diagnostic_source::show(self, ui),
         }
         if self.tour.is_active() {
             // The views of this frame recorded their anchors; the card goes next to the one of

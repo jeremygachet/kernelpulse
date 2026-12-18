@@ -23,7 +23,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help.page.ai.title", "AI analysis"),
     (
         "help.page.getting_started.body",
-        "KernelPulse shows what your computer is doing, program by program.\n\nThe Processes tab lists everything that is running right now: click a row to see its details. The Problems tab lists what looks unusual, History shows the past, AI analysis can explain a case when you ask it to, and Settings holds the options.\n\nNothing changes on your computer unless you confirm an action yourself. Look for the ? icons next to a control for a short explanation, press F1 to open this help at any time, and use the Help menu for the keyboard shortcuts.",
+        "KernelPulse shows what your computer is doing, program by program.\n\nThe Processes tab lists everything that is running right now: click a row to see its details. The Problems tab lists what looks unusual, History shows the past, Diagnostic tells what this computer is made of and what can be measured on it, AI analysis can explain a case when you ask it to, and Settings holds the options.\n\nNothing changes on your computer unless you confirm an action yourself. Look for the ? icons next to a control for a short explanation, press F1 to open this help at any time, and use the Help menu for the keyboard shortcuts.",
     ),
     ("help.page.getting_started.title", "Getting started"),
     (

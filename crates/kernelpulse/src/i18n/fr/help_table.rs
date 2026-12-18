@@ -182,7 +182,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.collector.body",
-        "Le collecteur est le petit programme d'arrière-plan qui enregistre l'historique, même fenêtre fermée. Ce bloc indique s'il tourne, et affiche tout avertissement sur l'écriture de l'historique.\n\nSans lui, la fenêtre mesure seule et l'historique n'est enregistré que tant qu'elle est ouverte.",
+        "Le collecteur est le petit programme d'arrière-plan qui enregistre l'historique, même fenêtre fermée. Ce bloc indique s'il tourne, et affiche tout avertissement sur l'écriture de l'historique.\n\nSans lui, la fenêtre mesure seule, pour l'affichage uniquement : rien n'est ajouté à l'historique.",
     ),
     ("help_table.diag.collector.title", "Diagnostic : collecteur"),
     (

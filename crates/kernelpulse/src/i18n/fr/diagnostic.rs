@@ -1,6 +1,10 @@
 //! French catalog, domain `diagnostic`: (key, text) pairs sorted by key.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "diagnostic.activity.none",
+        "Pas encore mesuré : aucun relevé n'est arrivé",
+    ),
     ("diagnostic.activity.title", "Activité"),
     ("diagnostic.ai.check", "Vérifier"),
     ("diagnostic.ai.checking", "Vérification..."),
@@ -18,6 +22,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.cap.available", "Disponible"),
     ("diagnostic.cap.partial", "Limité"),
     ("diagnostic.cap.unavailable", "Indisponible"),
+    (
+        "diagnostic.capabilities.none",
+        "Non mesuré : cet ordinateur n'a pas pu être lu",
+    ),
     ("diagnostic.capabilities.title", "Capacités"),
     (
         "diagnostic.collector.absent",
@@ -39,6 +47,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.collector.last_sample",
         "Dernier échantillon : il y a {age} s",
+    ),
+    (
+        "diagnostic.collector.no_status",
+        "Collecteur connecté, son état n'est pas encore arrivé",
     ),
     (
         "diagnostic.collector.refused",
@@ -73,6 +85,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.db.size", "Taille : {size}"),
     ("diagnostic.db.title", "Base d'historique"),
     (
+        "diagnostic.db.unreadable",
+        "Non mesuré : la base n'a pas pu être lue ({error})",
+    ),
+    (
         "diagnostic.disks.io",
         "Débit des disques : lecture {read}, écriture {write}",
     ),
@@ -84,12 +100,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "diagnostic.inv.cores",
         "{physical} cœurs physiques, {logical} CPU logiques",
     ),
+    (
+        "diagnostic.inv.cores_none",
+        "Cœurs : non mesuré (aucun chiffre du système)",
+    ),
     ("diagnostic.inv.cpu", "Processeur : {name}"),
     (
         "diagnostic.inv.disk",
         "Disque : {name} ({mount}, {fs}, {size})",
     ),
+    ("diagnostic.inv.disk_none", "Disque : aucun trouvé"),
     ("diagnostic.inv.freq", "Fréquence maximale : {mhz} MHz"),
+    (
+        "diagnostic.inv.freq_none",
+        "Fréquence maximale : non mesurée (aucun chiffre du système)",
+    ),
     ("diagnostic.inv.gpu", "Graphique : {name}"),
     (
         "diagnostic.inv.gpu_none",
@@ -102,19 +127,35 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.inv.host", "Ordinateur : {name}"),
     ("diagnostic.inv.kernel", "Noyau : {name}"),
     ("diagnostic.inv.memory", "Mémoire : {mem}, swap {swap}"),
+    (
+        "diagnostic.inv.memory_none",
+        "Mémoire : non mesurée (aucun chiffre du système)",
+    ),
     ("diagnostic.inv.net", "Interface réseau : {name}"),
     (
         "diagnostic.inv.net_mac",
         "Interface réseau : {name} ({mac})",
     ),
+    (
+        "diagnostic.inv.net_none",
+        "Interface réseau : aucune trouvée",
+    ),
     ("diagnostic.inv.os", "Système : {name}"),
     ("diagnostic.inventory.title", "Matériel"),
     ("diagnostic.mem.available", "Disponible sans swap : {size}"),
     ("diagnostic.mem.cache", "Cache et tampons : {size}"),
+    (
+        "diagnostic.mem.cache_none",
+        "Cache et tampons : non mesuré (aucun chiffre du système)",
+    ),
     ("diagnostic.mem.swap", "Swap : {used} sur {total}"),
     (
         "diagnostic.mem.swap_io",
         "Trafic de swap : entrant {sin}, sortant {sout}",
+    ),
+    (
+        "diagnostic.mem.swap_io_none",
+        "Trafic de swap : non mesuré (aucun chiffre du système)",
     ),
     (
         "diagnostic.mem.used",
@@ -155,6 +196,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("diagnostic.metric.unknown", "Mesure {key}"),
     ("diagnostic.net.rate", "{name} : reçu {rx}, envoyé {tx}"),
+    (
+        "diagnostic.not_measured",
+        "non mesuré (aucune réponse du système)",
+    ),
     ("diagnostic.notify.deferred", "Différées : {n}"),
     (
         "diagnostic.notify.empty",
@@ -197,6 +242,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.notify.sent", "Envoyées : {n}"),
     ("diagnostic.notify.suppressed", "Supprimées : {n}"),
     ("diagnostic.notify.title", "Notifications"),
+    (
+        "diagnostic.notify.unreadable",
+        "Non mesuré : ces chiffres sont dans la base d'historique, qui n'a pas pu être lue",
+    ),
+    (
+        "diagnostic.read_at",
+        "Matériel, capacités, base et notifications lus le {when}. Activité et collecteur : en direct.",
+    ),
+    (
+        "diagnostic.read_failed",
+        "La lecture s'est arrêtée avant la fin. Réessayez.",
+    ),
+    (
+        "diagnostic.read_none",
+        "Matériel, capacités, base et notifications : non lus. Activité et collecteur : en direct.",
+    ),
+    (
+        "diagnostic.reading",
+        "Lecture de cet ordinateur en cours\u{2026}",
+    ),
     (
         "diagnostic.reason.access_denied",
         "Accès refusé par le système",
@@ -251,6 +316,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Avec un serveur de son, c'est lui qui apparaît à la place du programme",
     ),
     ("diagnostic.reason.unknown", "Raison {key}"),
+    ("diagnostic.refresh", "Relire"),
     (
         "diagnostic.report.title",
         "Rapport de diagnostic KernelPulse",

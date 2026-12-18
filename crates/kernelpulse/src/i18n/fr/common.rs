@@ -134,6 +134,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("common.resume", "Reprendre"),
     ("common.seconds", "{n} s"),
     ("common.tab.ai", "Analyse IA"),
+    ("common.tab.diagnostic", "Diagnostic"),
     ("common.tab.history", "Historique"),
     ("common.tab.problems", "Problèmes"),
     ("common.tab.problems_count", "Problèmes ({n})"),
