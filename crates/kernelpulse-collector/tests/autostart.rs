@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 /// "temp" folder that the injected policy declares dangerous.
 struct Fixture {
     _root: tempfile::TempDir,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     safe: PathBuf,
     bad: PathBuf,
     config: PathBuf,
@@ -59,6 +60,7 @@ impl Fixture {
         self.autostart_for(&self.exe)
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn desktop_file(&self) -> PathBuf {
         self.desktop.join("kernelpulse-collector.desktop")
     }
@@ -68,6 +70,7 @@ impl Fixture {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn exec_line(path: &Path) -> String {
     fs::read_to_string(path)
         .expect("read desktop file")
@@ -309,4 +312,60 @@ fn failed_record_write_leaves_no_entry() {
         "no entry may exist without its record"
     );
     assert!(!a.is_installed());
+}
+
+/// After an update the new hash is recorded, and nothing else: an entry that the user switched
+/// off or removed must not come back.
+#[test]
+fn refresh_records_the_new_hash_and_leaves_the_entry_alone() {
+    let f = Fixture::new();
+    let a = f.autostart();
+    a.install().expect("install");
+    let entry = fs::read_dir(&f.desktop)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&entry, b"switched off by the user").unwrap();
+    fs::write(&f.exe, b"fake binary v2").unwrap();
+    assert!(matches!(a.verify(), Verification::HashChanged { .. }));
+    assert!(a.refresh().expect("refresh"));
+    assert_eq!(a.verify(), Verification::Ok);
+    assert_eq!(fs::read(&entry).unwrap(), b"switched off by the user");
+
+    fs::remove_file(&entry).unwrap();
+    assert!(a.refresh().expect("refresh without an entry"));
+    assert!(!entry.exists());
+}
+
+#[test]
+fn refresh_does_nothing_for_a_program_that_is_not_registered() {
+    let f = Fixture::new();
+    assert!(!f.autostart().refresh().expect("nothing registered"));
+    assert_eq!(f.written_files(), 0);
+
+    let other = f.safe.join("other-collector");
+    fs::write(&other, b"another copy").unwrap();
+    f.autostart_for(&other).install().expect("install");
+    let record = fs::read(AutostartRecord::path(&f.config)).unwrap();
+    assert!(!f.autostart().refresh().expect("another copy registered"));
+    assert_eq!(fs::read(AutostartRecord::path(&f.config)).unwrap(), record);
+}
+
+/// An update that cannot be finished puts the old program back: its recorded hash must be there.
+#[test]
+fn failed_entry_write_keeps_the_previous_record() {
+    let f = Fixture::new();
+    let blocker = f.config.join("plain-file");
+    fs::write(&blocker, b"x").unwrap();
+    let broken = f.autostart().with_desktop_dir(blocker.join("entries"));
+    assert!(broken.install().is_err());
+    assert!(!AutostartRecord::path(&f.config).exists());
+
+    f.autostart().install().expect("install");
+    let record = fs::read(AutostartRecord::path(&f.config)).unwrap();
+    fs::write(&f.exe, b"fake binary v2").unwrap();
+    assert!(broken.install().is_err());
+    assert_eq!(fs::read(AutostartRecord::path(&f.config)).unwrap(), record);
 }
