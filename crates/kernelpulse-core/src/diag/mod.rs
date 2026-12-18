@@ -69,5 +69,6 @@ pub enum CapStatus {
 pub struct Capability {
     pub metric: String,
     pub status: CapStatus,
+    /// Why the metric is limited or missing, or the source of one that can have several.
     pub reason: Option<String>,
 }
