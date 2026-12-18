@@ -390,4 +390,28 @@ mod tests {
         h.push(&snap(2.0, vec![orphan]));
         assert_eq!(h.series(11).unwrap().ppid, None);
     }
+
+    #[test]
+    fn gpu_total_is_kept_per_sample_and_none_stays_none() {
+        use crate::model::GpuUsage;
+        let mut h = History::new(60.0);
+        let mut measured = snap(0.0, vec![]);
+        measured.extras.gpu = Some(GpuUsage {
+            total_pct: 37.5,
+            per_process: Default::default(),
+        });
+        h.push(&measured);
+        h.push(&snap(1.0, vec![]));
+        let samples: Vec<_> = h.system.iter().map(|s| s.gpu).collect();
+        assert_eq!(samples, vec![Some(37.5), None]);
+        // Only the measured samples make the curve, relative to the origin given.
+        assert_eq!(h.gpu_points(1.0), vec![[-1.0, 37.5]]);
+    }
+
+    #[test]
+    fn gpu_points_are_empty_without_any_measure() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![]));
+        assert!(h.gpu_points(0.0).is_empty());
+    }
 }
