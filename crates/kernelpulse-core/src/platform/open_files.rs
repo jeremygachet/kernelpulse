@@ -70,18 +70,29 @@ pub struct OpenFiles {
     pub cameras: BTreeSet<Pid>,
     /// Processes that hold a sound capture device open.
     pub captures: BTreeSet<Pid>,
+    /// Some processes could not be read: they are missing above, which does not mean idle.
+    pub partial: bool,
 }
 
-/// Sorts the open files `(process, link target)`; a socket counts once per process, however many
-/// descriptors it has.
+/// An open file `(process, link target)`, or a process whose open files are refused.
+type OpenFileOf = Result<(Pid, String), Refused>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Refused;
+
+/// Sorts the open files; a socket counts once per process, however many descriptors it has.
 fn gather(
-    files: impl IntoIterator<Item = (Pid, String)>,
+    files: impl IntoIterator<Item = OpenFileOf>,
     sockets: Option<&HashSet<u64>>,
 ) -> OpenFiles {
     let mut found = OpenFiles::default();
     let mut connections = BTreeMap::new();
     let mut counted = HashSet::new();
-    for (pid, target) in files {
+    for file in files {
+        let Ok((pid, target)) = file else {
+            found.partial = true;
+            continue;
+        };
         match classify(&target) {
             Some(OpenFile::Socket(inode)) => {
                 if sockets.is_some_and(|s| s.contains(&inode)) && counted.insert((pid, inode)) {
@@ -107,6 +118,7 @@ pub use linux::{camera_present, connections_readable, exe_of, recording_pids, sc
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fs;
+    use std::io::ErrorKind;
 
     use super::*;
 
@@ -127,18 +139,18 @@ mod linux {
         Some(sockets)
     }
 
-    fn open_files() -> impl Iterator<Item = (Pid, String)> {
+    fn open_files() -> impl Iterator<Item = OpenFileOf> {
         names("/proc")
             .filter_map(|name| name.parse::<Pid>().ok())
             .flat_map(|pid| {
-                fs::read_dir(format!("/proc/{pid}/fd"))
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter_map(move |fd| {
-                        let target = fs::read_link(fd.path()).ok()?;
-                        Some((pid, target.into_os_string().into_string().ok()?))
-                    })
+                let fds = fs::read_dir(format!("/proc/{pid}/fd"));
+                // Not found: the process has just ended.
+                let refused = fds.as_ref().is_err_and(|e| e.kind() != ErrorKind::NotFound);
+                let files = fds.into_iter().flatten().flatten().filter_map(move |fd| {
+                    let target = fs::read_link(fd.path()).ok()?;
+                    Some(Ok((pid, target.into_os_string().into_string().ok()?)))
+                });
+                refused.then_some(Err(Refused)).into_iter().chain(files)
             })
     }
 

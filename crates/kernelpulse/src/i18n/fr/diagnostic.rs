@@ -227,8 +227,20 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Non pris en charge sur ce système d'exploitation",
     ),
     (
+        "diagnostic.reason.records_partly_refused",
+        "Windows refuse de montrer une partie de ses relevés",
+    ),
+    (
+        "diagnostic.reason.some_apps_unmatched",
+        "Quelques applications Windows ne peuvent pas être reliées à leur programme",
+    ),
+    (
         "diagnostic.reason.through_sound_server",
         "Avec un serveur de son, c'est lui qui apparaît à la place du programme",
+    ),
+    (
+        "diagnostic.reason.through_video_devices",
+        "Vu par les périphériques vidéo ouverts, qui ne sont pas toujours des caméras ; les programmes des autres utilisateurs demandent les droits d'administrateur",
     ),
     ("diagnostic.reason.unknown", "Raison {key}"),
     (

@@ -21,8 +21,11 @@ const CONNECTIONS_SECS: f64 = 5.0;
 #[cfg(not(target_os = "linux"))]
 const ACCESS_SECS: f64 = 10.0;
 
-/// A reading never takes more than this share of one core: a slow one is spaced out.
+/// A reading never takes more than this share of one core: a slow one is spaced out...
 const MAX_SHARE: f64 = 0.0025;
+
+/// ... up to this pause (seconds): the last value is still shown meanwhile.
+const MAX_PAUSE_SECS: f64 = 60.0;
 
 // ---------------------------------------------------------------------------------------------
 // Sampler
@@ -34,6 +37,8 @@ pub struct AccessSampler {
     connections: Paced<BTreeMap<Pid, u32>>,
     #[cfg(not(target_os = "linux"))]
     access: Paced<Vec<AppAccess>>,
+    #[cfg(not(target_os = "linux"))]
+    records: imp::Records,
     /// One walk of the open files gives both measures.
     #[cfg(target_os = "linux")]
     walk: Paced<imp::Walk>,
@@ -68,7 +73,23 @@ impl AccessSampler {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            self.access.get(now_mono, ACCESS_SECS, imp::access).cloned()
+            let records = &mut self.records;
+            self.access
+                .get(now_mono, ACCESS_SECS, || records.read())
+                .cloned()
+        }
+    }
+
+    /// Whether the last [`Self::connections`] missed some processes, which must not pass for
+    /// processes without connection. Windows tells all of them.
+    pub fn connections_partial(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.walk.value.as_ref().is_some_and(|w| w.partial)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
         }
     }
 
@@ -109,82 +130,128 @@ impl<T> Paced<T> {
     }
 }
 
-/// Time to wait after a reading that took `cost`, at least `every` seconds.
+/// Time to wait after a reading that took `cost`: at least `every` seconds, at most
+/// [`MAX_PAUSE_SECS`].
 fn pause(every: f64, cost: Duration) -> f64 {
-    every.max(cost.as_secs_f64() / MAX_SHARE)
+    every.max((cost.as_secs_f64() / MAX_SHARE).min(MAX_PAUSE_SECS))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Records of an application
 
 /// The accesses of the application that runs `exe` (full path). The whole path must match, case
-/// apart on Windows only, never the file name alone; a packaged application is recognized by its
-/// `WindowsApps\<Name>_<version>_<arch>__<publisher>` folder.
+/// apart on Windows only, never the file name alone. A packaged application is recognized by its
+/// folder: `WindowsApps\<Name>_<version>_<arch>__<publisher>`, or one of the Windows folder.
 pub fn access_of<'a>(
     records: &'a [AppAccess],
     exe: &str,
 ) -> impl Iterator<Item = &'a AppAccess> + use<'a> {
-    let app = AppKeys::new(exe, cfg!(windows));
+    #[cfg(windows)]
+    let app = {
+        use crate::platform::app_roots::{made_by_system, windows_dir};
+        AppKeys::windows(exe, windows_dir(), made_by_system)
+    };
+    #[cfg(not(windows))]
+    let app = AppKeys::exact(exe);
     records.iter().filter(move |r| app.matches(&r.app))
 }
 
 /// The names under which the accesses of one executable can be recorded.
 struct AppKeys {
-    path: String,
+    path: Option<String>,
     package: Option<String>,
-    windows: bool,
+    ignore_case: bool,
 }
 
 impl AppKeys {
-    fn new(exe: &str, windows: bool) -> Self {
+    #[cfg_attr(windows, allow(dead_code))]
+    fn exact(exe: &str) -> Self {
         Self {
-            path: if windows {
-                record_path(exe)
-            } else {
-                exe.to_string()
-            },
-            package: if windows { package_family(exe) } else { None },
-            windows,
+            path: Some(exe.to_string()),
+            package: None,
+            ignore_case: false,
+        }
+    }
+
+    /// `windows_dir` and `made_by_system` as in `platform::app_roots`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn windows(exe: &str, windows_dir: &str, made_by_system: impl Fn(&str) -> bool) -> Self {
+        Self {
+            // The record of a path with a `#` cannot be told from the one of another path.
+            path: (!exe.contains('#')).then(|| exe.to_string()),
+            package: package_family(exe, windows_dir, made_by_system),
+            ignore_case: true,
         }
     }
 
     fn matches(&self, app: &str) -> bool {
         let lower = |s: &str| s.to_lowercase();
-        let same = |name: &str| {
+        let same = |name: &String| {
             name == app
-                || (self.windows
+                || (self.ignore_case
                     && (name.eq_ignore_ascii_case(app)
                         || (!app.is_ascii() && lower(name) == lower(app))))
         };
-        !app.is_empty() && (same(&self.path) || self.package.as_deref().is_some_and(same))
+        !app.is_empty() && (self.path.iter().chain(&self.package)).any(same)
     }
 }
 
-/// A path as the records of Windows give it back: `#` stands for `\` in their names, so a real
-/// `#` cannot be told from a separator. Both sides of a comparison go through this.
-fn record_path(name: &str) -> String {
-    name.replace('#', "\\")
-}
+/// Folder of the packaged applications in `Program Files`, where only Windows can write.
+const PROTECTED_APPS: &str = r"Program Files\WindowsApps";
 
-/// Package family name (`<Name>_<publisher>`) of an executable of the `WindowsApps` folder of a
-/// drive, `None` for any other path: anyone can create a folder of that name elsewhere.
-fn package_family(exe: &str) -> Option<String> {
-    let mut parts = exe.split('\\');
-    parts.next().filter(|drive| drive.ends_with(':'))?;
-    let mut folder = parts.next()?;
-    if folder.eq_ignore_ascii_case("Program Files") {
-        folder = parts.next()?;
+/// Package of the Settings application, which has a folder of its own.
+const SETTINGS_PACKAGE: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy";
+
+/// Package family name (`<Name>_<publisher>`) of an executable, read in the folder Windows
+/// installed it in; `None` for any other path. Any user may create a `WindowsApps` folder at the
+/// root of a drive: it counts on another drive than the system one, when `made_by_system` says
+/// that Windows made it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn package_family(
+    exe: &str,
+    windows_dir: &str,
+    made_by_system: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if let Some(rest) = below(exe, windows_dir) {
+        let mut parts = rest.split('\\');
+        let folder = parts.next()?;
+        let name = parts.next()?;
+        if folder.eq_ignore_ascii_case("ImmersiveControlPanel") {
+            return Some(SETTINGS_PACKAGE.to_string());
+        }
+        // Here the folder is named after the family; not always, which `sources` tells.
+        let is_family = folder.eq_ignore_ascii_case("SystemApps") && name.split('_').count() == 2;
+        return (is_family && parts.next().is_some()).then(|| name.to_string());
     }
-    if !folder.eq_ignore_ascii_case("WindowsApps") {
-        return None;
-    }
-    let package = parts.next()?;
-    parts.next()?;
+    let (drive, rest) = exe.split_once('\\')?;
+    let (root, rest) = [PROTECTED_APPS, "WindowsApps"]
+        .into_iter()
+        .find_map(|root| Some((root, below(rest, root)?)))?;
+    let (package, _) = rest.split_once('\\')?;
     // Name, version, architecture, resource (mostly empty), publisher.
-    match package.split('_').collect::<Vec<_>>().as_slice() {
-        [name, _, _, _, publisher] => Some(format!("{name}_{publisher}")),
-        _ => None,
-    }
+    let parts: Vec<&str> = package.split('_').collect();
+    let [name, _, _, _, publisher] = parts.as_slice() else {
+        return None;
+    };
+    let trusted = if windows_dir
+        .get(..2)
+        .is_some_and(|d| d.eq_ignore_ascii_case(drive))
+    {
+        root == PROTECTED_APPS
+    } else {
+        drive.len() == 2 && drive.ends_with(':') && made_by_system(&format!(r"{drive}\{root}"))
+    };
+    trusted.then(|| format!("{name}_{publisher}"))
+}
+
+/// What follows the folder `folder` in `path`, case apart; `None` when it is not below it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let (start, rest) = path.split_at_checked(folder.len())?;
+    start
+        .eq_ignore_ascii_case(folder)
+        .then_some(rest)?
+        .strip_prefix('\\')
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,19 +281,23 @@ pub fn sources() -> AccessSources {
     imp::sources()
 }
 
-/// The sources of a Linux machine. The open files of the other users need administrator rights;
-/// behind a sound server (PipeWire, PulseAudio), the microphone is held by that server and not
+/// The sources of a Linux machine. The open files of the other users need administrator rights; a
+/// video device can be a codec and not a camera (Raspberry Pi), which the system tells only to a
+/// program that opens it; behind a sound server (PipeWire, PulseAudio), the microphone is held by that server and not
 /// by the application; the location service (GeoClue) can only be asked through D-Bus.
 #[cfg(any(target_os = "linux", test))]
 fn linux_sources(admin: bool, tables: bool, camera: bool, sound: bool) -> AccessSources {
-    let open_files = |present: bool, reason| match (present, admin) {
-        (false, _) => Source::Missing(reason),
-        (true, false) => Source::Limited("needs_admin"),
-        (true, true) => Source::Complete,
-    };
     AccessSources {
-        connections: open_files(tables, "access_denied"),
-        camera: open_files(camera, "no_device_detected"),
+        connections: match (tables, admin) {
+            (false, _) => Source::Missing("access_denied"),
+            (true, false) => Source::Limited("needs_admin"),
+            (true, true) => Source::Complete,
+        },
+        camera: if camera {
+            Source::Limited("through_video_devices")
+        } else {
+            Source::Missing("no_device_detected")
+        },
         microphone: if sound {
             Source::Limited("through_sound_server")
         } else {
@@ -254,12 +325,51 @@ fn unix_secs(filetime: u64) -> Option<f64> {
     (secs > 0.0).then_some(secs)
 }
 
-/// Turns a Windows record into an access. A use without end is in progress, unless it started
-/// before the computer did (`boot`, Unix seconds): its end was lost when the computer stopped.
+/// The earliest start of the computer computed so far. It comes from the current time, so a
+/// correction of the clock moves it: a later value must not end the uses in progress.
+#[cfg(windows)]
+fn earliest(known: Option<f64>, computed: Option<f64>) -> Option<f64> {
+    match (known, computed) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The path Windows wrote in the name of a record, with `#` in place of `\`. A path can contain a
+/// `#` too: when `exists` says that such a file is there, nobody can tell which one the record is
+/// about, and it keeps its name as it is, which no executable matches.
+#[cfg(windows)]
+fn record_path(name: &str, exists: &dyn Fn(&str) -> bool) -> String {
+    /// Whether the rest of the name leads from the folder `dir` to a path with a `#` in it.
+    fn other_path(dir: &str, rest: &[&str], hash: bool, exists: &dyn Fn(&str) -> bool) -> bool {
+        if rest.is_empty() {
+            return hash;
+        }
+        (1..=rest.len()).any(|n| {
+            let name = rest[..n].join("#");
+            let path = format!(r"{dir}\{name}");
+            !name.is_empty()
+                && exists(&path)
+                && other_path(&path, &rest[n..], hash || n > 1, exists)
+        })
+    }
+    let parts: Vec<&str> = name.split('#').collect();
+    match parts.split_first() {
+        Some((drive, rest)) if !rest.is_empty() && other_path(drive, rest, false, exists) => {
+            name.to_string()
+        }
+        _ => parts.join("\\"),
+    }
+}
+
+/// Turns a Windows record into an access, `app` being the name [`record_path`] gives. A use
+/// without end is in progress, unless it started before the computer did (`boot`, Unix seconds):
+/// its end was lost when the computer stopped.
 #[cfg(windows)]
 fn from_consent(
     kind: AccessKind,
     record: &crate::platform::consent::ConsentRecord,
+    app: String,
     boot: Option<f64>,
 ) -> AppAccess {
     let last_start = unix_secs(record.start);
@@ -268,7 +378,7 @@ fn from_consent(
         _ => true,
     };
     AppAccess {
-        app: record_path(&record.app),
+        app,
         kind,
         last_start,
         last_stop: record.stop.and_then(unix_secs),
@@ -276,10 +386,42 @@ fn from_consent(
     }
 }
 
+/// Adds `access`, or keeps the most telling of the two when the application is already there (it
+/// can be in the store of the user and in the one of the machine): in progress, then latest.
+#[cfg(windows)]
+fn merge(found: &mut Vec<AppAccess>, access: AppAccess) {
+    let rank = |a: &AppAccess| (a.in_use, a.last_start);
+    match found
+        .iter_mut()
+        .find(|a| a.kind == access.kind && a.app.eq_ignore_ascii_case(&access.app))
+    {
+        Some(known) if rank(known) < rank(&access) => *known = access,
+        Some(_) => {}
+        None => found.push(access),
+    }
+}
+
+/// What the stores of the user and of the machine allow to say about one capability. Even when
+/// both are complete, the folder of some packages does not give their name.
+#[cfg(windows)]
+fn consent_source(stores: &[crate::platform::consent::Reading]) -> Source {
+    let found = stores.iter().any(|s| s.records.is_some());
+    let refused = stores.iter().any(|s| s.refused);
+    match (found, refused) {
+        (true, false) => Source::Limited("some_apps_unmatched"),
+        (true, true) => Source::Limited("records_partly_refused"),
+        (false, true) => Source::Missing("access_denied"),
+        (false, false) => Source::Missing("no_access_records"),
+    }
+}
+
 #[cfg(windows)]
 mod imp {
+    use std::collections::HashMap;
+
     use super::*;
-    use crate::platform::consent::{CONSENT_STORE, is_recorded, read};
+    use crate::platform::app_roots::is_fixed_drive;
+    use crate::platform::consent::{CONSENT_STORE, Hive, Reading, read};
     pub use crate::platform::net_table::connections;
 
     const CAPABILITIES: [(AccessKind, &str); 3] = [
@@ -288,27 +430,54 @@ mod imp {
         (AccessKind::Location, "location"),
     ];
 
-    pub fn access() -> Option<Vec<AppAccess>> {
-        let boot = sysinfo::System::boot_time().ok().map(|t| t as f64);
-        let mut found = None;
-        for (kind, name) in CAPABILITIES {
-            if let Some(records) = read(CONSENT_STORE, name) {
-                found
-                    .get_or_insert_with(Vec::new)
-                    .extend(records.iter().map(|r| from_consent(kind, r, boot)));
+    fn stores(capability: &str) -> [Reading; 2] {
+        [Hive::User, Hive::Machine].map(|hive| read(hive, CONSENT_STORE, capability))
+    }
+
+    /// Reads the records, and remembers what would be slow or wrong to work out each time.
+    #[derive(Default)]
+    pub struct Records {
+        boot: Option<f64>,
+        /// Path of each recorded name, with the start of the use it was worked out for.
+        paths: HashMap<String, (u64, String)>,
+    }
+
+    impl Records {
+        pub fn read(&mut self) -> Option<Vec<AppAccess>> {
+            let boot = sysinfo::System::boot_time().ok().map(|t| t as f64);
+            self.boot = earliest(self.boot, boot);
+            let mut found = None;
+            for (kind, name) in CAPABILITIES {
+                for records in stores(name).into_iter().filter_map(|s| s.records) {
+                    let found = found.get_or_insert_with(Vec::new);
+                    for record in &records {
+                        let app = self.path(&record.app, record.start);
+                        merge(found, from_consent(kind, record, app, self.boot));
+                    }
+                }
             }
+            found
         }
-        found
+
+        /// The files are looked at once per use of the application, on a fixed drive only: the
+        /// others may be slow or asleep.
+        fn path(&mut self, name: &str, start: u64) -> String {
+            if let Some((checked, path)) = self.paths.get(name)
+                && start <= *checked
+            {
+                return path.clone();
+            }
+            let fixed = is_fixed_drive(name);
+            let exists = |path: &str| fixed && std::fs::symlink_metadata(path).is_ok();
+            let path = record_path(name, &exists);
+            self.paths.insert(name.to_string(), (start, path.clone()));
+            path
+        }
     }
 
     pub fn sources() -> AccessSources {
-        let [camera, microphone, location] = CAPABILITIES.map(|(_, name)| {
-            if is_recorded(CONSENT_STORE, name) {
-                Source::Complete
-            } else {
-                Source::Missing("no_access_records")
-            }
-        });
+        let [camera, microphone, location] =
+            CAPABILITIES.map(|(_, name)| consent_source(&stores(name)));
         AccessSources {
             connections: if connections().is_some() {
                 Source::Complete
@@ -386,6 +555,8 @@ mod imp {
     /// What one walk of the open files gives.
     pub struct Walk {
         pub connections: Option<BTreeMap<Pid, u32>>,
+        /// Some processes could not be read.
+        pub partial: bool,
         pub access: Option<Vec<AppAccess>>,
     }
 
@@ -408,6 +579,7 @@ mod imp {
         let access = uses.observe(&open, crate::model::now_ts()).to_vec();
         Walk {
             connections: found.connections,
+            partial: found.partial,
             access: measured.then_some(access),
         }
     }
@@ -430,8 +602,13 @@ mod imp {
         None
     }
 
-    pub fn access() -> Option<Vec<AppAccess>> {
-        None
+    #[derive(Default)]
+    pub struct Records;
+
+    impl Records {
+        pub fn read(&mut self) -> Option<Vec<AppAccess>> {
+            None
+        }
     }
 
     pub fn sources() -> AccessSources {
