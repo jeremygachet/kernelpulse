@@ -14,6 +14,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Collector refused: unexpected program. Local mode without history. Another program answers where the collector should: close it, or reinstall KernelPulse from its official page, then restart KernelPulse.",
     ),
     ("common.banner.last_record", "Last record: {time}."),
+    (
+        "common.banner.may_stop_with_parent",
+        "The collector may stop when the program that opened KernelPulse (a terminal, for example) is closed.",
+    ),
     ("common.banner.start", "Start the collector"),
     (
         "common.banner.start_exited",

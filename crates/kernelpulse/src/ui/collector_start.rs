@@ -7,7 +7,6 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -16,7 +15,7 @@ use eframe::egui::{self, RichText};
 
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::client::COLLECTOR_EXE;
-use kernelpulse_core::platform::detached::spawn_detached;
+use kernelpulse_core::platform::detached::{Detached, spawn_detached};
 use kernelpulse_core::platform::startup_entry;
 
 use super::help::next_step::{ErrorKind, with_next_step};
@@ -74,11 +73,18 @@ impl StartError {
     }
 }
 
+/// What the interface knows of a collector it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Started {
+    /// See [`Detached::may_stop_with_parent`].
+    pub may_stop_with_parent: bool,
+}
+
 /// What the banner asks of the system. A trait so that no test starts a real collector nor
 /// looks at the automatic start of the machine.
 pub trait CollectorControl: Send + Sync {
     /// Starts the collector; may take a second or two.
-    fn start(&self) -> Result<(), StartError>;
+    fn start(&self) -> Result<Started, StartError>;
     /// Whether the collector is registered to start with the session.
     fn autostart_installed(&self) -> bool;
 }
@@ -87,7 +93,7 @@ pub trait CollectorControl: Send + Sync {
 pub struct NoCollectorControl;
 
 impl CollectorControl for NoCollectorControl {
-    fn start(&self) -> Result<(), StartError> {
+    fn start(&self) -> Result<Started, StartError> {
         Err(StartError::Missing)
     }
 
@@ -130,7 +136,7 @@ impl Default for SystemCollector {
 }
 
 impl CollectorControl for SystemCollector {
-    fn start(&self) -> Result<(), StartError> {
+    fn start(&self) -> Result<Started, StartError> {
         let folder = self.folder.as_deref().ok_or(StartError::Missing)?;
         start_in_folder(folder, EARLY_EXIT_WATCH, spawn_detached)
     }
@@ -141,21 +147,29 @@ impl CollectorControl for SystemCollector {
 }
 
 /// Starts the collector of `folder` with `spawn` and watches it for `watch`: one that ends with
-/// an error in that time did not start. One that ends well found another collector running.
+/// an error in that time did not start. One that ends well found another collector running, about
+/// which this start tells nothing.
 pub fn start_in_folder(
     folder: &Path,
     watch: Duration,
-    spawn: impl FnOnce(&Path) -> io::Result<Child>,
-) -> Result<(), StartError> {
+    spawn: impl FnOnce(&Path) -> io::Result<Detached>,
+) -> Result<Started, StartError> {
     let exe = folder.join(COLLECTOR_EXE);
     if !exe.is_file() {
         return Err(StartError::Missing);
     }
-    let mut child = spawn(&exe).map_err(|e| StartError::Failed(e.to_string()))?;
+    let Detached {
+        mut child,
+        may_stop_with_parent,
+    } = spawn(&exe).map_err(|e| StartError::Failed(e.to_string()))?;
     let deadline = Instant::now() + watch;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) if status.success() => {
+                return Ok(Started {
+                    may_stop_with_parent: false,
+                });
+            }
             Ok(Some(status)) => return Err(StartError::Exited(status.code())),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(EARLY_EXIT_POLL),
             Ok(None) | Err(_) => break,
@@ -166,7 +180,9 @@ pub fn start_in_folder(
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    Ok(())
+    Ok(Started {
+        may_stop_with_parent,
+    })
 }
 
 /// What the banner says besides the absence itself.
@@ -191,7 +207,7 @@ enum Start {
     /// Asked at `since`; `outcome` is there until the worker has answered.
     Starting {
         since: Instant,
-        outcome: Option<Receiver<Result<(), StartError>>>,
+        outcome: Option<Receiver<Result<Started, StartError>>>,
     },
     Failed(StartError),
 }
@@ -214,6 +230,9 @@ pub struct CollectorStart {
     facts_at: Option<Instant>,
     facts_rx: Option<Receiver<Facts>>,
     start: Start,
+    /// The started collector may stop with the program that opened the interface: told until the
+    /// user has read it, or that collector is gone.
+    may_stop_with_parent: bool,
     /// The banner, so its button, is shown.
     absent: bool,
     /// Longest wait for a started collector to answer.
@@ -231,6 +250,7 @@ impl CollectorStart {
             facts_at: None,
             facts_rx: None,
             start: Start::Idle,
+            may_stop_with_parent: false,
             absent: false,
             answer_timeout: ANSWER_TIMEOUT,
             inline: false,
@@ -265,15 +285,26 @@ impl CollectorStart {
     /// connected, and watches a start that was asked for.
     pub(super) fn update(&mut self, ctx: &egui::Context, mode: SourceMode, db_path: &Path) {
         self.absent = mode == SourceMode::InProcess(FallbackReason::NoCollector);
-        if !self.absent {
+        // A start that has not answered yet is still listened to: it may have something to tell.
+        let pending = matches!(
+            self.start,
+            Start::Starting {
+                outcome: Some(_),
+                ..
+            }
+        );
+        if !self.absent && !pending {
             self.start = Start::Idle;
+        }
+        self.update_start(ctx);
+        if self.absent && !matches!(self.start, Start::Starting { .. }) {
+            self.may_stop_with_parent = false;
         }
         if matches!(mode, SourceMode::Collector | SourceMode::Connecting) {
             self.forget_facts();
             return;
         }
         self.update_facts(ctx, db_path);
-        self.update_start(ctx);
     }
 
     fn update_facts(&mut self, ctx: &egui::Context, db_path: &Path) {
@@ -304,8 +335,9 @@ impl CollectorStart {
             return;
         };
         let failed = match outcome.as_ref().map(Receiver::try_recv) {
-            Some(Ok(Ok(()))) => {
+            Some(Ok(Ok(started))) => {
                 *outcome = None;
+                self.may_stop_with_parent = started.may_stop_with_parent;
                 None
             }
             Some(Ok(Err(e))) => Some(e),
@@ -327,10 +359,13 @@ impl CollectorStart {
         let control = self.control.clone();
         self.start = if self.inline {
             match control.start() {
-                Ok(()) => Start::Starting {
-                    since: Instant::now(),
-                    outcome: None,
-                },
+                Ok(started) => {
+                    self.may_stop_with_parent = started.may_stop_with_parent;
+                    Start::Starting {
+                        since: Instant::now(),
+                        outcome: None,
+                    }
+                }
                 Err(e) => Start::Failed(e),
             }
         } else {
@@ -339,6 +374,26 @@ impl CollectorStart {
                 outcome: Some(ask(ctx, move || control.start())),
             }
         };
+    }
+
+    /// Whether something is left to tell once the collector is connected.
+    pub(super) fn has_notice(&self) -> bool {
+        self.may_stop_with_parent
+    }
+
+    /// Draws what is left to tell, with the button that ends it.
+    pub(super) fn show_notice(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let level = theme::Level::Info;
+            ui.label(format!(
+                "{} {}",
+                level.icon(),
+                tr!("common.banner.may_stop_with_parent")
+            ));
+            if ui.button(tr!("simple.notice.close")).clicked() {
+                self.may_stop_with_parent = false;
+            }
+        });
     }
 
     /// Draws the content of the banner.
@@ -371,6 +426,9 @@ impl CollectorStart {
             ui.label(
                 RichText::new(format!("{} {}", level.icon(), e.text())).color(level.color(&t)),
             );
+        }
+        if self.may_stop_with_parent {
+            ui.label(tr!("common.banner.may_stop_with_parent"));
         }
         if self.advice() == StartAdvice::Command {
             ui.label(tr!("common.banner.autostart_advice"));

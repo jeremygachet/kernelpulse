@@ -17,6 +17,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "common.banner.last_record",
         "Dernier enregistrement : {time}.",
     ),
+    (
+        "common.banner.may_stop_with_parent",
+        "Le collecteur peut s'arrêter quand le programme qui a ouvert KernelPulse (un terminal, par exemple) est fermé.",
+    ),
     ("common.banner.start", "Démarrer le collecteur"),
     (
         "common.banner.start_exited",

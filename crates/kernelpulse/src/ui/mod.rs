@@ -662,6 +662,11 @@ impl App {
                     help::next_step::ErrorKind::CollectorVersion,
                 ),
             ),
+            SourceMode::Collector if self.collector_start.has_notice() => {
+                egui::Panel::top("source_banner")
+                    .show(ui, |ui| self.collector_start.show_notice(ui));
+                return;
+            }
             SourceMode::Connecting | SourceMode::Collector | SourceMode::Fixed => return,
         };
         let t = theme::current(ui.ctx());

@@ -5,6 +5,15 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+/// A program started by [`spawn_detached`].
+#[derive(Debug)]
+pub struct Detached {
+    pub child: Child,
+    /// It could not leave the Windows job of the caller, and ends with it: it may stop together
+    /// with the program that started the caller.
+    pub may_stop_with_parent: bool,
+}
+
 /// Starts `exe` without argument, without a shell, without console nor standard streams, and
 /// detached: closing the caller, its terminal or its job does not stop it. The working folder is
 /// the one of `exe`. The path must be absolute, so that nothing is ever looked up in `PATH`.
@@ -12,7 +21,7 @@ use std::process::{Child, Command, Stdio};
 /// their end when the caller ends.
 ///
 /// On Unix the caller has to `wait` for the child, or it stays a zombie once it has ended.
-pub fn spawn_detached(exe: &Path) -> io::Result<Child> {
+pub fn spawn_detached(exe: &Path) -> io::Result<Detached> {
     let Some(folder) = exe.parent().filter(|_| exe.is_absolute()) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -29,18 +38,25 @@ pub fn spawn_detached(exe: &Path) -> io::Result<Child> {
         imp::detach(&mut command, breakaway);
         command.spawn()
     };
-    if cfg!(windows) {
-        with_breakaway_fallback(start)
+    let (child, may_stop_with_parent) = if cfg!(windows) {
+        with_breakaway_fallback(start)?
     } else {
         // There is no job to leave: a refusal is final.
-        start(false)
-    }
+        (start(false)?, false)
+    };
+    Ok(Detached {
+        child,
+        may_stop_with_parent,
+    })
 }
 
 /// Calls `attempt` with the order to leave the job of the caller, then without it when the
 /// system refuses: a Windows job (a terminal, a launcher) may forbid its processes to leave it.
-/// The program started the second way ends with that job: the log says so.
-pub fn with_breakaway_fallback<T>(mut attempt: impl FnMut(bool) -> io::Result<T>) -> io::Result<T> {
+/// The program started the second way ends with that job: the log says so, and the value returned
+/// next to the one of `attempt` is true.
+pub fn with_breakaway_fallback<T>(
+    mut attempt: impl FnMut(bool) -> io::Result<T>,
+) -> io::Result<(T, bool)> {
     match attempt(true) {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             let started = attempt(false)?;
@@ -48,9 +64,9 @@ pub fn with_breakaway_fallback<T>(mut attempt: impl FnMut(bool) -> io::Result<T>
                 "the collector could not leave the job of the interface: it may stop together \
                  with the program that started the interface"
             );
-            Ok(started)
+            Ok((started, true))
         }
-        result => result,
+        result => result.map(|started| (started, false)),
     }
 }
 
