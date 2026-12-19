@@ -225,3 +225,21 @@ fn alert_line(a: &StoredAnomaly) -> String {
         tr!(severity_of(&a.severity).label_key())
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_reading_is_not_retried_before_the_refresh_delay() {
+        let t0 = Instant::now();
+        // never tried: read now
+        assert!(reading_due(None, false, t0));
+        // tried (and failed, so nothing was stored) a moment ago: wait
+        assert!(!reading_due(Some(t0), false, t0 + Duration::from_secs(1)));
+        // the delay is over: try again
+        assert!(reading_due(Some(t0), false, t0 + REFRESH));
+        // a reading in flight is never doubled
+        assert!(!reading_due(None, true, t0));
+    }
+}
