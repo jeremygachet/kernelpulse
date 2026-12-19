@@ -15,6 +15,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::i18n;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore};
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_ai::{AiError, AiProvider, AiReport, ProviderKind, Turn};
 use kernelpulse_core::config::DEFAULT_CLAUDE_MODEL;
 use kernelpulse_core::lang::Lang;
@@ -513,7 +514,7 @@ fn test_connection_runs_off_ui_thread() {
 fn analysis_uses_the_system_prompt_in_the_interface_language() {
     let mut app = app_in(Lang::Fr);
     app.tab = Tab::Ai;
-    app.ai.target = Some(801);
+    app.ai.open(AiSubject::Process(801));
     let store = Arc::new(MemoryStore::default());
     store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
     app.ai.set_store(store);
@@ -545,7 +546,7 @@ fn analysis_uses_the_system_prompt_in_the_interface_language() {
 fn app_with_report(lang: Lang, text: &str) -> App {
     let mut app = app_in(lang);
     app.tab = Tab::Ai;
-    app.ai.target = Some(801);
+    app.ai.open(AiSubject::Process(801));
     app.ai.set_result(
         "firefox (PID 801)".into(),
         Ok(AiReport {
@@ -672,7 +673,7 @@ fn ai_errors_are_translated_in_both_languages() {
         ] {
             let mut app = app_in(lang);
             app.tab = Tab::Ai;
-            app.ai.target = Some(801);
+            app.ai.open(AiSubject::Process(801));
             app.ai.set_result("firefox (PID 801)".into(), Err(make()));
             let mut harness = common::harness(app);
             harness.run();
@@ -703,7 +704,7 @@ fn ai_errors_are_translated_in_both_languages() {
 fn an_unknown_error_is_shown_as_is() {
     let mut app = app_in(Lang::En);
     app.tab = Tab::Ai;
-    app.ai.target = Some(801);
+    app.ai.open(AiSubject::Process(801));
     app.ai.set_result(
         "firefox (PID 801)".into(),
         Err(anyhow::anyhow!("odd failure")),

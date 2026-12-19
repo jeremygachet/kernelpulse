@@ -1697,6 +1697,7 @@ mod tests {
                 kind: ProcEventKind::Exited,
                 lifetime: 2.0,
                 cmd: String::new(),
+                parent: String::new(),
             })
             .collect();
         let fresh = a.run(&h, &events, 1, &cfg);
@@ -1727,6 +1728,7 @@ mod tests {
                 kind: ProcEventKind::Exited,
                 lifetime: 2.0,
                 cmd: String::new(),
+                parent: String::new(),
             })
             .collect();
         let fresh = a.run(&h, &events, 1, &cfg);

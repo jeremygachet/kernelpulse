@@ -58,6 +58,7 @@ fn event(ts: f64, cmd: &str) -> ProcEvent {
         kind: ProcEventKind::Started,
         lifetime: 0.0,
         cmd: cmd.into(),
+        parent: String::new(),
     }
 }
 

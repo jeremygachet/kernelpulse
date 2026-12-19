@@ -714,6 +714,7 @@ mod tests {
             kind: crate::model::ProcEventKind::Started,
             lifetime: 0.0,
             cmd: String::new(),
+            parent: String::new(),
         };
         store
             .record_events(&[
@@ -805,6 +806,7 @@ mod tests {
                     kind: crate::model::ProcEventKind::Started,
                     lifetime: 0.0,
                     cmd: String::new(),
+                    parent: String::new(),
                 }])
                 .unwrap();
         }

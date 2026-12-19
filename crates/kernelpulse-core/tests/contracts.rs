@@ -16,6 +16,9 @@ use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::ipc::{
     CollectorStatus, FlushReport, MaintenanceReport, PROTO_VERSION, PendingInfo, Request, Response,
 };
+use kernelpulse_core::jobs::{
+    Conditions, JobAction, JobInfo, JobKind, JobState, Trigger, WaitReason,
+};
 use kernelpulse_core::lang::{Lang, lang_from_locale};
 use kernelpulse_core::model::{
     ProcEvent, ProcEventKind, ProcInfo, ProcState, Snapshot, SystemStats,
@@ -97,6 +100,7 @@ fn sample_event() -> ProcEvent {
         kind: ProcEventKind::Exited,
         lifetime: 3.5,
         cmd: "child --flag".into(),
+        parent: "services.exe".into(),
     }
 }
 
@@ -116,8 +120,9 @@ fn sample_status() -> CollectorStatus {
 
 #[test]
 fn ipc_messages_roundtrip_postcard() {
-    // Version 2 (W5) adds `Pending` / `FlushNow`, version 3 (E0) `Snapshot::extras`.
-    assert_eq!(PROTO_VERSION, 3);
+    // Version 2 (W5) adds `Pending` / `FlushNow`, version 3 (E0) `Snapshot::extras`, version 4
+    // (lot 3) `ProcEvent::parent` and the tasks.
+    assert_eq!(PROTO_VERSION, 4);
 
     let requests = vec![
         Request::Hello {
@@ -244,6 +249,71 @@ fn ipc_messages_roundtrip_postcard_v2() {
     );
     let refused = Response::Refused { reason: "x".into() };
     assert_eq!(postcard::to_stdvec(&refused).unwrap(), vec![1, 1, b'x']);
+}
+
+#[test]
+fn ipc_messages_roundtrip_postcard_v4() {
+    let job = JobInfo {
+        id: 7,
+        kind: JobKind::HistoryScan,
+        state: JobState::Waiting(WaitReason::OnBattery),
+        progress: Some((3, 40)),
+        trigger: Trigger::WhenIdle,
+        conditions: Conditions {
+            only_on_ac: true,
+            only_if_idle: false,
+        },
+        created: 1_700_000_000.0,
+        updated: 1_700_000_030.5,
+    };
+    let requests = vec![
+        Request::Jobs,
+        Request::JobControl {
+            id: 7,
+            action: JobAction::Suspend,
+        },
+        Request::JobControl {
+            id: u64::MAX,
+            action: JobAction::Cancel,
+        },
+    ];
+    for request in requests {
+        let bytes = postcard::to_stdvec(&request).expect("encode request");
+        let back: Request = postcard::from_bytes(&bytes).expect("decode request");
+        assert_eq!(back, request);
+    }
+    for response in [
+        Response::Jobs(vec![]),
+        Response::Jobs(vec![job.clone(), JobInfo { id: 8, ..job }]),
+    ] {
+        let bytes = postcard::to_stdvec(&response).expect("encode response");
+        let back: Response = postcard::from_bytes(&bytes).expect("decode response");
+        assert_eq!(back, response);
+    }
+
+    // The new variants come last: the older ones keep their encoding.
+    assert_eq!(postcard::to_stdvec(&Request::FlushNow).unwrap(), vec![7]);
+    assert_eq!(postcard::to_stdvec(&Request::Jobs).unwrap(), vec![8]);
+    assert_eq!(
+        postcard::to_stdvec(&Response::Jobs(vec![])).unwrap(),
+        vec![8, 0]
+    );
+    assert_eq!(
+        postcard::to_stdvec(&Response::Error("x".into())).unwrap(),
+        vec![5, 1, b'x']
+    );
+
+    // The parent of an event travels with it.
+    let live = Response::Live {
+        snapshot: Snapshot::default(),
+        anomalies: vec![],
+        events: vec![sample_event()],
+    };
+    let bytes = postcard::to_stdvec(&live).expect("encode");
+    let Response::Live { events, .. } = postcard::from_bytes(&bytes).expect("decode") else {
+        panic!("a Live response");
+    };
+    assert_eq!(events[0].parent, "services.exe");
 }
 
 const SETTINGS_V1_JSON: &str = r#"{

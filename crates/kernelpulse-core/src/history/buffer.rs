@@ -348,6 +348,7 @@ mod tests {
             kind: ProcEventKind::Started,
             lifetime: 0.0,
             cmd: cmd.into(),
+            parent: String::new(),
         })
     }
 

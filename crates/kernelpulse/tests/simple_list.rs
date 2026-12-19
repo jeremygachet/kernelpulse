@@ -1014,6 +1014,7 @@ fn the_events_of_a_program_are_listed() {
             kind,
             lifetime: 0.0,
             cmd: String::new(),
+            parent: String::new(),
         };
         store
             .record_events(&[
@@ -1088,6 +1089,7 @@ fn a_start_seen_live_and_recorded_later_is_listed_once() {
                 kind: ProcEventKind::Started,
                 lifetime: 0.0,
                 cmd: String::new(),
+                parent: String::new(),
             }])
             .expect("events");
     }
@@ -1106,6 +1108,7 @@ fn a_start_seen_live_and_recorded_later_is_listed_once() {
             kind: ProcEventKind::Started,
             lifetime: 0.0,
             cmd: String::new(),
+            parent: String::new(),
         });
     let mut harness = run(app);
     choose(&mut harness, "cargo", "Events…");

@@ -24,6 +24,7 @@ use kernelpulse_core::ipc::{
     CollectorStatus, LiveState, MaintenanceReport, MaintenanceRunner, PROTO_VERSION, Request,
     Response,
 };
+use kernelpulse_core::jobs::JobAction;
 use kernelpulse_core::model::{
     ProcEvent, ProcEventKind, ProcInfo, ProcState, Snapshot, SystemStats,
 };
@@ -83,6 +84,7 @@ fn event() -> ProcEvent {
         kind: ProcEventKind::Started,
         lifetime: 0.0,
         cmd: "rustc --crate-name x".into(),
+        parent: String::new(),
     }
 }
 
@@ -334,6 +336,27 @@ fn hello_is_answered_with_the_collector_version() {
     assert!(!client.collector_version().is_empty());
 }
 
+/// Until the task host exists (lot 3, P6) the collector says it has no task and refuses to drive
+/// one, so that an interface of this version never waits for an answer that cannot come.
+#[test]
+fn jobs_are_answered_empty_and_their_control_is_refused_for_now() {
+    let rig = rig();
+    let mut client = rig.connect();
+    assert_eq!(client.request(&Request::Jobs).unwrap(), Response::Jobs(vec![]));
+    let reply = client
+        .request(&Request::JobControl {
+            id: 1,
+            action: JobAction::Cancel,
+        })
+        .unwrap();
+    assert!(matches!(reply, Response::Error(_)), "got {reply:?}");
+    // The connection stays usable.
+    assert!(matches!(
+        client.request(&Request::Status).unwrap(),
+        Response::Status(_)
+    ));
+}
+
 #[test]
 fn first_message_must_be_hello() {
     let rig = rig();
@@ -498,6 +521,7 @@ fn numbered_event(pid: u32, ts: f64) -> ProcEvent {
         kind: ProcEventKind::Started,
         lifetime: 0.0,
         cmd: String::new(),
+        parent: String::new(),
     }
 }
 

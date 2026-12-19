@@ -184,6 +184,7 @@ fn five_minutes(rng: &mut Rng, start: f64) -> Batch {
             kind: ProcEventKind::Started,
             lifetime: 0.0,
             cmd: format!("/usr/bin/tool --flag {}", "x".repeat(200)),
+            parent: String::new(),
         }));
     }
     Batch { rows }
@@ -214,8 +215,8 @@ fn schema_v3_has_no_redundant_process_index() {
     let path = db_path(&dir);
     drop(Store::open(&path).unwrap());
     let c = raw(&path);
-    assert_eq!(SCHEMA_VERSION, 3);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(user_version(&c), 4);
     // Every query of the raw process samples is driven by time (the per-program curve filters
     // the name over the raw tier, a few hours at most): the (name, ts) index, rewritten at
     // random places by every write and every roll-up, is gone.
@@ -333,7 +334,7 @@ fn migration_v2_to_v3_keeps_every_row() {
 
     drop(Store::open(&path).unwrap());
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(index_names(&c, "process_samples"), vec!["idx_proc_ts"]);
     assert_eq!(dump(&c), before, "no row lost, changed or duplicated");
     drop(c);
@@ -342,7 +343,7 @@ fn migration_v2_to_v3_keeps_every_row() {
     drop(Store::open(&path).unwrap());
     drop(Store::open_read_only(&path).unwrap());
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(dump(&c), before);
 }
 
@@ -355,7 +356,7 @@ fn read_only_opening_migrates_a_v2_database() {
     let ro = Store::open_read_only(&path).unwrap();
     assert!(!ro.top_consumers((0.0, f64::MAX), 10).unwrap().is_empty());
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(index_names(&c, "process_samples"), vec!["idx_proc_ts"]);
     assert_eq!(dump(&c), before);
 }
@@ -729,6 +730,7 @@ fn large_purge_still_gives_the_space_back() {
                 kind: ProcEventKind::Started,
                 lifetime: 0.0,
                 cmd: format!("/usr/bin/old {}", "z".repeat(400)),
+                parent: String::new(),
             })
         })
         .collect();
@@ -765,6 +767,7 @@ fn periodic_maintenance_that_does_something_records_its_time() {
             kind: ProcEventKind::Started,
             lifetime: 0.0,
             cmd: String::new(),
+            parent: String::new(),
         }])
         .unwrap();
     let report = store

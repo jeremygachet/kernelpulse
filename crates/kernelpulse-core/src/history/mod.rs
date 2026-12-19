@@ -376,6 +376,79 @@ mod tests {
         assert_eq!(kinds, vec![ProcEventKind::Exited, ProcEventKind::Started]);
     }
 
+    /// A process with no known parent, to be the parent of others.
+    fn root(pid: Pid) -> ProcInfo {
+        ProcInfo {
+            ppid: None,
+            ..proc(pid, 0)
+        }
+    }
+
+    #[test]
+    fn a_started_event_names_the_parent_program() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![root(1)]));
+        let ev = h.push(&snap(1.0, vec![root(1), proc(10, 5)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, ProcEventKind::Started);
+        assert_eq!(ev[0].parent, "p1");
+    }
+
+    #[test]
+    fn a_parent_that_is_not_known_gives_an_empty_name() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![]));
+        let mut orphan = proc(10, 5);
+        orphan.ppid = Some(999);
+        let mut parentless = proc(11, 6);
+        parentless.ppid = None;
+        let ev = h.push(&snap(1.0, vec![orphan, parentless]));
+        assert_eq!(ev.len(), 2);
+        assert!(ev.iter().all(|e| e.parent.is_empty()), "{ev:?}");
+    }
+
+    #[test]
+    fn the_exit_event_reuses_the_parent_recorded_at_the_start() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![root(1)]));
+        h.push(&snap(1.0, vec![root(1), proc(10, 5)]));
+        // The parent stops first, then the child: its name must not be lost.
+        let ev = h.push(&snap(2.0, vec![proc(10, 5)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].pid, 1);
+        assert_eq!(ev[0].parent, "", "the parent of the parent is unknown");
+        let ev = h.push(&snap(3.0, vec![]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, ProcEventKind::Exited);
+        assert_eq!(ev[0].pid, 10);
+        assert_eq!(ev[0].parent, "p1");
+    }
+
+    #[test]
+    fn a_process_seen_at_the_first_collection_has_its_parent_at_its_exit() {
+        let mut h = History::new(60.0);
+        assert!(
+            h.push(&snap(0.0, vec![root(1), proc(10, 5)])).is_empty(),
+            "no event at initialization"
+        );
+        let ev = h.push(&snap(1.0, vec![root(1)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].parent, "p1");
+    }
+
+    #[test]
+    fn a_reused_pid_ends_the_old_process_with_its_own_parent() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![root(1), root(2), proc(10, 5)]));
+        let mut again = proc(10, 99);
+        again.ppid = Some(2);
+        let ev = h.push(&snap(1.0, vec![root(1), root(2), again]));
+        let exited = ev.iter().find(|e| e.kind == ProcEventKind::Exited).unwrap();
+        let started = ev.iter().find(|e| e.kind == ProcEventKind::Started).unwrap();
+        assert_eq!(exited.parent, "p1");
+        assert_eq!(started.parent, "p2");
+    }
+
     #[test]
     fn window_trims_old_samples() {
         let mut h = History::new(5.0);

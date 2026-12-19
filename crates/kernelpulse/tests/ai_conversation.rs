@@ -14,6 +14,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::i18n;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{MemoryStore, SecretStore};
+use kernelpulse_ai::subject::{AiSubject, AnalysisKind};
 use kernelpulse_ai::{AiError, AiProvider, AiReport, ProviderKind, Turn, system_prompt};
 use kernelpulse_core::lang::Lang;
 
@@ -90,7 +91,7 @@ fn ai_app(lang: Lang) -> (App, Arc<Log>) {
     settings.language = Some(lang);
     let mut app = App::new_for_test(settings, common::fixture_snapshot(), common::temp_db_path());
     app.tab = Tab::Ai;
-    app.ai.target = Some(801);
+    app.ai.open(AiSubject::Process(801));
     let store = Arc::new(MemoryStore::default());
     store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
     app.ai.set_store(store);
@@ -209,13 +210,13 @@ fn one_click_sends_exactly_the_dossier_that_can_be_read() {
     let dossier = h.state().ai.dossier().unwrap().to_string();
     assert!(dossier.contains("<<<UNTRUSTED_DATA"), "{dossier}");
     h.get_by_label(&dossier);
-    h.get_by_label(&system_prompt(Lang::En));
+    h.get_by_label(&system_prompt(Lang::En, AnalysisKind::Sheet));
 
     analyze(&mut h);
     assert_eq!(log.count(), 1);
     let sent = log.last();
     assert_eq!(sent.dossier, dossier);
-    assert_eq!(sent.system, system_prompt(Lang::En));
+    assert_eq!(sent.system, system_prompt(Lang::En, AnalysisKind::Sheet));
     assert!(sent.turns.is_empty());
     // The summary and the rest of the sheet are shown.
     assert!(shown(&h, "A web browser, behaving as usual."));
@@ -396,7 +397,7 @@ fn the_conversation_is_lost_when_the_process_changes() {
     let mut h = common::harness(app);
     analyze(&mut h);
     ask(&mut h, &log, "first question");
-    h.state_mut().ai.target = Some(900);
+    h.state_mut().ai.open(AiSubject::Process(900));
     h.run();
     assert!(!shown(&h, "first question"));
     assert!(!shown(&h, "Report for"));
@@ -598,7 +599,7 @@ fn changing_process_abandons_the_request_in_progress() {
     for kind in [Kind::Http, Kind::Cli] {
         abandon_then_analyze(
             kind,
-            |h| h.state_mut().ai.target = Some(900),
+            |h| h.state_mut().ai.open(AiSubject::Process(900)),
             "Analyze code",
         );
     }
@@ -610,9 +611,9 @@ fn abandoning_again_still_waits_for_the_request() {
     abandon_then_analyze(
         Kind::Http,
         |h| {
-            h.state_mut().ai.target = Some(900);
+            h.state_mut().ai.open(AiSubject::Process(900));
             h.step();
-            h.state_mut().ai.target = Some(801);
+            h.state_mut().ai.open(AiSubject::Process(801));
             h.step();
             click(h, "Refresh the dossier");
         },

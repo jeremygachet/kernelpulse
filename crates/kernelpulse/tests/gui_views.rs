@@ -12,6 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{MemoryStore, SecretStore};
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_ai::{AiProvider, AiReport, ProviderKind, Turn};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::Store;
@@ -217,7 +218,7 @@ impl AiProvider for GatedProvider {
 fn ai_app(target: u32) -> (App, Arc<Received>, Sender<()>) {
     let mut app = common::test_app(None);
     app.tab = Tab::Ai;
-    app.ai.target = Some(target);
+    app.ai.open(AiSubject::Process(target));
     let store = Arc::new(MemoryStore::default());
     store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
     app.ai.set_store(store);
@@ -276,8 +277,7 @@ fn report_never_lands_on_another_process() {
     // The user moves on to another process while the analysis runs.
     {
         let app = harness.state_mut();
-        app.ai.target = Some(610);
-        app.ai.reset_for_target();
+        app.ai.open(AiSubject::Process(610));
     }
     harness.step();
     assert!(!harness.state().ai.is_running());
@@ -305,7 +305,7 @@ fn prepare_does_not_create_the_database() {
     let db_path = common::temp_db_path();
     let mut app = common::test_app_with_db(db_path.clone());
     app.tab = Tab::Ai;
-    app.ai.target = Some(801);
+    app.ai.open(AiSubject::Process(801));
     let mut harness = common::harness(app);
     harness.run();
     // The dossier is built even without a history.
@@ -346,7 +346,7 @@ fn prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
 
     let mut app = common::test_app_with_db(db_path.clone());
     app.tab = Tab::Ai;
-    app.ai.target = Some(801);
+    app.ai.open(AiSubject::Process(801));
     let shared = app.collector.shared.clone();
 
     let lock_was_free = Arc::new(AtomicBool::new(false));

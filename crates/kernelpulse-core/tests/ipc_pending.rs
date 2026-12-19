@@ -63,6 +63,7 @@ fn event_row(ts: f64, cmd: &str) -> PendingRow {
         kind: ProcEventKind::Started,
         lifetime: 0.0,
         cmd: cmd.into(),
+        parent: String::new(),
     })
 }
 

@@ -10,6 +10,7 @@ use eframe::egui::{Pos2, Rect};
 use egui_kittest::SnapshotOptions;
 use egui_kittest::kittest::Queryable;
 use kernelpulse::ui::{App, Tab};
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::ThemePref;
 use kernelpulse_core::lang::Lang;
@@ -201,5 +202,5 @@ screen!(
     &["Première détection"]
 );
 screen!(history, Tab::History, |_| {}, &["Database:"], &["Base :"]);
-screen!(ai, Tab::Ai, |app| app.ai.target = Some(801), &[], &[]);
+screen!(ai, Tab::Ai, |app| app.ai.open(AiSubject::Process(801)), &[], &[]);
 screen!(settings, Tab::Settings, |_| {}, &[], &[]);

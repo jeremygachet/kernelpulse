@@ -258,6 +258,76 @@ fn states_severities_and_actions_have_labels() {
     }
 }
 
+#[test]
+fn the_catalogs_of_lot_3_exist_in_both_languages() {
+    use kernelpulse_core::insights::Deviation;
+    use kernelpulse_core::jobs::{JobKind, JobState, WaitReason};
+    let mut keys: Vec<&str> = [
+        Deviation::Unknown,
+        Deviation::WithinUsual,
+        Deviation::Above {
+            cpu_ratio: 1.0,
+            mem_ratio: 1.0,
+        },
+        Deviation::FarAbove {
+            cpu_ratio: 1.0,
+            mem_ratio: 1.0,
+        },
+    ]
+    .iter()
+    .map(Deviation::label_key)
+    .collect();
+    keys.extend(
+        [
+            JobKind::BaselineRefresh,
+            JobKind::HistoryScan,
+            JobKind::ScheduledAnalysis,
+        ]
+        .iter()
+        .map(JobKind::label_key),
+    );
+    keys.extend(
+        [
+            JobState::Scheduled,
+            JobState::Waiting(WaitReason::NotIdle),
+            JobState::Running,
+            JobState::Suspended,
+            JobState::Done,
+            JobState::Failed(String::new()),
+            JobState::Cancelled,
+        ]
+        .iter()
+        .map(JobState::label_key),
+    );
+    keys.extend(
+        [
+            WaitReason::NotIdle,
+            WaitReason::OnBattery,
+            WaitReason::NotYet,
+        ]
+        .iter()
+        .map(WaitReason::label_key),
+    );
+    // The labels of the subjects of the AI page.
+    keys.extend(["ai_program.label", "ai_alert.label", "ai_report.label"]);
+    for key in keys {
+        for lang in [Lang::En, Lang::Fr] {
+            assert!(
+                i18n::lookup(lang, key).is_some(),
+                "{key} missing in {lang:?}"
+            );
+        }
+    }
+    for domain in ["insights", "jobs", "ai_program", "ai_alert", "ai_report"] {
+        for domains in [en::DOMAINS, fr::DOMAINS] {
+            assert!(
+                domains.iter().any(|(name, _)| *name == domain),
+                "domain {domain} is not registered"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // No hard-coded interface text
 // ---------------------------------------------------------------------------------------------

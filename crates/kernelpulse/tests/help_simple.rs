@@ -21,6 +21,7 @@ use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::AiError;
 use kernelpulse_ai::ProviderKind;
 use kernelpulse_ai::keys::KeyError;
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::ActionError;
 use kernelpulse_core::config::{Settings, UiMode};
 use kernelpulse_core::lang::Lang;
@@ -214,7 +215,7 @@ fn displayed_errors_carry_their_next_step() {
         for (error, kind) in cases {
             let mut app = app_with(common::fixture_snapshot(), UiMode::Advanced, lang);
             app.tab = Tab::Ai;
-            app.ai.target = Some(801);
+            app.ai.open(AiSubject::Process(801));
             app.ai.set_result("firefox (PID 801)".into(), Err(error));
             let h = run(app);
             let expected = step(lang, kind);
