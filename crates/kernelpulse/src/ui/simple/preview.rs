@@ -170,11 +170,11 @@ fn seed(row: &AppRow, history: &History, times: &[f64], cores: f32, mem_total: f
 
 /// What a resource column shows for `row`: its colour, its curve, the smallest top of the
 /// curve's scale, the value, and whether the value is a lot. `None` for the network.
-fn reading<'a>(
-    row: &'a AppRow,
+fn reading(
+    row: &AppRow,
     column: ListColumn,
     lang: Lang,
-) -> Option<(Series, &'a [f32], f32, String, bool)> {
+) -> Option<(Series, &[f32], f32, String, bool)> {
     let preview = &row.preview;
     Some(match column {
         ListColumn::Cpu => (
