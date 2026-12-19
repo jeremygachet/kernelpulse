@@ -109,7 +109,16 @@ static class Fake {
         return DefWindowProcW(w, m, a, b);
     }
     static int Main(string[] args) {
+        string self = System.Reflection.Assembly.GetExecutingAssembly().Location;
         if (args.Length == 0) {
+            string start = Environment.GetEnvironmentVariable("KP_TEST_START_EXIT");
+            if (start == "twin") {
+                // Another one was faster: it runs, this one has nothing to do.
+                Environment.SetEnvironmentVariable("KP_TEST_START_EXIT", null);
+                System.Diagnostics.Process.Start(self);
+                return 0;
+            }
+            if (start != null) return int.Parse(start);
             // Never outlives a test that was interrupted.
             new System.Threading.Timer(_ => Environment.Exit(3), null, 120000, -1);
             if (Environment.GetEnvironmentVariable("KP_TEST_DEAF") == null) {
@@ -123,7 +132,6 @@ static class Fake {
             return 0;
         }
         string line = string.Join(" ", args);
-        string self = System.Reflection.Assembly.GetExecutingAssembly().Location;
         // The version is written at the end of the file.
         if (line == "--version") {
             byte[] bytes = File.ReadAllBytes(self);
@@ -131,6 +139,9 @@ static class Fake {
             return 0;
         }
         Log(line);
+        // Lasts until the test creates this file.
+        string hold = Environment.GetEnvironmentVariable("KP_TEST_HOLD");
+        for (int i = 0; hold != null && i < 1200 && !File.Exists(hold); i++) System.Threading.Thread.Sleep(50);
         if (Environment.GetEnvironmentVariable("KP_TEST_FAIL") != null) { Console.WriteLine("fake failure"); return 1; }
         string record = Environment.GetEnvironmentVariable("KP_TEST_RECORD");
         if (line == "--install-autostart") File.WriteAllText(record, self);
@@ -269,6 +280,38 @@ try {
     Check ((Get-Entry).DisplayVersion -eq '9.9.0') '  the new version is announced'
     Check (@(Get-ChildItem -LiteralPath $dir -Force).Count -eq 4) '  no temporary file is left'
     Check ((Get-Mine).Count -eq 1) '  the collector runs again'
+
+    # Ctrl+C while the new hash is recorded: the hash and the program in place must agree.
+    [void](Run $install @{ Source = $source; InstallDir = $dir })
+    Set-Content -LiteralPath $log -Value $null
+    $env:KP_TEST_HOLD = Join-Path $root 'go on'
+    $shell = [PowerShell]::Create()
+    [void]$shell.AddCommand($install).AddParameters($places).AddParameter('Source', $newer).AddParameter('InstallDir', $dir)
+    [void]$shell.BeginInvoke()
+    $until = (Get-Date).AddSeconds(60)
+    while ((Get-Content -LiteralPath $log) -notcontains '--refresh-autostart' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+    $stop = $shell.BeginStop($null, $null)
+    Start-Sleep -Milliseconds 500
+    Set-Content -LiteralPath $env:KP_TEST_HOLD -Value 'x'
+    $shell.EndStop($stop)
+    $shell.Dispose()
+    $env:KP_TEST_HOLD = $null
+    Check ((Get-FileHash -LiteralPath $collector).Hash -eq (Get-FileHash -LiteralPath (Join-Path $newer 'kernelpulse-collector.exe')).Hash) 'an interruption after the hash was recorded keeps the new version'
+    Check ((Get-Entry).DisplayVersion -eq '9.9.0' -and @(Get-ChildItem -LiteralPath $dir -Force).Count -eq 4) '  and completes the installation'
+
+    # The collector ends as soon as it is started again.
+    foreach ($case in '1', '0', 'twin') {
+        if ((Get-Mine).Count -eq 0) { [void](Start-Fake $dir 'kernelpulse-collector.exe') }
+        $env:KP_TEST_START_EXIT = $case
+        $code = Run $install @{ Source = $newer; InstallDir = $dir }
+        $env:KP_TEST_START_EXIT = $null
+        if ($case -eq 'twin') {
+            Check ($code -eq 0 -and $output -match 'collector started again' -and (Get-Mine).Count -eq 1) "a collector that ends because another one runs here is fine: $output"
+        } else {
+            Check ($code -eq 1 -and $output -match 'The collector is stopped and could not be started again') "a collector that ends at once with code $case is reported: $output"
+            Check ($output -notmatch 'collector started again') '  and not as started'
+        }
+    }
 
     # A failure of the collector leaves everything in place.
     $env:KP_TEST_FAIL = '1'

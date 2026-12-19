@@ -47,6 +47,7 @@ case ${1-} in
 '') echo started >>"$KP_TEST_LOG"; exit "${KP_TEST_START_EXIT:-0}" ;;
 esac
 echo "$*" >>"$KP_TEST_LOG"
+[ -z "${KP_TEST_SIGNAL-}" ] || kill -TERM "$PPID"
 exit "${KP_TEST_EXIT:-0}"
 FAKE
     chmod 755 "$src/$name"
@@ -154,6 +155,14 @@ done
 check "  the hash is recorded, then the collector runs again" [ "$(calls)" = "--refresh-autostart,started," ]
 check "  the new version is there" cmp -s "$newer/kernelpulse" "$prefix/bin/kernelpulse"
 check "  no temporary file is left" [ "$(find "$prefix" -type f | wc -l)" -eq 5 ]
+
+# Stopped while the new hash is recorded: the hash and the program in place must agree.
+run '' "$here/install.sh" --source "$src"
+export KP_TEST_SIGNAL=1
+run '' "$here/install.sh" --source "$newer"
+unset KP_TEST_SIGNAL
+check "a signal after the hash was recorded keeps the new version: $(cat "$root/out")" cmp -s "$newer/kernelpulse-collector" "$prefix/bin/kernelpulse-collector"
+check "  and completes the installation" [ "$code" -eq 0 ]
 
 start "$prefix/bin/kernelpulse-collector"
 export KP_TEST_START_EXIT=1

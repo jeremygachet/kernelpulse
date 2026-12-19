@@ -5,6 +5,8 @@ pub mod child_kill;
 pub mod console;
 pub mod file_stamp;
 pub mod fs_perms;
+#[cfg(windows)]
+pub mod gpu_engines;
 pub mod idle;
 pub mod peer_cred;
 pub mod pipe_acl;
