@@ -178,14 +178,23 @@ fn error_next_step_is_translated_fr_en() {
 }
 
 #[test]
-fn collector_next_step_carries_the_exact_command() {
+fn collector_next_step_points_to_the_start_button() {
     assert_eq!(
         AUTOSTART_COMMAND,
         "kernelpulse-collector --install-autostart"
     );
     for lang in LANGS {
+        // The command is an advice of the banner, shown only when it is of use.
         let sentence = step(lang, ErrorKind::CollectorAbsent);
-        assert!(sentence.contains(AUTOSTART_COMMAND), "{lang:?}: {sentence}");
+        assert!(!sentence.contains(AUTOSTART_COMMAND), "{lang:?}");
+        assert!(
+            sentence.contains(text(lang, "common.banner.start")),
+            "{lang:?}: {sentence}"
+        );
+        assert!(
+            text(lang, "common.banner.autostart_advice").contains(AUTOSTART_COMMAND),
+            "{lang:?}"
+        );
     }
 }
 
@@ -245,17 +254,23 @@ fn displayed_errors_carry_their_next_step() {
 
         // The collector banner, absent then refused, in both modes.
         for mode in [UiMode::Advanced, UiMode::Simple] {
-            for (reason, kind) in [
-                (FallbackReason::NoCollector, ErrorKind::CollectorAbsent),
-                (FallbackReason::PeerRejected, ErrorKind::CollectorRejected),
+            for (reason, expected) in [
+                // The button itself, instead of the sentence that points to it.
+                (
+                    FallbackReason::NoCollector,
+                    text(lang, "common.banner.start").to_string(),
+                ),
+                (
+                    FallbackReason::PeerRejected,
+                    step(lang, ErrorKind::CollectorRejected),
+                ),
             ] {
                 let app = app_with(common::fixture_snapshot(), mode, lang);
                 app.collector.shared.lock().expect("shared").mode = SourceMode::InProcess(reason);
                 let h = run(app);
-                let expected = step(lang, kind);
                 assert!(
                     count(&h, &expected) >= 1,
-                    "{lang:?} {mode:?} {kind:?}: the banner lacks {expected}"
+                    "{lang:?} {mode:?} {reason:?}: the banner lacks {expected}"
                 );
             }
         }
@@ -315,7 +330,8 @@ fn empty_history_offers_to_start_collector() {
         assert_eq!(copied(&h).as_deref(), Some(AUTOSTART_COMMAND), "{lang:?}");
     }
 
-    // The interface starts nothing: no process is spawned by the simple mode or the timeline.
+    // Nothing is spawned by the simple mode or the timeline: the one program the interface
+    // starts is the collector, from its banner (`ui/collector_start.rs`).
     for (name, source) in [
         ("simple/mod.rs", include_str!("../src/ui/simple/mod.rs")),
         (

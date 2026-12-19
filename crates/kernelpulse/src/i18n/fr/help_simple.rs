@@ -85,7 +85,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.collector_absent",
-        "Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
+        "Cliquez sur « Démarrer le collecteur » en haut de la fenêtre.",
     ),
     (
         "help_simple.next.collector_rejected",

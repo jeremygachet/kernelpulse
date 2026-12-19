@@ -7,6 +7,7 @@ pub mod child_kill;
 #[cfg(windows)]
 pub mod consent;
 pub mod console;
+pub mod detached;
 pub mod file_stamp;
 pub mod fs_perms;
 #[cfg(windows)]
@@ -24,5 +25,6 @@ pub mod proc_ctl;
 pub mod session_end;
 pub mod shell;
 pub mod shutdown;
+pub mod startup_entry;
 pub mod user;
 pub mod wintrust;

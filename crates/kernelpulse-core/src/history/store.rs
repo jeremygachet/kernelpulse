@@ -198,7 +198,7 @@ fn restrict_logged(path: &Path) {
 }
 
 /// Path of a file SQLite keeps next to the database (`-wal`, `-shm`).
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)

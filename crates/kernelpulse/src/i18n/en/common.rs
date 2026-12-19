@@ -2,13 +2,40 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     (
+        "common.banner.autostart_advice",
+        "To start the collector with your session, run kernelpulse-collector --install-autostart in a terminal.",
+    ),
+    (
         "common.banner.collector_absent",
-        "Collector not running: history is not being recorded. To start the collector with your session, run kernelpulse-collector --install-autostart in a terminal.",
+        "Collector not running: history is not being recorded.",
     ),
     (
         "common.banner.collector_rejected",
         "Collector refused: unexpected program. Local mode without history. Another program answers where the collector should: close it, or reinstall KernelPulse from its official page, then restart KernelPulse.",
     ),
+    ("common.banner.last_record", "Last record: {time}."),
+    (
+        "common.banner.may_stop_with_parent",
+        "The collector may stop when the program that opened KernelPulse (a terminal, for example) is closed.",
+    ),
+    ("common.banner.start", "Start the collector"),
+    (
+        "common.banner.start_exited",
+        "The collector was started but stopped at once (code {code}).",
+    ),
+    (
+        "common.banner.start_failed",
+        "The collector could not be started: {detail}.",
+    ),
+    (
+        "common.banner.start_missing",
+        "The collector was not found in the folder of KernelPulse.",
+    ),
+    (
+        "common.banner.start_no_answer",
+        "The collector was started but does not answer.",
+    ),
+    ("common.banner.starting", "Starting the collector\u{2026}"),
     (
         "common.banner.version_mismatch",
         "The collector running is from another version of KernelPulse: local mode, history curves from the database only.",
@@ -81,6 +108,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "common.menu.terminate_tree",
         "Terminate process and its children",
+    ),
+    (
+        "common.next.collector_missing",
+        "Reinstall KernelPulse from its official page: kernelpulse-collector must be in the same folder as KernelPulse.",
+    ),
+    (
+        "common.next.collector_start_failed",
+        "Try again. If it keeps failing, the file collector.log, in the history folder, says why.",
     ),
     (
         "common.next.collector_version",

@@ -10,10 +10,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use kernelpulse_core::config::AutostartRecord;
+use kernelpulse_core::platform::startup_entry::ENTRY_NAME;
 use sha2::{Digest, Sha256};
-
-/// Name of the registered entry (registry value on Windows, `.desktop` stem on Linux).
-const ENTRY_NAME: &str = "kernelpulse-collector";
 
 /// Warning key reported when the registered binary changed since installation.
 pub const WARN_HASH_CHANGED: &str = "autostart_hash_changed";

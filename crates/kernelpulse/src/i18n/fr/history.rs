@@ -26,6 +26,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le collecteur l'enregistre. S'il n'est pas lancé, démarrez-le avec votre session : copiez cette commande et exécutez-la dans un terminal :",
     ),
     ("history.empty.copy", "Copier la commande"),
+    (
+        "history.empty.start",
+        "Pour le lancer, le bouton « Démarrer le collecteur » est en haut de la fenêtre.",
+    ),
     ("history.empty.title", "Pas encore d'historique."),
     ("history.event.end", "fin"),
     ("history.event.start", "début"),

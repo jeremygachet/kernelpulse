@@ -4,20 +4,120 @@
 //! full: if the process is simply killed, that window is lost. [`install_handler`] makes
 //! SIGINT, SIGTERM and SIGHUP (Linux) or the console control events (Windows: Ctrl+C,
 //! Ctrl+Break, closing the console, logoff, shutdown) set an `AtomicBool`; the loop then ends and
-//! flushes. Call [`mark_complete`] once the flush is done.
+//! flushes. Call [`mark_complete`] once the flush is done. Why the stop was asked is kept for
+//! the log ([`stop_reason`]).
 //!
 //! On Windows the console handler and the hidden window of [`super::session_end`] both hold the
 //! system back until that call, through the shared [`wait_complete`].
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 /// Set by [`mark_complete`]: the orderly shutdown (final flush included) is finished.
 static COMPLETE: AtomicBool = AtomicBool::new(false);
 /// How often a waiter looks at the completion flag.
 const POLL: Duration = Duration::from_millis(25);
+/// Why the process was asked to stop (see [`stop_reason`]).
+static REASON: StopRecord = StopRecord::new();
+
+/// Who asked the process to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// Ctrl+C or Ctrl+Break.
+    Interrupt,
+    /// The terminal or the console was closed.
+    Closed,
+    /// Logoff, restart or shutdown.
+    SessionEnd,
+    /// A polite request of another program (`kill`, the service manager).
+    Request,
+}
+
+impl StopReason {
+    const ALL: [Self; 4] = [
+        Self::Interrupt,
+        Self::Closed,
+        Self::SessionEnd,
+        Self::Request,
+    ];
+
+    /// The reason behind a Unix signal (the numbers of SIGHUP and SIGINT are the same on every
+    /// Unix); any other handled signal is a request.
+    pub const fn of_signal(signal: i32) -> Self {
+        match signal {
+            1 => Self::Closed,
+            2 => Self::Interrupt,
+            _ => Self::Request,
+        }
+    }
+
+    /// The reason behind a Windows console control event; `None` for an event that does not ask
+    /// to stop.
+    pub const fn of_console_event(event: u32) -> Option<Self> {
+        match event {
+            // CTRL_C_EVENT, CTRL_BREAK_EVENT
+            0 | 1 => Some(Self::Interrupt),
+            // CTRL_CLOSE_EVENT
+            2 => Some(Self::Closed),
+            // CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
+            5 | 6 => Some(Self::SessionEnd),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Interrupt => "Ctrl+C",
+            Self::Closed => "the terminal was closed",
+            Self::SessionEnd => "the session is ending",
+            Self::Request => "stop requested",
+        })
+    }
+}
+
+/// The first reason given for a stop: the system may announce the same stop several times. One
+/// atomic, so that a signal handler can write it.
+pub struct StopRecord(AtomicU8);
+
+impl StopRecord {
+    pub const fn new() -> Self {
+        Self(AtomicU8::new(0))
+    }
+
+    /// Keeps `reason` unless one is already there.
+    pub fn set(&self, reason: StopReason) {
+        // 0 is "none": the reasons count from 1.
+        let code = reason as u8 + 1;
+        let _ = self
+            .0
+            .compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    pub fn get(&self) -> Option<StopReason> {
+        let index = usize::from(self.0.load(Ordering::Acquire)).checked_sub(1)?;
+        StopReason::ALL.get(index).copied()
+    }
+}
+
+impl Default for StopRecord {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Keeps why the process is about to stop, for [`stop_reason`]. Call it before raising the flag.
+pub fn record_stop(reason: StopReason) {
+    REASON.set(reason);
+}
+
+/// Why the process was asked to stop; `None` when nothing recorded it.
+pub fn stop_reason() -> Option<StopReason> {
+    REASON.get()
+}
 
 /// Makes the stop requests of the system set `flag`. Call it once, early in `main`; a second
 /// call replaces the flag. The flag is kept for the lifetime of the process.
@@ -67,7 +167,9 @@ mod imp {
     /// valid for the whole life of the process). Null until [`install_handler`] ran.
     static FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
 
-    extern "C" fn on_signal(_signal: libc::c_int) {
+    extern "C" fn on_signal(signal: libc::c_int) {
+        // Async-signal-safe: one atomic exchange.
+        super::record_stop(super::StopReason::of_signal(signal));
         let flag = FLAG.load(Ordering::Acquire);
         if !flag.is_null() {
             // SAFETY: `flag` comes from `Arc::into_raw` and is never released, so it points to a
@@ -104,10 +206,9 @@ mod imp {
     use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
     use std::time::Duration;
 
-    use windows_sys::Win32::System::Console::{
-        CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
-        SetConsoleCtrlHandler,
-    };
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+    use super::StopReason;
 
     /// See the Unix implementation: a leaked `Arc<AtomicBool>`.
     static FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
@@ -123,17 +224,10 @@ mod imp {
     /// of its own with a control event code. It reads `FLAG`, which is either null or a pointer
     /// leaked by `install_handler` and never released.
     unsafe extern "system" fn on_event(event: u32) -> i32 {
-        let known = matches!(
-            event,
-            CTRL_C_EVENT
-                | CTRL_BREAK_EVENT
-                | CTRL_CLOSE_EVENT
-                | CTRL_LOGOFF_EVENT
-                | CTRL_SHUTDOWN_EVENT
-        );
-        if !known {
+        let Some(reason) = StopReason::of_console_event(event) else {
             return 0;
-        }
+        };
+        super::record_stop(reason);
         let flag = FLAG.load(Ordering::Acquire);
         if !flag.is_null() {
             // SAFETY: `flag` comes from `Arc::into_raw` and is never released.
@@ -141,10 +235,7 @@ mod imp {
         }
         // Closing, logoff and shutdown end the process when this function returns: hold it back
         // until the loop has flushed.
-        if matches!(
-            event,
-            CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
-        ) {
+        if matches!(reason, StopReason::Closed | StopReason::SessionEnd) {
             super::wait_complete(WAIT_FOR_COMPLETION);
         }
         1
