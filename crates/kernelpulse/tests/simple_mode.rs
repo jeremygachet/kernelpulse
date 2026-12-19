@@ -381,7 +381,7 @@ fn close_is_unavailable_for_kernelpulse_even_with_a_child_under_it() {
 /// The reason a Close is unavailable is also given to the screen reader, as the row menu does.
 #[test]
 fn the_reason_close_is_unavailable_is_the_description_of_the_button() {
-    let mut app = default_app(verified());
+    let app = default_app(verified());
     {
         let mut shared = app.collector.shared.lock().expect("shared state");
         let own = ProcInfo {
