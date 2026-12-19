@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eframe::egui::Key;
 use egui_kittest::kittest::{NodeT, Queryable};
+use kernelpulse::i18n;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::ipc::{MaintenanceReport, MaintenanceRunner};
+use kernelpulse_core::lang::Lang;
 use kernelpulse_core::retention::{Preset, RetentionPolicy};
 
 /// Maintenance runner that only counts its calls.
@@ -251,6 +253,98 @@ fn cancelling_a_shorter_retention_changes_nothing_and_shows_the_old_values() {
         );
         assert_eq!(harness.state().retention_ui.preset(), Preset::Standard);
         assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// Cancel refuses the whole edit, not only the part of it that deletes history.
+#[test]
+fn cancelling_restore_the_defaults_keeps_the_write_delay() {
+    let (app, runner) = app_with_runner();
+    {
+        let mut live = app.settings.write().unwrap();
+        live.retention = RetentionPolicy::preset(Preset::LongTerm);
+        live.flush_interval_secs = 900;
+    }
+    let before = app.settings.read().unwrap().clone();
+    let mut harness = common::settings_harness(app);
+    harness.run();
+    harness
+        .get_by_label("Restore the default values: History")
+        .click();
+    harness.run();
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    harness.run();
+    assert_eq!(*harness.state().settings.read().unwrap(), before);
+    assert_eq!(harness.state().settings_draft, before);
+    assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+}
+
+fn focused_label(harness: &egui_kittest::Harness<'static, App>) -> Option<String> {
+    harness
+        .get_all_by(|node| node.is_focused())
+        .find_map(|node| node.accesskit_node().label())
+}
+
+#[test]
+fn the_confirmation_keeps_the_keyboard_focus() {
+    let (app, _) = app_with_runner();
+    let mut harness = common::settings_harness(app);
+    harness.run();
+    harness.get_by_label("Events (days)").focus();
+    harness.run();
+    harness.get_by_label("Events (days)").type_text("5");
+    harness.run();
+    harness.key_press(Key::Tab);
+    harness.run();
+    harness.get_by_label_contains(SHRINK_WARNING);
+    assert_eq!(focused_label(&harness).as_deref(), Some("Cancel"));
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..6 {
+        harness.key_press(Key::Tab);
+        harness.run();
+        seen.extend(focused_label(&harness));
+    }
+    assert_eq!(
+        seen.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["Cancel", "Shorten"],
+        "Tab left the window"
+    );
+}
+
+#[test]
+fn the_confirmation_fits_a_small_window_with_large_text() {
+    for lang in [Lang::En, Lang::Fr] {
+        let text = |key| i18n::lookup(lang, key).expect("catalog key");
+        let (app, _) = app_with_runner();
+        {
+            let mut live = app.settings.write().unwrap();
+            live.language = Some(lang);
+            live.text_scale = 1.5;
+            live.retention = RetentionPolicy::preset(Preset::LongTerm);
+        }
+        let size = eframe::egui::vec2(900.0, 560.0);
+        let mut harness = common::settings_harness(app);
+        harness.set_size(size);
+        harness.run();
+        // Every value shrinks: the longest list.
+        harness
+            .get_by_label(text("retention.preset.light"))
+            .click_accesskit();
+        harness.run();
+        harness.run();
+        for key in [
+            "retention.shrink.text",
+            "retention.shrink.warning",
+            "retention.shrink.ok",
+            "retention.confirm.cancel",
+        ] {
+            let rect = harness.get_by_label(text(key)).rect();
+            assert!(
+                rect.min.y >= 0.0 && rect.max.y <= size.y && rect.max.x <= size.x,
+                "{lang:?} {key}: {rect:?}"
+            );
+        }
     }
 }
 

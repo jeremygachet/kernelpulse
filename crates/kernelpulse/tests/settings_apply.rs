@@ -366,7 +366,10 @@ fn a_saved_change_is_confirmed_discreetly() {
     let (mut h, _) = open(UiMode::Simple);
     h.get_by_label("Light").click();
     h.run();
-    h.get_by_label_contains("Settings saved");
+    // Once the file is written.
+    settle(&mut h, "the change is confirmed", |h| {
+        h.query_by_label_contains("Settings saved").is_some()
+    });
 }
 
 #[test]
@@ -384,6 +387,128 @@ fn a_collector_that_cannot_be_told_is_reported() {
         h.query_by_label_contains("no answer").is_some()
     });
     assert_eq!(live(&h).theme, ThemePref::Light);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writing the file
+
+/// What the writer of the settings file and the collector saw, in order.
+#[derive(Default)]
+struct Journal {
+    lines: std::sync::Mutex<Vec<String>>,
+    fail_writes: std::sync::atomic::AtomicBool,
+}
+
+impl Journal {
+    fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap().clone()
+    }
+}
+
+/// The collector of a [`Journal`].
+struct JournalRunner(Arc<Journal>);
+
+impl MaintenanceRunner for JournalRunner {
+    fn run_now(&self) -> anyhow::Result<MaintenanceReport> {
+        Ok(MaintenanceReport::default())
+    }
+
+    fn reload_settings(&self) -> anyhow::Result<()> {
+        self.0.lines.lock().unwrap().push("reload".into());
+        Ok(())
+    }
+}
+
+/// The settings page with a writer that takes `write_time` and notes the theme it writes.
+fn open_journaled(write_time: Duration) -> (Harness<'static, App>, Arc<Journal>) {
+    let mut app = common::test_app(None);
+    let journal = Arc::new(Journal::default());
+    app.maintenance = Arc::new(JournalRunner(journal.clone()));
+    let j = journal.clone();
+    app.set_settings_writer(move |s: &Settings| {
+        std::thread::sleep(write_time);
+        if j.fail_writes.load(Ordering::SeqCst) {
+            anyhow::bail!("disk full");
+        }
+        j.lines.lock().unwrap().push(format!("write {:?}", s.theme));
+        Ok(())
+    });
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+    (h, journal)
+}
+
+/// The file is written off the interface thread, the last value wins, and the collector is told
+/// after the file holds it.
+#[test]
+fn writes_keep_their_order_and_the_collector_comes_after() {
+    let (mut h, journal) = open_journaled(Duration::from_millis(150));
+    h.get_by_label("Light").click();
+    let started = std::time::Instant::now();
+    h.run();
+    assert!(
+        started.elapsed() < Duration::from_millis(100),
+        "the frame waited for the disk"
+    );
+    h.get_by_label("Dark").click();
+    h.run();
+    settle(&mut h, "the last value is written and told", |_| {
+        journal
+            .lines()
+            .ends_with(&["write Dark".into(), "reload".into()])
+    });
+    let lines = journal.lines();
+    assert!(
+        lines == ["write Light", "reload", "write Dark", "reload"]
+            || lines == ["write Light", "write Dark", "reload"]
+            || lines == ["write Dark", "reload"],
+        "{lines:?}"
+    );
+    h.get_by_label_contains("Settings saved");
+}
+
+#[test]
+fn a_pending_write_is_finished_when_the_window_closes() {
+    let (mut h, journal) = open_journaled(Duration::from_millis(300));
+    h.get_by_label("Light").click();
+    h.run();
+    drop(h);
+    assert_eq!(
+        journal.lines().first().map(String::as_str),
+        Some("write Light")
+    );
+}
+
+/// A write that fails is said until it is done, and "Retry" does it again.
+#[test]
+fn a_failed_write_stays_said_and_can_be_retried() {
+    let (mut h, journal) = open_journaled(Duration::ZERO);
+    journal.fail_writes.store(true, Ordering::SeqCst);
+    h.get_by_label("Light").click();
+    h.run();
+    settle(&mut h, "the failure is shown", |h| {
+        h.query_by_label("Retry").is_some()
+    });
+    assert_eq!(live(&h).theme, ThemePref::Light, "the choice is kept");
+    assert!(journal.lines().is_empty(), "the collector was told");
+    h.get_by_label_contains("disk full");
+    h.get_by_label_contains("not saved");
+
+    journal.fail_writes.store(false, Ordering::SeqCst);
+    h.get_by_label("Retry").click();
+    h.run();
+    settle(&mut h, "the retry is written and told", |_| {
+        journal.lines() == ["write Light", "reload"]
+    });
+    settle(&mut h, "the failure is no longer said", |h| {
+        h.query_by_label("Retry").is_none() && h.query_by_label_contains("not saved").is_none()
+    });
+    // Told once.
+    for _ in 0..5 {
+        h.run();
+    }
+    assert_eq!(journal.lines(), ["write Light", "reload"]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -434,6 +559,139 @@ fn a_field_applies_when_it_is_left() {
     h.key_press(Key::Tab);
     h.run();
     assert_eq!(live(&h).retention.events_days, 90);
+}
+
+/// A field that keeps the focus is no reason to wait for it: the edit is the drag.
+#[test]
+fn a_drag_applies_on_release_while_a_field_has_the_focus() {
+    for (label, role) in [
+        ("Text size", Role::Slider),
+        ("Events (days)", Role::SpinButton),
+    ] {
+        let (mut h, _) = open(UiMode::Advanced);
+        let before = live(&h);
+        h.get_by_label("Model").focus();
+        h.run();
+        h.get_by_role_and_label(role, label).scroll_to_me();
+        h.run();
+        let start = h.get_by_role_and_label(role, label).rect().center();
+        h.hover_at(start);
+        h.drag_at(start);
+        h.run();
+        for dx in [10.0, 20.0, 30.0] {
+            h.hover_at(start + vec2(dx, 0.0));
+            h.run();
+        }
+        assert_eq!(live(&h), before, "{label}: applied during the drag");
+        h.drop_at(start + vec2(30.0, 0.0));
+        h.run();
+        assert_ne!(live(&h), before, "{label}: not applied on release");
+        assert_eq!(live(&h), h.state().settings_draft, "{label}");
+    }
+}
+
+/// What was typed and not validated is applied with the drag that follows it.
+#[test]
+fn a_drag_after_typing_applies_both() {
+    let (mut h, _) = open(UiMode::Advanced);
+    type_events_days(&mut h, "90");
+    let label = "Anomalies (days)";
+    let start = h.get_by_label(label).rect().center();
+    h.hover_at(start);
+    h.drag_at(start);
+    h.run();
+    h.hover_at(start + vec2(30.0, 0.0));
+    h.run();
+    h.drop_at(start + vec2(30.0, 0.0));
+    h.run();
+    let retention = live(&h).retention;
+    assert_eq!(retention.events_days, 90);
+    assert!(retention.anomalies_days > 90, "the drag was not applied");
+}
+
+#[test]
+fn escape_gives_the_previous_value_back() {
+    for (label, typed) in [
+        ("Events (days)", "90"),
+        ("Events (days)", "5"),
+        ("Model", "-test"),
+    ] {
+        let (mut h, runner) = open(UiMode::Advanced);
+        let before = live(&h);
+        h.get_by_label(label).focus();
+        h.run();
+        h.get_by_label(label).type_text(typed);
+        h.run();
+        assert_ne!(h.state().settings_draft, before, "{label}: nothing typed");
+        h.key_press(Key::Escape);
+        h.run();
+        assert!(h.query_by_label("Shorten").is_none());
+        assert_eq!(live(&h), before, "{label}: applied");
+        assert_eq!(h.state().settings_draft, before, "{label}: still shown");
+        assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// The fields show rounded numbers, and their range may be narrower than what the file holds:
+/// going through them with the keyboard is not an edit.
+#[test]
+fn tab_through_the_page_changes_nothing() {
+    let levels = [Sensitivity::Normal, Sensitivity::High, Sensitivity::Low].map(|level| Settings {
+        thresholds: level.thresholds().unwrap(),
+        ..common::test_settings(None)
+    });
+    let mut by_hand = common::test_settings(None);
+    by_hand.refresh_ms = 4_700;
+    by_hand.persist_every_secs = 12.345;
+    by_hand.text_scale = 1.234;
+    by_hand.flush_interval_secs = 100;
+    by_hand.thresholds.stuck_secs = 1000.0;
+    by_hand.thresholds.io_bps = 12_345_678.9;
+    by_hand.retention.events_days = 5_000;
+    by_hand.retention.max_db_mb = 200_000;
+    for mode in [UiMode::Simple, UiMode::Advanced] {
+        for settings in levels.iter().cloned().chain([by_hand.clone()]) {
+            let settings = Settings {
+                ui_mode: Some(mode),
+                ..settings
+            };
+            let (mut h, runner) = open_with(settings.clone(), common::WINDOW_SIZE);
+            let mut fields = BTreeSet::new();
+            for _ in 0..130 {
+                h.key_press(Key::Tab);
+                h.run_ok();
+                if let Some(node) = h
+                    .get_all_by_role(Role::SpinButton)
+                    .find(|n| n.accesskit_node().is_focused())
+                {
+                    fields.insert(node.accesskit_node().label().unwrap_or_default());
+                }
+                assert_eq!(live(&h), settings, "{mode:?}, after {:?}", fields.last());
+            }
+            if mode == UiMode::Advanced {
+                assert!(
+                    fields.len() >= 20,
+                    "only {} fields were visited",
+                    fields.len()
+                );
+            }
+            assert_eq!(runner.reloads.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+#[test]
+fn arrow_keys_step_the_durations_by_one() {
+    let (mut h, _) = open(UiMode::Advanced);
+    h.get_by_label("Events (days)").focus();
+    h.run();
+    for _ in 0..3 {
+        h.key_press(Key::ArrowUp);
+        h.run();
+    }
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(live(&h).retention.events_days, 33);
 }
 
 #[test]
