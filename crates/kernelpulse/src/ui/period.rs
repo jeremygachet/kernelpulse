@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, FontId, Key, Rect, RichText, Sense, Stroke, WidgetInfo};
+use eframe::egui::{self, Align2, Key, Rect, RichText, Sense, Stroke, WidgetInfo};
 use egui_plot::{Legend, Line, LineStyle, Plot, PlotPoints};
 use jiff::tz::TimeZone;
 use kernelpulse_core::history::History;
@@ -46,7 +46,10 @@ const HOUR: f64 = 3_600.0;
 const DAY: f64 = 86_400.0;
 /// Lengths the overview band can have (s): the first one at least eight windows long is used.
 const EXTENTS: [f64; 6] = [HOUR, DAY, 14.0 * DAY, 30.0 * DAY, 90.0 * DAY, 365.0 * DAY];
+/// Height of the band when the text is at 100 %: it grows with the dates it carries.
 const BAND_HEIGHT: f32 = 26.0;
+/// Size of the small text at a text scale of 100 %.
+const SMALL_SIZE: f32 = 12.0;
 /// Reach of the mouse around an edge of the window (points).
 const HANDLE: f32 = 6.0;
 /// What the list and the dates take on a line at the default text size, until they have been
@@ -1227,7 +1230,8 @@ impl PeriodUi {
 
     /// The band: the CPU curve of a longer stretch of history, and the displayed window on it.
     fn overview_band(&mut self, ui: &mut egui::Ui, env: &Env) {
-        let size = egui::vec2(room(ui).max(60.0), BAND_HEIGHT);
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let size = egui::vec2(room(ui).max(60.0), BAND_HEIGHT * font.size / SMALL_SIZE);
         let (_, rect) = ui.allocate_space(size);
         // An identity of its own: what is drawn before the band changes while it is used, and an
         // automatic one would lose the focus and the drag.
@@ -1314,7 +1318,6 @@ impl PeriodUi {
         let t = theme::current(ui.ctx());
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, theme::RADIUS_CONTROL, t.surface_alt);
-        let font = FontId::proportional(theme::MIN_TEXT_SIZE);
         let [start, end] = band_labels(band, env.now, &env.zone);
         let stroke = Stroke::new(1.0, theme::series_style(&t, Series::Cpu).color);
         let cpu = self.overview.as_ref().map_or(&[][..], |o| &o.cpu);

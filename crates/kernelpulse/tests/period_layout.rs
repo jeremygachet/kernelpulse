@@ -2,7 +2,8 @@
 //! draws over the controls, in the three views, and the simple mode keeps the Kill button of its
 //! list in view.
 //!
-//! One test: the language is global, so the two languages are tried one after the other.
+//! One test: the language is global, so the two languages, and the other checks that read the
+//! English texts, are tried one after the other.
 
 mod common;
 
@@ -78,7 +79,7 @@ fn check(h: &Harness<'static, App>, what: &str, width: f32, lang: Lang) {
 }
 
 #[test]
-fn the_band_never_covers_the_controls() {
+fn the_period_controls_fit_the_window() {
     for lang in [Lang::En, Lang::Fr] {
         for width in [900.0, 1440.0] {
             for scale in [1.0, 1.25, 1.5] {
@@ -115,9 +116,10 @@ fn the_band_never_covers_the_controls() {
             }
         }
     }
+    the_band_grows_with_the_text();
 }
 
-#[test]
+/// The band is as tall as the dates it carries.
 fn the_band_grows_with_the_text() {
     let height = |scale: f32| {
         let mut h = common::harness(app(UiMode::Advanced, Tab::History, Lang::En, scale));
