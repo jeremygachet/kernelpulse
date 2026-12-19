@@ -226,7 +226,7 @@ fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
         return;
     }
     ui.label(tr!("history.empty.command"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(egui::Label::new(RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true));
         if ui.button(tr!("history.empty.copy")).clicked() {
             ui.ctx().copy_text(AUTOSTART_COMMAND.to_string());

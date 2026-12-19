@@ -26,6 +26,7 @@ use kernelpulse_core::history::curve::{CurvePoint, Measure, Sample, curve_of};
 use kernelpulse_core::history::gap_threshold;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::{PendingRows, WriteControl};
+use kernelpulse_core::lang::Lang;
 use kernelpulse_core::retention::Tiers;
 use serde::{Deserialize, Serialize};
 
@@ -48,11 +49,13 @@ const EXTENTS: [f64; 6] = [HOUR, DAY, 14.0 * DAY, 30.0 * DAY, 90.0 * DAY, 365.0 
 const BAND_HEIGHT: f32 = 26.0;
 /// Reach of the mouse around an edge of the window (points).
 const HANDLE: f32 = 6.0;
-/// Width of the list and of the dates when the band is on the same line. It is fixed: the band
-/// must not move under the mouse when their texts change.
+/// What the list and the dates take on a line at the default text size, until they have been
+/// measured: [`PeriodUi::controls_width`] is what counts afterwards.
 const CONTROLS_WIDTH: f32 = 520.0;
-/// Under this width the band goes on a line of its own.
-pub const ONE_LINE_WIDTH: f32 = CONTROLS_WIDTH + 200.0;
+/// The band is not put on the line of the controls when it would be narrower than this.
+const MIN_BAND_WIDTH: f32 = 200.0;
+/// Size of the body text at a text scale of 100 %.
+const BODY_SIZE: f32 = 13.0;
 const STORAGE_KEY: &str = "kernelpulse.period";
 
 // ---------------------------------------------------------------------------------------------
@@ -731,6 +734,9 @@ pub struct PeriodUi {
     pending: PendingPoll,
     /// Number of times the waiting rows became known: the curves are then read again at once.
     pending_found: usize,
+    /// The width the controls took on a line, with what it depends on (text size, language): the
+    /// widest one seen. The band starts after it and stays where it is while the dates change.
+    controls_width: Option<((u32, Lang), f32)>,
     /// The history is read on the calling thread (tests only: it makes the first frame
     /// deterministic). The application always uses a worker.
     pub read_inline: bool,
@@ -748,6 +754,7 @@ impl Default for PeriodUi {
             curves_load: Load::default(),
             pending: PendingPoll::new(Duration::from_secs(30)),
             pending_found: 0,
+            controls_width: None,
             read_inline: false,
         }
     }
@@ -949,7 +956,7 @@ impl PeriodUi {
     /// retention settings.
     pub fn show(&mut self, ui: &mut egui::Ui, env: &Env, live: &[Sample]) -> bool {
         self.refresh_overview(ui.ctx(), env, live);
-        if ui.available_width() < ONE_LINE_WIDTH {
+        if !self.fits_one_line(ui) {
             let open_retention = ui.horizontal_wrapped(|ui| self.controls(ui, env)).inner;
             self.overview_band(ui, env);
             return open_retention;
@@ -957,11 +964,32 @@ impl PeriodUi {
         ui.horizontal(|ui| {
             let left = ui.cursor().min.x;
             let open_retention = self.controls(ui, env);
-            ui.add_space(left + CONTROLS_WIDTH - ui.cursor().min.x);
+            let key = controls_key(ui);
+            let taken = ui.cursor().min.x - left;
+            let width = match self.controls_width {
+                Some((k, w)) if k == key => w.max(taken),
+                _ => taken,
+            };
+            self.controls_width = Some((key, width));
+            ui.add_space((left + width - ui.cursor().min.x).max(0.0));
             self.overview_band(ui, env);
             open_retention
         })
         .inner
+    }
+
+    /// Whether the controls and a usable band fit on the line `ui` is at.
+    pub fn fits_one_line(&self, ui: &egui::Ui) -> bool {
+        room(ui) >= self.controls_width(ui) + MIN_BAND_WIDTH
+    }
+
+    /// What the controls take on a line: as measured for this text size and language, else an
+    /// estimate that grows with the text.
+    fn controls_width(&self, ui: &egui::Ui) -> f32 {
+        match self.controls_width {
+            Some((key, width)) if key == controls_key(ui) => width,
+            _ => CONTROLS_WIDTH * f32::from_bits(controls_key(ui).0) / BODY_SIZE,
+        }
     }
 
     /// The list of periods, the way back to now, and what is displayed. Returns true when the
@@ -1026,7 +1054,7 @@ impl PeriodUi {
 
     /// The band: the CPU curve of a longer stretch of history, and the displayed window on it.
     fn overview_band(&mut self, ui: &mut egui::Ui, env: &Env) {
-        let size = egui::vec2(ui.available_width().max(60.0), BAND_HEIGHT);
+        let size = egui::vec2(room(ui).max(60.0), BAND_HEIGHT);
         let (_, rect) = ui.allocate_space(size);
         // An identity of its own: what is drawn before the band changes while it is used, and an
         // automatic one would lose the focus and the drag.
@@ -1196,6 +1224,20 @@ impl PeriodUi {
             }
         }
     }
+}
+
+/// What the width of the controls depends on: the size of the text and the language.
+fn controls_key(ui: &egui::Ui) -> (u32, Lang) {
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    (body.to_bits(), crate::i18n::lang())
+}
+
+/// The width of the line `ui` is at that can be seen: a panel whose content is wider than the
+/// window (the header of the Processes tab at 900 px) reports its whole width, and what is past
+/// the edge of the window cannot be used.
+fn room(ui: &egui::Ui) -> f32 {
+    let visible = ui.clip_rect().right() - ui.cursor().min.x;
+    ui.available_width().min(visible)
 }
 
 /// The two ends of a window, with the day, in `zone`.

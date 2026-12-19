@@ -532,7 +532,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.strong(tr!("timeline.simple_title"));
             help_icon(ui, HelpTopic::Simple(SimpleTopic::Timeline));
             // On the title line when there is room: the list below keeps its height.
-            (ui.available_width() >= period::ONE_LINE_WIDTH)
+            app.period
+                .fits_one_line(ui)
                 .then(|| app.period.show(ui, &env, &live))
         });
         tour_anchor_rect(ui, steps::ANCHOR_TIMELINE, timeline_title.response.rect);
@@ -615,7 +616,7 @@ fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
         return;
     }
     ui.label(tr!("timeline.empty.command"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::Label::new(egui::RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true),
         );
