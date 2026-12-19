@@ -1245,7 +1245,13 @@ fn a_damaged_file_survives_the_interface_until_the_user_saves() {
 // settings, not the defaults the interface started with.
 
 /// The page started on the defaults, with the real writer and reader on a file that is fine now.
-fn open_on_a_file_that_became_readable() -> (Harness<'static, App>, std::path::PathBuf, Vec<u8>, Settings, tempfile::TempDir) {
+fn open_on_a_file_that_became_readable() -> (
+    Harness<'static, App>,
+    std::path::PathBuf,
+    Vec<u8>,
+    Settings,
+    tempfile::TempDir,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.json");
     let on_disk = Settings {
@@ -1261,7 +1267,9 @@ fn open_on_a_file_that_became_readable() -> (Harness<'static, App>, std::path::P
     let (target, source) = (path.clone(), path.clone());
     app.set_settings_writer(move |s: &Settings| s.save_to(&target));
     app.set_settings_reader(Arc::new(move || Settings::read_from(&source)));
-    app.set_settings_fault(Some(SettingsFault::Unreadable("used by another process".into())));
+    app.set_settings_fault(Some(SettingsFault::Unreadable(
+        "used by another process".into(),
+    )));
     app.tab = Tab::Settings;
     let mut h = common::settings_harness(app);
     h.run();
@@ -1310,7 +1318,10 @@ fn a_change_made_on_the_way_goes_on_top_of_the_file_that_became_readable() {
     });
     let written = Settings::read_from(&path);
     assert_eq!(written.fault, None);
-    assert_eq!(written.settings.retention, on_disk.retention, "the file's settings are kept");
+    assert_eq!(
+        written.settings.retention, on_disk.retention,
+        "the file's settings are kept"
+    );
     assert_eq!(written.settings.refresh_ms, 2_345);
     assert!(!path.with_file_name("settings.json.bad").exists());
 }

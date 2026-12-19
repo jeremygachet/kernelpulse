@@ -857,14 +857,9 @@ impl Settings {
                 };
             }
         };
-        let (settings, fault) = match std::str::from_utf8(&bytes) {
+        let (settings, fault) = match settings_text(&bytes) {
             Ok(text) => Self::parse_lenient(text),
-            Err(e) => (
-                Self::default(),
-                Some(SettingsFault::Unreadable(format!(
-                    "the text is not valid: {e}"
-                ))),
-            ),
+            Err(cause) => (Self::default(), Some(SettingsFault::Unreadable(cause))),
         };
         if fault.is_some() {
             let backup = backup_path(path);
@@ -950,6 +945,20 @@ impl Settings {
     }
 }
 
+/// The text of a settings file: UTF-8, with or without the byte order mark that Notepad and
+/// PowerShell 5.1 (`Set-Content -Encoding UTF8`) put in front. A UTF-16 file (the same tools
+/// write them) is not read, and the cause says so.
+fn settings_text(bytes: &[u8]) -> Result<&str, String> {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return Err(
+            "the file is saved as UTF-16; save it again as UTF-8 (or delete it to start over)"
+                .into(),
+        );
+    }
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    std::str::from_utf8(bytes).map_err(|e| format!("the text is not valid: {e}"))
+}
+
 /// Copies the file at `path` to `<name>.bad` when it exists and cannot be used as it is. A file
 /// that cannot be read at all cannot be kept either: that is an error, the save must not go on.
 fn keep_unusable_file(path: &Path) -> anyhow::Result<()> {
@@ -961,8 +970,7 @@ fn keep_unusable_file(path: &Path) -> anyhow::Result<()> {
             path.display()
         ),
     };
-    let intact =
-        std::str::from_utf8(&bytes).is_ok_and(|text| Settings::parse_lenient(text).1.is_none());
+    let intact = settings_text(&bytes).is_ok_and(|text| Settings::parse_lenient(text).1.is_none());
     if intact {
         return Ok(());
     }
