@@ -4,7 +4,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.caused_by", "causé par {app} ({pct})"),
     (
         "timeline.chart",
-        "Ligne de temps (processeur, mémoire, disque, réseau)",
+        "Ligne de temps (processeur, mémoire, disque ; réseau pas encore enregistré)",
     ),
     (
         "timeline.empty.command",
@@ -19,7 +19,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "timeline.empty.title",
         "Pas encore d'historique : le collecteur n'est pas lancé.",
     ),
-    ("timeline.idle_legend", "Hachuré : utilisateur absent"),
+    (
+        "timeline.idle_legend",
+        "Bandes d'absence : pas encore enregistrées",
+    ),
     (
         "timeline.idle_unavailable",
         "Les périodes d'absence ne sont pas détectées sur ce système",

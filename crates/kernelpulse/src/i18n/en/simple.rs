@@ -138,7 +138,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.card.open_location", "Open location"),
     ("simple.card.partial", "{value} (partial)"),
     ("simple.card.path", "Location: {path}"),
-    ("simple.card.properties", "System properties"),
+    ("simple.card.properties", "File properties"),
     ("simple.card.publisher", "Publisher: {publisher}"),
     ("simple.card.section.about", "About"),
     (

@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.diagnostic_partial",
-        "Normal use does not need administrator rights. They only add the measures above that ask for them: to see those, start KernelPulse as administrator.",
+        "Normal use does not need administrator rights: these measures are optional, and some may not exist on this computer (for example, no temperature sensor). If you want them anyway, start KernelPulse as administrator for one session only; the collector keeps its own rights.",
     ),
     (
         "help_simple.next.history_unavailable",
@@ -125,7 +125,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.timeline.body",
-        "The timeline shows the period chosen in the list above it (one hour at first): processor, memory, disk and network. Click to pick a moment, drag to pick a period, double-click to go back to the whole period. The list offers periods from 5 minutes to 30 days; a period longer than the history kept is greyed out. The strip next to the list shows more of the history: drag its frame to move the period, or the edges of the frame to resize it. Hatched bands show when you were away.\n\nThe collector fills it: a small background program that keeps recording even when the window is closed. If the timeline is empty, the collector is probably not running, and the screen tells you how to start it.",
+        "The timeline shows the period chosen in the list above it (one hour at first): processor, memory and disk (the network panel stays empty for now: no network history is recorded). Click to pick a moment, drag to pick a period, double-click to go back to the whole period. The list offers periods from 5 minutes to 30 days; a period longer than the history kept is greyed out. The strip next to the list shows more of the history: drag its frame to move the period, or the edges of the frame to resize it.\n\nThe collector fills it: a small background program that keeps recording even when the window is closed. If the timeline is empty, the collector is probably not running, and the screen tells you how to start it.",
     ),
     ("help_simple.timeline.title", "The timeline"),
 ];

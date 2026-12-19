@@ -144,7 +144,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("simple.card.open_location", "Ouvrir l'emplacement"),
     ("simple.card.partial", "{value} (partiel)"),
     ("simple.card.path", "Emplacement : {path}"),
-    ("simple.card.properties", "Propriétés du système"),
+    ("simple.card.properties", "Propriétés du fichier"),
     ("simple.card.publisher", "Éditeur : {publisher}"),
     ("simple.card.section.about", "À propos"),
     ("simple.card.section.access", "Caméra, micro et position"),
