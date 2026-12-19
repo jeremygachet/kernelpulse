@@ -21,6 +21,9 @@ use crate::jobs::work::{JobWork, StepOutcome, WorkRegistry};
 use crate::jobs::{Conditions, JobAction, JobInfo, JobKind, JobState, Trigger};
 use crate::model::now_ts;
 
+/// Longest a step of a task works before it gives the loop back.
+pub const JOB_STEP_BUDGET: Duration = Duration::from_millis(50);
+
 /// Progress and resume points are written to disk at most this often; a change of state is
 /// written at once.
 const SOFT_WRITE_EVERY: Duration = Duration::from_secs(5);

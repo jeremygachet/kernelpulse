@@ -658,12 +658,21 @@ fn handle(
             };
             write_frame(stream, &response)
         }
-        // The tasks have no host yet: none exists, none can be driven.
-        Request::Jobs => write_frame(stream, &Response::Jobs(Vec::new())),
-        Request::JobControl { .. } => write_frame(
-            stream,
-            &Response::Error("the background tasks are not available yet".into()),
-        ),
+        Request::Jobs => {
+            let list = config.jobs.as_ref().map(|jobs| jobs.list());
+            write_frame(stream, &Response::Jobs(list.unwrap_or_default()))
+        }
+        Request::JobControl { id, action } => {
+            let response = match &config.jobs {
+                // The answer is the list as it is after the action.
+                Some(jobs) => match jobs.control(id, action) {
+                    Ok(()) => Response::Jobs(jobs.list()),
+                    Err(reason) => Response::Error(reason),
+                },
+                None => Response::Error("the background tasks are not available".into()),
+            };
+            write_frame(stream, &response)
+        }
     }
 }
 

@@ -31,6 +31,7 @@ use kernelpulse_core::sampler::Sampler;
 
 use crate::data_dir_with_env;
 use crate::flush::{FlushHandle, FlushReason, FlushStep, Flusher};
+use crate::jobs::JobDriver;
 use crate::notify::{Notifications, Notifier, resolve_lang};
 
 /// Everything shared between the collector loop, its IPC server and the process entry point.
@@ -58,6 +59,8 @@ pub struct RunContext {
     pub settings_fault: SharedFault,
     /// Reads `settings.json` again (the real file; tests inject their own).
     pub settings_reader: SettingsReader,
+    /// The background tasks, shared with the IPC server (the interface lists and drives them).
+    pub jobs: Arc<JobHost>,
 }
 
 /// Where the settings file is read again from.
@@ -79,6 +82,7 @@ impl RunContext {
             startup_warnings,
             settings_fault: SharedFault::default(),
             settings_reader: Arc::new(Settings::read),
+            jobs: Arc::new(JobHost::new()),
         }
     }
 
@@ -112,6 +116,7 @@ impl RunContext {
         );
         config.maintenance_log = self.maintenance_log.clone();
         config.write_buffer = Some(self.flush.clone());
+        config.jobs = Some(self.jobs.clone());
         // A file that cannot be read must not replace the settings in force by the defaults.
         let (reader, current, fault) = (
             self.settings_reader.clone(),
@@ -340,6 +345,8 @@ pub struct Collector {
     run_tracked: bool,
     /// The held-back maintenance was said in the log (once per episode).
     fault_logged: bool,
+    /// Runs the background tasks, a step at a time, between two sleeps of the loop.
+    jobs: JobDriver,
     pid: u32,
 }
 
@@ -349,6 +356,7 @@ impl Collector {
     pub fn new(ctx: RunContext, db_path: PathBuf, source: impl SnapshotSource + 'static) -> Self {
         let window = read_lock(&ctx.settings).memory_window_secs;
         let flusher = Flusher::new(ctx.flush.clone());
+        let jobs = JobDriver::new(ctx.jobs.clone());
         let mut collector = Self {
             ctx,
             source: Box::new(source),
@@ -372,6 +380,7 @@ impl Collector {
             store_bytes: 0,
             run_tracked: false,
             fault_logged: false,
+            jobs,
             pid: std::process::id(),
         };
         collector.open_store();
@@ -380,31 +389,35 @@ impl Collector {
 
     /// The tasks of the collector, shared with its IPC server.
     pub fn jobs(&self) -> Arc<JobHost> {
-        todo!()
+        self.ctx.jobs.clone()
     }
 
     /// Sets the work that runs a kind of task.
     pub fn register_job_work(&mut self, kind: JobKind, factory: WorkFactory) {
-        let _ = (kind, factory);
-        todo!()
+        self.jobs.register(kind, factory);
     }
 
     /// Replaces where the tasks read the machine from (tests inject theirs).
     pub fn set_job_environment(&mut self, source: impl Fn() -> Environment + Send + 'static) {
-        let _ = source;
-        todo!()
+        self.jobs.set_environment(source);
     }
 
     /// Keeps the tasks in `jobs.json` next to the database, and puts back in the plan those
-    /// that were running when the last collector stopped. Only for the collector that stays.
+    /// that were running when the last collector stopped. Only for the collector that stays:
+    /// a `--once` run next to it must not read, let alone write, its file.
     pub fn start_jobs(&mut self) {
-        todo!()
+        let path = self
+            .db_path
+            .with_file_name(kernelpulse_core::jobs::store::FILE_NAME);
+        self.ctx.jobs.attach(path, now_ts());
     }
 
     /// Advances the task that runs by one step of at most [`crate::jobs::JOB_STEP_BUDGET`];
-    /// true when a step ran. Called by the loop between two sleeps.
+    /// true when a step ran. The loop calls it between two sleeps. Nothing runs, and what was
+    /// running goes back in the plan, while `Settings.insights.enabled` is false.
     pub fn advance_jobs(&mut self) -> bool {
-        todo!()
+        let enabled = read_lock(&self.ctx.settings).insights.enabled;
+        self.jobs.advance(enabled)
     }
 
     /// Stops the new-application and impersonation checks (tests that need a quiet database:
@@ -849,6 +862,7 @@ impl Collector {
     /// Writes what is still held in memory (the per-process window and the write buffer).
     /// Call it when the loop ends; `--once` calls it after its single cycle.
     pub fn finish(&mut self) {
+        self.jobs.stop();
         let top_n = self.tuning().top_n;
         self.take_process_window(top_n);
         let ts = self.flusher.last_cycle().unwrap_or(0.0);
@@ -881,17 +895,22 @@ fn cadence_reached(elapsed: f64, every: f64, interval: f64) -> bool {
 
 /// Sleeps until `until`, in slices, returning early (false) when asked to shut down. The
 /// deadline is recomputed from `due` each slice, so a cadence change takes effect at once.
-fn wait_for(shutdown: &AtomicBool, due: impl Fn() -> Instant) -> bool {
+/// `between` runs once per slice, before the sleep: the loop gives one step to the background
+/// task there, which is why a task never holds the loop for more than its step budget.
+fn wait_for(shutdown: &AtomicBool, due: impl Fn() -> Instant, mut between: impl FnMut()) -> bool {
     loop {
         if shutdown.load(Ordering::Acquire) {
             return false;
         }
-        let now = Instant::now();
-        let due = due();
-        if now >= due {
+        if Instant::now() >= due() {
             return true;
         }
-        std::thread::sleep((due - now).min(SLEEP_SLICE));
+        between();
+        std::thread::sleep(
+            due()
+                .saturating_duration_since(Instant::now())
+                .min(SLEEP_SLICE),
+        );
     }
 }
 
@@ -930,8 +949,9 @@ pub fn run_with(
     let cadence = ctx.cadence.clone();
     let mut collector = Collector::new(ctx, db_path, source);
     collector.track_run();
+    collector.start_jobs();
     let start = Instant::now();
-    if wait_for(&shutdown, || start + FIRST_SAMPLE_DELAY) {
+    if wait_for(&shutdown, || start + FIRST_SAMPLE_DELAY, || {}) {
         loop {
             let started = Instant::now();
             collector.cycle();
@@ -941,7 +961,9 @@ pub fn run_with(
                         cadence.load(Ordering::Relaxed),
                     )))
             };
-            if !wait_for(&shutdown, interval) {
+            if !wait_for(&shutdown, interval, || {
+                collector.advance_jobs();
+            }) {
                 break;
             }
         }

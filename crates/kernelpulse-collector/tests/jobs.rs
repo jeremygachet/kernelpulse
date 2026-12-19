@@ -55,7 +55,9 @@ struct Counter {
 
 impl JobWork for Counter {
     fn step(&mut self, _budget: Duration) -> anyhow::Result<StepOutcome> {
-        std::thread::sleep(self.cost);
+        if !self.cost.is_zero() {
+            std::thread::sleep(self.cost);
+        }
         self.done = (self.done + self.per_step).min(self.total);
         Ok(if self.done == self.total {
             StepOutcome::Done
@@ -443,6 +445,38 @@ fn interface_scenario(endpoint: &Endpoint, steps: &AtomicU64) {
     assert_eq!(jobs(&mut client)[0].state, JobState::Cancelled);
 }
 
+/// Stand-in for the scan of the history: 700 000 rows, about 2 us of CPU each, worked on until
+/// the budget is spent. The real scan belongs to another task.
+struct RowScan {
+    row: u64,
+}
+
+const SCAN_ROWS: u64 = 700_000;
+
+impl JobWork for RowScan {
+    fn step(&mut self, budget: Duration) -> anyhow::Result<StepOutcome> {
+        let started = Instant::now();
+        while self.row < SCAN_ROWS && started.elapsed() < budget {
+            let row_started = Instant::now();
+            while row_started.elapsed() < Duration::from_micros(2) {
+                std::hint::spin_loop();
+            }
+            self.row += 1;
+        }
+        Ok(if self.row == SCAN_ROWS {
+            StepOutcome::Done
+        } else {
+            StepOutcome::More {
+                progress: Some((self.row, SCAN_ROWS)),
+            }
+        })
+    }
+
+    fn checkpoint(&self) -> String {
+        self.row.to_string()
+    }
+}
+
 /// Cost of the host. Not a check: `cargo test -p kernelpulse-collector --test jobs -- --ignored
 /// --nocapture measure` prints the numbers the report quotes.
 #[test]
@@ -486,4 +520,36 @@ fn measure_the_cost_of_the_host() {
         started.elapsed() / steps
     );
     println!("step budget: {JOB_STEP_BUDGET:?}");
+
+    // A long task, on the rhythm of the real loop: one turn, then a slice of sleep.
+    let (mut collector, _) = collector_in(dir.path(), Settings::default());
+    collector.register_job_work(
+        JobKind::HistoryScan,
+        Box::new(|_| Ok(Box::new(RowScan { row: 0 }))),
+    );
+    let host = collector.jobs();
+    host.submit(
+        JobKind::HistoryScan,
+        Trigger::Now,
+        Conditions::default(),
+        NOW,
+    )
+    .unwrap();
+    let (mut busy, mut worst, mut turns) = (Duration::ZERO, Duration::ZERO, 0u32);
+    let started = Instant::now();
+    while host.list()[0].state != JobState::Done {
+        let turn = Instant::now();
+        collector.advance_jobs();
+        let took = turn.elapsed();
+        busy += took;
+        worst = worst.max(took);
+        turns += 1;
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let wall = started.elapsed();
+    println!(
+        "{SCAN_ROWS} rows: {wall:.1?} wall in {turns} turns, {busy:.1?} busy ({:.1} % of one core), \
+         longest turn {worst:?}",
+        busy.as_secs_f64() / wall.as_secs_f64() * 100.0
+    );
 }

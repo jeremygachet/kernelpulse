@@ -138,6 +138,7 @@ fn collector_from(db: PathBuf, ctx: RunContext) -> (Collector, RunContext, TestC
         startup_warnings: ctx.startup_warnings.clone(),
         settings_fault: ctx.settings_fault.clone(),
         settings_reader: ctx.settings_reader.clone(),
+        jobs: ctx.jobs.clone(),
     };
     let mut collector = Collector::new(ctx, db, source);
     // The executable watcher reads the real files behind the processes: keep it off.

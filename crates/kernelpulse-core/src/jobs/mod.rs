@@ -13,7 +13,7 @@ pub mod machine;
 pub mod store;
 pub mod work;
 
-pub use host::{JobHost, JobRunner};
+pub use host::{JOB_STEP_BUDGET, JobHost, JobRunner};
 pub use machine::{Environment, Event, Rules, next};
 pub use store::{JobRecord, JobStore};
 pub use work::{JobWork, StepOutcome, WorkFactory, WorkRegistry};
