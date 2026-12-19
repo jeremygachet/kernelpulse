@@ -320,6 +320,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &Shown::Fresh
             },
         );
+        period::programs_note(ui, &window, &env);
         pending_notes(ui, h.pending.answer.as_ref());
         if h.is_empty() && app.period.nothing_recorded() {
             empty_history(ui, advice);

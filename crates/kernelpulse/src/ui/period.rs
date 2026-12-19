@@ -146,6 +146,25 @@ pub fn reach(tiers: &Tiers) -> f64 {
 /// readings of the windows in between would be thrown away.
 pub const SETTLE: Duration = Duration::from_millis(300);
 
+/// The days the measures of the programs are kept, when `window` begins further back than that:
+/// the disk curve, the curves of the programs and the top consumers are blank before. At least
+/// one day, so that the text never says "0 days".
+pub fn programs_kept_days(window: &Window, env: &Env) -> Option<u32> {
+    let kept = reach(&env.process_tiers);
+    (window.from < env.now - kept).then(|| (kept / DAY).ceil().max(1.0) as u32)
+}
+
+/// A line that says why what concerns the programs is blank at the far end of `window`.
+pub fn programs_note(ui: &mut egui::Ui, window: &Window, env: &Env) {
+    if let Some(days) = programs_kept_days(window, env) {
+        ui.label(
+            RichText::new(tr!("period.programs_kept", n = days))
+                .small()
+                .weak(),
+        );
+    }
+}
+
 /// A live window (or any curve) is read again this often: the longer the window, the less a new
 /// measure changes it.
 pub fn refresh_every(span: f64) -> Duration {
@@ -742,6 +761,9 @@ pub struct Env {
     pub mem_total: u64,
     /// How long the system measures are kept.
     pub tiers: Tiers,
+    /// How long the measures of the programs are kept (the disk, the programs, the top
+    /// consumers): it can be less than the system's.
+    pub process_tiers: Tiers,
     /// Expected time between two recorded measures (s).
     pub system_every: f64,
     pub process_every: f64,
@@ -767,6 +789,7 @@ impl Env {
             now,
             mem_total,
             tiers: s.retention.system,
+            process_tiers: s.retention.process,
             system_every: s.persist_every_secs.max(cycle),
             process_every: (s.persist_process_secs as f64).max(cycle),
             flush_secs: f64::from(s.flush_interval_secs),

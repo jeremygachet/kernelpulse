@@ -24,6 +24,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("period.per_hour", "moyennes par heure"),
     ("period.per_minute", "moyennes par minute"),
     (
+        "period.programs_kept",
+        "Les programmes ne sont conservés que {n} jours : la courbe du disque et tout ce qui concerne un programme sont vides avant.",
+    ),
+    (
         "period.read_error",
         "Impossible de lire l'historique : {error}",
     ),

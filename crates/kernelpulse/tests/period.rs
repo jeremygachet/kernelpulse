@@ -17,7 +17,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use kernelpulse::ui::period::{
     CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Shown, Source, Window, band_labels,
-    drawable, live_samples, overview_range, programs_kept_days, segments, source, window_text, with_holes,
+    drawable, live_samples, overview_range, programs_kept_days, segments, source, window_text,
+    with_holes,
 };
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
@@ -957,14 +958,17 @@ fn light(s: &mut Settings) {
 #[test]
 fn the_days_the_programs_are_kept_are_known_only_for_a_window_that_goes_further_back() {
     let (_dir, db) = database(&[(HOUR, 0.0)]);
-    let mut app = app(&db, UiMode::Simple, Tab::Processes, light);
-    app.period.choose(Period::ThirtyDays);
-    assert_eq!(window(&app, Period::Hour).span(), 30.0 * DAY, "30 days stay possible");
-    let env = env(&app, Period::Hour);
-    let wide = app.period.window(&env);
-    assert_eq!(programs_kept_days(&wide, &env), Some(14));
-    app.period.choose(Period::ThreeDays);
-    assert_eq!(programs_kept_days(&app.period.window(&env), &env), None);
+    let mut wide = app(&db, UiMode::Simple, Tab::Processes, light);
+    wide.period.choose(Period::ThirtyDays);
+    assert_eq!(
+        window(&wide, Period::Hour).span(),
+        30.0 * DAY,
+        "30 days stay possible"
+    );
+    let at = env(&wide, Period::Hour);
+    assert_eq!(programs_kept_days(&wide.period.window(&at), &at), Some(14));
+    wide.period.choose(Period::ThreeDays);
+    assert_eq!(programs_kept_days(&wide.period.window(&at), &at), None);
     // A few hours are one day, not zero.
     let mut few = app(&db, UiMode::Simple, Tab::Processes, |s| {
         s.retention.process = Tiers {
@@ -974,8 +978,8 @@ fn the_days_the_programs_are_kept_are_known_only_for_a_window_that_goes_further_
         };
     });
     few.period.choose(Period::Day);
-    let env = env(&few, Period::Hour);
-    assert_eq!(programs_kept_days(&few.period.window(&env), &env), Some(1));
+    let at = env(&few, Period::Hour);
+    assert_eq!(programs_kept_days(&few.period.window(&at), &at), Some(1));
 }
 
 #[test]
@@ -988,7 +992,9 @@ fn a_blank_that_the_retention_causes_is_explained() {
         let mut app = app(&db, mode, tab, light);
         app.period.choose(Period::ThirtyDays);
         let mut h = common::harness(app);
-        settle(&mut h, |h| has_label(h, "Programs are only kept for 14 days"));
+        settle(&mut h, |h| {
+            has_label(h, "Programs are only kept for 14 days")
+        });
         h.state_mut().period.choose(Period::Day);
         h.run();
         assert!(!has_label(&h, "Programs are only kept for"), "{mode:?}");

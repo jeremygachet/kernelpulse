@@ -555,6 +555,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.tab = Tab::Settings;
         }
         app.period.note(ui, &simple.curves_shown);
+        period::programs_note(ui, &app.period.window(&env), &env);
         if app.period.nothing_recorded() && !matches!(mode, SourceMode::Collector) {
             empty_history(ui, advice);
         }
