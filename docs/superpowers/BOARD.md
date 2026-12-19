@@ -318,13 +318,13 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 8 |
+| En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 1 |
+| Fusionné | 9 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 1 / 10**
+**Fusionné : 9 / 10**
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
@@ -720,3 +720,4 @@ Le plus récent en dernier.
 - 2026-12-19 — Lot 3 ajouté : étude de l'analyse IA, répartition calcul local / LLM, 10 tâches (P0 à P9) planifiées, P0 Prêt ; les autres attendent P0
 - 2026-12-19 — P0 : Prêt → Fusionné (relecture high approuvée, fusion 8882116) ; P1 à P8 : Backlog → Prêt
 - 2026-12-19 — P1 à P8 : Prêt → En cours (agent) (lancées en parallèle, Sonnet, effort par tâche). À prévoir après leur fusion : tâche P10 d'intégration (valeurs habituelles et incidents dans les dossiers IA, BaselineRefresh dans l'hôte de tâches, énergie dans les analyses différées)
+- 2026-12-19 — P1 à P8 : En cours → Fusionné dans lot1 (a1ccc94 ; conflits de P2, P4, P5 résolus en gardant les deux côtés ; clippy strict propre ; un test du mode simple à mettre à jour). Reste : P10 (intégration) et correctifs mineurs, puis P9 (documentation)
