@@ -1,0 +1,631 @@
+//! "Send later": an analysis put off keeps the dossier the user saw, and leaves only while the
+//! interface is open and what the user chose holds. Nothing here reaches a network, the real data
+//! folder or the real keyring: the provider is a fake, the folder a temporary one, the clock and
+//! the machine a fake too.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eframe::egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use jiff::tz::TimeZone;
+use kernelpulse::ui::ai_schedule::{
+    Gate, ScheduleEnv, ScheduledAnalysis, gate, next_occurrence, read_file, write_file,
+};
+use kernelpulse::ui::{App, Tab};
+use kernelpulse_ai::keys::{MemoryStore, SecretStore};
+use kernelpulse_ai::subject::{AiSubject, AlertRef};
+use kernelpulse_ai::{AiProvider, AiReport, ProviderKind, Turn};
+use kernelpulse_core::jobs::{Conditions, Trigger, WaitReason};
+use kernelpulse_core::lang::Lang;
+
+const T0: f64 = common::FIXTURE_TS;
+
+// ---------------------------------------------------------------------------------------------
+// The fake machine and the fake provider
+
+struct FakeEnv {
+    now: Mutex<f64>,
+    idle: Mutex<Option<f64>>,
+    ac: Mutex<Option<bool>>,
+}
+
+impl FakeEnv {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            now: Mutex::new(T0),
+            idle: Mutex::new(Some(0.0)),
+            ac: Mutex::new(Some(true)),
+        })
+    }
+}
+
+impl ScheduleEnv for FakeEnv {
+    fn now(&self) -> f64 {
+        *self.now.lock().unwrap()
+    }
+    fn idle_secs(&self) -> Option<f64> {
+        *self.idle.lock().unwrap()
+    }
+    fn on_ac(&self) -> Option<bool> {
+        *self.ac.lock().unwrap()
+    }
+    fn zone(&self) -> TimeZone {
+        TimeZone::UTC
+    }
+}
+
+#[derive(Default)]
+struct Log {
+    dossiers: Mutex<Vec<String>>,
+    sent: AtomicUsize,
+    /// When set, a request waits for a message here before it answers.
+    hold: Mutex<Option<Receiver<()>>>,
+}
+
+struct Fake(Arc<Log>);
+
+impl AiProvider for Fake {
+    fn converse(&self, _: &str, dossier: &str, _: &[Turn]) -> anyhow::Result<AiReport> {
+        self.0.dossiers.lock().unwrap().push(dossier.to_string());
+        self.0.sent.fetch_add(1, Ordering::SeqCst);
+        let hold = self.0.hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            let _ = hold.recv_timeout(Duration::from_secs(10));
+        }
+        Ok(AiReport {
+            text: "## In short\nA browser, as usual.\n".into(),
+            model: "fake-model".into(),
+            input_tokens: 10,
+            output_tokens: 20,
+        })
+    }
+
+    fn test_connection(&self) -> anyhow::Result<String> {
+        unreachable!("never tested here")
+    }
+}
+
+struct World {
+    h: Harness<'static, App>,
+    log: Arc<Log>,
+    env: Arc<FakeEnv>,
+    file: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+fn world_with(items_before_launch: &[ScheduledAnalysis]) -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("scheduled_analyses.json");
+    if !items_before_launch.is_empty() {
+        write_file(&file, items_before_launch).unwrap();
+    }
+    let mut app = common::test_app(None);
+    app.tab = Tab::Ai;
+    app.ai.open(AiSubject::Process(801));
+    let store = Arc::new(MemoryStore::default());
+    store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
+    app.ai.set_store(store);
+    let log = Arc::new(Log::default());
+    let l = log.clone();
+    app.ai
+        .set_provider_builder(Arc::new(move |_, _| Ok(Box::new(Fake(l.clone())))));
+    let env = FakeEnv::new();
+    app.ai.set_schedule(file.clone(), env.clone());
+    World {
+        h: common::harness(app),
+        log,
+        env,
+        file,
+        _dir: dir,
+    }
+}
+
+fn world() -> World {
+    world_with(&[])
+}
+
+impl World {
+    fn steps(&mut self, n: usize) {
+        for _ in 0..n {
+            self.h.step();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Steps until the dossier of the page is ready.
+    fn ready(&mut self) -> String {
+        for _ in 0..200 {
+            self.h.step();
+            if let Some(d) = self.h.state().ai.dossier() {
+                return d.to_string();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no dossier");
+    }
+
+    fn schedule(&mut self, trigger: Trigger, conditions: Conditions) -> String {
+        let dossier = self.ready();
+        assert!(self.h.state_mut().ai.schedule_current(trigger, conditions));
+        dossier
+    }
+
+    fn until_sent(&mut self, n: usize) {
+        for _ in 0..500 {
+            self.h.step();
+            if self.log.sent.load(Ordering::SeqCst) >= n && !self.h.state().ai.is_running() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the analysis was not sent");
+    }
+
+    fn stored(&self) -> Vec<ScheduledAnalysis> {
+        read_file(&self.file)
+    }
+
+    fn shown(&self, text: &str) -> bool {
+        self.h.query_all_by_label_contains(text).next().is_some()
+    }
+}
+
+fn idle_for(world: &World, secs: f64) {
+    *world.env.idle.lock().unwrap() = Some(secs);
+}
+
+fn item(id: u64, trigger: Trigger) -> ScheduledAnalysis {
+    ScheduledAnalysis {
+        id,
+        subject: AiSubject::Process(801),
+        name: "firefox".into(),
+        who: "firefox (PID 801)".into(),
+        dossier: "## Process dossier\n- Name: firefox\n".into(),
+        trigger,
+        conditions: Conditions::default(),
+        created: T0 - 7200.0,
+    }
+}
+
+fn button<'a>(h: &'a Harness<'static, App>, label: &str) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role(Role::Button).find(|b| {
+        let n = b.accesskit_node();
+        n.value()
+            .or_else(|| n.label())
+            .is_some_and(|l| l.ends_with(label))
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pure rules
+
+#[test]
+fn the_conditions_hold_or_say_what_is_awaited() {
+    let go = |t, c: Conditions, idle, ac| {
+        let mut i = item(1, t);
+        i.conditions = c;
+        gate(&i, T0, idle, ac)
+    };
+    let none = Conditions::default();
+    assert_eq!(go(Trigger::Now, none, Some(0.0), Some(false)), Gate::Go);
+    // Idle: a minute without input; an unknown reading is not idle.
+    assert_eq!(
+        go(Trigger::WhenIdle, none, Some(10.0), None),
+        Gate::Wait(WaitReason::NotIdle)
+    );
+    assert_eq!(go(Trigger::WhenIdle, none, Some(600.0), None), Gate::Go);
+    assert_eq!(
+        go(Trigger::WhenIdle, none, None, None),
+        Gate::Wait(WaitReason::NotIdle)
+    );
+    // A time.
+    assert_eq!(
+        go(Trigger::At(T0 + 60.0), none, Some(0.0), Some(true)),
+        Gate::Wait(WaitReason::NotYet)
+    );
+    assert_eq!(go(Trigger::At(T0), none, Some(0.0), Some(true)), Gate::Go);
+    // Power: on battery waits, plugged in goes, unknown does not hold anything back.
+    let ac = Conditions {
+        only_on_ac: true,
+        only_if_idle: false,
+    };
+    assert_eq!(
+        go(Trigger::Now, ac, Some(0.0), Some(false)),
+        Gate::Wait(WaitReason::OnBattery)
+    );
+    assert_eq!(go(Trigger::Now, ac, Some(0.0), Some(true)), Gate::Go);
+    assert_eq!(go(Trigger::Now, ac, Some(0.0), None), Gate::Go);
+    // "Only if idle" is the same test as the trigger.
+    let idle = Conditions {
+        only_on_ac: false,
+        only_if_idle: true,
+    };
+    assert_eq!(
+        go(Trigger::Now, idle, Some(5.0), None),
+        Gate::Wait(WaitReason::NotIdle)
+    );
+}
+
+#[test]
+fn a_time_of_day_means_the_next_time_it_comes() {
+    let utc = TimeZone::UTC;
+    // T0 is 2023-11-14 22:13:20 UTC.
+    assert_eq!(next_occurrence(T0, "23:00", &utc), Some(T0 + 2_800.0));
+    assert_eq!(next_occurrence(T0, "03:00", &utc), Some(T0 + 17_200.0));
+    assert_eq!(next_occurrence(T0, "3:00", &utc), Some(T0 + 17_200.0));
+    // The minute that has already begun is past.
+    assert_eq!(next_occurrence(T0, "22:13", &utc), Some(T0 + 86_400.0 - 20.0));
+    for bad in ["", "25:00", "12:60", "noon", "12", "12:3x", "-1:00"] {
+        assert_eq!(next_occurrence(T0, bad, &utc), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_file_comes_back_as_it_was_written_and_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("scheduled_analyses.json");
+    let mut alert = item(2, Trigger::At(T0 + 100.0));
+    alert.subject = AiSubject::Alert(AlertRef {
+        ts: T0 - 5.0,
+        pid: 12,
+        name: "chrome".into(),
+        kind: "problems.kind.memory_leak".into(),
+    });
+    alert.conditions.only_on_ac = true;
+    let items = vec![
+        item(1, Trigger::Now),
+        alert,
+        ScheduledAnalysis {
+            subject: AiSubject::Program("code".into()),
+            trigger: Trigger::WhenIdle,
+            ..item(3, Trigger::Now)
+        },
+        ScheduledAnalysis {
+            subject: AiSubject::Machine {
+                from: T0 - 3600.0,
+                to: T0,
+            },
+            ..item(4, Trigger::Now)
+        },
+    ];
+    write_file(&file, &items).unwrap();
+    assert_eq!(read_file(&file), items);
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["scheduled_analyses.json"], "a temporary file stayed");
+}
+
+#[test]
+fn a_missing_or_damaged_file_gives_what_can_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("scheduled_analyses.json");
+    assert!(read_file(&file).is_empty());
+    std::fs::write(&file, "not json at all").unwrap();
+    assert!(read_file(&file).is_empty());
+    std::fs::write(&file, "{\"unexpected\": true}").unwrap();
+    assert!(read_file(&file).is_empty());
+    // One entry that makes no sense does not take the others with it.
+    write_file(&file, &[item(1, Trigger::Now), item(2, Trigger::WhenIdle)]).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let broken = text.replacen("\"subject\"", "\"nothing\"", 1);
+    std::fs::write(&file, broken).unwrap();
+    let kept = read_file(&file);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, 2);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scheduling
+
+#[test]
+fn scheduling_freezes_the_dossier_on_disk() {
+    let mut w = world();
+    let dossier = w.schedule(Trigger::WhenIdle, Conditions::default());
+    let stored = w.stored();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].dossier, dossier, "not the dossier the user saw");
+    assert_eq!(stored[0].subject, AiSubject::Process(801));
+    assert_eq!(stored[0].trigger, Trigger::WhenIdle);
+    assert_eq!(stored[0].created, T0);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "scheduling sent");
+}
+
+#[test]
+fn nothing_can_be_scheduled_without_a_dossier_or_after_the_send() {
+    let mut w = world();
+    // The page has not prepared anything yet.
+    assert!(!w
+        .h
+        .state_mut()
+        .ai
+        .schedule_current(Trigger::Now, Conditions::default()));
+    assert!(w.stored().is_empty());
+    w.ready();
+    w.h.state_mut().ai.reset_for_target();
+    assert!(!w
+        .h
+        .state_mut()
+        .ai
+        .schedule_current(Trigger::Now, Conditions::default()));
+}
+
+#[test]
+fn what_is_sent_later_is_byte_identical_to_what_was_frozen() {
+    let mut w = world();
+    let dossier = w.schedule(Trigger::Now, Conditions::default());
+    // The user goes on to another subject: the page no longer holds the frozen dossier.
+    {
+        let ai = &mut w.h.state_mut().ai;
+        ai.open(AiSubject::Machine {
+            from: T0 - 3600.0,
+            to: T0,
+        });
+    }
+    // Make the live data differ, so that a new dossier could not be the same.
+    w.h.state()
+        .collector
+        .shared
+        .lock()
+        .unwrap()
+        .snapshot
+        .processes
+        .iter_mut()
+        .for_each(|p| p.cpu = 99.0);
+    w.until_sent(1);
+    assert_eq!(*w.log.dossiers.lock().unwrap(), [dossier]);
+    // Once sent, the file is clean, and the answer is in the history of the page like any other.
+    assert!(w.stored().is_empty());
+    w.steps(5);
+    assert!(w.shown("A browser, as usual."));
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 1, "sent twice");
+}
+
+#[test]
+fn it_waits_for_the_pc_to_be_idle() {
+    let mut w = world();
+    w.schedule(Trigger::WhenIdle, Conditions::default());
+    idle_for(&w, 5.0);
+    w.steps(30);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.stored().len(), 1);
+    idle_for(&w, 300.0);
+    w.until_sent(1);
+}
+
+#[test]
+fn it_waits_for_ac_power_when_asked_to() {
+    let mut w = world();
+    w.schedule(
+        Trigger::Now,
+        Conditions {
+            only_on_ac: true,
+            only_if_idle: false,
+        },
+    );
+    *w.env.ac.lock().unwrap() = Some(false);
+    w.steps(30);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    *w.env.ac.lock().unwrap() = Some(true);
+    w.until_sent(1);
+}
+
+#[test]
+fn it_waits_for_its_time() {
+    let mut w = world();
+    w.schedule(Trigger::At(T0 + 600.0), Conditions::default());
+    w.steps(30);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    *w.env.now.lock().unwrap() = T0 + 601.0;
+    w.until_sent(1);
+}
+
+#[test]
+fn nothing_leaves_while_the_provider_is_not_ready() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    // The key is removed meanwhile.
+    w.h.state_mut().ai.set_store(Arc::new(MemoryStore::default()));
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.stored().len(), 1, "the analysis was lost");
+}
+
+#[test]
+fn a_conversation_in_progress_is_not_replaced() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    // The user opens something else on the AI page and starts it first.
+    w.h.state_mut().ai.open(AiSubject::Program("code".into()));
+    w.h.state_mut().ai.set_result(
+        "code".into(),
+        Ok(AiReport {
+            text: "Already answered.".into(),
+            model: "m".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+        }),
+    );
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert!(w.shown("Already answered."));
+    assert_eq!(w.stored().len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cancelling, abandoning
+
+#[test]
+fn a_scheduled_analysis_can_be_cancelled_and_the_file_is_cleaned() {
+    let mut w = world();
+    w.schedule(Trigger::WhenIdle, Conditions::default());
+    w.steps(3);
+    assert!(w.shown("Scheduled analyses"));
+    button(&w.h, "Cancel").expect("a cancel button").click();
+    w.steps(3);
+    assert!(w.stored().is_empty());
+    assert!(w.h.state().ai.scheduled().is_empty());
+    // And it never leaves.
+    idle_for(&w, 900.0);
+    w.steps(30);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_analysis_being_sent_offers_abandon_and_not_suspend() {
+    let mut w = world();
+    let (release, hold): (Sender<()>, Receiver<()>) = channel();
+    *w.log.hold.lock().unwrap() = Some(hold);
+    w.schedule(Trigger::Now, Conditions::default());
+    for _ in 0..300 {
+        w.h.step();
+        if w.log.sent.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    w.steps(3);
+    assert!(w.h.state().ai.is_running());
+    assert!(button(&w.h, "Abandon").is_some(), "no Abandon button");
+    assert!(button(&w.h, "Suspend").is_none());
+    button(&w.h, "Abandon").unwrap().click();
+    w.steps(3);
+    assert!(!w.h.state().ai.is_running());
+    let _ = release.send(());
+    w.steps(10);
+    // The answer of an abandoned request is not shown.
+    assert!(!w.shown("A browser, as usual."));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Missed while the interface was closed
+
+#[test]
+fn an_analysis_missed_while_closed_asks_before_it_sends() {
+    let past = item(7, Trigger::At(T0 - 3600.0));
+    let later = item(8, Trigger::At(T0 + 3600.0));
+    let mut w = world_with(&[past, later]);
+    w.steps(30);
+    // Nothing left by itself, even though its time is past and the provider is ready.
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.h.state().ai.missed_scheduled(), [7]);
+    assert!(w.shown("Send it now?"));
+    // The future one stays quietly scheduled.
+    assert_eq!(w.stored().len(), 2);
+    button(&w.h, "Send now").expect("the question").click();
+    w.until_sent(1);
+    assert_eq!(
+        *w.log.dossiers.lock().unwrap(),
+        ["## Process dossier\n- Name: firefox\n"]
+    );
+    assert_eq!(w.stored().iter().map(|i| i.id).collect::<Vec<_>>(), [8]);
+    assert!(w.h.state().ai.missed_scheduled().is_empty());
+}
+
+#[test]
+fn a_missed_analysis_can_be_discarded() {
+    let mut w = world_with(&[item(7, Trigger::At(T0 - 3600.0))]);
+    w.steps(5);
+    button(&w.h, "Discard").expect("discard").click();
+    w.steps(5);
+    assert!(w.stored().is_empty());
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert!(!w.shown("Send it now?"));
+}
+
+#[test]
+fn a_missed_analysis_is_never_sent_silently() {
+    // Whatever the trigger, a request left over from an earlier launch asks first.
+    let mut w = world_with(&[item(1, Trigger::Now), item(2, Trigger::At(T0 - 1.0))]);
+    idle_for(&w, 900.0);
+    w.steps(60);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.h.state().ai.missed_scheduled(), [1, 2]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The form
+
+#[test]
+fn the_form_schedules_what_was_chosen_and_says_what_leaves() {
+    let mut w = world();
+    let dossier = w.ready();
+    w.steps(3);
+    button(&w.h, "Send later").expect("Send later").click();
+    w.steps(3);
+    // The page says what will leave and when, before anything is stored.
+    assert!(w.shown("kept as it is"));
+    assert!(w.stored().is_empty());
+    w.h.get_by_label_contains("When the PC is idle").click();
+    w.steps(2);
+    w.h.get_by_label_contains("On AC power only").click();
+    w.steps(2);
+    button(&w.h, "Schedule").expect("Schedule").click();
+    w.steps(3);
+    let stored = w.stored();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].trigger, Trigger::WhenIdle);
+    assert!(stored[0].conditions.only_on_ac);
+    assert_eq!(stored[0].dossier, dossier);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_unreadable_time_is_refused_with_a_message() {
+    let mut w = world();
+    w.ready();
+    w.steps(3);
+    button(&w.h, "Send later").unwrap().click();
+    w.steps(3);
+    w.h.get_by_label_contains("At a time").click();
+    w.steps(2);
+    w.h.get_by_role(Role::TextInput).focus();
+    w.steps(2);
+    w.h.get_by_role(Role::TextInput).type_text("tomorrow");
+    w.steps(2);
+    button(&w.h, "Schedule").unwrap().click();
+    w.steps(3);
+    assert!(w.shown("such as 03:00"));
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn an_unknown_power_state_is_said() {
+    let mut w = world();
+    *w.env.ac.lock().unwrap() = None;
+    w.ready();
+    w.steps(3);
+    button(&w.h, "Send later").unwrap().click();
+    w.steps(3);
+    assert!(w.shown("cannot be checked"));
+}
+
+#[test]
+fn the_form_is_in_french_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = common::test_settings(None);
+    settings.language = Some(Lang::Fr);
+    let mut app = App::new_for_test(settings, common::fixture_snapshot(), common::temp_db_path());
+    app.tab = Tab::Ai;
+    app.ai.open(AiSubject::Process(801));
+    app.ai
+        .set_schedule(Path::new(dir.path()).join("s.json"), FakeEnv::new());
+    let mut h = common::harness(app);
+    for _ in 0..30 {
+        h.step();
+    }
+    button(&h, "Envoyer plus tard").expect("bouton").click();
+    for _ in 0..3 {
+        h.step();
+    }
+    assert!(h.query_all_by_label_contains("Quand le PC est inactif").next().is_some());
+    assert!(h.query_all_by_label_contains("Sur secteur seulement").next().is_some());
+}
