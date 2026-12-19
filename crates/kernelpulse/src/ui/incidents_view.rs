@@ -40,6 +40,8 @@ type Answer = Result<Lists, String>;
 pub struct IncidentsUi {
     by_incident: bool,
     read: Option<(Instant, Lists)>,
+    /// When the last reading started, whether it worked or not: a failure waits `REFRESH` too.
+    last_try: Option<Instant>,
     error: Option<String>,
     pending: Option<Receiver<Answer>>,
 }
@@ -48,7 +50,10 @@ impl IncidentsUi {
     fn poll(&mut self) {
         let Some(rx) = &self.pending else { return };
         match rx.try_recv() {
-            Ok(Ok(data)) => self.read = Some((Instant::now(), data)),
+            Ok(Ok(data)) => {
+                self.read = Some((Instant::now(), data));
+                self.error = None;
+            }
             Ok(Err(e)) => self.error = Some(e),
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => self.error = Some(String::new()),
@@ -58,13 +63,10 @@ impl IncidentsUi {
 
     /// Starts a reading when there is none and the last one is old.
     fn refresh(&mut self, ctx: &egui::Context, db_path: &Path) {
-        let fresh = self
-            .read
-            .as_ref()
-            .is_some_and(|(at, _)| at.elapsed() < REFRESH);
-        if fresh || self.pending.is_some() {
+        if !reading_due(self.last_try, self.pending.is_some(), Instant::now()) {
             return;
         }
+        self.last_try = Some(Instant::now());
         let (tx, rx) = channel();
         let (ctx, db_path) = (ctx.clone(), db_path.to_path_buf());
         std::thread::spawn(move || {
@@ -73,6 +75,11 @@ impl IncidentsUi {
         });
         self.pending = Some(rx);
     }
+}
+
+/// Whether a reading starts now: none in flight, and the last try (good or failed) is old.
+fn reading_due(last_try: Option<Instant>, pending: bool, now: Instant) -> bool {
+    !pending && last_try.is_none_or(|at| now.duration_since(at) >= REFRESH)
 }
 
 fn read(db_path: &Path) -> Answer {
