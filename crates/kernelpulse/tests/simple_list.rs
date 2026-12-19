@@ -352,6 +352,34 @@ fn a_header_works_with_the_keyboard() {
 }
 
 #[test]
+fn a_click_anywhere_in_the_column_header_sorts() {
+    let mut harness = run(simple_app());
+    harness.set_size(egui::vec2(2000.0, 900.0));
+    harness.run();
+    let disk = harness.get_by_role_and_label(Role::Button, "Disk").rect();
+    let network = harness
+        .get_by_role_and_label(Role::Button, "Network")
+        .rect();
+    // The column runs up to the gap before the next one: the whole width is the target.
+    assert!(disk.width() >= 90.0, "{disk:?}");
+    for dx in [2.0, 30.0, 60.0, 85.0] {
+        harness.state_mut().simple.sort = ListSort::default();
+        harness.run();
+        click_at(
+            &mut harness,
+            egui::pos2(disk.min.x + dx, disk.center().y),
+            egui::PointerButton::Primary,
+        );
+        assert_eq!(
+            harness.state().simple.sort.column,
+            ListColumn::Disk,
+            "click {dx} px into the header"
+        );
+    }
+    assert!(disk.max.x <= network.min.x, "the columns do not overlap");
+}
+
+#[test]
 fn the_headers_stay_while_the_list_scrolls() {
     let mut harness = run(simple_app());
     let header =
