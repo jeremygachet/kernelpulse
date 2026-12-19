@@ -15,7 +15,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::period::{
     CurveQuery, Env, Load, MAX_POINTS, Period, Source, Window, drawable, live_samples,
-    overview_range, segments, source,
+    overview_range, segments, source, with_holes,
 };
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
@@ -94,6 +94,7 @@ fn fill_memory(app: &App, secs: f64) {
             ts: NOW - secs + f64::from(i) * 5.0,
             cpu: 70.0,
             mem_used: 1 << 30,
+            gpu: None,
         });
     }
 }
@@ -216,6 +217,26 @@ fn the_overview_shows_more_than_the_window_and_always_contains_it() {
             assert!(from >= NOW - reach - 1e-3 && end <= NOW + 1e-3);
         }
     }
+}
+
+#[test]
+fn a_hole_in_a_curve_kept_in_memory_is_never_bridged() {
+    // The GPU measured every 10 s, then not between 30 and 200 (no source for a while).
+    let points = with_holes(
+        &[
+            [10.0, 5.0],
+            [20.0, 6.0],
+            [30.0, 7.0],
+            [200.0, 8.0],
+            [210.0, 9.0],
+        ],
+        10.0,
+    );
+    let parts: Vec<(f64, f64)> = segments(&points)
+        .map(|part| (part[0][0], part[part.len() - 1][0]))
+        .collect();
+    assert_eq!(parts, [(10.0, 30.0), (200.0, 210.0)]);
+    assert_eq!(segments(&with_holes(&[], 10.0)).count(), 0);
 }
 
 #[test]
