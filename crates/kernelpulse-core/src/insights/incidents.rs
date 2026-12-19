@@ -52,11 +52,16 @@ struct Open {
     outer_parents: BTreeSet<String>,
 }
 
-fn kind_of(key: &str) -> Option<AnomalyKind> {
-    AnomalyKind::ALL.iter().copied().find(|k| k.label_key() == key)
+/// The kind a stored alert carries (its catalog key), `None` for a key this version does not know.
+pub fn kind_of(key: &str) -> Option<AnomalyKind> {
+    AnomalyKind::ALL
+        .iter()
+        .copied()
+        .find(|k| k.label_key() == key)
 }
 
-fn severity_of(key: &str) -> Severity {
+/// The severity a stored alert carries; an unknown key counts as information.
+pub fn severity_of(key: &str) -> Severity {
     [Severity::Critical, Severity::Warning]
         .into_iter()
         .find(|s| s.label_key() == key)
@@ -78,7 +83,9 @@ impl Open {
                 self.outer_parents.insert(p.to_string());
             }
         }
-        if let Some(i) = kind_of(&a.kind).and_then(|k| AnomalyKind::ALL.iter().position(|x| *x == k)) {
+        if let Some(i) =
+            kind_of(&a.kind).and_then(|k| AnomalyKind::ALL.iter().position(|x| *x == k))
+        {
             self.kinds.insert(i);
         }
         self.max_severity = self.max_severity.max(severity_of(&a.severity));
@@ -98,8 +105,15 @@ impl Open {
     fn finish(self) -> Incident {
         let kinds: Vec<_> = self.kinds.iter().map(|&i| AnomalyKind::ALL[i]).collect();
         // Restarts are what a parent explains; a leak or a busy loop is not "restarted by".
-        let cause = match (kinds.contains(&AnomalyKind::CrashLoop), self.outer_parents.len()) {
-            (true, 1) => self.outer_parents.iter().next().map(|p| format!("{RESTARTED_BY}{p}")),
+        let cause = match (
+            kinds.contains(&AnomalyKind::CrashLoop),
+            self.outer_parents.len(),
+        ) {
+            (true, 1) => self
+                .outer_parents
+                .iter()
+                .next()
+                .map(|p| format!("{RESTARTED_BY}{p}")),
             _ => None,
         };
         Incident {
@@ -170,6 +184,10 @@ pub fn group(
         }
     }
     done.extend(open.into_iter().map(Open::finish));
-    done.sort_by(|a, b| a.from.total_cmp(&b.from).then_with(|| a.programs.cmp(&b.programs)));
+    done.sort_by(|a, b| {
+        a.from
+            .total_cmp(&b.from)
+            .then_with(|| a.programs.cmp(&b.programs))
+    });
     done
 }

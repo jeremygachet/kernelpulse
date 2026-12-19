@@ -11,6 +11,7 @@ use egui_extras::{Column, TableBuilder};
 
 use super::confirm::destructive_button;
 use super::help::{GeneralTopic, HelpTopic, TableTopic, help_icon};
+use super::incidents_view;
 use super::simple::IdentityProvider;
 use super::theme::{self, Level};
 use super::tour::{steps, tour_anchor};
@@ -400,6 +401,9 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         });
     }
     let checks = &mut app.problems;
+    let incidents = &mut app.incidents;
+    let db_path = app.db_path.clone();
+    let insights_on = app.settings.read().is_ok_and(|s| s.insights.enabled);
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading(tr!("problems.title"));
         ui.label(RichText::new(tr!("problems.rules")).weak());
@@ -412,6 +416,10 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .filter(|r| r.anomaly.severity == Severity::Info)
             .count();
         let show_info = info_chip(ui, "problems_show_info", info_count);
+        if incidents_view::grouping_toggle(ui, incidents, insights_on) {
+            incidents_view::show_incidents(ui, incidents, &db_path, show_info);
+            return;
+        }
         let groups = group_by_program_and_kind(
             rows.iter()
                 .filter(|r| show_info || r.anomaly.severity != Severity::Info),

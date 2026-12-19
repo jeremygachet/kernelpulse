@@ -56,7 +56,13 @@ fn close_alerts_of_one_program_form_one_incident() {
 fn the_gap_is_counted_from_the_previous_alert_of_the_incident() {
     // 1000, 1500, 2000, 2500: each step is under the gap, the whole is not.
     let a: Vec<_> = (0..4)
-        .map(|i| warn(1_000.0 + 500.0 * f64::from(i), "app.exe", AnomalyKind::CrashLoop))
+        .map(|i| {
+            warn(
+                1_000.0 + 500.0 * f64::from(i),
+                "app.exe",
+                AnomalyKind::CrashLoop,
+            )
+        })
         .collect();
     assert_eq!(group(&a, &no_parent, GAP).len(), 1);
     // Exactly the gap apart is already a new incident ("less than gap_secs").
@@ -136,17 +142,31 @@ fn a_cause_needs_restarts_and_never_the_program_itself() {
 fn the_worst_severity_and_the_count_are_kept() {
     let a = [
         alert(1_000.0, "a.exe", AnomalyKind::MemoryLeak, Severity::Info),
-        alert(1_010.0, "a.exe", AnomalyKind::MemoryLeak, Severity::Critical),
+        alert(
+            1_010.0,
+            "a.exe",
+            AnomalyKind::MemoryLeak,
+            Severity::Critical,
+        ),
         alert(1_020.0, "a.exe", AnomalyKind::MemoryLeak, Severity::Warning),
     ];
     let got = group(&a, &no_parent, GAP);
-    assert_eq!((got[0].max_severity, got[0].alerts), (Severity::Critical, 3));
+    assert_eq!(
+        (got[0].max_severity, got[0].alerts),
+        (Severity::Critical, 3)
+    );
 }
 
 #[test]
 fn programs_are_capped_for_display_but_alerts_are_all_counted() {
     let a: Vec<_> = (0..25)
-        .map(|i| warn(1_000.0 + f64::from(i), &format!("p{i:02}.exe"), AnomalyKind::CrashLoop))
+        .map(|i| {
+            warn(
+                1_000.0 + f64::from(i),
+                &format!("p{i:02}.exe"),
+                AnomalyKind::CrashLoop,
+            )
+        })
         .collect();
     let parent = |_: &str| Some("launcher.exe".to_string());
     let got = group(&a, &parent, GAP);
@@ -226,12 +246,20 @@ fn the_store_gives_alerts_and_the_one_parent_of_each_program() {
         .unwrap();
     let data = store.incident_data((500.0, 2_000.0), 100).unwrap();
     assert_eq!(data.anomalies.len(), 4);
-    let parents: HashMap<_, _> = data.parents.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let parents: HashMap<_, _> = data
+        .parents
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     assert_eq!(parents, HashMap::from([("a.exe", "launcher.exe")]));
     let got = data.incidents(GAP);
     assert_eq!(got.len(), 4);
     assert_eq!(
-        got.iter().find(|i| i.programs == ["a.exe"]).unwrap().cause.as_deref(),
+        got.iter()
+            .find(|i| i.programs == ["a.exe"])
+            .unwrap()
+            .cause
+            .as_deref(),
         Some("restarted by launcher.exe")
     );
 }
@@ -239,7 +267,9 @@ fn the_store_gives_alerts_and_the_one_parent_of_each_program() {
 #[test]
 fn the_store_query_is_bounded_by_the_limit_and_keeps_the_newest() {
     let (_dir, mut store) = open_store();
-    let rows: Vec<_> = (0..10).map(|i| stored(1_000.0 + f64::from(i), "a.exe")).collect();
+    let rows: Vec<_> = (0..10)
+        .map(|i| stored(1_000.0 + f64::from(i), "a.exe"))
+        .collect();
     store.record_anomalies(&rows).unwrap();
     let data = store.incident_data((0.0, 5_000.0), 3).unwrap();
     assert_eq!(data.anomalies.len(), 3);
@@ -250,14 +280,27 @@ fn the_store_query_is_bounded_by_the_limit_and_keeps_the_newest() {
 #[test]
 fn two_thousand_alerts_group_quickly() {
     let (_dir, mut store) = open_store();
-    let kinds = [AnomalyKind::CrashLoop, AnomalyKind::MemoryLeak, AnomalyKind::SustainedCpu];
+    let kinds = [
+        AnomalyKind::CrashLoop,
+        AnomalyKind::MemoryLeak,
+        AnomalyKind::SustainedCpu,
+    ];
     let events: Vec<_> = (0..150)
-        .map(|p| event(1.0, &format!("prog{p}.exe"), &format!("parent{}.exe", p % 20)))
+        .map(|p| {
+            event(
+                1.0,
+                &format!("prog{p}.exe"),
+                &format!("parent{}.exe", p % 20),
+            )
+        })
         .collect();
     store.record_events(&events).unwrap();
     let alerts: Vec<_> = (0..2_000_u32)
         .map(|i| {
-            let mut a = stored(100.0 + f64::from(i) * 43.0, &format!("prog{}.exe", (i * 7) % 150));
+            let mut a = stored(
+                100.0 + f64::from(i) * 43.0,
+                &format!("prog{}.exe", (i * 7) % 150),
+            );
             a.kind = kinds[(i % 3) as usize];
             a
         })
