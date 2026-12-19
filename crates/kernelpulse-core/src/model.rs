@@ -211,13 +211,26 @@ impl SnapshotExtras {
     }
 }
 
-/// GPU use, in percent (0 to 100), of the busiest engine.
+/// GPU use, in percent (0 to 100), of the busiest engine. The interface reads the use of a process
+/// through [`Self::of`] only: the fields alone do not tell an idle process from an unknown one.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GpuUsage {
+    /// Without the processes that could not be read, when `partial`.
     pub total_pct: f32,
-    /// Only the processes that use the GPU: one that is missing uses none of it. `None`: the
-    /// source only gives a total, so nothing is known about any process.
+    /// Only the processes that use the GPU. `None`: the source only gives a total, so nothing is
+    /// known about any process.
     pub per_process: Option<BTreeMap<Pid, f32>>,
+    /// Some processes could not be read (those of other users, on Linux without administrator
+    /// rights): one that is missing from `per_process` is then unknown, not idle.
+    pub partial: bool,
+}
+
+impl GpuUsage {
+    /// The use of the process `pid`; `None` when it was not measured.
+    pub fn of(&self, pid: Pid) -> Option<f32> {
+        let known = self.per_process.as_ref()?;
+        known.get(&pid).copied().or((!self.partial).then_some(0.0))
+    }
 }
 
 /// A device or a piece of information the system protects with a permission.
