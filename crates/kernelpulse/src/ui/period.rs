@@ -224,7 +224,24 @@ pub fn drawable(curve: &[CurvePoint], index: usize, every: f64) -> Vec<[f64; 2]>
     out
 }
 
-/// The unbroken parts of a curve made by [`drawable`].
+/// `[instant, value]` points kept in memory, measured every `every` seconds, with a hole marked
+/// (as by [`drawable`]) where measures are missing.
+pub fn with_holes(points: &[[f64; 2]], every: f64) -> Vec<[f64; 2]> {
+    let hole = gap_threshold(every);
+    let mut out = Vec::with_capacity(points.len());
+    for (i, p) in points.iter().enumerate() {
+        if let Some(before) = i.checked_sub(1).map(|j| points[j])
+            && p[0] - before[0] > hole
+        {
+            out.push([before[0], f64::NAN]);
+            out.push([p[0], f64::NAN]);
+        }
+        out.push(*p);
+    }
+    out
+}
+
+/// The unbroken parts of a curve made by [`drawable`] or [`with_holes`].
 pub fn segments(points: &[[f64; 2]]) -> impl Iterator<Item = &[[f64; 2]]> {
     points
         .split(|p| p[1].is_nan())
