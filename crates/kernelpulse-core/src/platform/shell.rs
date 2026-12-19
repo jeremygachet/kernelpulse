@@ -505,3 +505,28 @@ mod imp {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn panics(_: &Path) -> bool {
+        panic!("scripted failure of the launch");
+    }
+
+    fn succeeds(_: &Path) -> bool {
+        true
+    }
+
+    /// A job that panics must not leave the single launch taken: every later click would be
+    /// refused without a word.
+    #[test]
+    fn a_launch_that_panics_does_not_block_the_next_one() {
+        let first = launch(Path::new("file"), panics).expect("the first launch starts");
+        // No answer will come: the job died, and the channel closes.
+        assert!(first.recv().is_err());
+        let second =
+            launch(Path::new("file"), succeeds).expect("the next launch is not refused");
+        assert_eq!(second.recv(), Ok(true));
+    }
+}
