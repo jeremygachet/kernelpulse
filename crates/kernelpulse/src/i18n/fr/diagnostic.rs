@@ -282,7 +282,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "diagnostic.reason.collector_own_rights",
-        "Mesuré par le collecteur, avec ses propres droits",
+        "Mesuré par le collecteur, avec ses propres droits ; exhaustivité inconnue",
     ),
     (
         "diagnostic.reason.collector_refused",
@@ -347,7 +347,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "diagnostic.reason.sensors_need_admin",
-        "Windows ne donne les températures qu'aux administrateurs",
+        "Si cet ordinateur a des capteurs de température, Windows ne les donne qu'aux administrateurs",
     ),
     (
         "diagnostic.reason.some_apps_unmatched",

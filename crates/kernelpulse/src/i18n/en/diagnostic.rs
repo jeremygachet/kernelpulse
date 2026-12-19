@@ -255,7 +255,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "diagnostic.reason.collector_own_rights",
-        "Measured by the collector, with its own rights",
+        "Measured by the collector, with its own rights; completeness not known",
     ),
     (
         "diagnostic.reason.collector_refused",
@@ -317,7 +317,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "diagnostic.reason.sensors_need_admin",
-        "Windows gives the temperatures to administrators only",
+        "If this computer has temperature sensors, Windows gives them to administrators only",
     ),
     (
         "diagnostic.reason.some_apps_unmatched",

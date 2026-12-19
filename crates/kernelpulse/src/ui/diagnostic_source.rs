@@ -57,11 +57,14 @@ pub fn read_machine(db_path: &Path) -> MachineFacts {
     }
 }
 
-fn collector_state(shared: &Shared) -> CollectorState {
+/// With the display `paused`, `shared.status` is frozen: whether the history is written is then
+/// not told, rather than told from a state that is no longer the present one.
+fn collector_state(shared: &Shared, paused: bool) -> CollectorState {
     match shared.mode {
         SourceMode::Connecting => CollectorState::Searching,
         SourceMode::Collector => match &shared.status {
             None => CollectorState::Connected,
+            Some(_) if paused => CollectorState::Connected,
             Some(s) if s.store_error.is_some() => CollectorState::WriteFailed,
             Some(_) => CollectorState::Recording,
         },
@@ -86,7 +89,7 @@ pub fn build_input(
             Ok(facts.read_at),
             facts.inventory.clone(),
             capabilities(&PlatformEnv {
-                collector: collector_state(shared),
+                collector: collector_state(shared, paused),
                 ..facts.platform
             }),
             facts.db.clone(),
@@ -200,10 +203,17 @@ impl DiagnosticTab {
 
     /// Collects the answers that arrived, and gives up on a reading that takes too long.
     fn poll(&mut self) {
-        let mut late = None;
+        // Several may answer at once: the one that was read last is the one to keep, whatever
+        // the order in which the readings were started.
+        let mut late: Option<MachineFacts> = None;
         self.abandoned.retain(|answer| match answer.try_recv() {
             Ok(facts) => {
-                late = Some(facts);
+                if late
+                    .as_ref()
+                    .is_none_or(|kept| kept.read_at < facts.read_at)
+                {
+                    late = Some(facts);
+                }
                 false
             }
             Err(e) => e == TryRecvError::Empty,

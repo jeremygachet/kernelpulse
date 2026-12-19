@@ -185,16 +185,16 @@ fn history_cap(state: CollectorState) -> Capability {
 /// Availability of every metric in `METRIC_KEYS`, in that order.
 pub fn capabilities(env: &PlatformEnv) -> Vec<Capability> {
     let cpu = (env.os == Os::Windows).then_some("not_supported_on_os");
-    // On Linux, what a program sees of the other users depends on its rights.
+    // On Linux, what a program sees of the other users depends on its rights: while the collector
+    // measures, what this program found says nothing, as for the disk activity. On Windows the
+    // tables and the consent records do not depend on administrator rights, and the collector
+    // runs as the same user: they are the same for both.
     let by_collector = env.os == Os::Linux && env.collector.measures();
-    let access = |metric, source| {
-        let source = match source {
-            Source::Complete | Source::Limited("needs_admin") if by_collector => {
-                Source::Limited("collector_own_rights")
-            }
-            other => other,
-        };
-        source_cap(metric, source)
+    let access = |metric, source| match source {
+        Source::Complete | Source::Limited("needs_admin") if by_collector => {
+            unknown(metric, "collector_own_rights")
+        }
+        other => source_cap(metric, other),
     };
     vec![
         cap("cpu.breakdown", cpu),
