@@ -126,15 +126,16 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared, period: &mut PeriodUi, env: &Env
         (tr!("process.plot.cpu"), cpu, Series::Cpu),
         (tr!("process.plot.memory"), mem, Series::Memory),
     ];
-    // The GPU is measured by the interface only: its curve covers what is in memory.
-    let gpu = g.history.gpu_points(now);
+    // The GPU is measured by the interface only: its curve covers what is in memory, and stops
+    // where it was not measured.
+    let gpu = period::with_holes(&g.history.gpu_points(now), env.system_every);
     if !gpu.is_empty() {
         series.push((tr!("process.plot.gpu"), gpu, Series::Gpu));
     }
     period::window_plot(
         ui,
         "sys_plot",
-        74.0,
+        64.0,
         series,
         (from - now, to - now),
         Some(100.0),
