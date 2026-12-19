@@ -11,6 +11,7 @@ use egui_extras::{Column, TableBuilder};
 
 use super::confirm::destructive_button;
 use super::help::{GeneralTopic, HelpTopic, TableTopic, help_icon};
+use super::period::{self, Env, Period, PeriodUi};
 use super::simple::IdentityProvider;
 use super::theme::{self, Level};
 use super::tour::{steps, tour_anchor};
@@ -21,6 +22,7 @@ use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
+use kernelpulse_core::history::curve::Sample;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Pid;
@@ -340,6 +342,48 @@ fn describe_rule(rule: &IgnoreRule) -> String {
     )
 }
 
+/// What the user did on the line of the period.
+#[derive(Default)]
+struct StockBar {
+    /// The period to take stock of, when the button was clicked.
+    report: Option<(f64, f64)>,
+    /// The retention settings were asked for.
+    open_retention: bool,
+}
+
+/// What the period selector needs, as the other tabs get it (the default period is a day).
+fn stock_inputs(app: &App) -> (Env, Vec<Sample>) {
+    let (now, mem_total, live) = app
+        .collector
+        .shared
+        .lock()
+        .map(|g| {
+            let system = &g.snapshot.system;
+            (
+                system.ts,
+                system.mem_total,
+                period::live_samples(&g.history),
+            )
+        })
+        .unwrap_or_default();
+    (Env::new(app, Period::Day, now, mem_total), live)
+}
+
+/// The period selector shared with the other tabs, and the "Take stock" button next to it.
+fn stock_bar(ui: &mut egui::Ui, period: &mut PeriodUi, env: &Env, live: &[Sample]) -> StockBar {
+    let open_retention = period.show(ui, env, live);
+    let window = period.window(env);
+    let clicked = ui
+        .add_enabled(env.now > 0.0, egui::Button::new(tr!("ai_report.button")))
+        .on_hover_text(tr!("ai_report.button.hover"))
+        .on_disabled_hover_text(tr!("ai_report.button.hover"))
+        .clicked();
+    StockBar {
+        report: clicked.then(|| window.range()),
+        open_retention,
+    }
+}
+
 pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let shared = app.collector.shared.clone();
     let (rows, now) = {
@@ -399,12 +443,15 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+    let (stock_env, stock_live) = stock_inputs(app);
+    let mut stock = StockBar::default();
     let checks = &mut app.problems;
     egui::CentralPanel::default().show(ui, |ui| {
         ui.heading(tr!("problems.title"));
         ui.label(RichText::new(tr!("problems.rules")).weak());
         ui.label(RichText::new(tr!("safety.footer")).weak());
         tour_anchor(ui, steps::ANCHOR_PROBLEMS);
+        stock = stock_bar(ui, &mut app.period, &stock_env, &stock_live);
         ui.separator();
         // Information alerts are hidden by default: a chip says how many there are.
         let info_count = rows
@@ -558,6 +605,13 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(pid) = analyze {
         app.ai.open(AiSubject::Process(pid));
+        app.tab = Tab::Ai;
+    }
+    if stock.open_retention {
+        app.tab = Tab::Settings;
+    }
+    if let Some((from, to)) = stock.report {
+        app.ai.open(AiSubject::Machine { from, to });
         app.tab = Tab::Ai;
     }
     if terminate.is_some() && app.pending.is_none() {

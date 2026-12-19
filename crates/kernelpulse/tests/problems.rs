@@ -517,7 +517,10 @@ fn take_stock_opens_the_machine_report_for_the_shared_period() {
 fn take_stock_follows_the_period_chosen_in_another_tab() {
     use kernelpulse::ui::period::Period;
     use kernelpulse_ai::subject::AiSubject;
-    let mut app = app_with(Lang::En, vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)]);
+    let mut app = app_with(
+        Lang::En,
+        vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)],
+    );
     app.period.choose(Period::ThreeHours);
     let mut harness = problems_harness(app);
     harness.get_by_label_contains("Take stock").click();

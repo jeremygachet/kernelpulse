@@ -44,6 +44,7 @@ use kernelpulse_ai::{
 };
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
 use kernelpulse_core::history::store::Store;
+use kernelpulse_core::history::summary::PeriodFacts;
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, SystemStats, now_ts};
 
@@ -244,6 +245,9 @@ pub struct AiUi {
     /// Pass of the interface that last drew the page, to notice that it was reopened.
     last_pass: u64,
     preparing: Option<Receiver<Option<Dossier>>>,
+    /// Raised when the dossier being made is not wanted any more, so that a long read of the
+    /// history stops instead of running to its end.
+    prepare_cancel: Arc<AtomicBool>,
     /// The process was gone before its dossier could be made.
     gone: bool,
     dossier: Option<Dossier>,
@@ -284,6 +288,7 @@ impl Default for AiUi {
             prepared_for: None,
             last_pass: 0,
             preparing: None,
+            prepare_cancel: Arc::new(AtomicBool::new(false)),
             gone: false,
             dossier: None,
             who: String::new(),
@@ -320,6 +325,8 @@ impl AiUi {
     pub fn reset_for_target(&mut self) {
         self.prepared_for.clone_from(&self.target);
         self.preparing = None;
+        self.prepare_cancel.store(true, Ordering::SeqCst);
+        self.prepare_cancel = Arc::new(AtomicBool::new(false));
         self.gone = false;
         self.dossier = None;
         self.who.clear();
@@ -593,14 +600,15 @@ impl AiUi {
             return;
         };
         if self.prepare_inline {
-            let dossier = prepare_dossier(shared, db_path, &subject);
+            let dossier = prepare_dossier(shared, db_path, &subject, &self.prepare_cancel);
             self.set_dossier(dossier);
             return;
         }
         let (shared, db_path, ctx) = (shared.clone(), db_path.to_path_buf(), ctx.clone());
+        let cancel = self.prepare_cancel.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(prepare_dossier(&shared, &db_path, &subject));
+            let _ = tx.send(prepare_dossier(&shared, &db_path, &subject, &cancel));
             ctx.request_repaint();
         });
         self.preparing = Some(rx);
@@ -780,8 +788,13 @@ fn subject_label(subject: &AiSubject, name: &str) -> String {
 }
 
 /// Makes the dossier of `subject`, or `None` when it is a process that is gone. Only a process
-/// needs the history and the live data; the others start from their own header.
-fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) -> Option<Dossier> {
+/// and the machine need the history; `cancel` stops the reading of the machine's one.
+fn prepare_dossier(
+    shared: &Mutex<Shared>,
+    db_path: &Path,
+    subject: &AiSubject,
+    cancel: &AtomicBool,
+) -> Option<Dossier> {
     let system_dossier = |name: String, build: &dyn Fn(&SystemStats) -> String| {
         // The lock is held only to copy the system figures: the builders of the later tasks read
         // the history, and a slow build must never stall the frame that shares this lock.
@@ -802,10 +815,34 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
         AiSubject::Alert(alert) => system_dossier(alert.name.clone(), &|system| {
             context_alert::build(&AlertInput { alert, system })
         }),
-        AiSubject::Machine { from, to } => system_dossier(String::new(), &|system| {
-            context_machine::build(&MachineInput::new(*from, *to, system))
-        }),
+        AiSubject::Machine { from, to } => {
+            let facts = machine_facts(db_path, (*from, *to), cancel);
+            system_dossier(String::new(), &|system| {
+                // The incidents, the usual ranges and the trends are given by the local analysis
+                // once it is wired in: until then the dossier says they are not computed.
+                let mut input = MachineInput::new(*from, *to, system);
+                input.zone = jiff::tz::TimeZone::system();
+                input.facts = facts.as_ref();
+                context_machine::build(&input)
+            })
+        }
     }
+}
+
+/// What the history says of `range`, read without the collector lock and without writing; `None`
+/// when there is no history, it cannot be read, or `cancel` was raised.
+fn machine_facts(db_path: &Path, range: (f64, f64), cancel: &AtomicBool) -> Option<PeriodFacts> {
+    if !db_path.exists() {
+        return None;
+    }
+    let store = Store::open_read_only(db_path)
+        .inspect_err(|e| log::warn!("cannot open the history for the report: {e}"))
+        .ok()?;
+    store
+        .period_facts(range, cancel)
+        .inspect_err(|e| log::warn!("cannot read the history for the report: {e}"))
+        .ok()
+        .flatten()
 }
 
 /// Makes the dossier of `pid`, or `None` when the process is gone. The history is read read-only
@@ -1235,4 +1272,45 @@ fn question_zone(ui: &mut egui::Ui, ai: &mut AiUi, can_send: bool, tokens: &str)
         .wrap(),
     );
     clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_another_subject_stops_the_dossier_being_made() {
+        let mut ai = AiUi::default();
+        ai.open(AiSubject::Machine { from: 0.0, to: 1.0 });
+        let flag = ai.prepare_cancel.clone();
+        assert!(!flag.load(Ordering::SeqCst));
+        ai.open(AiSubject::Program("a".into()));
+        assert!(
+            flag.load(Ordering::SeqCst),
+            "the old reading is told to stop"
+        );
+        assert!(
+            !ai.prepare_cancel.load(Ordering::SeqCst),
+            "the next one starts clean"
+        );
+    }
+
+    #[test]
+    fn a_report_that_nobody_waits_for_reads_no_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("history.sqlite3");
+        drop(Store::open(&db).unwrap());
+        let cancel = AtomicBool::new(false);
+        assert!(machine_facts(&db, (0.0, 3600.0), &cancel).is_some());
+        cancel.store(true, Ordering::SeqCst);
+        assert!(machine_facts(&db, (0.0, 3600.0), &cancel).is_none());
+        assert!(
+            machine_facts(
+                &dir.path().join("none"),
+                (0.0, 3600.0),
+                &AtomicBool::new(false)
+            )
+            .is_none()
+        );
+    }
 }
