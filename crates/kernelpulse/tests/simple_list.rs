@@ -22,6 +22,7 @@ use kernelpulse_core::actions::{
 };
 use kernelpulse_core::config::{Os, UiMode};
 use kernelpulse_core::history::store::Store;
+use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{AccessKind, AppAccess, ProcEvent, ProcEventKind, ProcInfo};
 
 fn simple_app() -> App {
@@ -980,6 +981,70 @@ fn the_current_values_are_shown_and_a_high_one_is_said() {
     assert!(cpu.iter().any(|l| !l.ends_with(" (high)")), "{cpu:?}");
     assert!(!labels(&harness, "Memory: ").is_empty());
     assert!(!labels(&harness, "Disk: ").is_empty());
+}
+
+/// Every text the last frame painted, with whether it was cut short with an ellipsis.
+fn painted_texts(harness: &Harness<'static, App>) -> Vec<(String, bool)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, bool)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push((text.galley.text().to_string(), text.galley.elided))
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+#[test]
+fn a_high_value_is_never_cut_short() {
+    for scale in [1.0, 1.25, 1.5] {
+        for (lang, disk, memory) in [(Lang::En, "123.4", "3.9"), (Lang::Fr, "123,4", "3,9")] {
+            let app = simple_app();
+            {
+                let mut settings = app.settings.write().expect("settings");
+                settings.text_scale = scale;
+                settings.language = Some(lang);
+            }
+            let mut app = app;
+            app.settings_draft.text_scale = scale;
+            app.set_language(Some(lang));
+            {
+                let mut shared = app.collector.shared.lock().expect("shared");
+                for p in &mut shared.snapshot.processes {
+                    if p.name == "cargo" {
+                        p.read_bps = 123.4 * 1_048_576.0;
+                        p.write_bps = 0.0;
+                        p.mem = 3 * 1_073_741_824 + 900_000_000;
+                    }
+                }
+            }
+            app.simple.sort = ListSort {
+                column: ListColumn::Disk,
+                desc: true,
+            };
+            let mut harness = run(app);
+            harness.set_size(egui::vec2(2600.0, 1000.0));
+            harness.run();
+            let shown = painted_texts(&harness);
+            for value in [disk, memory] {
+                let cut: Vec<_> = shown
+                    .iter()
+                    .filter(|(text, elided)| *elided && text.contains(value))
+                    .collect();
+                assert!(cut.is_empty(), "{value} cut at {scale}, {lang:?}: {cut:?}");
+                assert!(
+                    shown.iter().any(|(text, _)| text.contains(value)),
+                    "{value} is painted at {scale}, {lang:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
