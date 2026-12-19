@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use jiff::tz::TimeZone;
+use kernelpulse_core::access::access_of;
 use kernelpulse_core::history::store::StoredAnomaly;
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::insights::{Deviation, MIN_RELIABLE_MINUTES, Trend, UsualRange, compare};
@@ -21,8 +22,9 @@ pub struct ProgramInput<'a> {
     /// Every running instance of the program.
     pub instances: Vec<&'a ProcInfo>,
     pub extras: &'a SnapshotExtras,
-    /// Publisher and signature of the executable; `None` when it was not looked up.
-    pub identity: Option<&'a AppIdentity>,
+    /// Publisher and signature of each distinct file the instances run from (see
+    /// [`distinct_exes`]), in the same order; empty when they were not looked up.
+    pub identities: Vec<&'a AppIdentity>,
     /// Programs that started the instances, with how many instances each one started.
     pub parents: Vec<(String, usize)>,
     /// Starts of the program over the last 24 h; `None` when the history is unreadable.
@@ -73,6 +75,15 @@ const LEVELS: [Detail; 4] = [
     },
 ];
 
+/// The distinct files the instances run from, sorted. Instances that run from several files are
+/// not one program on disk: a look-alike must not borrow the identity of the genuine one.
+pub fn distinct_exes<'a>(instances: &[&'a ProcInfo]) -> Vec<&'a str> {
+    let mut exes: Vec<&str> = instances.iter().filter_map(|p| p.exe.as_deref()).collect();
+    exes.sort_unstable();
+    exes.dedup();
+    exes
+}
+
 /// The programs that started the instances of a program (other than itself), with how many
 /// instances each one started; the one that started most first.
 pub fn parent_roles(instances: &[&ProcInfo], all: &[ProcInfo]) -> Vec<(String, usize)> {
@@ -113,7 +124,7 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
     write_system(&mut o, i.system);
     let _ = writeln!(o, "## Program");
     let _ = writeln!(o, "- Name: {}", untrusted_block("program_name", i.name));
-    write_identity(&mut o, i.identity);
+    write_identities(&mut o, i);
     let _ = writeln!(o, "- Instances running: {}", i.instances.len());
     if !i.instances.is_empty() {
         write_instances(&mut o, i, detail);
@@ -164,11 +175,25 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
     o
 }
 
+/// Identity of the program: one block for one file, one per file (and a warning) for several.
+fn write_identities(o: &mut String, i: &ProgramInput) {
+    let files = distinct_exes(&i.instances).len();
+    if files > 1 {
+        let _ = writeln!(
+            o,
+            "- Warning: the instances run from {files} different files; the identity of each is given separately, none stands for the whole program"
+        );
+    }
+    for (n, id) in i.identities.iter().enumerate() {
+        if files > 1 {
+            let _ = writeln!(o, "- File {}:", n + 1);
+        }
+        write_identity(o, id);
+    }
+}
+
 /// Publisher and signature, as what the system can say (never a verdict).
-fn write_identity(o: &mut String, identity: Option<&AppIdentity>) {
-    let Some(id) = identity else {
-        return;
-    };
+fn write_identity(o: &mut String, id: &AppIdentity) {
     let _ = writeln!(
         o,
         "- Display name: {}",
@@ -295,15 +320,15 @@ fn write_measures(o: &mut String, i: &ProgramInput) {
             let _ = writeln!(o, "- Camera, microphone, location: not measured");
         }
         Some(all) => {
-            let mut kinds: Vec<&str> = all
+            let exes = distinct_exes(&i.instances);
+            if exes.is_empty() {
+                // Without a file there is nothing to match the records with: not "nothing seen".
+                let _ = writeln!(o, "- Camera, microphone, location: not measured");
+                return;
+            }
+            let mut kinds: Vec<&str> = exes
                 .iter()
-                .filter(|a| {
-                    i.instances.iter().any(|p| {
-                        p.exe
-                            .as_deref()
-                            .is_some_and(|e| e.eq_ignore_ascii_case(&a.app))
-                    })
-                })
+                .flat_map(|exe| access_of(all, exe))
                 .map(|a| match a.kind {
                     AccessKind::Camera => "camera",
                     AccessKind::Microphone => "microphone",
@@ -447,7 +472,7 @@ mod tests {
             system: sys,
             instances: procs.iter().collect(),
             extras,
-            identity: None,
+            identities: vec![],
             parents: vec![],
             starts_24h: None,
             past_anomalies: vec![],
@@ -602,7 +627,7 @@ mod tests {
             impersonation: None,
         };
         let mut i = input(&procs, &sys, &extras, &tz);
-        i.identity = Some(&identity);
+        i.identities = vec![&identity];
         let d = build(&i);
         assert!(
             d.contains("- Publisher: <<<UNTRUSTED_DATA kind=publisher>>> Google < < <LLC "),
@@ -610,6 +635,41 @@ mod tests {
         );
         assert!(d.contains("- Signature: verified"), "{d}");
         assert!(!d.contains("Google <<<LLC"), "{d}");
+    }
+
+    #[test]
+    fn instances_from_several_files_do_not_share_one_identity() {
+        let mut other = proc_(2, 5, 1.0);
+        other.exe = Some("C:\\Temp\\chrome.exe".into());
+        let procs = vec![proc_(1, 10, 1.0), other];
+        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let genuine = AppIdentity {
+            display_name: "Chrome".into(),
+            publisher: Some("Google".into()),
+            signature: Signature::Verified {
+                signer: "Google LLC".into(),
+            },
+            description: None,
+            icon_key: None,
+            package: None,
+            impersonation: None,
+        };
+        let fake = AppIdentity {
+            signature: Signature::Unsigned,
+            publisher: None,
+            ..genuine.clone()
+        };
+        let mut i = input(&procs, &sys, &extras, &tz);
+        i.identities = vec![&fake, &genuine];
+        let d = build(&i);
+        assert!(d.contains("run from 2 different files"), "{d}");
+        assert!(d.contains("- File 1:"), "{d}");
+        assert!(d.contains("- File 2:"), "{d}");
+        assert!(d.contains("Signature: none (unsigned)"), "{d}");
+        // One file: no such line.
+        let single = vec![proc_(1, 10, 1.0), proc_(2, 5, 1.0)];
+        let d = build(&input(&single, &sys, &extras, &tz));
+        assert!(!d.contains("different files"), "{d}");
     }
 
     #[test]

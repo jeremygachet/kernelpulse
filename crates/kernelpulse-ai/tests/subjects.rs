@@ -136,7 +136,7 @@ fn hostile_parent_and_publisher_cannot_forge_a_marker() {
         nice: None,
     }];
     let text = context_program::build(&ProgramInput {
-        identity: Some(&identity),
+        identities: vec![&identity],
         parents: vec![(hostile, 1)],
         instances: procs.iter().collect(),
         ..program_input("firefox.exe", &sys, &TimeZone::UTC)
@@ -156,7 +156,7 @@ fn program_input<'a>(name: &'a str, system: &'a SystemStats, tz: &'a TimeZone) -
         system,
         instances: vec![],
         extras: &EXTRAS,
-        identity: None,
+        identities: vec![],
         parents: vec![],
         starts_24h: None,
         past_anomalies: vec![],

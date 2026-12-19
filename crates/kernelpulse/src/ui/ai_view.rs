@@ -46,7 +46,7 @@ use kernelpulse_ai::{
 };
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
 use kernelpulse_core::history::store::Store;
-use kernelpulse_core::identity::Identifier;
+use kernelpulse_core::identity::{AppIdentity, Identifier};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, ProcInfo, SystemStats, now_ts};
 
@@ -813,6 +813,9 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
     }
 }
 
+/// Files of a program whose identity is looked up for its dossier (each is a signature check).
+const IDENTIFIED_FILES: usize = 3;
+
 /// Makes the dossier of the program `name`: every instance that runs now, what the history knows
 /// of it, and who publishes it. The history is read without the collector lock and the identity
 /// (a signature check, which can be slow) is looked up after the lock is released: the lock is
@@ -842,19 +845,20 @@ fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option
             parents,
         )
     };
-    let heaviest = instances
-        .iter()
-        .filter(|p| p.exe.is_some())
-        .max_by_key(|p| p.mem);
-    let identity = heaviest
-        .and_then(|p| p.exe.as_deref())
-        .map(|exe| Identifier::system().identify(Path::new(exe), Lang::En));
+    // One identity per distinct file, at most `IDENTIFIED_FILES`: a look-alike that runs next to
+    // the genuine program must not borrow its signature.
+    let refs: Vec<&ProcInfo> = instances.iter().collect();
+    let identities: Vec<AppIdentity> = context_program::distinct_exes(&refs)
+        .into_iter()
+        .take(IDENTIFIED_FILES)
+        .map(|exe| Identifier::system().identify(Path::new(exe), Lang::En))
+        .collect();
     let text = context_program::build(&ProgramInput {
         name,
         system: &system,
         instances: instances.iter().collect(),
         extras: &extras,
-        identity: identity.as_ref(),
+        identities: identities.iter().collect(),
         parents,
         starts_24h: starts,
         past_anomalies: past,
