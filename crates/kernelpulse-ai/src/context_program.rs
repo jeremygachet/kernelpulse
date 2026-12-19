@@ -4,11 +4,14 @@ use std::fmt::Write as _;
 
 use jiff::tz::TimeZone;
 use kernelpulse_core::history::store::StoredAnomaly;
-use kernelpulse_core::identity::AppIdentity;
-use kernelpulse_core::insights::{Trend, UsualRange};
-use kernelpulse_core::model::{ProcInfo, SnapshotExtras, SystemStats};
+use kernelpulse_core::identity::{AppIdentity, Signature};
+use kernelpulse_core::insights::{Deviation, MIN_RELIABLE_MINUTES, Trend, UsualRange, compare};
+use kernelpulse_core::model::{AccessKind, ProcInfo, SnapshotExtras, SystemStats};
 
-use crate::context::{untrusted_block, write_system};
+use crate::context::{
+    command_line_block, fmt_bytes_en, stored_kind_en, stored_severity_en, untrusted_block,
+    when_local, write_system,
+};
 
 /// What the dossier of a program is made from.
 pub struct ProgramInput<'a> {
@@ -32,14 +35,366 @@ pub struct ProgramInput<'a> {
     pub tz: &'a TimeZone,
 }
 
-/// The dossier: its title, the system, and the program as data.
+/// Longest dossier, in characters: about 3 000 tokens at four characters each.
+const MAX_CHARS: usize = 12_000;
+/// Instances listed one by one, the heaviest first.
+const LISTED_INSTANCES: usize = 5;
+/// Past anomalies listed.
+const LISTED_ANOMALIES: usize = 10;
+
+/// How much of the dossier is written out; the levels are tried from the fullest down.
+#[derive(Clone, Copy)]
+struct Detail {
+    instances: usize,
+    command_lines: bool,
+    anomalies: usize,
+}
+
+const LEVELS: [Detail; 4] = [
+    Detail {
+        instances: LISTED_INSTANCES,
+        command_lines: true,
+        anomalies: LISTED_ANOMALIES,
+    },
+    Detail {
+        instances: LISTED_INSTANCES,
+        command_lines: false,
+        anomalies: LISTED_ANOMALIES,
+    },
+    Detail {
+        instances: 0,
+        command_lines: false,
+        anomalies: 3,
+    },
+    Detail {
+        instances: 0,
+        command_lines: false,
+        anomalies: 0,
+    },
+];
+
+/// The programs that started the instances of a program (other than itself), with how many
+/// instances each one started; the one that started most first.
+pub fn parent_roles(instances: &[&ProcInfo], all: &[ProcInfo]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for parent in instances
+        .iter()
+        .filter_map(|p| p.ppid)
+        .filter_map(|pp| all.iter().find(|x| x.pid == pp))
+    {
+        if instances.first().is_some_and(|f| f.name == parent.name) {
+            continue;
+        }
+        match counts.iter_mut().find(|(n, _)| *n == parent.name) {
+            Some((_, c)) => *c += 1,
+            None => counts.push((parent.name.clone(), 1)),
+        }
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    counts
+}
+
+/// The dossier: its title, the system, and the program as data. Kept under about 3 000 tokens:
+/// when the full text is longer, the instances are summed up instead of listed.
 pub fn build(i: &ProgramInput) -> String {
+    let mut text = String::new();
+    for level in LEVELS {
+        text = render(i, level);
+        if text.chars().count() <= MAX_CHARS {
+            break;
+        }
+    }
+    text
+}
+
+fn render(i: &ProgramInput, detail: Detail) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "# Program dossier\n");
     write_system(&mut o, i.system);
     let _ = writeln!(o, "## Program");
     let _ = writeln!(o, "- Name: {}", untrusted_block("program_name", i.name));
+    write_identity(&mut o, i.identity);
+    let _ = writeln!(o, "- Instances running: {}", i.instances.len());
+    if !i.instances.is_empty() {
+        write_instances(&mut o, i, detail);
+        write_measures(&mut o, i);
+    }
+    let _ = writeln!(o);
+    write_usual(&mut o, i);
+    let _ = writeln!(o, "## Activity");
+    match i.starts_24h {
+        Some(n) => {
+            let _ = writeln!(o, "- Starts over 24 h: {n}");
+        }
+        None => {
+            let _ = writeln!(o, "- Starts over 24 h: not available");
+        }
+    }
+    if i.parents.is_empty() {
+        let _ = writeln!(o, "- Started by: no other program\n");
+    } else {
+        for (name, n) in &i.parents {
+            let _ = writeln!(
+                o,
+                "- Started by: {} ({n} instance{})",
+                untrusted_block("parent_name", name),
+                if *n == 1 { "" } else { "s" }
+            );
+        }
+        let _ = writeln!(o);
+    }
+    let _ = writeln!(o, "## Past anomalies (heuristics)");
+    if i.past_anomalies.is_empty() {
+        let _ = writeln!(o, "- None");
+    }
+    for a in i.past_anomalies.iter().take(detail.anomalies) {
+        let _ = writeln!(
+            o,
+            "- [{}] {} - {}: {}",
+            when_local(a.ts, i.tz),
+            stored_severity_en(&a.severity),
+            stored_kind_en(&a.kind),
+            untrusted_block("anomaly_message", &a.message)
+        );
+    }
+    let hidden = i.past_anomalies.len().saturating_sub(detail.anomalies);
+    if hidden > 0 && !i.past_anomalies.is_empty() {
+        let _ = writeln!(o, "- {hidden} more not listed");
+    }
     o
+}
+
+/// Publisher and signature, as what the system can say (never a verdict).
+fn write_identity(o: &mut String, identity: Option<&AppIdentity>) {
+    let Some(id) = identity else {
+        return;
+    };
+    let _ = writeln!(
+        o,
+        "- Display name: {}",
+        untrusted_block("display_name", &id.display_name)
+    );
+    match &id.publisher {
+        Some(p) => {
+            let _ = writeln!(o, "- Publisher: {}", untrusted_block("publisher", p));
+        }
+        None => {
+            let _ = writeln!(o, "- Publisher: unknown");
+        }
+    }
+    match &id.signature {
+        Signature::Verified { signer } => {
+            let _ = writeln!(
+                o,
+                "- Signature: verified, signer {}",
+                untrusted_block("signer", signer)
+            );
+        }
+        Signature::Unsigned => {
+            let _ = writeln!(o, "- Signature: none (unsigned)");
+        }
+        Signature::Packaged { manager } => {
+            let _ = writeln!(
+                o,
+                "- Signature: installed by a package manager ({})",
+                untrusted_block("package_manager", manager)
+            );
+        }
+        Signature::Unknown => {
+            let _ = writeln!(o, "- Signature: could not be determined");
+        }
+    }
+    if let Some(imp) = &id.impersonation {
+        let _ = writeln!(
+            o,
+            "- Warning: the name is the one of the system program {}, but its path or signer is not",
+            untrusted_block("claimed_name", &imp.claimed)
+        );
+    }
+}
+
+/// Totals, then the heaviest instances; the rest is summed up.
+fn write_instances(o: &mut String, i: &ProgramInput, detail: Detail) {
+    let mut sorted: Vec<&ProcInfo> = i.instances.clone();
+    sorted.sort_by(|a, b| b.mem.cmp(&a.mem).then_with(|| a.pid.cmp(&b.pid)));
+    let _ = writeln!(
+        o,
+        "- Total memory: {}",
+        fmt_bytes_en(sorted.iter().map(|p| p.mem).sum())
+    );
+    let _ = writeln!(
+        o,
+        "- Total CPU: {:.1} % of one core",
+        sorted.iter().map(|p| p.cpu).sum::<f32>()
+    );
+    let listed = detail.instances.min(sorted.len());
+    if listed > 0 {
+        let _ = writeln!(o, "- Heaviest instances (by memory):");
+    }
+    for p in &sorted[..listed] {
+        let _ = write!(
+            o,
+            "  - PID {}, CPU {:.1} %, memory {}",
+            p.pid,
+            p.cpu,
+            fmt_bytes_en(p.mem)
+        );
+        if detail.command_lines {
+            let _ = write!(o, ", command line {}", command_line_block(p));
+        }
+        let _ = writeln!(o);
+    }
+    let rest = &sorted[listed..];
+    if !rest.is_empty() {
+        let _ = writeln!(
+            o,
+            "- {} other instances, together {} and {:.1} % CPU",
+            rest.len(),
+            fmt_bytes_en(rest.iter().map(|p| p.mem).sum()),
+            rest.iter().map(|p| p.cpu).sum::<f32>()
+        );
+    }
+}
+
+/// GPU, connections and protected-device use: only what was measured, never a zero for a
+/// missing source.
+fn write_measures(o: &mut String, i: &ProgramInput) {
+    let pids = || i.instances.iter().map(|p| p.pid);
+    match i.extras.gpu.as_ref().and_then(|g| g.of_group(pids())) {
+        Some(g) => {
+            let _ = writeln!(
+                o,
+                "- GPU: {}{:.1} %",
+                if g.partial { "at least " } else { "" },
+                g.pct
+            );
+        }
+        None => {
+            let _ = writeln!(o, "- GPU: not measured");
+        }
+    }
+    let known: Vec<u32> = pids()
+        .filter_map(|pid| i.extras.connections_of(pid))
+        .collect();
+    if known.is_empty() {
+        let _ = writeln!(o, "- Network connections: not measured");
+    } else {
+        let _ = writeln!(
+            o,
+            "- Network connections: {}{}",
+            if known.len() < i.instances.len() {
+                "at least "
+            } else {
+                ""
+            },
+            known.iter().sum::<u32>()
+        );
+    }
+    match &i.extras.access {
+        None => {
+            let _ = writeln!(o, "- Camera, microphone, location: not measured");
+        }
+        Some(all) => {
+            let mut kinds: Vec<&str> = all
+                .iter()
+                .filter(|a| {
+                    i.instances.iter().any(|p| {
+                        p.exe
+                            .as_deref()
+                            .is_some_and(|e| e.eq_ignore_ascii_case(&a.app))
+                    })
+                })
+                .map(|a| match a.kind {
+                    AccessKind::Camera => "camera",
+                    AccessKind::Microphone => "microphone",
+                    AccessKind::Location => "location",
+                })
+                .collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            if kinds.is_empty() {
+                let _ = writeln!(o, "- Camera, microphone, location: no recent use");
+            } else {
+                let _ = writeln!(
+                    o,
+                    "- Camera, microphone, location: recent use of {}",
+                    kinds.join(", ")
+                );
+            }
+        }
+    }
+}
+
+/// The comparison with what is usual for the program, and the memory trend.
+fn write_usual(o: &mut String, i: &ProgramInput) {
+    let _ = writeln!(o, "## Compared with usual (local statistics)");
+    match &i.usual {
+        None => {
+            let _ = writeln!(o, "- Usual range: not available");
+        }
+        Some(r) if r.minutes < MIN_RELIABLE_MINUTES => {
+            let _ = writeln!(o, "- Usual range: not enough history to say");
+        }
+        Some(r) => {
+            let _ = writeln!(
+                o,
+                "- Usual range over {} days: CPU median {:.1} %, 95th percentile {:.1} %; memory median {}, 95th percentile {}, maximum {}; {} to {} instances",
+                r.days,
+                r.cpu_p50,
+                r.cpu_p95,
+                fmt_bytes_en(r.mem_p50),
+                fmt_bytes_en(r.mem_p95),
+                fmt_bytes_en(r.mem_max),
+                r.instances_p50,
+                r.instances_p95
+            );
+            if i.instances.is_empty() {
+                let _ = writeln!(o, "- Now: not running");
+            } else {
+                let cpu = i.instances.iter().map(|p| p.cpu).sum();
+                let mem = i.instances.iter().map(|p| p.mem).sum();
+                let now = compare(r, cpu, mem, i.instances.len() as u32);
+                let _ = writeln!(o, "- Now: {}", deviation_en(now));
+            }
+        }
+    }
+    match &i.trend {
+        None => {
+            let _ = writeln!(
+                o,
+                "- Memory trend: not available (needs 3 days of history)\n"
+            );
+        }
+        Some(t) => {
+            let _ = writeln!(
+                o,
+                "- Memory trend: {}{} per day over {} days (fit quality {:.2})\n",
+                if t.mem_bytes_per_day < 0.0 { "-" } else { "+" },
+                fmt_bytes_en(t.mem_bytes_per_day.abs() as u64),
+                t.days,
+                t.r2
+            );
+        }
+    }
+}
+
+fn deviation_en(d: Deviation) -> String {
+    match d {
+        Deviation::Unknown => "not enough history to say".into(),
+        Deviation::WithinUsual => "within the usual range".into(),
+        Deviation::Above {
+            cpu_ratio,
+            mem_ratio,
+        } => format!(
+            "above the usual range (CPU {cpu_ratio:.1} times, memory {mem_ratio:.1} times the usual upper bound)"
+        ),
+        Deviation::FarAbove {
+            cpu_ratio,
+            mem_ratio,
+        } => format!(
+            "far above the usual range (CPU {cpu_ratio:.1} times, memory {mem_ratio:.1} times the usual upper bound)"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -118,7 +473,9 @@ mod tests {
 
     #[test]
     fn totals_and_heaviest_instances() {
-        let procs: Vec<ProcInfo> = (1..=8).map(|n| proc_(n, 100 * n as u64, n as f32)).collect();
+        let procs: Vec<ProcInfo> = (1..=8)
+            .map(|n| proc_(n, 100 * n as u64, n as f32))
+            .collect();
         let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
         let d = build(&input(&procs, &sys, &extras, &tz));
         assert!(d.contains("- Instances running: 8"), "{d}");
@@ -149,7 +506,10 @@ mod tests {
         let d = build(&input(&procs, &sys, &none, &tz));
         assert!(d.contains("- GPU: not measured"), "{d}");
         assert!(d.contains("- Network connections: not measured"), "{d}");
-        assert!(d.contains("- Camera, microphone, location: not measured"), "{d}");
+        assert!(
+            d.contains("- Camera, microphone, location: not measured"),
+            "{d}"
+        );
 
         let measured = SnapshotExtras {
             gpu: Some(GpuUsage {
@@ -164,7 +524,10 @@ mod tests {
         let d = build(&input(&procs, &sys, &measured, &tz));
         assert!(d.contains("- GPU: 12.5 %"), "{d}");
         assert!(d.contains("- Network connections: 4"), "{d}");
-        assert!(d.contains("- Camera, microphone, location: no recent use"), "{d}");
+        assert!(
+            d.contains("- Camera, microphone, location: no recent use"),
+            "{d}"
+        );
     }
 
     #[test]
@@ -185,7 +548,10 @@ mod tests {
         let mut i = input(&procs, &sys, &extras, &tz);
         i.identity = Some(&identity);
         let d = build(&i);
-        assert!(d.contains("- Publisher: <<<UNTRUSTED_DATA kind=publisher>>> Google < < <LLC "), "{d}");
+        assert!(
+            d.contains("- Publisher: <<<UNTRUSTED_DATA kind=publisher>>> Google < < <LLC "),
+            "{d}"
+        );
         assert!(d.contains("- Signature: verified"), "{d}");
         assert!(!d.contains("Google <<<LLC"), "{d}");
     }
@@ -235,7 +601,10 @@ mod tests {
         let d = build(&i);
         assert!(d.contains("- Starts over 24 h: 14"), "{d}");
         assert!(d.contains("kind=parent_name>>> explorer.exe"), "{d}");
-        assert!(d.contains("- [2026-12-18 14:03 (UTC+01:00)] Warning - Probable memory leak"), "{d}");
+        assert!(
+            d.contains("- [2026-12-18 14:03 (UTC+01:00)] Warning - Probable memory leak"),
+            "{d}"
+        );
         assert!(!d.contains("UTC)"), "{d}");
     }
 

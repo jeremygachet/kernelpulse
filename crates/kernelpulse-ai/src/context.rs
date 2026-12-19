@@ -313,8 +313,18 @@ pub fn system_zone() -> TimeZone {
 
 /// A moment as it is written in a dossier: local time of `tz`, to the minute, with its offset
 /// from UTC (`2026-12-18 14:03 (UTC+01:00)`); empty for a timestamp no calendar can hold.
-pub(crate) fn when_local(_ts: f64, _tz: &TimeZone) -> String {
-    String::new()
+pub(crate) fn when_local(ts: f64, tz: &TimeZone) -> String {
+    let Ok(t) = jiff::Timestamp::from_second(ts as i64) else {
+        return String::new();
+    };
+    let secs = tz.to_offset(t).seconds();
+    let (sign, abs) = if secs < 0 { ('-', -secs) } else { ('+', secs) };
+    format!(
+        "{} (UTC{sign}{:02}:{:02})",
+        tz.to_datetime(t).strftime("%Y-%m-%d %H:%M"),
+        abs / 3600,
+        abs % 3600 / 60
+    )
 }
 
 pub(crate) fn when_utc(ts: f64) -> String {
@@ -459,7 +469,7 @@ pub fn build(i: &ContextInput) -> String {
         );
     }
     for a in i.past_anomalies.iter().take(10) {
-        let when = when_utc(a.ts);
+        let when = when_local(a.ts, i.tz);
         let _ = writeln!(
             o,
             "- [past {when}] {} - {}: {}",

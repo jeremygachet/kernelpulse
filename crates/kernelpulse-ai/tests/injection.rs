@@ -62,6 +62,7 @@ fn dossier(name: &str, arg: &str, anomaly_message: &str) -> String {
         message: anomaly_message.into(),
     };
     build(&ContextInput {
+        tz: &jiff::tz::TimeZone::UTC,
         proc_: &target,
         parent: Some(&parent),
         children: vec![&child],
