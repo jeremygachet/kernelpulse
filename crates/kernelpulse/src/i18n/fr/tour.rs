@@ -75,7 +75,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.step.table.title", "Le tableau des processus"),
     (
         "tour.step.timeline.body",
-        "Un graphique de la dernière heure : à quel point l'ordinateur était sollicité, et quand. Pointez-le pour voir quelle application en a le plus utilisé à ce moment.",
+        "Un graphique de la période que vous choisissez (une heure au départ) : à quel point l'ordinateur était sollicité, et quand. Pointez-le pour voir quelle application en a le plus utilisé à ce moment.",
     ),
     ("tour.step.timeline.title", "La ligne de temps"),
     (

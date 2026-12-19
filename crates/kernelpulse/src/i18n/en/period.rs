@@ -19,7 +19,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("period.overview", "Displayed window: {window}"),
     (
         "period.overview_hint",
-        "Drag the window to move it, or one of its edges to resize it. With the keyboard: left and right move it, up and down resize it, End goes back to now.",
+        "Drag the window to move it, or one of its edges to resize it. With the keyboard: left and right move it, Page up and Page down move it by its own length, up and down resize it, Home goes to the start of the history shown and End back to now.",
     ),
     ("period.per_hour", "averages per hour"),
     ("period.per_minute", "averages per minute"),

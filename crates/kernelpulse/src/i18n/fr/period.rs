@@ -19,7 +19,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("period.overview", "Fenêtre affichée : {window}"),
     (
         "period.overview_hint",
-        "Faites glisser la fenêtre pour la déplacer, ou l'un de ses bords pour la redimensionner. Au clavier : gauche et droite la déplacent, haut et bas la redimensionnent, Fin revient à maintenant.",
+        "Faites glisser la fenêtre pour la déplacer, ou l'un de ses bords pour la redimensionner. Au clavier : gauche et droite la déplacent, Page précédente et Page suivante la déplacent de sa longueur, haut et bas la redimensionnent, Début va au début de l'historique affiché et Fin revient à maintenant.",
     ),
     ("period.per_hour", "moyennes par heure"),
     ("period.per_minute", "moyennes par minute"),
