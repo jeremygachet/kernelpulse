@@ -377,6 +377,8 @@ type Opened = Arc<Mutex<Vec<PathBuf>>>;
 struct Recorder {
     priorities: PriorityCalls,
     opened: Opened,
+    /// Every process is gone by the time its priority is changed.
+    gone: bool,
 }
 
 impl ActionRunner for Recorder {
@@ -394,7 +396,11 @@ impl ActionRunner for Recorder {
             .lock()
             .expect("calls")
             .push((target.pid, nice));
-        Ok(())
+        if self.gone {
+            Err(ActionError::ProcessGone)
+        } else {
+            Ok(())
+        }
     }
     fn open_location(&self, exe: &Path) -> bool {
         self.opened.lock().expect("calls").push(exe.to_path_buf());
@@ -625,6 +631,69 @@ fn the_priority_reaches_every_instance() {
     let expected: Vec<(u32, i32)> = pids.into_iter().map(|pid| (pid, 10)).collect();
     assert_eq!(calls, expected);
     harness.get_by_label_contains(&format!("Priority of {name}: lower"));
+}
+
+/// Opens the priority menu of cargo, lets `change` alter what the system reports, then picks
+/// "Lower". Returns what the recorder was asked and what the status bar says.
+fn lower_cargo_after(
+    recorder: Recorder,
+    change: impl FnOnce(&mut Vec<ProcInfo>),
+) -> (Vec<(u32, i32)>, (String, bool)) {
+    let mut app = simple_app();
+    app.set_action_runner(Box::new(recorder.clone()));
+    let mut harness = run(app);
+    harness.set_size(egui::vec2(1440.0, 1000.0));
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Actions for cargo")
+        .click();
+    harness.run();
+    harness.get_by_label_contains("Priority").click();
+    harness.run();
+    change(
+        &mut harness
+            .state()
+            .collector
+            .shared
+            .lock()
+            .expect("shared")
+            .snapshot
+            .processes,
+    );
+    harness.get_by_label("Lower").click();
+    harness.run();
+    let calls = recorder.priorities.lock().expect("calls").clone();
+    let (text, is_error, _) = harness.state().status.clone().expect("a message");
+    (calls, (text, is_error))
+}
+
+#[test]
+fn the_priority_of_a_program_that_ended_is_not_reported_as_changed() {
+    let (calls, (text, is_error)) = lower_cargo_after(Recorder::default(), |processes| {
+        processes.retain(|p| p.name != "cargo");
+    });
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(is_error && text.contains("has ended"), "{text:?}");
+    let (calls, (text, is_error)) = lower_cargo_after(
+        Recorder {
+            gone: true,
+            ..Default::default()
+        },
+        |_| {},
+    );
+    assert!(!calls.is_empty());
+    assert!(is_error && text.contains("has ended"), "{text:?}");
+}
+
+#[test]
+fn a_reused_pid_never_gets_the_priority() {
+    let (calls, (text, _)) = lower_cargo_after(Recorder::default(), |processes| {
+        for p in processes.iter_mut().filter(|p| p.name == "cargo") {
+            p.start_time += 1;
+        }
+    });
+    assert!(calls.is_empty(), "{calls:?}");
+    assert!(text.contains("has ended"), "{text:?}");
 }
 
 #[test]

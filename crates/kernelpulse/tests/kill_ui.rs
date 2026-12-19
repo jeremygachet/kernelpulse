@@ -303,7 +303,10 @@ fn enter_without_focus_still_confirms() {
         pending(801, "firefox", Action::Terminate, Scope::Single),
     );
     // The window opens on Cancel: the user clicked elsewhere, so nothing has the focus.
-    let focused = harness.ctx.memory(|m| m.focused()).expect("Cancel is focused");
+    let focused = harness
+        .ctx
+        .memory(|m| m.focused())
+        .expect("Cancel is focused");
     harness.ctx.memory_mut(|m| m.surrender_focus(focused));
     harness.run();
     harness.key_press(Key::Enter);
