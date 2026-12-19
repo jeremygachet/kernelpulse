@@ -1007,3 +1007,44 @@ fn a_blank_that_the_retention_causes_is_explained() {
     h.run();
     assert!(!has_label(&h, "Programs are only kept for"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// The texts of the interface
+
+#[test]
+fn the_texts_do_not_say_the_timeline_is_the_last_hour() {
+    use kernelpulse::i18n::lookup;
+    use kernelpulse_core::lang::Lang;
+    for (lang, stale) in [
+        (Lang::En, ["last hour", "whole hour"]),
+        (Lang::Fr, ["dernière heure", "heure entière"]),
+    ] {
+        for key in ["help_simple.timeline.body", "tour.step.timeline.body"] {
+            let text = lookup(lang, key).expect(key);
+            for old in stale {
+                assert!(!text.contains(old), "{lang:?} {key}: {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_hint_of_the_band_lists_every_key() {
+    use kernelpulse::i18n::lookup;
+    use kernelpulse_core::lang::Lang;
+    for (lang, keys) in [
+        (Lang::En, ["Page up", "Page down", "Home", "End"]),
+        (
+            Lang::Fr,
+            ["Page précédente", "Page suivante", "Début", "Fin"],
+        ),
+    ] {
+        let hint = lookup(lang, "period.overview_hint").expect("the hint");
+        for key in keys {
+            assert!(
+                hint.contains(key),
+                "{lang:?}: {key} is missing from: {hint}"
+            );
+        }
+    }
+}
