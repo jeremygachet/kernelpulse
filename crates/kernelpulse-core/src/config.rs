@@ -979,6 +979,19 @@ fn settings_text(bytes: &[u8]) -> Result<&str, String> {
     std::str::from_utf8(bytes).map_err(|e| format!("the text is not valid: {e}"))
 }
 
+/// A save of settings that were never read was refused: the file can be read now, so it holds
+/// the user's settings, and the defaults in memory are not written over it.
+#[derive(Debug)]
+pub struct SettingsFileReadable;
+
+impl std::fmt::Display for SettingsFileReadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the settings file can be read again, so it was not replaced")
+    }
+}
+
+impl std::error::Error for SettingsFileReadable {}
+
 /// What a save keeps of the file it replaces.
 #[derive(Clone, Copy)]
 enum Keep {
