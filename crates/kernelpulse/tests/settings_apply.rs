@@ -7,11 +7,11 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Key, Vec2, vec2};
+use eframe::egui::{self, Key, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 use kernelpulse::ui::{App, Tab, icons};
@@ -477,6 +477,95 @@ fn a_pending_write_is_finished_when_the_window_closes() {
     );
 }
 
+/// The collector of a [`Journal`] that is slow to answer: it notes that it was told when the call
+/// starts, and "told" when the call ends, which is `hold` later or when `release` is set.
+struct SlowRunner {
+    journal: Arc<Journal>,
+    hold: Duration,
+    release: Arc<AtomicBool>,
+}
+
+impl MaintenanceRunner for SlowRunner {
+    fn run_now(&self) -> anyhow::Result<MaintenanceReport> {
+        Ok(MaintenanceReport::default())
+    }
+
+    fn reload_settings(&self) -> anyhow::Result<()> {
+        self.journal.lines.lock().unwrap().push("reload".into());
+        let start = Instant::now();
+        while start.elapsed() < self.hold && !self.release.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.journal.lines.lock().unwrap().push("told".into());
+        Ok(())
+    }
+}
+
+/// The settings page with an instant writer and a collector that answers after `hold`.
+fn open_with_slow_collector(
+    hold: Duration,
+) -> (Harness<'static, App>, Arc<Journal>, Arc<AtomicBool>) {
+    let mut app = common::test_app(None);
+    let journal = Arc::new(Journal::default());
+    let release = Arc::new(AtomicBool::new(false));
+    app.maintenance = Arc::new(SlowRunner {
+        journal: journal.clone(),
+        hold,
+        release: release.clone(),
+    });
+    let j = journal.clone();
+    app.set_settings_writer(move |s: &Settings| {
+        j.lines.lock().unwrap().push(format!("write {:?}", s.theme));
+        Ok(())
+    });
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+    (h, journal, release)
+}
+
+/// A collector that does not answer holds nothing back: the next change is written at once, and
+/// closing the window does not wait for the collector (it gives it a second, not the ten
+/// seconds of a write).
+#[test]
+fn a_collector_that_does_not_answer_does_not_hold_the_writes_back() {
+    let (mut h, journal, release) = open_with_slow_collector(Duration::from_secs(30));
+    h.get_by_label("Light").click();
+    h.run();
+    settle(&mut h, "the first change is written and told", |_| {
+        journal.lines() == ["write Light", "reload"]
+    });
+    // The collector is still busy with the first change.
+    h.get_by_label("Dark").click();
+    h.run();
+    settle(&mut h, "the second change is written", |_| {
+        journal.lines().contains(&"write Dark".to_string())
+    });
+    let start = Instant::now();
+    drop(h);
+    let waited = start.elapsed();
+    release.store(true, Ordering::SeqCst);
+    assert!(
+        waited < Duration::from_secs(4),
+        "closing waited {waited:?} for the collector"
+    );
+    assert!(
+        journal.lines().contains(&"write Dark".to_string()),
+        "{:?}",
+        journal.lines()
+    );
+}
+
+/// The collector is told of a change made just before the window closes, when it answers soon.
+#[test]
+fn closing_the_window_lets_the_collector_hear_a_last_change() {
+    let (mut h, journal, _release) = open_with_slow_collector(Duration::from_millis(500));
+    h.get_by_label("Light").click();
+    h.run();
+    drop(h);
+    assert_eq!(journal.lines(), ["write Light", "reload", "told"]);
+}
+
 /// A write that fails is said until it is done, and "Retry" does it again.
 #[test]
 fn a_failed_write_stays_said_and_can_be_retried() {
@@ -607,6 +696,41 @@ fn a_drag_after_typing_applies_both() {
     let retention = live(&h).retention;
     assert_eq!(retention.events_days, 90);
     assert!(retention.anomalies_days > 90, "the drag was not applied");
+}
+
+/// Types in the field and presses `key` in the same frame: a slow frame holds both.
+fn type_and_press_in_one_frame(h: &mut Harness<'static, App>, text: &str, key: Key) {
+    h.get_by_label("Events (days)").focus();
+    h.run();
+    let events = &mut h.input_mut().events;
+    events.push(egui::Event::Text(text.to_owned()));
+    for pressed in [true, false] {
+        events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.step();
+    h.run();
+}
+
+/// The last key and the Enter that validates it can arrive in one frame.
+#[test]
+fn a_value_typed_and_validated_in_one_frame_is_applied() {
+    let (mut h, _) = open(UiMode::Advanced);
+    type_and_press_in_one_frame(&mut h, "90", Key::Enter);
+    assert_eq!(live(&h).retention.events_days, 90);
+}
+
+/// Same with the key that leaves the field.
+#[test]
+fn a_value_typed_and_left_with_tab_in_one_frame_is_applied() {
+    let (mut h, _) = open(UiMode::Advanced);
+    type_and_press_in_one_frame(&mut h, "90", Key::Tab);
+    assert_eq!(live(&h).retention.events_days, 90);
 }
 
 #[test]
