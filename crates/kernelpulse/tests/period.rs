@@ -13,12 +13,12 @@ use std::time::Duration;
 use eframe::egui::{self, Key, Pos2, Rect};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use kernelpulse::ui::period::{
-    CurveQuery, Env, Load, MAX_POINTS, Period, Source, Window, band_labels, drawable,
-    live_samples, overview_range, segments, source, window_text, with_holes,
-};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use kernelpulse::ui::period::{
+    CurveQuery, Env, Load, MAX_POINTS, Period, Source, Window, band_labels, drawable, live_samples,
+    overview_range, segments, source, window_text, with_holes,
+};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
 use kernelpulse_core::history::SystemSample;
@@ -670,25 +670,19 @@ fn the_dates_of_a_window_follow_the_zone_of_each_instant() {
         to,
         live: false,
     };
-    assert_eq!(
-        window_text(&window, &paris()),
-        "28/10 14:00 to 29/10 13:00"
-    );
+    assert_eq!(window_text(&window, &paris()), "28/10 14:00 to 29/10 13:00");
     // Spring: 2024-03-31 01:00 UTC, from 02:00 to 03:00.
     let window = Window {
         from: utc("2024-03-30T12:00:00Z"),
         to: utc("2024-03-31T12:00:00Z"),
         live: false,
     };
-    assert_eq!(
-        window_text(&window, &paris()),
-        "30/03 13:00 to 31/03 14:00"
-    );
+    assert_eq!(window_text(&window, &paris()), "30/03 13:00 to 31/03 14:00");
 }
 
 #[test]
 fn the_ends_of_the_band_follow_the_zone_of_each_instant() {
-    let now = utc("2024-01-01T00:00:00Z");
+    let now = utc("2025-01-01T00:00:00Z");
     // Autumn, a band of two hours over the change: times of the day.
     let band = (utc("2023-10-29T00:15:00Z"), utc("2023-10-29T01:45:00Z"));
     assert_eq!(band_labels(band, now, &paris()), ["02:15", "02:45"]);

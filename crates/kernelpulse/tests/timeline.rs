@@ -12,11 +12,11 @@ use std::rc::Rc;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
 use kernelpulse::ui::period::{CurveQuery, Source};
 use kernelpulse::ui::timeline::{TimelineData, TimelineEnv, TimelineOutput, TimelineState};
 use kernelpulse::ui::{self, timeline};
-use jiff::Timestamp;
-use jiff::tz::{Offset, TimeZone};
 use kernelpulse_core::config::{Os, ThemePref};
 use kernelpulse_core::diag::CapStatus;
 use kernelpulse_core::diag::activity::idle_capability;
@@ -217,19 +217,31 @@ fn idle_unavailable_hides_band() {
 fn wall_clock_label_edge_cases_are_pinned() {
     // Before the epoch, fractional seconds floor, a zone ahead of UTC wraps past midnight, and a
     // timestamp no calendar can hold gives an empty label.
-    assert_eq!(timeline::axis_label(true, -1.0, 0.0, &TimeZone::UTC, 300.0), "23:59");
+    assert_eq!(
+        timeline::axis_label(true, -1.0, 0.0, &TimeZone::UTC, 300.0),
+        "23:59"
+    );
     assert_eq!(
         timeline::axis_label(true, T0 + 0.9, T0, &TimeZone::UTC, 10.0),
         "22:13:20"
     );
-    assert_eq!(timeline::axis_label(true, T0, T0, &fixed(2), 300.0), "00:13");
-    assert_eq!(timeline::axis_label(true, 1e18, 0.0, &TimeZone::UTC, 300.0), "");
+    assert_eq!(
+        timeline::axis_label(true, T0, T0, &fixed(2), 300.0),
+        "00:13"
+    );
+    assert_eq!(
+        timeline::axis_label(true, 1e18, 0.0, &TimeZone::UTC, 300.0),
+        ""
+    );
 }
 
 #[test]
 fn axis_uses_wall_clock_labels_in_simple_mode() {
     // Pure formatting: 22:13 UTC, and one hour later at UTC+1.
-    assert_eq!(timeline::axis_label(true, T0, T0 + HOUR, &TimeZone::UTC, 300.0), "22:13");
+    assert_eq!(
+        timeline::axis_label(true, T0, T0 + HOUR, &TimeZone::UTC, 300.0),
+        "22:13"
+    );
     assert_eq!(
         timeline::axis_label(true, T0, T0 + HOUR, &fixed(1), 300.0),
         "23:13"
@@ -356,7 +368,10 @@ fn tooltip_gives_no_value_inside_a_hole() {
 #[test]
 fn long_views_have_dates_on_the_axis() {
     const DAY: f64 = 86_400.0;
-    assert_eq!(timeline::axis_label(true, T0, T0, &TimeZone::UTC, DAY), "14/11");
+    assert_eq!(
+        timeline::axis_label(true, T0, T0, &TimeZone::UTC, DAY),
+        "14/11"
+    );
     assert_eq!(
         timeline::axis_label(true, T0, T0, &TimeZone::UTC, DAY / 2.0),
         "14/11 22:13"

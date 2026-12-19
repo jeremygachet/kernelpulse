@@ -344,7 +344,7 @@ impl App {
         // No test depends on the environment of the machine it runs on.
         app.ai.force_key_present(false);
         // The clock labels of the timeline do not depend on the machine's time zone.
-        app.simple.utc_offset_secs = 0;
+        app.simple.zone = jiff::tz::TimeZone::UTC;
         // Identities are looked up inline: the first frame does not depend on a worker thread.
         app.simple.identity_lookup_inline = true;
         // So is the history.

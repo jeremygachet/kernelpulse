@@ -246,8 +246,8 @@ pub struct SimpleUi {
     /// "Ignore in future" clicked on an alert whose program is not identified yet: the rule is
     /// bound to the identity, so it is added once the lookup has landed.
     pending_ignore: Option<(PathBuf, kernelpulse_core::analyzer::AnomalyKind)>,
-    /// Offset of the local time zone, for the clock labels of the timeline.
-    pub utc_offset_secs: i32,
+    /// The time zone of the clock labels of the timeline and the period.
+    pub zone: jiff::tz::TimeZone,
     /// Identities are looked up on the calling thread instead of a worker (tests only: it makes
     /// the first frame deterministic). The application always uses the worker.
     pub identity_lookup_inline: bool,
@@ -271,7 +271,7 @@ impl SimpleUi {
             files: FileCache::new(Arc::new(NoFiles)),
             measures: None,
             pending_ignore: None,
-            utc_offset_secs: timeline::local_utc_offset_secs(),
+            zone: jiff::tz::TimeZone::system(),
             identity_lookup_inline: false,
             rows: None,
             rows_builds: 0,
@@ -524,7 +524,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let timeline_env = TimelineEnv {
             simple: true,
             idle_status: idle_capability(Os::current()).status,
-            utc_offset_secs: simple.utc_offset_secs,
+            zone: simple.zone.clone(),
             now,
             top_app: &top_app,
         };

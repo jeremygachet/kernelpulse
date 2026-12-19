@@ -8,12 +8,16 @@
 //! environment ([`TimelineEnv`]) that tells which mode is on and how to look up the application
 //! behind a period. Nothing is drawn continuously: the widget only repaints on input.
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
 use eframe::egui::{
     self, Align2, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Tooltip, WidgetInfo, pos2,
     vec2,
 };
 
 use super::icons;
+use super::local_time::format_in;
 use super::period::{CurveQuery, segments};
 use super::theme::{self, Series, SeriesStyle, StrokeStyle, Tokens};
 use super::widgets::{fmt_minutes_axis, fmt_num, fmt_rate, fmt_seconds_axis};
@@ -117,18 +121,14 @@ pub struct TimelineEnv<'a> {
     /// Whether the idle periods can be measured on this system (`user.idle` capability); when
     /// `Unavailable` no band is drawn and a note says why.
     pub idle_status: CapStatus,
-    /// Offset of the local time zone from UTC (see [`local_utc_offset_secs`]).
-    pub utc_offset_secs: i32,
+    /// The time zone the clock labels are in. Each instant is shown with the offset the zone had
+    /// then, so a window across a daylight saving change stays right.
+    pub zone: TimeZone,
     /// The present instant (Unix seconds), the origin of the relative axis.
     pub now: f64,
     /// Application that weighed most over a period (`Store::top_app_in`). Not called again for a
     /// pointer position once it answered, never while the pointer is away.
     pub top_app: &'a dyn Fn((f64, f64)) -> Option<AppUsage>,
-}
-
-/// Offset of the local time zone from UTC, in seconds.
-pub fn local_utc_offset_secs() -> i32 {
-    super::local_time::local_utc_offset_secs()
 }
 
 /// State kept between frames.
@@ -156,7 +156,7 @@ pub struct TimelineOutput {
 /// Label of an axis tick. Simple mode: the wall-clock time (`22:15`, with seconds when the ticks
 /// are closer than a minute, with the day when they are half a day apart or more). Advanced mode:
 /// the time relative to `now` (`-5 min`, `-30 s`).
-pub fn axis_label(simple: bool, ts: f64, now: f64, utc_offset_secs: i32, step_secs: f64) -> String {
+pub fn axis_label(simple: bool, ts: f64, now: f64, zone: &TimeZone, step_secs: f64) -> String {
     if simple {
         let pattern = if step_secs < 60.0 {
             "%H:%M:%S"
@@ -167,7 +167,7 @@ pub fn axis_label(simple: bool, ts: f64, now: f64, utc_offset_secs: i32, step_se
         } else {
             "%d/%m"
         };
-        format_at(ts, utc_offset_secs, pattern)
+        format_in(ts, zone, pattern)
     } else if step_secs < 60.0 {
         fmt_seconds_axis(ts - now)
     } else {
@@ -175,23 +175,15 @@ pub fn axis_label(simple: bool, ts: f64, now: f64, utc_offset_secs: i32, step_se
     }
 }
 
-/// `ts` in the zone `utc_offset_secs` east of UTC, with a `strftime` pattern.
-pub(super) fn format_at(ts: f64, utc_offset_secs: i32, pattern: &str) -> String {
-    let local = ts.floor() as i64 + i64::from(utc_offset_secs);
-    jiff::Timestamp::from_second(local)
-        .map(|t| t.strftime(pattern).to_string())
-        .unwrap_or_default()
-}
-
 /// An instant of a view of `span` seconds: the time, with the day when the view is longer than
 /// one day.
-fn instant(ts: f64, utc_offset_secs: i32, span: f64) -> String {
+fn instant(ts: f64, zone: &TimeZone, span: f64) -> String {
     let pattern = if span > 86_400.0 {
         "%d/%m %H:%M"
     } else {
         "%H:%M:%S"
     };
-    format_at(ts, utc_offset_secs, pattern)
+    format_in(ts, zone, pattern)
 }
 
 /// Distance between two ticks for a view of `span` seconds: about five ticks.
@@ -222,26 +214,55 @@ fn tick_step(span: f64) -> f64 {
         .unwrap_or(90.0 * DAY)
 }
 
-/// Instants of the ticks of the view `[from, to]`: on round wall-clock times in simple mode, on
-/// round distances before `now` in advanced mode.
-fn ticks(from: f64, to: f64, now: f64, simple: bool, utc_offset_secs: i32) -> (Vec<f64>, f64) {
+/// Instants of the ticks of the view `[from, to]`: on round wall-clock times of `zone` in simple
+/// mode, on round distances before `now` in advanced mode.
+pub fn ticks(from: f64, to: f64, now: f64, simple: bool, zone: &TimeZone) -> (Vec<f64>, f64) {
     let step = tick_step(to - from);
-    let mut first = if simple {
-        let off = f64::from(utc_offset_secs);
-        ((from + off) / step).ceil() * step - off
-    } else {
-        now - ((now - from) / step).floor() * step
-    };
-    if first < from {
-        first += step;
+    if simple {
+        return (wall_clock_ticks(from, to, step, zone), step);
+    }
+    let mut t = now - ((now - from) / step).floor() * step;
+    if t < from {
+        t += step;
     }
     let mut out = Vec::new();
-    let mut t = first;
     while t <= to && out.len() < 64 {
         out.push(t);
         t += step;
     }
     (out, step)
+}
+
+/// The instants of `[from, to]` at which the clock of `zone` reads a multiple of `step` seconds
+/// since midnight of 1 January 1970, so a day tick is a local midnight whatever the offset was
+/// then. A reading that does not exist (the hour skipped in spring) falls on the instant just
+/// after it.
+fn wall_clock_ticks(from: f64, to: f64, step: f64, zone: &TimeZone) -> Vec<f64> {
+    let offset_at = |ts: f64| {
+        Timestamp::from_second(ts.floor() as i64).map_or(0, |t| zone.to_offset(t).seconds())
+    };
+    let instant_of = |wall: f64| -> Option<f64> {
+        let clock = Timestamp::from_second(wall as i64)
+            .ok()?
+            .to_zoned_datetime(TimeZone::UTC)
+            .datetime();
+        let at = zone.to_zoned_datetime(clock).ok()?;
+        Some(at.timestamp().as_second() as f64)
+    };
+    let mut out: Vec<f64> = Vec::new();
+    let mut n = ((from + f64::from(offset_at(from))) / step).ceil();
+    // Bounded: a view holds a few ticks, and a fold repeats an hour at most once.
+    for _ in 0..256 {
+        let Some(t) = instant_of(n * step) else { break };
+        if t > to || out.len() >= 64 {
+            break;
+        }
+        if t >= from && out.last().is_none_or(|last| t > *last) {
+            out.push(t);
+        }
+        n += 1.0;
+    }
+    out
 }
 
 fn stroke_line(painter: &egui::Painter, points: &[Pos2], style: SeriesStyle) {
@@ -329,7 +350,7 @@ pub fn show(
     let t = theme::current(ui.ctx());
     let idle_available = env.idle_status != CapStatus::Unavailable;
     let (from, to) = visible_range(state.zoom, data.range);
-    let time = |ts: f64| instant(ts, env.utc_offset_secs, to - from);
+    let time = |ts: f64| instant(ts, &env.zone, to - from);
 
     ui.horizontal(|ui| {
         if state.zoom.is_some()
@@ -559,21 +580,15 @@ pub fn show(
 
     // Time axis: labels are widgets, so that screen readers and tests can read them.
     let (axis, _) = ui.allocate_exact_size(vec2(width, AXIS_HEIGHT), Sense::hover());
-    let (tick_list, step) = ticks(from, to, env.now, env.simple, env.utc_offset_secs);
+    let (tick_list, step) = ticks(from, to, env.now, env.simple, &env.zone);
     for ts in tick_list {
         let x = to_x(ts).clamp(axis.min.x + 42.0, axis.max.x - 42.0);
         ui.put(
             Rect::from_center_size(pos2(x, axis.center().y), vec2(84.0, AXIS_HEIGHT)),
             egui::Label::new(
-                RichText::new(axis_label(
-                    env.simple,
-                    ts,
-                    env.now,
-                    env.utc_offset_secs,
-                    step,
-                ))
-                .size(theme::MIN_TEXT_SIZE)
-                .color(t.text_muted),
+                RichText::new(axis_label(env.simple, ts, env.now, &env.zone, step))
+                    .size(theme::MIN_TEXT_SIZE)
+                    .color(t.text_muted),
             ),
         );
     }

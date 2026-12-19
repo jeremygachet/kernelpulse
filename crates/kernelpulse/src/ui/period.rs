@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, FontId, Key, Rect, RichText, Sense, Stroke, WidgetInfo};
 use egui_plot::{Legend, Line, LineStyle, Plot, PlotPoints};
+use jiff::tz::TimeZone;
 use kernelpulse_core::history::History;
 use kernelpulse_core::history::apps::AppUsage;
 use kernelpulse_core::history::buffer::PendingRow;
@@ -28,8 +29,8 @@ use kernelpulse_core::ipc::{PendingRows, WriteControl};
 use kernelpulse_core::retention::Tiers;
 use serde::{Deserialize, Serialize};
 
+use super::local_time::format_in;
 use super::theme::{self, Series, StrokeStyle};
-use super::timeline::format_at;
 use super::widgets::{fmt_minutes_axis, fmt_num, fmt_seconds_axis};
 use super::{App, icons};
 use crate::tr;
@@ -653,7 +654,8 @@ pub struct Env {
     pub process_every: f64,
     /// Longest time a measure normally waits before it is written (s).
     pub flush_secs: f64,
-    pub utc_offset_secs: i32,
+    /// The zone of the clock labels: each instant is shown with the offset it had then.
+    pub zone: TimeZone,
     pub db_path: PathBuf,
     pub control: Arc<dyn WriteControl>,
     inline: bool,
@@ -672,7 +674,7 @@ impl Env {
             system_every: s.persist_every_secs.max(cycle),
             process_every: (s.persist_process_secs as f64).max(cycle),
             flush_secs: f64::from(s.flush_interval_secs),
-            utc_offset_secs: app.simple.utc_offset_secs,
+            zone: app.simple.zone.clone(),
             db_path: app.db_path.clone(),
             control: app.retention_ui.write_control.clone(),
             inline: app.period.read_inline,
@@ -973,7 +975,7 @@ impl PeriodUi {
                 self.moved = None;
             }
         });
-        ui.label(window_text(&window, env.utc_offset_secs));
+        ui.label(window_text(&window, &env.zone));
         let detail = match source(env.now - window.from, 0.0, &env.tiers) {
             Source::Memory | Source::Raw => None,
             Source::Minute => Some(tr!("period.per_minute")),
@@ -1112,13 +1114,7 @@ impl PeriodUi {
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, theme::RADIUS_CONTROL, t.surface_alt);
         let font = FontId::proportional(theme::MIN_TEXT_SIZE);
-        let pattern = if length > DAY { "%d/%m" } else { "%H:%M" };
-        let end = if band.1 >= env.now {
-            tr!("period.now").to_string()
-        } else {
-            format_at(band.1, env.utc_offset_secs, pattern)
-        };
-        let start = format_at(band.0, env.utc_offset_secs, pattern);
+        let [start, end] = band_labels(band, env.now, &env.zone);
         let stroke = Stroke::new(1.0, theme::series_style(&t, Series::Cpu).color);
         let cpu = self.overview.as_ref().map_or(&[][..], |o| &o.cpu);
         for part in segments(cpu) {
@@ -1152,10 +1148,7 @@ impl PeriodUi {
             egui::StrokeKind::Inside,
         );
 
-        let text = tr!(
-            "period.overview",
-            window = window_text(&window, env.utc_offset_secs)
-        );
+        let text = tr!("period.overview", window = window_text(&window, &env.zone));
         let position = (window.to - band.0) / length * 100.0;
         response.widget_info(|| WidgetInfo::slider(true, position, &text));
         let grip = match self.drag {
@@ -1205,8 +1198,24 @@ impl PeriodUi {
     }
 }
 
-/// The two ends of a window, with the day.
-fn window_text(window: &Window, utc_offset_secs: i32) -> String {
-    let at = |ts| format_at(ts, utc_offset_secs, "%d/%m %H:%M");
+/// The two ends of a window, with the day, in `zone`.
+pub fn window_text(window: &Window, zone: &TimeZone) -> String {
+    let at = |ts| format_in(ts, zone, "%d/%m %H:%M");
     tr!("period.window", from = at(window.from), to = at(window.to))
+}
+
+/// What the band writes at its two ends: the day when it covers more than a day, else the time,
+/// in `zone`; "now" for an end that reaches the present.
+pub fn band_labels(band: (f64, f64), now: f64, zone: &TimeZone) -> [String; 2] {
+    let pattern = if band.1 - band.0 > DAY {
+        "%d/%m"
+    } else {
+        "%H:%M"
+    };
+    let end = if band.1 >= now {
+        tr!("period.now").to_string()
+    } else {
+        format_in(band.1, zone, pattern)
+    };
+    [format_in(band.0, zone, pattern), end]
 }
