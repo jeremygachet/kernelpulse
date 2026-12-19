@@ -106,6 +106,8 @@ struct Paced<T> {
     value: Option<T>,
     /// Monotonic time from which the value is read again.
     due: f64,
+    /// The first reading was taken.
+    opened: bool,
 }
 
 impl<T> Default for Paced<T> {
@@ -113,6 +115,7 @@ impl<T> Default for Paced<T> {
         Self {
             value: None,
             due: f64::NEG_INFINITY,
+            opened: false,
         }
     }
 }
@@ -124,7 +127,15 @@ impl<T> Paced<T> {
         if now >= self.due {
             let start = Instant::now();
             self.value = read();
-            self.due = now + pause(every, start.elapsed());
+            // The first one also does what is done once (the files behind the records): its cost
+            // says nothing of the next ones.
+            let cost = if self.opened {
+                start.elapsed()
+            } else {
+                Duration::ZERO
+            };
+            self.due = now + pause(every, cost);
+            self.opened = true;
         }
         self.value.as_ref()
     }
@@ -158,7 +169,10 @@ pub fn access_of<'a>(
 
 /// The names under which the accesses of one executable can be recorded.
 struct AppKeys {
-    path: Option<String>,
+    path: String,
+    /// The path with `#` in place of `\`: the name of a record whose files were not checked,
+    /// which may be about several programs. Better a doubtful access than a hidden one.
+    unchecked: Option<String>,
     package: Option<String>,
     ignore_case: bool,
 }
@@ -167,7 +181,8 @@ impl AppKeys {
     #[cfg_attr(windows, allow(dead_code))]
     fn exact(exe: &str) -> Self {
         Self {
-            path: Some(exe.to_string()),
+            path: exe.to_string(),
+            unchecked: None,
             package: None,
             ignore_case: false,
         }
@@ -177,8 +192,8 @@ impl AppKeys {
     #[cfg_attr(not(windows), allow(dead_code))]
     fn windows(exe: &str, windows_dir: &str, made_by_system: impl Fn(&str) -> bool) -> Self {
         Self {
-            // The record of a path with a `#` cannot be told from the one of another path.
-            path: (!exe.contains('#')).then(|| exe.to_string()),
+            path: exe.to_string(),
+            unchecked: Some(exe.replace('\\', "#")),
             package: package_family(exe, windows_dir, made_by_system),
             ignore_case: true,
         }
@@ -192,7 +207,8 @@ impl AppKeys {
                     && (name.eq_ignore_ascii_case(app)
                         || (!app.is_ascii() && lower(name) == lower(app))))
         };
-        !app.is_empty() && (self.path.iter().chain(&self.package)).any(same)
+        let others = self.unchecked.iter().chain(&self.package);
+        !app.is_empty() && std::iter::once(&self.path).chain(others).any(same)
     }
 }
 
@@ -335,34 +351,58 @@ fn earliest(known: Option<f64>, computed: Option<f64>) -> Option<f64> {
     }
 }
 
-/// The path Windows wrote in the name of a record, with `#` in place of `\`. A path can contain a
-/// `#` too: when `exists` says that such a file is there, nobody can tell which one the record is
-/// about, and it keeps its name as it is, which no executable matches.
+/// Most files looked at for one record: a name full of `#` has a great many readings.
 #[cfg(windows)]
-fn record_path(name: &str, exists: &dyn Fn(&str) -> bool) -> String {
-    /// Whether the rest of the name leads from the folder `dir` to a path with a `#` in it.
-    fn other_path(dir: &str, rest: &[&str], hash: bool, exists: &dyn Fn(&str) -> bool) -> bool {
+const MAX_CHECKS: usize = 500;
+
+/// The paths a record can be about. Windows writes `#` in place of `\` in its name, and a path can
+/// contain a `#` too: `exists` tells which of the readings are there. Without any (the program was
+/// removed), the one with only `\`. With several, all of them: nobody can tell which one it is, and
+/// a file made on purpose must not hide the use of another. When there are too many to look at, the
+/// name as it is, which [`AppKeys`] matches with each of them.
+#[cfg(windows)]
+fn record_paths(name: &str, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    /// Adds to `found` the paths that lead from the folder `dir` through the rest of the name.
+    /// `None` when `checks` runs out.
+    fn walk(
+        dir: &str,
+        rest: &[&str],
+        exists: &dyn Fn(&str) -> bool,
+        checks: &mut usize,
+        found: &mut Vec<String>,
+    ) -> Option<()> {
         if rest.is_empty() {
-            return hash;
+            found.push(dir.to_string());
         }
-        (1..=rest.len()).any(|n| {
+        for n in 1..=rest.len() {
             let name = rest[..n].join("#");
+            if name.is_empty() {
+                continue;
+            }
+            *checks = checks.checked_sub(1)?;
             let path = format!(r"{dir}\{name}");
-            !name.is_empty()
-                && exists(&path)
-                && other_path(&path, &rest[n..], hash || n > 1, exists)
-        })
+            if exists(&path) {
+                walk(&path, &rest[n..], exists, checks, found)?;
+            }
+        }
+        Some(())
     }
     let parts: Vec<&str> = name.split('#').collect();
-    match parts.split_first() {
-        Some((drive, rest)) if !rest.is_empty() && other_path(drive, rest, false, exists) => {
-            name.to_string()
-        }
-        _ => parts.join("\\"),
+    let [drive, rest @ ..] = parts.as_slice() else {
+        return Vec::new();
+    };
+    if rest.is_empty() {
+        return vec![name.to_string()];
+    }
+    let (mut checks, mut found) = (MAX_CHECKS, Vec::new());
+    match walk(drive, rest, exists, &mut checks, &mut found) {
+        None => vec![name.to_string()],
+        Some(()) if found.is_empty() => vec![parts.join("\\")],
+        Some(()) => found,
     }
 }
 
-/// Turns a Windows record into an access, `app` being the name [`record_path`] gives. A use
+/// Turns a Windows record into an access, `app` being a name [`record_paths`] gives. A use
 /// without end is in progress, unless it started before the computer did (`boot`, Unix seconds):
 /// its end was lost when the computer stopped.
 #[cfg(windows)]
@@ -418,6 +458,7 @@ fn consent_source(stores: &[crate::platform::consent::Reading]) -> Source {
 #[cfg(windows)]
 mod imp {
     use std::collections::HashMap;
+    use std::io::ErrorKind;
 
     use super::*;
     use crate::platform::app_roots::is_fixed_drive;
@@ -438,8 +479,8 @@ mod imp {
     #[derive(Default)]
     pub struct Records {
         boot: Option<f64>,
-        /// Path of each recorded name, with the start of the use it was worked out for.
-        paths: HashMap<String, (u64, String)>,
+        /// Paths of each recorded name, with the start of the use they were worked out for.
+        paths: HashMap<String, (u64, Vec<String>)>,
     }
 
     impl Records {
@@ -451,27 +492,42 @@ mod imp {
                 for records in stores(name).into_iter().filter_map(|s| s.records) {
                     let found = found.get_or_insert_with(Vec::new);
                     for record in &records {
-                        let app = self.path(&record.app, record.start);
-                        merge(found, from_consent(kind, record, app, self.boot));
+                        for app in self.paths(&record.app, record.start) {
+                            merge(found, from_consent(kind, record, app, self.boot));
+                        }
                     }
                 }
             }
             found
         }
 
-        /// The files are looked at once per use of the application, on a fixed drive only: the
-        /// others may be slow or asleep.
-        fn path(&mut self, name: &str, start: u64) -> String {
-            if let Some((checked, path)) = self.paths.get(name)
+        /// The files are looked at once per use of the application, and not at all on a network
+        /// share or a removable disk. A second disk or an external one counts as fixed: it can be
+        /// asleep, and the reading then waits for it.
+        fn paths(&mut self, name: &str, start: u64) -> Vec<String> {
+            if let Some((checked, paths)) = self.paths.get(name)
                 && start <= *checked
             {
-                return path.clone();
+                return paths.clone();
             }
-            let fixed = is_fixed_drive(name);
-            let exists = |path: &str| fixed && std::fs::symlink_metadata(path).is_ok();
-            let path = record_path(name, &exists);
-            self.paths.insert(name.to_string(), (start, path.clone()));
-            path
+            let paths = if is_fixed_drive(name) {
+                record_paths(name, &may_exist)
+            } else {
+                vec![name.to_string()]
+            };
+            self.paths.insert(name.to_string(), (start, paths.clone()));
+            paths
+        }
+    }
+
+    /// Whether there is something at `path`, or something that may not be looked at.
+    fn may_exist(path: &str) -> bool {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => true,
+            Err(e) => !matches!(
+                e.kind(),
+                ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename
+            ),
         }
     }
 

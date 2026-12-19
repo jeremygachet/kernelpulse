@@ -14,7 +14,7 @@ use windows_sys::Win32::Security::{OWNER_SECURITY_INFORMATION, PSID};
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW};
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 
-/// `DRIVE_FIXED`: neither a network share nor a removable disk, whose owners prove nothing.
+/// `DRIVE_FIXED`: neither a network share nor a memory card. An external USB disk is a fixed one.
 const DRIVE_FIXED: u32 = 3;
 
 /// The accounts Windows installs applications with: SYSTEM and TrustedInstaller.
@@ -71,7 +71,8 @@ pub fn made_by_system(root: &str) -> bool {
     false
 }
 
-/// Whether `path` (`D:\...`) is on a fixed drive. Does not touch the disk.
+/// Whether `path` (`D:\...`) is on a fixed drive, which can be external or asleep. Does not touch
+/// the disk.
 pub fn is_fixed_drive(path: &str) -> bool {
     let Some(drive) = path.get(..2).filter(|d| d.ends_with(':')) else {
         return false;

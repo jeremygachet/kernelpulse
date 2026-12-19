@@ -228,7 +228,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "diagnostic.reason.some_apps_unmatched",
-        "A few Windows apps cannot be linked to their program",
+        "Some built-in Windows or Store apps may be missing",
     ),
     (
         "diagnostic.reason.through_sound_server",
