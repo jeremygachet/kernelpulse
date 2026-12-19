@@ -116,3 +116,16 @@ fn the_band_never_covers_the_controls() {
         }
     }
 }
+
+#[test]
+fn the_band_grows_with_the_text() {
+    let height = |scale: f32| {
+        let mut h = common::harness(app(UiMode::Advanced, Tab::History, Lang::En, scale));
+        h.run();
+        h.get_by_label_contains("Displayed window:").rect().height()
+    };
+    let (normal, large) = (height(1.0), height(1.5));
+    assert!((normal - 26.0).abs() < 0.5, "{normal}");
+    // The dates written on the band are 12 px at 100 % and 18 px at 150 %.
+    assert!((large - 39.0).abs() < 0.5, "{large}");
+}
