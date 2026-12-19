@@ -160,6 +160,14 @@ pub fn read_notify_info(path: &Path) -> NotifyInfo {
         .unwrap_or_default()
 }
 
+/// Why there is nothing to show of what is read from the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// The first reading runs.
+    Running,
+    Failed,
+}
+
 /// Everything the screen shows, gathered by the caller.
 #[derive(Debug, Clone)]
 pub struct DiagnosticInput {
@@ -172,9 +180,11 @@ pub struct DiagnosticInput {
     pub db: DbInfo,
     /// What the notification policy did, as the collector wrote it.
     pub notify: NotifyInfo,
-    /// When the inventory, the capabilities and the database were read (Unix seconds); `None`
-    /// when they could not be. The rest is live.
-    pub read_at: Option<f64>,
+    /// When the inventory, the capabilities, the database and the notifications were read (Unix
+    /// seconds), or why they were not. The rest comes from the running samples.
+    pub read_at: Result<f64, Unread>,
+    /// The display is paused: the samples are no longer the current ones.
+    pub paused: bool,
     /// Current time (Unix seconds), injected so that the ages shown are deterministic.
     pub now: f64,
 }
@@ -392,6 +402,7 @@ fn cap_status_text(status: CapStatus) -> &'static str {
         CapStatus::Available => tr!("diagnostic.cap.available"),
         CapStatus::Partial => tr!("diagnostic.cap.partial"),
         CapStatus::Unavailable => tr!("diagnostic.cap.unavailable"),
+        CapStatus::Unknown => tr!("diagnostic.cap.unknown"),
     }
 }
 
@@ -399,7 +410,7 @@ fn cap_level(status: CapStatus) -> theme::Level {
     match status {
         CapStatus::Available => theme::Level::Ok,
         CapStatus::Partial => theme::Level::Warn,
-        CapStatus::Unavailable => theme::Level::Info,
+        CapStatus::Unavailable | CapStatus::Unknown => theme::Level::Info,
     }
 }
 
@@ -408,14 +419,29 @@ fn fmt_when(ts: f64) -> String {
     super::local_time::format_local(ts, "%Y-%m-%d %H:%M")
 }
 
-/// When the machine was read.
-fn read_at_line(read_at: Option<f64>) -> String {
-    match read_at {
-        Some(ts) => tr!(
+/// When the machine was read, and whether the rest is live.
+fn read_at_line(input: &DiagnosticInput) -> String {
+    let read = match input.read_at {
+        Ok(ts) => tr!(
             "diagnostic.read_at",
             when = super::local_time::format_local(ts, "%Y-%m-%d %H:%M:%S")
         ),
-        None => tr!("diagnostic.read_none").to_string(),
+        Err(_) => tr!("diagnostic.read_none").to_string(),
+    };
+    let rest = if input.paused {
+        tr!("diagnostic.paused")
+    } else {
+        tr!("diagnostic.live")
+    };
+    format!("{read} {rest}")
+}
+
+/// `lines`, or the one that says why the machine was not read.
+fn if_read(input: &DiagnosticInput, lines: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    match input.read_at {
+        Ok(_) => lines(),
+        Err(Unread::Running) => vec![tr!("diagnostic.reading").to_string()],
+        Err(Unread::Failed) => vec![tr!("diagnostic.unread").to_string()],
     }
 }
 
@@ -641,23 +667,25 @@ fn collector_lines(input: &DiagnosticInput) -> Vec<String> {
     let Some(s) = &input.status else {
         return Vec::new();
     };
-    let age = (input.now - s.last_sample_ts).max(0.0);
-    let delay = (age - f64::from(s.interval_ms) / 1000.0).max(0.0);
-    let mut lines = vec![
-        tr!(
+    let mut lines = Vec::new();
+    // While the display is paused, the age of the sample shown says nothing of the collector.
+    if !input.paused {
+        let age = (input.now - s.last_sample_ts).max(0.0);
+        let delay = (age - f64::from(s.interval_ms) / 1000.0).max(0.0);
+        lines.push(tr!(
             "diagnostic.collector.last_sample",
             age = widgets::fmt_num(age, 0)
-        ),
-        tr!(
+        ));
+        lines.push(tr!(
             "diagnostic.collector.delay",
             secs = widgets::fmt_num(delay, 0)
-        ),
-        tr!(
-            "diagnostic.collector.consumption",
-            cpu = widgets::fmt_num(f64::from(s.self_cpu), 1),
-            mem = widgets::fmt_bytes(s.self_rss)
-        ),
-    ];
+        ));
+    }
+    lines.push(tr!(
+        "diagnostic.collector.consumption",
+        cpu = widgets::fmt_num(f64::from(s.self_cpu), 1),
+        mem = widgets::fmt_bytes(s.self_rss)
+    ));
     if let Some(e) = &s.store_error {
         lines.push(with_next_step(
             &tr!("diagnostic.collector.store_error", error = e),
@@ -752,7 +780,7 @@ fn ai_level(state: &AiState) -> theme::Level {
 pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
     let mut out = vec![
         tr!("diagnostic.report.title").to_string(),
-        read_at_line(input.read_at),
+        read_at_line(input),
         String::new(),
     ];
     let mut section = |title: &'static str, lines: Vec<String>| {
@@ -762,7 +790,7 @@ pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
     };
     section(
         "diagnostic.inventory.title",
-        inventory_lines(&input.inventory),
+        if_read(input, || inventory_lines(&input.inventory)),
     );
     let mut activity = Vec::new();
     if is_sampled(&input.system) {
@@ -774,21 +802,25 @@ pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
         activity.push(tr!("diagnostic.activity.none").to_string());
     }
     section("diagnostic.activity.title", activity);
-    let mut caps: Vec<String> = input.capabilities.iter().map(capability_line).collect();
-    if caps.is_empty() {
-        caps.push(tr!("diagnostic.capabilities.none").to_string());
-    }
-    section("diagnostic.capabilities.title", caps);
+    section(
+        "diagnostic.capabilities.title",
+        if_read(input, || {
+            input.capabilities.iter().map(capability_line).collect()
+        }),
+    );
     let mut collector = vec![collector_headline(input).1];
     collector.extend(collector_lines(input));
     if let Some(s) = &input.status {
         collector.extend(s.warnings.iter().map(|w| warning_text(w)));
     }
     section("diagnostic.collector.title", collector);
-    section("diagnostic.db.title", db_lines(&input.db));
+    section(
+        "diagnostic.db.title",
+        if_read(input, || db_lines(&input.db)),
+    );
     section(
         "diagnostic.notify.title",
-        notify_lines(&input.notify, &input.db),
+        if_read(input, || notify_lines(&input.notify, &input.db)),
     );
     section("diagnostic.ai.title", vec![ai_text(ai)]);
     out.join("\n")
@@ -842,9 +874,10 @@ fn cpu_section(ui: &mut egui::Ui, s: &SystemStats) {
         });
 }
 
-fn capabilities_section(ui: &mut egui::Ui, caps: &[Capability]) {
-    if caps.is_empty() {
-        ui.label(tr!("diagnostic.capabilities.none"));
+fn capabilities_section(ui: &mut egui::Ui, input: &DiagnosticInput) {
+    let caps = &input.capabilities;
+    if input.read_at.is_err() {
+        lines(ui, &if_read(input, Vec::new));
     }
     egui::Grid::new("diagnostic_capabilities")
         .num_columns(3)
@@ -858,12 +891,14 @@ fn capabilities_section(ui: &mut egui::Ui, caps: &[Capability]) {
                 ui.end_row();
             }
         });
-    // What the rights limit can be had: the other reasons have no remedy here.
-    let rights = ["needs_admin", "gpu_drm_clients_own"];
-    if caps
-        .iter()
-        .filter_map(|c| c.reason.as_deref())
-        .any(|reason| rights.contains(&reason))
+    // What the rights limit can be had, when this program is the one that measures. The other
+    // reasons have no remedy here.
+    let rights = ["needs_admin", "sensors_need_admin", "gpu_drm_clients_own"];
+    if input.source != SourceMode::Collector
+        && caps
+            .iter()
+            .filter_map(|c| c.reason.as_deref())
+            .any(|reason| rights.contains(&reason))
     {
         ui.label(RichText::new(next_step(ErrorKind::DiagnosticPartial)).weak());
     }
@@ -934,7 +969,7 @@ pub fn show(
                     level_line(ui, theme::Level::Ok, tr!("diagnostic.copied"));
                 }
             });
-            ui.label(RichText::new(read_at_line(input.read_at)).weak());
+            ui.label(RichText::new(read_at_line(input)).weak());
 
             section(
                 ui,
@@ -942,7 +977,7 @@ pub fn show(
                 tr!("diagnostic.inventory.title"),
                 TableTopic::DiagInventory,
             );
-            lines(ui, &inventory_lines(&input.inventory));
+            lines(ui, &if_read(input, || inventory_lines(&input.inventory)));
 
             section(
                 ui,
@@ -968,7 +1003,7 @@ pub fn show(
                 tr!("diagnostic.capabilities.title"),
                 TableTopic::DiagCapabilities,
             );
-            capabilities_section(ui, &input.capabilities);
+            capabilities_section(ui, input);
 
             section(
                 ui,
@@ -984,7 +1019,7 @@ pub fn show(
                 tr!("diagnostic.db.title"),
                 TableTopic::DiagDatabase,
             );
-            lines(ui, &db_lines(&input.db));
+            lines(ui, &if_read(input, || db_lines(&input.db)));
 
             section(
                 ui,
@@ -992,7 +1027,10 @@ pub fn show(
                 tr!("diagnostic.notify.title"),
                 TableTopic::DiagNotifications,
             );
-            lines(ui, &notify_lines(&input.notify, &input.db));
+            lines(
+                ui,
+                &if_read(input, || notify_lines(&input.notify, &input.db)),
+            );
 
             section(
                 ui,

@@ -2,7 +2,7 @@
 
 use sysinfo::Components;
 
-use super::capabilities::PlatformEnv;
+use super::capabilities::{CollectorState, PlatformEnv};
 use crate::config::Os;
 use crate::platform::user::is_elevated;
 use crate::{access, gpu_usage};
@@ -19,7 +19,7 @@ pub fn read_platform_env(gpu_available: bool) -> PlatformEnv {
         sensors_available: sensors_available(),
         gpu_available,
         gpu_source: gpu_usage::detect_source(),
-        collector_running: false,
+        collector: CollectorState::Absent,
         access: access::sources(),
     }
 }

@@ -195,7 +195,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.inventory.body",
-        "Ce que KernelPulse lit une fois sur cet ordinateur : son nom, le système, le processeur, la mémoire, les disques, les cartes réseau et la carte graphique.\n\nCela reste sur cet ordinateur, sauf si vous copiez le rapport pour le partager vous-même.",
+        "Ce que KernelPulse lit sur cet ordinateur à chaque ouverture de cet onglet ou clic sur Relire : son nom, le système, le processeur, la mémoire, les disques, les cartes réseau et la carte graphique.\n\nCela reste sur cet ordinateur, sauf si vous copiez le rapport pour le partager vous-même.",
     ),
     ("help_table.diag.inventory.title", "Diagnostic : matériel"),
     (

@@ -22,10 +22,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.cap.available", "Available"),
     ("diagnostic.cap.partial", "Limited"),
     ("diagnostic.cap.unavailable", "Unavailable"),
-    (
-        "diagnostic.capabilities.none",
-        "Not measured: this computer could not be read",
-    ),
+    ("diagnostic.cap.unknown", "Not known"),
     ("diagnostic.capabilities.title", "Capabilities"),
     (
         "diagnostic.collector.absent",
@@ -133,6 +130,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.inv.net_none", "Network interface: none found"),
     ("diagnostic.inv.os", "System: {name}"),
     ("diagnostic.inventory.title", "Hardware"),
+    ("diagnostic.live", "Activity and collector: live."),
     (
         "diagnostic.mem.available",
         "Available without swapping: {size}",
@@ -223,16 +221,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Not measured: these figures are kept in the history database, which could not be read",
     ),
     (
+        "diagnostic.paused",
+        "Activity and collector: frozen, the display is paused.",
+    ),
+    (
         "diagnostic.read_at",
-        "Hardware, capabilities, database and notifications read on {when}. Activity and collector: live.",
+        "Hardware, capabilities, database and notifications read on {when}.",
+    ),
+    (
+        "diagnostic.read_blocked",
+        "Two readings did not end. Restart KernelPulse to read this computer again.",
     ),
     (
         "diagnostic.read_failed",
-        "The reading stopped before its end. Try again.",
+        "The reading could not be completed. Try again.",
     ),
     (
         "diagnostic.read_none",
-        "Hardware, capabilities, database and notifications: not read. Activity and collector: live.",
+        "Hardware, capabilities, database and notifications: not read.",
     ),
     ("diagnostic.reading", "Reading this computer\u{2026}"),
     (
@@ -244,12 +250,32 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The collector is not running",
     ),
     (
+        "diagnostic.reason.collector_other_version",
+        "A collector of another version is running: its state cannot be read",
+    ),
+    (
+        "diagnostic.reason.collector_own_rights",
+        "Measured by the collector, with its own rights",
+    ),
+    (
+        "diagnostic.reason.collector_refused",
+        "The program that answers is not the expected collector: it is refused",
+    ),
+    (
+        "diagnostic.reason.collector_state_pending",
+        "The state of the collector has not arrived yet",
+    ),
+    (
         "diagnostic.reason.gpu_busy_percent",
         "Source: one figure of the graphics driver for the whole computer, nothing per program",
     ),
     (
         "diagnostic.reason.gpu_drm_clients",
         "Source: the graphics driver (DRM), program by program",
+    ),
+    (
+        "diagnostic.reason.gpu_drm_clients_collector",
+        "Source: the graphics driver (DRM), for the programs the collector can read",
     ),
     (
         "diagnostic.reason.gpu_drm_clients_own",
@@ -262,6 +288,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.reason.gpu_no_counters",
         "The graphics driver publishes no usage figure",
+    ),
+    (
+        "diagnostic.reason.history_write_failed",
+        "The collector cannot write the history",
     ),
     (
         "diagnostic.reason.needs_admin",
@@ -286,6 +316,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Windows refuses to show some of its records",
     ),
     (
+        "diagnostic.reason.sensors_need_admin",
+        "Windows gives the temperatures to administrators only",
+    ),
+    (
         "diagnostic.reason.some_apps_unmatched",
         "A few Windows apps cannot be linked to their program",
     ),
@@ -301,6 +335,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.refresh", "Read again"),
     ("diagnostic.report.title", "KernelPulse diagnostic report"),
     ("diagnostic.title", "Diagnostic"),
+    (
+        "diagnostic.unread",
+        "Not measured: this computer could not be read",
+    ),
     (
         "diagnostic.warning.autostart_exe_missing",
         "The automatic start program is missing",

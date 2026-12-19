@@ -201,14 +201,30 @@ impl Default for TableState {
     }
 }
 
+/// The state as it is stored. An older version drops the whole state when it does not know the
+/// name of the tab, so the Diagnostic tab is stored as `Processes` and a mark it ignores.
+#[derive(Serialize, Deserialize)]
+struct StoredState {
+    #[serde(flatten)]
+    state: TableState,
+    #[serde(default)]
+    diagnostic_tab: bool,
+}
+
 impl TableState {
     /// Reads the state from `storage`; anything missing or damaged gives the defaults.
     pub fn load(storage: &dyn eframe::Storage) -> Self {
         let Some(text) = storage.get_string(STORAGE_KEY) else {
             return Self::default();
         };
-        match serde_json::from_str::<Self>(&text) {
-            Ok(mut state) => {
+        match serde_json::from_str::<StoredState>(&text) {
+            Ok(StoredState {
+                mut state,
+                diagnostic_tab,
+            }) => {
+                if diagnostic_tab {
+                    state.tab = Tab::Diagnostic;
+                }
                 state.columns = state.columns.sanitized();
                 state.panel_width = if state.panel_width.is_finite() {
                     state.panel_width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
@@ -225,7 +241,14 @@ impl TableState {
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
-        match serde_json::to_string(self) {
+        let mut stored = StoredState {
+            state: self.clone(),
+            diagnostic_tab: self.tab == Tab::Diagnostic,
+        };
+        if stored.diagnostic_tab {
+            stored.state.tab = Tab::Processes;
+        }
+        match serde_json::to_string(&stored) {
             Ok(text) => storage.set_string(STORAGE_KEY, text),
             Err(e) => log::warn!("cannot save the table state: {e}"),
         }

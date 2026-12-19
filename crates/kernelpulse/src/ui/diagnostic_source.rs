@@ -7,34 +7,38 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use super::diagnostic_view::{self, DbInfo, DiagnosticInput, DiagnosticUi, NotifyInfo};
+use super::diagnostic_view::{self, DbInfo, DiagnosticInput, DiagnosticUi, NotifyInfo, Unread};
 use super::live::{FallbackReason, Shared, SourceMode};
 use super::{App, icons, theme};
 use crate::tr;
 use kernelpulse_core::diag::Inventory;
-use kernelpulse_core::diag::capabilities::{PlatformEnv, capabilities};
+use kernelpulse_core::diag::capabilities::{CollectorState, PlatformEnv, capabilities};
 use kernelpulse_core::diag::inventory::inventory;
 use kernelpulse_core::diag::platform_env::read_platform_env;
 use kernelpulse_core::model::now_ts;
 
 /// How long a frame waits before looking again at a running reading.
 const JOB_POLL: Duration = Duration::from_millis(100);
+/// A reading that takes longer has failed: a driver or a disk does not answer.
+pub const READING_TIMEOUT: Duration = Duration::from_secs(20);
+/// A thread that hangs cannot be stopped: no reading starts while this many are left behind.
+const MAX_ABANDONED: usize = 2;
 
-/// What is read from the machine. The default is a machine nothing is known about.
-#[derive(Debug, Clone, Default)]
+/// What is read from the machine.
+#[derive(Debug, Clone)]
 pub struct MachineFacts {
     pub inventory: Inventory,
-    /// `None` when the platform could not be read.
-    pub platform: Option<PlatformEnv>,
+    pub platform: PlatformEnv,
     pub db: DbInfo,
     pub notify: NotifyInfo,
-    /// When the reading ended (Unix seconds), `None` when it did not.
-    pub read_at: Option<f64>,
+    /// When the reading ended (Unix seconds).
+    pub read_at: f64,
 }
 
 /// Reads the machine and the database at the given path (tests inject their own).
@@ -45,64 +49,102 @@ pub fn read_machine(db_path: &Path) -> MachineFacts {
     let inventory = inventory();
     let platform = read_platform_env(inventory.gpu.is_some());
     MachineFacts {
-        platform: Some(platform),
+        platform,
         inventory,
         db: diagnostic_view::read_db_info(db_path),
         notify: diagnostic_view::read_notify_info(db_path),
-        read_at: Some(now_ts()),
+        read_at: now_ts(),
     }
 }
 
-/// The content of the screen: the last reading of the machine, and the live state in `shared`.
-pub fn build_input(facts: &MachineFacts, shared: &Shared, now: f64) -> DiagnosticInput {
-    let collector_running = matches!(
-        shared.mode,
-        // One of another version records the history too, it only cannot be talked to.
-        SourceMode::Collector | SourceMode::InProcess(FallbackReason::VersionMismatch)
-    );
-    let mut caps = facts.platform.map_or_else(Vec::new, |env| {
-        capabilities(&PlatformEnv {
-            collector_running,
-            ..env
-        })
-    });
-    if shared.mode == SourceMode::Connecting {
-        // Not known yet, so not said to be stopped.
-        caps.retain(|c| c.metric != "collector.history");
+fn collector_state(shared: &Shared) -> CollectorState {
+    match shared.mode {
+        SourceMode::Connecting => CollectorState::Searching,
+        SourceMode::Collector => match &shared.status {
+            None => CollectorState::Connected,
+            Some(s) if s.store_error.is_some() => CollectorState::WriteFailed,
+            Some(_) => CollectorState::Recording,
+        },
+        SourceMode::InProcess(FallbackReason::VersionMismatch) => CollectorState::OtherVersion,
+        SourceMode::InProcess(FallbackReason::PeerRejected) => CollectorState::Refused,
+        SourceMode::InProcess(FallbackReason::NoCollector) | SourceMode::Fixed => {
+            CollectorState::Absent
+        }
     }
+}
+
+/// The content of the screen: the last reading of the machine (or why there is none), and the
+/// samples in `shared`, which are the current ones unless the display is `paused`.
+pub fn build_input(
+    facts: Result<&MachineFacts, Unread>,
+    shared: &Shared,
+    paused: bool,
+    now: f64,
+) -> DiagnosticInput {
+    let (read_at, inventory, caps, db, notify) = match facts {
+        Ok(facts) => (
+            Ok(facts.read_at),
+            facts.inventory.clone(),
+            capabilities(&PlatformEnv {
+                collector: collector_state(shared),
+                ..facts.platform.clone()
+            }),
+            facts.db.clone(),
+            facts.notify.clone(),
+        ),
+        Err(unread) => (
+            Err(unread),
+            Inventory::default(),
+            Vec::new(),
+            DbInfo::default(),
+            NotifyInfo::default(),
+        ),
+    };
     DiagnosticInput {
-        inventory: facts.inventory.clone(),
+        inventory,
         system: shared.snapshot.system.clone(),
         capabilities: caps,
         source: shared.mode,
         status: shared.status.clone(),
-        db: facts.db.clone(),
-        notify: facts.notify.clone(),
-        read_at: facts.read_at,
+        db,
+        notify,
+        read_at,
+        paused,
         now,
     }
+}
+
+/// A reading on its worker thread.
+struct Job {
+    answer: Receiver<MachineFacts>,
+    started: Instant,
 }
 
 /// State of the Diagnostic tab: the screen, and the reading of the machine.
 pub struct DiagnosticTab {
     pub view: DiagnosticUi,
-    reader: FactsReader,
+    /// `None` reads nothing: the machine is then shown as unread.
+    reader: Option<FactsReader>,
+    timeout: Duration,
     facts: Option<MachineFacts>,
-    job: Option<Receiver<MachineFacts>>,
-    /// The last reading stopped before its end.
+    job: Option<Job>,
+    /// Readings that did not end in time. Their answer is taken if it comes after all.
+    abandoned: Vec<Receiver<MachineFacts>>,
+    /// The last reading gave nothing.
     failed: bool,
     /// Frame in which the tab was last drawn: a gap means it was left and opened again.
     last_shown_frame: Option<u64>,
 }
 
 impl Default for DiagnosticTab {
-    /// Reads nothing from the machine until [`DiagnosticTab::set_reader`] says how.
     fn default() -> Self {
         Self {
             view: DiagnosticUi::default(),
-            reader: Arc::new(|_| MachineFacts::default()),
+            reader: None,
+            timeout: READING_TIMEOUT,
             facts: None,
             job: None,
+            abandoned: Vec::new(),
             failed: false,
             last_shown_frame: None,
         }
@@ -110,14 +152,32 @@ impl Default for DiagnosticTab {
 }
 
 impl DiagnosticTab {
-    /// Replaces how the machine is read.
+    /// Says how the machine is read.
     pub fn set_reader(&mut self, reader: FactsReader) {
-        self.reader = reader;
+        self.reader = Some(reader);
     }
 
+    /// Replaces [`READING_TIMEOUT`] (tests do not wait that long).
+    pub fn set_reading_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
+    /// Too many readings hang to start another one.
+    fn blocked(&self) -> bool {
+        self.abandoned.len() >= MAX_ABANDONED
+    }
+
+    /// Starts a reading, unless one runs or too many hang.
     fn start_reading(&mut self, ctx: &egui::Context, db_path: &Path) {
-        let (reader, path, ctx) = (self.reader.clone(), db_path.to_path_buf(), ctx.clone());
-        let (tx, rx) = channel();
+        if self.job.is_some() || self.blocked() {
+            return;
+        }
+        let Some(reader) = self.reader.clone() else {
+            self.failed = true;
+            return;
+        };
+        let (path, ctx) = (db_path.to_path_buf(), ctx.clone());
+        let (tx, answer) = channel();
         let spawned = std::thread::Builder::new()
             .name("diagnostic".into())
             .spawn(move || {
@@ -125,38 +185,64 @@ impl DiagnosticTab {
                 ctx.request_repaint();
             });
         match spawned {
-            Ok(_) => self.job = Some(rx),
+            Ok(_) => {
+                self.job = Some(Job {
+                    answer,
+                    started: Instant::now(),
+                });
+            }
             Err(e) => {
                 log::warn!("cannot read the machine for the diagnostic: {e}");
-                self.reading_failed();
+                self.failed = true;
             }
         }
     }
 
-    /// Collects the result of the reading, if it is done.
+    /// Collects the answers that arrived, and gives up on a reading that takes too long.
     fn poll(&mut self) {
-        let Some(rx) = &self.job else { return };
-        match rx.try_recv() {
+        let mut late = None;
+        self.abandoned.retain(|answer| match answer.try_recv() {
             Ok(facts) => {
-                self.facts = Some(facts);
-                self.failed = false;
-                self.job = None;
+                late = Some(facts);
+                false
             }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                self.job = None;
-                self.reading_failed();
+            Err(e) => e == TryRecvError::Empty,
+        });
+        if let Some(facts) = late
+            && self
+                .facts
+                .as_ref()
+                .is_none_or(|known| known.read_at < facts.read_at)
+        {
+            self.accept(facts);
+        }
+        let Some(job) = self.job.take() else { return };
+        match job.answer.try_recv() {
+            Ok(facts) => self.accept(facts),
+            Err(TryRecvError::Empty) if job.started.elapsed() < self.timeout => {
+                self.job = Some(job);
             }
+            Err(TryRecvError::Empty) => {
+                log::warn!("the reading of the machine for the diagnostic does not end");
+                self.abandoned.push(job.answer);
+                self.failed = true;
+            }
+            Err(TryRecvError::Disconnected) => self.failed = true,
         }
     }
 
-    /// The last reading, if any, stays; without one the rest of the screen is shown anyway.
-    fn reading_failed(&mut self) {
-        self.failed = true;
-        self.facts.get_or_insert_with(|| MachineFacts {
-            db: DbInfo::unreadable(tr!("diagnostic.read_failed")),
-            ..MachineFacts::default()
-        });
+    fn accept(&mut self, facts: MachineFacts) {
+        self.facts = Some(facts);
+        self.failed = false;
+    }
+
+    /// The last reading, which stays when a later one fails.
+    fn facts(&self) -> Result<&MachineFacts, Unread> {
+        self.facts.as_ref().ok_or(if self.job.is_some() {
+            Unread::Running
+        } else {
+            Unread::Failed
+        })
     }
 }
 
@@ -171,19 +257,19 @@ fn content(app: &mut App, ui: &mut egui::Ui) {
     let opened = tab.last_shown_frame.is_none_or(|last| frame > last + 1);
     tab.last_shown_frame = Some(frame);
     tab.poll();
-    if opened && tab.job.is_none() {
+    if opened {
         tab.start_reading(ui.ctx(), &app.db_path);
     }
     ui.horizontal(|ui| {
         let label = format!("{} {}", icons::ARROWS_CLOCKWISE, tr!("diagnostic.refresh"));
-        if ui
-            .add_enabled(tab.job.is_none(), egui::Button::new(label))
-            .clicked()
-        {
+        let can_read = tab.job.is_none() && !tab.blocked();
+        if ui.add_enabled(can_read, egui::Button::new(label)).clicked() {
             tab.start_reading(ui.ctx(), &app.db_path);
         }
         if tab.job.is_some() {
             ui.label(tr!("diagnostic.reading"));
+        } else if tab.blocked() {
+            diagnostic_view::level_line(ui, theme::Level::Crit, tr!("diagnostic.read_blocked"));
         } else if tab.failed {
             diagnostic_view::level_line(ui, theme::Level::Crit, tr!("diagnostic.read_failed"));
         }
@@ -191,12 +277,12 @@ fn content(app: &mut App, ui: &mut egui::Ui) {
     if tab.job.is_some() {
         ui.ctx().request_repaint_after(JOB_POLL);
     }
-    let Some(facts) = &tab.facts else { return };
+    let paused = app.collector.paused.load(Ordering::Relaxed);
     let Ok(input) = app
         .collector
         .shared
         .lock()
-        .map(|shared| build_input(facts, &shared, now_ts()))
+        .map(|shared| build_input(tab.facts(), &shared, paused, now_ts()))
     else {
         return;
     };

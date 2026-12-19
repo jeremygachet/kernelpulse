@@ -6,7 +6,8 @@ mod common;
 use eframe::egui::{Pos2, Rect, accesskit::Role, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use kernelpulse::ui::tour::{steps, visible_rect};
+use kernelpulse::ui::tour::anchor::last_rect;
+use kernelpulse::ui::tour::steps;
 use kernelpulse::ui::{App, Tab, icons};
 use kernelpulse_core::config::UiMode;
 use kernelpulse_core::lang::Lang;
@@ -171,14 +172,14 @@ fn the_tour_points_at_the_right_controls_on_two_rows() {
         let mut h = harness(UiMode::Advanced, lang, 1.0, 900.0);
         h.state_mut().start_guided_tour();
         frames(&mut h, 4);
-        let welcome = visible_rect(&h.ctx, steps::ANCHOR_WELCOME).expect("the selectors");
+        let welcome = last_rect(&h.ctx, steps::ANCHOR_WELCOME).expect("the selectors");
         for label in ["Simple", "FR", "EN"] {
             assert!(
                 welcome.contains(tab_rect(&h, label).center()),
                 "{lang:?}: {label} is outside {welcome:?}"
             );
         }
-        let help = visible_rect(&h.ctx, steps::ANCHOR_HELP).expect("the Help menu");
+        let help = last_rect(&h.ctx, steps::ANCHOR_HELP).expect("the Help menu");
         assert!(help.contains(help_rect(&h, lang).center()), "{lang:?}");
         for (_, label) in tabs(UiMode::Advanced, lang) {
             let tab = tab_rect(&h, &label).center();

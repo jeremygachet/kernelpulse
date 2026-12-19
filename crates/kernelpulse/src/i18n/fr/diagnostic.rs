@@ -22,10 +22,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("diagnostic.cap.available", "Disponible"),
     ("diagnostic.cap.partial", "Limité"),
     ("diagnostic.cap.unavailable", "Indisponible"),
-    (
-        "diagnostic.capabilities.none",
-        "Non mesuré : cet ordinateur n'a pas pu être lu",
-    ),
+    ("diagnostic.cap.unknown", "Non connu"),
     ("diagnostic.capabilities.title", "Capacités"),
     (
         "diagnostic.collector.absent",
@@ -142,6 +139,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("diagnostic.inv.os", "Système : {name}"),
     ("diagnostic.inventory.title", "Matériel"),
+    ("diagnostic.live", "Activité et collecteur : en direct."),
     ("diagnostic.mem.available", "Disponible sans swap : {size}"),
     ("diagnostic.mem.cache", "Cache et tampons : {size}"),
     (
@@ -247,16 +245,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Non mesuré : ces chiffres sont dans la base d'historique, qui n'a pas pu être lue",
     ),
     (
+        "diagnostic.paused",
+        "Activité et collecteur : figés, l'affichage est en pause.",
+    ),
+    (
         "diagnostic.read_at",
-        "Matériel, capacités, base et notifications lus le {when}. Activité et collecteur : en direct.",
+        "Matériel, capacités, base et notifications lus le {when}.",
+    ),
+    (
+        "diagnostic.read_blocked",
+        "Deux lectures ne se sont pas terminées. Relancez KernelPulse pour relire cet ordinateur.",
     ),
     (
         "diagnostic.read_failed",
-        "La lecture s'est arrêtée avant la fin. Réessayez.",
+        "La lecture n'a pas pu aller au bout. Réessayez.",
     ),
     (
         "diagnostic.read_none",
-        "Matériel, capacités, base et notifications : non lus. Activité et collecteur : en direct.",
+        "Matériel, capacités, base et notifications : non lus.",
     ),
     (
         "diagnostic.reading",
@@ -271,12 +277,32 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le collecteur n'est pas lancé",
     ),
     (
+        "diagnostic.reason.collector_other_version",
+        "Un collecteur d'une autre version tourne : son état ne peut pas être lu",
+    ),
+    (
+        "diagnostic.reason.collector_own_rights",
+        "Mesuré par le collecteur, avec ses propres droits",
+    ),
+    (
+        "diagnostic.reason.collector_refused",
+        "Le programme qui répond n'est pas le collecteur attendu : il est refusé",
+    ),
+    (
+        "diagnostic.reason.collector_state_pending",
+        "L'état du collecteur n'est pas encore arrivé",
+    ),
+    (
         "diagnostic.reason.gpu_busy_percent",
         "Source : un seul chiffre du pilote graphique pour tout l'ordinateur, rien par programme",
     ),
     (
         "diagnostic.reason.gpu_drm_clients",
         "Source : le pilote graphique (DRM), programme par programme",
+    ),
+    (
+        "diagnostic.reason.gpu_drm_clients_collector",
+        "Source : le pilote graphique (DRM), pour les programmes que le collecteur peut lire",
     ),
     (
         "diagnostic.reason.gpu_drm_clients_own",
@@ -289,6 +315,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "diagnostic.reason.gpu_no_counters",
         "Le pilote graphique ne publie aucun chiffre d'utilisation",
+    ),
+    (
+        "diagnostic.reason.history_write_failed",
+        "Le collecteur ne peut pas écrire l'historique",
     ),
     (
         "diagnostic.reason.needs_admin",
@@ -316,6 +346,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Windows refuse de montrer une partie de ses relevés",
     ),
     (
+        "diagnostic.reason.sensors_need_admin",
+        "Windows ne donne les températures qu'aux administrateurs",
+    ),
+    (
         "diagnostic.reason.some_apps_unmatched",
         "Quelques applications Windows ne peuvent pas être reliées à leur programme",
     ),
@@ -334,6 +368,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Rapport de diagnostic KernelPulse",
     ),
     ("diagnostic.title", "Diagnostic"),
+    (
+        "diagnostic.unread",
+        "Non mesuré : cet ordinateur n'a pas pu être lu",
+    ),
     (
         "diagnostic.warning.autostart_exe_missing",
         "Le programme de démarrage automatique est introuvable",
