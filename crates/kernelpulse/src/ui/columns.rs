@@ -21,6 +21,7 @@ pub enum ColumnId {
     Nice,
     State,
     Cpu,
+    Gpu,
     Mem,
     Threads,
     Read,
@@ -32,12 +33,13 @@ pub enum ColumnId {
 
 impl ColumnId {
     /// Every column, in the default order.
-    pub const ALL: [ColumnId; 12] = [
+    pub const ALL: [ColumnId; 13] = [
         ColumnId::Pid,
         ColumnId::User,
         ColumnId::Nice,
         ColumnId::State,
         ColumnId::Cpu,
+        ColumnId::Gpu,
         ColumnId::Mem,
         ColumnId::Threads,
         ColumnId::Read,
@@ -55,6 +57,7 @@ impl ColumnId {
             ColumnId::Nice => "process.col.nice",
             ColumnId::State => "process.col.state",
             ColumnId::Cpu => "process.col.cpu",
+            ColumnId::Gpu => "process.col.gpu",
             ColumnId::Mem => "process.col.mem",
             ColumnId::Threads => "process.col.threads",
             ColumnId::Read => "process.col.read",
@@ -73,6 +76,7 @@ impl ColumnId {
             ColumnId::Nice => Some(SortKey::Priority),
             ColumnId::State => Some(SortKey::State),
             ColumnId::Cpu => Some(SortKey::Cpu),
+            ColumnId::Gpu => Some(SortKey::Gpu),
             ColumnId::Mem => Some(SortKey::Mem),
             ColumnId::Threads => Some(SortKey::Threads),
             ColumnId::Read => Some(SortKey::Read),
@@ -90,7 +94,7 @@ impl ColumnId {
             ColumnId::User => (90.0, true),
             ColumnId::Nice => (32.0, false),
             ColumnId::State => (22.0, false),
-            ColumnId::Cpu => (56.0, false),
+            ColumnId::Cpu | ColumnId::Gpu => (56.0, false),
             ColumnId::Mem => (78.0, false),
             ColumnId::Threads => (40.0, false),
             ColumnId::Read | ColumnId::Write => (76.0, false),
@@ -154,11 +158,25 @@ impl ColumnConfig {
 
     /// Repairs a configuration read from storage: no duplicate, no column missing from the
     /// order, at least one shown column.
+    ///
+    /// A column the saved order does not know (added by an update) takes its default place, after
+    /// the column that precedes it by default. It is shown when the saved layout showed every
+    /// column it knew, and left hidden, one click away in the columns menu, when the user had
+    /// chosen what to see.
     pub fn sanitized(mut self) -> Self {
         dedup(&mut self.order);
-        for c in ColumnId::ALL {
-            if !self.order.contains(&c) {
-                self.order.push(c);
+        let known = self.order.clone();
+        let all_known_shown = known.iter().all(|c| self.visible.contains(c));
+        for (i, c) in ColumnId::ALL.into_iter().enumerate() {
+            if known.contains(&c) {
+                continue;
+            }
+            let after = i
+                .checked_sub(1)
+                .and_then(|prev| self.order.iter().position(|o| *o == ColumnId::ALL[prev]));
+            self.order.insert(after.map_or(0, |at| at + 1), c);
+            if all_known_shown {
+                self.visible.push(c);
             }
         }
         dedup(&mut self.visible);

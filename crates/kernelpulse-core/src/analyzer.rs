@@ -786,7 +786,8 @@ impl Group {
         }
     }
 
-    fn add(&mut self, member: Member, now: f64) {
+    /// Returns whether the member is remembered (a signed one may only be counted).
+    fn add(&mut self, member: Member, now: f64) -> bool {
         self.last_member = now;
         self.worst = self.worst.max(member.severity);
         // The same program again (its content changed) is not a new program, but it is the
@@ -810,11 +811,12 @@ impl Group {
                     None if member.severity >= Severity::Warning => {
                         self.members.remove(0);
                     }
-                    None => return,
+                    None => return false,
                 }
             }
         }
         self.members.push(member);
+        true
     }
 
     /// Takes out the members `ignored` covers. Returns whether the group goes on: while programs
@@ -1408,16 +1410,22 @@ impl Analyzer {
         if let Some(e) = self.episodes.get_mut(&key)
             && let Some(g) = e.group.as_mut()
         {
-            g.add(member, now);
+            let shown = g.add(member, now);
             e.last_detected = now;
             let escalated = g.worst > e.peak;
             e.peak = e.peak.max(g.worst);
-            e.exe = exe;
-            e.start_time = start_time;
+            // A program that is only counted does not become the one the alert stands for.
+            let (pid, name) = if shown {
+                e.exe = exe;
+                e.start_time = start_time;
+                (a.pid, a.name)
+            } else {
+                (e.anomaly.pid, std::mem::take(&mut e.anomaly.name))
+            };
             let message = if g.total > 1 { g.message() } else { a.message };
             e.anomaly = Anomaly {
-                pid: a.pid,
-                name: a.name,
+                pid,
+                name,
                 kind: a.kind,
                 severity: g.worst,
                 message,
@@ -1573,7 +1581,8 @@ impl Analyzer {
     }
 
     pub fn for_pid(&self, pid: Pid) -> impl Iterator<Item = &Anomaly> {
-        self.active.iter().filter(move |a| a.pid == pid)
+        // Pid 0 is no process: an alert that stands for no known program carries it.
+        self.active.iter().filter(move |a| pid != 0 && a.pid == pid)
     }
 }
 
@@ -1678,6 +1687,7 @@ mod tests {
             ts: 100.0,
             cpu: 0.0,
             mem_used: 0,
+            gpu: None,
         });
         let events: Vec<_> = (0..5)
             .map(|i| ProcEvent {
@@ -1707,6 +1717,7 @@ mod tests {
             ts: 100.0,
             cpu: 0.0,
             mem_used: 0,
+            gpu: None,
         });
         let events: Vec<_> = (0..5)
             .map(|i| ProcEvent {
@@ -3408,6 +3419,43 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_ne!(apps[0].pid, running[2].pid);
         assert!(apps[0].message.contains("2 new programs"));
+    }
+
+    #[test]
+    fn a_counted_only_newcomer_does_not_become_the_program_shown() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..65 {
+            running.push(tool_in(DEPS, i));
+            let sig = if i < 64 {
+                Signature::Unsigned
+            } else {
+                signed()
+            };
+            let found = vec![new_app(&running[i as usize], &sig, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(
+            apps[0].pid, running[63].pid,
+            "an unsigned program stays the one shown"
+        );
+        assert!(apps[0].message.contains("65 new programs"));
+    }
+
+    #[test]
+    fn no_alert_is_listed_for_pid_zero() {
+        let mut a = Analyzer::new();
+        a.active.push(Anomaly {
+            pid: 0,
+            name: "dir".into(),
+            kind: AnomalyKind::NewApplication,
+            severity: Severity::Warning,
+            message: String::new(),
+            since: 1.0,
+        });
+        assert_eq!(a.for_pid(0).count(), 0);
     }
 
     #[test]

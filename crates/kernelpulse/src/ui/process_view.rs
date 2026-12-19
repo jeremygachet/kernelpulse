@@ -94,6 +94,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
                 format!("{} / {}", fmt_bytes(s.swap_used), fmt_bytes(s.swap_total)),
                 w,
             );
+            gpu_meter(ui, g, w);
             ui.add_space(4.0);
             ui.label(
                 RichText::new(tr!(
@@ -133,18 +134,64 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
             ]
         })
         .collect();
+    let mut series = vec![
+        (tr!("process.plot.cpu"), cpu, Series::Cpu),
+        (tr!("process.plot.memory"), mem, Series::Memory),
+    ];
+    let gpu = g.history.gpu_points(now);
+    if !gpu.is_empty() {
+        series.push((tr!("process.plot.gpu"), gpu, Series::Gpu));
+    }
     time_plot(
         ui,
         "sys_plot",
         90.0,
-        vec![
-            (tr!("process.plot.cpu"), cpu, Series::Cpu),
-            (tr!("process.plot.memory"), mem, Series::Memory),
-        ],
+        series,
         Some(100.0),
         fmt_seconds_axis,
         |v| format!("{v:.0}%"),
     );
+}
+
+/// The GPU gauge of the header. Without a source it is empty, muted and without a level icon,
+/// and says "not measured": a gauge at zero would claim the GPU is idle, and a green icon that
+/// all is well.
+fn gpu_meter(ui: &mut egui::Ui, g: &Shared, width: f32) {
+    if let Some(u) = g.snapshot.extras.gpu.as_ref() {
+        let pct = u.total_pct;
+        meter(
+            ui,
+            tr!("process.meter.gpu"),
+            pct / 100.0,
+            format!("{}%", fmt_num(f64::from(pct), 1)),
+            width,
+        );
+        return;
+    }
+    let t = theme::current(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [46.0, 16.0],
+            egui::Label::new(RichText::new(tr!("process.meter.gpu")).monospace().strong()),
+        );
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(width, theme::GAUGE_HEIGHT), egui::Sense::hover());
+        let radius = egui::CornerRadius::same(theme::RADIUS_CONTROL.min(4));
+        ui.painter().rect_filled(bar, radius, t.surface_alt);
+        ui.painter().rect_stroke(
+            bar,
+            radius,
+            egui::Stroke::new(1.0, t.border_strong),
+            egui::StrokeKind::Inside,
+        );
+        let value = ui.label(RichText::new("—").monospace().color(t.text_muted));
+        value.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Label, true, tr!("process.gpu.meter_none"))
+        });
+        value
+            .union(ui.interact(bar, ui.scope_id().with("gpu_bar"), egui::Sense::hover()))
+            .on_hover_text(tr!("process.gpu.not_measured"));
+    });
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
