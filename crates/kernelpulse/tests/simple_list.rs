@@ -248,6 +248,58 @@ fn equal_rows_are_ordered_by_name_in_both_directions() {
     );
 }
 
+/// Two rows that tie on everything but their names: `(raw name, name shown)` each.
+fn tied(names: [(&str, &str); 2]) -> (Vec<AppRow>, HashMap<String, String>) {
+    let template = rows().remove(0);
+    let mut shown = HashMap::new();
+    let rows = names
+        .into_iter()
+        .map(|(raw, display)| {
+            shown.insert(raw.to_string(), display.to_lowercase());
+            AppRow {
+                name: raw.into(),
+                instances: 1,
+                total: 1,
+                ..template.clone()
+            }
+        })
+        .collect();
+    (rows, shown)
+}
+
+#[test]
+fn a_tie_is_broken_by_the_name_shown_in_both_directions() {
+    // Sorted by publisher: the identity gives the names shown.
+    let (rows, shown) = tied([("b-file", "Alpha"), ("a-file", "Zulu")]);
+    for desc in [true, false] {
+        let order = sort_rows(
+            rows.clone(),
+            ListSort {
+                column: ListColumn::Signature,
+                desc,
+            },
+            |row| (shown[&row.name].clone(), 0),
+        );
+        assert_eq!(names(&order), ["b-file", "a-file"], "desc {desc}");
+    }
+}
+
+#[test]
+fn a_tie_ignores_the_case_of_the_name() {
+    let (rows, _) = tied([("Zed", "Zed"), ("alpha", "alpha")]);
+    for desc in [true, false] {
+        let order = sort_rows(
+            rows.clone(),
+            ListSort {
+                column: ListColumn::Processes,
+                desc,
+            },
+            |_| unreachable!("this order does not look at the identities"),
+        );
+        assert_eq!(names(&order), ["alpha", "Zed"], "desc {desc}");
+    }
+}
+
 #[test]
 fn a_header_sorts_and_a_second_click_reverses() {
     let mut harness = run(simple_app());
