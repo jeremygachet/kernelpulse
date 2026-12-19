@@ -1172,6 +1172,10 @@ impl eframe::App for App {
         self.show_tour_offer(&ctx);
         about::show_about(self, &ctx);
         help::show(self, &ctx);
+        // The Events window is part of the list: it does not outlive a frame without the list.
+        if mode != UiMode::Simple || matches!(self.tab, Tab::Ai | Tab::Settings) {
+            self.simple.close_events();
+        }
         match (mode, self.tab) {
             (_, Tab::Ai) => ai_view::show(self, ui),
             (_, Tab::Settings) => settings_view::show(self, ui),

@@ -309,6 +309,11 @@ pub struct SimpleUi {
 }
 
 impl SimpleUi {
+    /// Closes the Events window, if it is open.
+    pub fn close_events(&mut self) {
+        self.events = None;
+    }
+
     pub fn new() -> Self {
         Self {
             selected: None,
