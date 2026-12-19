@@ -120,6 +120,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le gestionnaire de fichiers n'a pas pu s'ouvrir.",
     ),
     ("simple.menu.priority", "Priorité"),
+    (
+        "simple.menu.priority_gone",
+        "{name} est terminé : sa priorité n'a pas été changée",
+    ),
     ("simple.menu.priority_higher", "Plus haute"),
     ("simple.menu.priority_lower", "Plus basse"),
     ("simple.menu.priority_normal", "Normale"),

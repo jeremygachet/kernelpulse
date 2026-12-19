@@ -114,6 +114,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The file manager could not be opened.",
     ),
     ("simple.menu.priority", "Priority"),
+    (
+        "simple.menu.priority_gone",
+        "{name} has ended: its priority was not changed",
+    ),
     ("simple.menu.priority_higher", "Higher"),
     ("simple.menu.priority_lower", "Lower"),
     ("simple.menu.priority_normal", "Normal"),

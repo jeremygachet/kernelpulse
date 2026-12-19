@@ -86,6 +86,9 @@ pub struct AppRow {
     /// `total` minus the instances.
     pub subprocesses: usize,
     pub pids: Vec<Pid>,
+    /// PID and start time of each instance: a PID alone can belong to another process by the
+    /// time an action reaches it.
+    pub members: Vec<(Pid, u64)>,
     /// The instance the actions and the identity are taken from: the oldest PID.
     pub rep_pid: Pid,
     pub rep_start_time: u64,
@@ -149,6 +152,7 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
                 total,
                 subprocesses: total.saturating_sub(members.len()),
                 pids: members.iter().map(|p| p.pid).collect(),
+                members: members.iter().map(|p| (p.pid, p.start_time)).collect(),
                 rep_pid: rep.pid,
                 rep_start_time: rep.start_time,
                 exe: if mixed_exe {

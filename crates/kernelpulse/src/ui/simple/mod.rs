@@ -693,7 +693,7 @@ fn apply_row_action(
                     .snapshot
                     .processes
                     .iter()
-                    .filter(|p| p.name == row.name && row.pids.contains(&p.pid))
+                    .filter(|p| p.name == row.name && row.members.contains(&(p.pid, p.start_time)))
                     .map(ProcTarget::from_proc)
                     .collect(),
                 Err(_) => return,

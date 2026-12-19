@@ -360,7 +360,18 @@ pub fn change_priority(app: &mut App, name: &str, targets: &[ProcTarget], nice: 
     let errors: Vec<ActionError> = targets
         .iter()
         .filter_map(|target| app.action_runner.set_priority(target, nice).err())
-        // A process that ended in the meantime is not a failure.
+        .collect();
+    // A process that ended in the meantime is not a failure, unless none is left to change.
+    let gone = errors
+        .iter()
+        .filter(|e| **e == ActionError::ProcessGone)
+        .count();
+    if gone == targets.len() {
+        app.notify(tr!("simple.menu.priority_gone", name = name), true);
+        return;
+    }
+    let errors: Vec<ActionError> = errors
+        .into_iter()
         .filter(|e| *e != ActionError::ProcessGone)
         .collect();
     match errors.first() {
