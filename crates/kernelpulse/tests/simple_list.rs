@@ -810,6 +810,30 @@ fn the_confirmation_of_a_kill_opens_on_cancel() {
 }
 
 #[test]
+fn tab_reaches_every_program_of_a_long_list() {
+    let programs = rows().len();
+    assert!(programs > 20, "the fixture has a long list");
+    let mut harness = run(simple_app());
+    harness.set_size(egui::vec2(900.0, 560.0));
+    harness.run();
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..programs * 4 + 80 {
+        key_event(&mut harness, egui::Key::Tab, false);
+        harness.run();
+        for node in harness.query_all_by(|n| n.is_focused()) {
+            if let Some(label) = node
+                .accesskit_node()
+                .label()
+                .filter(|l| l.starts_with("Kill "))
+            {
+                reached.insert(label.to_string());
+            }
+        }
+    }
+    assert_eq!(reached.len(), programs, "{reached:?}");
+}
+
+#[test]
 fn the_menu_button_works_with_the_keyboard() {
     let mut harness = run(simple_app());
     harness
