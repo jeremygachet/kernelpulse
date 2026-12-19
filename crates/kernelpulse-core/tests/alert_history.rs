@@ -40,14 +40,22 @@ fn events_come_with_their_command_line_for_one_program_in_a_window() {
     let (_dir, mut store) = open();
     store
         .record_events(&[
-            event(100.0, "svc.exe", ProcEventKind::Started, "svc --run", "init"),
+            event(
+                100.0,
+                "svc.exe",
+                ProcEventKind::Started,
+                "svc --run",
+                "init",
+            ),
             event(200.0, "svc.exe", ProcEventKind::Exited, "svc --run", "init"),
             event(300.0, "svc.exe", ProcEventKind::Started, "svc --late", ""),
             event(150.0, "other.exe", ProcEventKind::Started, "other", ""),
             event(50.0, "svc.exe", ProcEventKind::Started, "svc --early", ""),
         ])
         .unwrap();
-    let rows = store.events_with_cmd("svc.exe", (100.0, 250.0), 10).unwrap();
+    let rows = store
+        .events_with_cmd("svc.exe", (100.0, 250.0), 10)
+        .unwrap();
     let seen: Vec<(f64, &str, &str)> = rows
         .iter()
         .map(|r| (r.event.ts, r.event.kind.as_str(), r.cmd.as_str()))
@@ -97,13 +105,17 @@ fn anomalies_of_one_program_inside_a_window_come_newest_first() {
             anomaly(100.0, "svc.exe", AnomalyKind::Zombie),
         ])
         .unwrap();
-    let rows = store.anomalies_between("svc.exe", (900.0, 2_000.0), 10).unwrap();
+    let rows = store
+        .anomalies_between("svc.exe", (900.0, 2_000.0), 10)
+        .unwrap();
     let ts: Vec<f64> = rows.iter().map(|a| a.ts).collect();
     assert_eq!(ts, vec![1_500.0, 1_000.0]);
     assert_eq!(rows[0].kind, AnomalyKind::SustainedCpu.label_key());
     assert_eq!(rows[0].severity, Severity::Warning.label_key());
     assert_eq!(rows[0].message, "message at 1500");
-    let limited = store.anomalies_between("svc.exe", (0.0, 9_000.0), 2).unwrap();
+    let limited = store
+        .anomalies_between("svc.exe", (0.0, 9_000.0), 2)
+        .unwrap();
     assert_eq!(limited.len(), 2);
 }
 

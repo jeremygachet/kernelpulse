@@ -174,5 +174,48 @@ pub fn system_prompt(lang: Lang, kind: AnalysisKind) -> String {
     ]) {
         body = body.replace(placeholder, text);
     }
-    format!("{body}\n\nAnswer in {}", language_name(lang))
+    format!(
+        "{body}{}\n\nAnswer in {}",
+        kind_instructions(kind, t),
+        language_name(lang)
+    )
+}
+
+/// What a kind of analysis adds to the common prompt, with its leading blank line (empty when it
+/// adds nothing).
+fn kind_instructions(kind: AnalysisKind, titles: &SheetTitles) -> String {
+    match kind {
+        AnalysisKind::Alert => alert_instructions(titles),
+        AnalysisKind::Sheet | AnalysisKind::Report => String::new(),
+    }
+}
+
+/// The first answer about one alert: shorter than a sheet, same titles (so that the sheet is read
+/// the same way), cause and actions first, and what not to do.
+fn alert_instructions(t: &SheetTitles) -> String {
+    format!(
+        "
+
+About an alert, the first answer is shorter than a sheet, about 150 words in all, with the same
+titles in the same order. Fill them for the alert, not for the program in general:
+- {brief}: what the alert says and its probable cause, in two sentences at most. Say how sure
+  you are: the history shows what happened, not why.
+- {what}: what the alert means for this program, and who started it when the dossier says so.
+- {usage}: what the history shows around the alert (starts, exits, lifetimes, other alerts, what
+  is usual), as figures from the dossier only.
+- {attention}: what is unusual in it, or \"{nothing}\".
+- {actions}: what to do, three actions at most, then one last bullet saying what NOT to do (for
+  example not to end a program that is restarted by its service, or not to delete its files).
+- {more}: the questions, as in the sheet.
+When the dossier does not hold enough to explain the alert, write \"not enough data\" and say what
+to look at next; do not guess a cause. The process may be gone: do not ask the user to inspect it
+live. Give no verdict: never say the alert is harmless, safe, dangerous or malicious.",
+        brief = t.brief,
+        what = t.what,
+        usage = t.usage,
+        attention = t.attention,
+        actions = t.actions,
+        more = t.more,
+        nothing = t.nothing,
+    )
 }

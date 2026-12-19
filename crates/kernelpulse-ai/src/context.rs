@@ -205,7 +205,7 @@ fn kind_label_en(kind: AnomalyKind) -> &'static str {
 
 /// Stored anomalies hold label keys; legacy rows may hold plain text, which comes from the
 /// database and is therefore fenced as data.
-fn stored_severity_en(stored: &str) -> String {
+pub(crate) fn stored_severity_en(stored: &str) -> String {
     [Severity::Info, Severity::Warning, Severity::Critical]
         .into_iter()
         .find(|s| s.label_key() == stored)

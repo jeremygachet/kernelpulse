@@ -55,7 +55,10 @@ fn buttons(h: &H, label: &str) -> usize {
 
 #[test]
 fn every_alert_of_problems_has_an_explain_button_even_without_a_process() {
-    for (lang, label) in [(Lang::En, "Explain this alert"), (Lang::Fr, "Expliquer cette alerte")] {
+    for (lang, label) in [
+        (Lang::En, "Explain this alert"),
+        (Lang::Fr, "Expliquer cette alerte"),
+    ] {
         let mut app = app_with(
             lang,
             common::temp_db_path(),
@@ -227,7 +230,10 @@ fn the_dossier_of_a_gone_process_comes_from_the_history() {
     assert!(text.starts_with("# Alert dossier"), "{text}");
     assert!(text.contains("1 start, 1 exit"), "{text}");
     assert!(text.contains("injected anomaly"), "{text}");
-    assert!(text.contains("no longer running; last exit recorded"), "{text}");
+    assert!(
+        text.contains("no longer running; last exit recorded"),
+        "{text}"
+    );
     for secret in ["hunter2", "db01", "Zed Q", "Zed"] {
         assert!(!text.contains(secret), "{secret} leaked:\n{text}");
     }

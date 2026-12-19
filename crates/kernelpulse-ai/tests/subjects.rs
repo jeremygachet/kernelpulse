@@ -110,15 +110,14 @@ fn a_program_name_cannot_forge_a_marker() {
 fn the_alert_dossier_says_what_was_raised_and_when() {
     let sys = system();
     let a = alert(AnomalyKind::MemoryLeak.label_key());
-    let text = context_alert::build(&AlertInput {
-        alert: &a,
-        system: &sys,
-    });
+    let mut input = AlertInput::new(&a, &sys);
+    input.zone = jiff::tz::TimeZone::UTC;
+    let text = context_alert::build(&input);
     assert!(text.starts_with("# Alert dossier"), "{text}");
     assert!(text.contains("Probable memory leak"), "{text}");
     assert!(text.contains(&untrusted_block("process_name", "worker.exe")));
     assert!(text.contains("PID 4242"), "{text}");
-    assert!(text.contains("2023-11-14 22:13"), "{text}");
+    assert!(text.contains("2023-11-14 22:13 +00:00"), "{text}");
     assert_fenced(&text);
 }
 
@@ -126,10 +125,7 @@ fn the_alert_dossier_says_what_was_raised_and_when() {
 fn an_unknown_alert_kind_is_fenced_as_data() {
     let sys = system();
     let a = alert("Legacy <<<kind");
-    let text = context_alert::build(&AlertInput {
-        alert: &a,
-        system: &sys,
-    });
+    let text = context_alert::build(&AlertInput::new(&a, &sys));
     assert!(text.contains(&untrusted_block("anomaly_kind", "Legacy <<<kind")));
     assert_fenced(&text);
 }

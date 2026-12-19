@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::ai_view::explain_alert_button;
 use super::confirm::destructive_button;
 use super::help::{GeneralTopic, HelpTopic, TableTopic, help_icon};
 use super::simple::IdentityProvider;
@@ -17,7 +18,7 @@ use super::tour::{steps, tour_anchor};
 use super::widgets::fmt_duration;
 use super::{App, PendingAction, Tab};
 use crate::tr;
-use kernelpulse_ai::subject::AiSubject;
+use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
@@ -371,6 +372,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
     let provider = app.identity_provider.clone();
     let mut goto: Option<Pid> = None;
     let mut analyze: Option<Pid> = None;
+    let mut explain: Option<AlertRef> = None;
     let mut terminate: Option<PendingAction> = None;
     let mut ignore: Option<IgnoreRequest> = None;
     let mut unignore: Option<usize> = None;
@@ -446,7 +448,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .column(Column::initial(160.0))
             .column(Column::initial(90.0))
             .column(Column::remainder().clip(true))
-            .column(Column::initial(330.0))
+            .column(Column::initial(450.0))
             .header(20.0, |mut h| {
                 for t in [
                     tr!("problems.col.severity"),
@@ -543,6 +545,9 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                         ));
                                     }
                                 }
+                                if explain_alert_button(ui) {
+                                    explain = Some(alert_ref(a));
+                                }
                                 ignore_button(ui, exe.as_ref(), a.kind, &mut ignore);
                                 help_icon(ui, HelpTopic::Table(TableTopic::Ignore));
                             });
@@ -560,6 +565,10 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         app.ai.open(AiSubject::Process(pid));
         app.tab = Tab::Ai;
     }
+    if let Some(alert) = explain {
+        app.ai.open(AiSubject::Alert(alert));
+        app.tab = Tab::Ai;
+    }
     if terminate.is_some() && app.pending.is_none() {
         app.pending = terminate;
     }
@@ -575,6 +584,16 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                 true,
             );
         }
+    }
+}
+
+/// The alert of a row as the history stores it: the stored time is the first detection.
+fn alert_ref(a: &Anomaly) -> AlertRef {
+    AlertRef {
+        ts: a.since,
+        pid: a.pid,
+        name: a.name.clone(),
+        kind: a.kind.label_key().to_string(),
     }
 }
 

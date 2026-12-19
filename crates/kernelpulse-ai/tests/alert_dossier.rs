@@ -138,7 +138,10 @@ fn the_dossier_gives_the_alert_with_its_local_time_and_its_offset() {
     assert!(text.contains("- Kind: Probable memory leak"), "{text}");
     assert!(text.contains("- Severity: Warning"), "{text}");
     assert!(
-        text.contains(&untrusted_block("anomaly_message", "memory grew by 40 MB/h")),
+        text.contains(&untrusted_block(
+            "anomaly_message",
+            "memory grew by 40 MB/h"
+        )),
         "{text}"
     );
     assert!(text.contains(&untrusted_block("process_name", "worker.exe")));
@@ -216,7 +219,10 @@ fn starts_and_exits_are_summed_up_with_lifetimes_and_parents() {
     );
     // A row of before the schema v4 has no parent: it says unknown, not a blank.
     assert!(text.contains("parent unknown"), "{text}");
-    assert!(text.contains("2023-11-15 00:23 +02:00 exit after 40 s"), "{text}");
+    assert!(
+        text.contains("2023-11-15 00:23 +02:00 exit after 40 s"),
+        "{text}"
+    );
     assert_fenced(&text);
 }
 
@@ -266,7 +272,10 @@ fn command_lines_are_grouped_by_shape_and_counted() {
         )),
         "{text}"
     );
-    assert!(!text.contains("1003"), "the raw figures are not kept: {text}");
+    assert!(
+        !text.contains("1003"),
+        "the raw figures are not kept: {text}"
+    );
 }
 
 #[test]
@@ -275,13 +284,25 @@ fn at_most_five_shapes_are_listed_the_most_frequent_first() {
     let mut events = Vec::new();
     for (n, flag) in ["a", "b", "c", "d", "e", "f", "g"].iter().enumerate() {
         for k in 0..(10 - n) {
-            events.push(ev(T - (n * 100 + k) as f64, "start", 0.0, "p", &format!("w --{flag}")));
+            events.push(ev(
+                T - (n * 100 + k) as f64,
+                "start",
+                0.0,
+                "p",
+                &format!("w --{flag}"),
+            ));
         }
     }
     let text = dossier_of(&a, events, vec![], gone(), &[]);
-    let shapes: Vec<&str> = text.lines().filter(|l| l.contains("kind=command_line")).collect();
+    let shapes: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("kind=command_line"))
+        .collect();
     assert_eq!(shapes.len(), 5, "{text}");
-    assert!(shapes[0].contains("w --a") && shapes[0].contains("x10"), "{text}");
+    assert!(
+        shapes[0].contains("w --a") && shapes[0].contains("x10"),
+        "{text}"
+    );
     assert!(text.contains("2 more shapes"), "{text}");
     assert!(!text.contains("w --g"), "{text}");
 }
@@ -300,8 +321,14 @@ fn neighbouring_alerts_of_the_program_within_30_minutes_are_listed() {
     assert!(text.contains("Sustained CPU"), "{text}");
     assert!(text.contains(&untrusted_block("anomaly_message", "cpu was high")));
     assert!(text.contains("Excessive memory"), "{text}");
-    assert!(!text.contains("Zombie") && !text.contains("too late"), "{text}");
-    assert!(!text.contains("Stuck in I/O") && !text.contains("too early"), "{text}");
+    assert!(
+        !text.contains("Zombie") && !text.contains("too late"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Stuck in I/O") && !text.contains("too early"),
+        "{text}"
+    );
     // The alert is the subject, not its own neighbour.
     assert_eq!(text.matches("the alert itself").count(), 1, "{text}");
 }
@@ -329,7 +356,10 @@ fn the_usual_range_is_printed_when_given_and_never_called_normal_without_history
     let with = context_alert::build(&i);
     assert!(with.contains("## Usual use of this program"), "{with}");
     assert!(with.contains("5 days"), "{with}");
-    assert!(with.contains("CPU median 1.5 %, 95th percentile 12.0 %"), "{with}");
+    assert!(
+        with.contains("CPU median 1.5 %, 95th percentile 12.0 %"),
+        "{with}"
+    );
     i.usual = Some(UsualRange {
         minutes: 30,
         days: 1,
@@ -347,27 +377,39 @@ fn the_usual_range_is_printed_when_given_and_never_called_normal_without_history
 #[test]
 fn no_user_name_home_folder_host_name_or_environment_survives() {
     let a = alert_ref("worker.exe");
-    let cmd = [
+    let first = [
         r"C:\Users\Alice Martin\AppData\Local\worker\worker.exe",
         "--config=/home/alice/.config/w.toml",
         "--server=db01.corp.example.com",
         "--host",
         "build-box.corp.local",
         "https://alice:hunter2@git.corp.example.com:8443/team/repo.git",
+    ]
+    .join(" ");
+    let second = [
+        "worker",
         r"\\fileserver\share\data",
         "alice@bastion.corp.example.com",
         "--user",
         "alice",
         "--password",
         "hunter2",
-        "USERPROFILE=C:\\Users\\Alice Martin",
         "PATH=/usr/bin:/home/alice/bin",
+        "USERPROFILE=C:\\Users\\Alice Martin",
+    ]
+    .join(" ");
+    let third = [
+        "worker",
         "10.1.2.3:5432",
         "--label=ALICE-LAPTOP-build",
         "--note=run by Alice Martin",
     ]
     .join(" ");
-    let events = vec![ev(T, "start", 0.0, "explorer.exe", &cmd)];
+    let events = vec![
+        ev(T, "start", 0.0, "explorer.exe", &first),
+        ev(T + 1.0, "start", 0.0, "explorer.exe", &second),
+        ev(T + 2.0, "start", 0.0, "explorer.exe", &third),
+    ];
     let n = vec![stored(
         T,
         AnomalyKind::MemoryLeak,
@@ -401,7 +443,10 @@ fn no_user_name_home_folder_host_name_or_environment_survives() {
     }
     // What helps the explanation is still there.
     assert!(text.contains("worker.exe"), "{text}");
-    assert!(text.contains("--config=/home/<user>/.config/w.toml"), "{text}");
+    assert!(
+        text.contains("--config=/home/<user>/.config/w.toml"),
+        "{text}"
+    );
     assert!(text.contains("PATH=<value>"), "{text}");
 }
 
@@ -459,15 +504,16 @@ fn hostile_text_in_every_field_stays_inside_its_fence() {
     // The only headings are the program's own.
     let allowed: Vec<&str> = headings(&text);
     assert!(
-        allowed.iter().all(|h| h.starts_with("# Alert dossier") || [
-            "## System",
-            "## Alert",
-            "## Starts and exits",
-            "## Command lines",
-            "## Other alerts of this program",
-        ]
-        .iter()
-        .any(|p| h.starts_with(p))),
+        allowed.iter().all(|h| h.starts_with("# Alert dossier")
+            || [
+                "## System",
+                "## Alert",
+                "## Starts and exits",
+                "## Command lines",
+                "## Other alerts of this program",
+            ]
+            .iter()
+            .any(|p| h.starts_with(p))),
         "{allowed:?}"
     );
     // A kind that is not a catalog key is data too.
