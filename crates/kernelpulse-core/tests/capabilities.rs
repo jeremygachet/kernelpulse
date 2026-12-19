@@ -302,6 +302,24 @@ fn the_rights_of_the_interface_do_not_speak_for_the_collector() {
     assert_eq!(camera.reason.as_deref(), Some("no_device_detected"));
 }
 
+/// On Linux the connections are one more thing the collector measures with its own rights: said
+/// like the disk activity, not as a limit (Partial) that the interface found.
+#[test]
+fn the_connections_are_unknown_like_the_other_figures_of_the_collector() {
+    for source in [Source::Complete, Source::Limited("needs_admin")] {
+        let caps = capabilities(&PlatformEnv {
+            access: AccessSources {
+                connections: source,
+                ..access(Source::Complete)
+            },
+            ..with_collector(Os::Linux, CollectorState::Recording)
+        });
+        let c = find(&caps, "net.connections");
+        assert_eq!(c.status, CapStatus::Unknown, "{source:?}");
+        assert_eq!(c.reason.as_deref(), Some("collector_own_rights"));
+    }
+}
+
 #[test]
 fn history_recording_follows_the_collector() {
     use CapStatus::{Available, Unavailable, Unknown};

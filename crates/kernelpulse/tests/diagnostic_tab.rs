@@ -508,6 +508,68 @@ fn a_paused_display_is_not_called_live() {
     assert!(!has(&h, "Last sample:"));
 }
 
+/// The history line comes from the state of the collector, which is frozen with the display: a
+/// write error that was seen before the pause is not told as the present one.
+#[test]
+fn a_paused_display_does_not_judge_the_history() {
+    let app = common::test_app(None);
+    let mut shared = app.collector.shared.lock().unwrap();
+    shared.mode = SourceMode::Collector;
+    shared.status = Some(CollectorStatus {
+        store_error: Some("disk full".into()),
+        ..CollectorStatus::default()
+    });
+    let history = |paused| {
+        let input = build_input(
+            Ok(&facts("Test CPU 1")),
+            &shared,
+            paused,
+            common::FIXTURE_TS,
+        );
+        let c = input
+            .capabilities
+            .into_iter()
+            .find(|c| c.metric == "collector.history")
+            .unwrap();
+        (c.status, c.reason)
+    };
+    assert_eq!(history(false).1.as_deref(), Some("history_write_failed"));
+    let (status, reason) = history(true);
+    assert_eq!(status, kernelpulse_core::diag::CapStatus::Unknown);
+    assert_eq!(reason.as_deref(), Some("collector_state_pending"));
+}
+
+/// The texts that say who measures also say what is not known, and do not send to an
+/// administrator session a computer that may have no sensor.
+#[test]
+fn the_capability_texts_say_what_is_not_known() {
+    for (lang, key, words) in [
+        (
+            Lang::En,
+            "diagnostic.reason.collector_own_rights",
+            "completeness not known",
+        ),
+        (
+            Lang::Fr,
+            "diagnostic.reason.collector_own_rights",
+            "exhaustivité inconnue",
+        ),
+        (
+            Lang::En,
+            "diagnostic.reason.sensors_need_admin",
+            "If this computer has",
+        ),
+        (
+            Lang::Fr,
+            "diagnostic.reason.sensors_need_admin",
+            "Si cet ordinateur a",
+        ),
+    ] {
+        let text = i18n::lookup(lang, key).unwrap();
+        assert!(text.contains(words), "{lang:?} {key}: {text}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // A reading that does not end
 
@@ -672,4 +734,49 @@ fn the_system_reader_gathers_real_facts() {
         name.push(suffix);
         let _ = std::fs::remove_file(name);
     }
+}
+
+/// Two abandoned readings that answer between two frames: the one that was read last is kept,
+/// whichever of them was started first.
+#[test]
+fn of_two_late_answers_the_newer_reading_is_kept() {
+    let (open, gate) = channel::<()>();
+    let gate = Mutex::new(gate);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let reader: FactsReader = Arc::new(move |_| {
+        let n = seen.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = gate.lock().unwrap().recv();
+        // The first reading to start is the last one to end.
+        if n == 1 {
+            MachineFacts {
+                read_at: common::FIXTURE_TS + 100.0,
+                ..facts("Test CPU new")
+            }
+        } else {
+            facts("Test CPU old")
+        }
+    });
+    let mut app = app_with(reader);
+    app.diagnostic
+        .set_reading_timeout(Duration::from_millis(50));
+    app.tab = Tab::Diagnostic;
+    let mut h = common::harness(app);
+    wait_for(&mut h, "could not be completed");
+    wait_until(&mut h, "the first reading", |_| {
+        calls.load(Ordering::SeqCst) == 1
+    });
+    h.get_by_label_contains(READ_AGAIN).click();
+    h.step();
+    wait_for(&mut h, "Restart KernelPulse");
+    wait_until(&mut h, "the second reading", |_| {
+        calls.load(Ordering::SeqCst) == 2
+    });
+    open.send(()).unwrap();
+    open.send(()).unwrap();
+    // Both answers wait for the next frame.
+    std::thread::sleep(Duration::from_millis(300));
+    h.step();
+    assert!(has(&h, "Test CPU new"));
+    assert!(!has(&h, "Test CPU old"));
 }
