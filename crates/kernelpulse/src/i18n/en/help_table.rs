@@ -78,7 +78,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help_table.column.cpu.title", "CPU column"),
     (
         "help_table.column.gpu.body",
-        "The share of the graphics processor (GPU) the process uses right now, for its busiest engine. 100 % means that engine is fully used.\n\nA dash means the computer gives no measure for the GPU, which is not the same as 0 %. For a program with several instances, the figure is their sum.",
+        "The share of the graphics processor (GPU) the process uses right now, for its busiest engine. 100 % means that engine is fully used.\n\nA dash means the computer gives no measure for the GPU, which is not the same as 0 %. For a program with several instances, the figure is their sum. The history does not keep this figure: it is shown live, and for the recent minutes held in memory.",
     ),
     ("help_table.column.gpu.title", "GPU column"),
     (
@@ -179,7 +179,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help_table.diag.ai.title", "Diagnostic: AI provider"),
     (
         "help_table.diag.capabilities.body",
-        "Which measurements KernelPulse can take on this computer: available, partly available or unavailable, with the reason.\n\nSome measurements are limited without administrator rights, for example details about programs of other users; the reason says so. Nothing is broken when a measurement is limited.",
+        "Which measurements KernelPulse can take on this computer: available, partly available or unavailable, with the reason.\n\nSome measurements are limited without administrator rights, for example details about programs of other users; the reason says so. Nothing is broken when a measurement is limited. When the collector is running, a line that depends on rights says that the collector measures with its own rights. Windows gives temperatures to administrators only.",
     ),
     (
         "help_table.diag.capabilities.title",
@@ -187,7 +187,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.collector.body",
-        "The collector is the small background program that records the history, even when the window is closed. This block tells whether it is running, and shows any warning about writing the history.\n\nWithout it, the window measures by itself, for the display only: nothing is added to the history.",
+        "The collector is the small background program that records the history, even when the window is closed. This block tells whether it is running (or why not: stopped, of another version, or refused because it is not the expected program), when it last measured, how much processor and memory it uses, and any warning, such as a history that cannot be written or an automatic start that changed.\n\nWithout it, the window measures by itself, for the display only: nothing is added to the history. This block is live, like the activity block: it freezes while the display is paused.",
     ),
     ("help_table.diag.collector.title", "Diagnostic: collector"),
     (
@@ -200,7 +200,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.inventory.body",
-        "What KernelPulse reads about this computer each time you open this tab or click Read again: its name, the operating system, the processor, the memory, the disks, the network cards and the graphics card.\n\nIt stays on this computer unless you copy the report and share it yourself.",
+        "What KernelPulse reads about this computer each time you open this tab or click Read again: its name, the operating system, the processor, the memory, the disks, the network cards and the graphics card.\n\nIt stays on this computer unless you copy the report and share it yourself.\n\nThe date at the top of the tab tells when the hardware, the capabilities, the database and the notifications were read; the activity and the collector are live. A reading that lasts more than 20 seconds is abandoned, and after two of them KernelPulse must be restarted to read again.",
     ),
     ("help_table.diag.inventory.title", "Diagnostic: hardware"),
     (
@@ -213,7 +213,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.ignore.body",
-        "Ignoring a program tells KernelPulse to stop reporting a kind of anomaly for it, or every kind except name impersonation.\n\nThe rule is bound to the path of the program file and to its publisher when it is signed, or to its fingerprint (the SHA-256 of the file) when it is not. It is never bound to the name alone: another file with the same name, or the same file replaced by a different one, is reported again.\n\nYou can remove a rule at any time from the list of ignored programs.",
+        "Ignoring a program tells KernelPulse to stop reporting a kind of anomaly for it, or every kind except name impersonation. Where one alert groups several programs (new applications from one folder, for example), only the chosen program leaves the group and the others stay reported. The alert disappears at once, and the program stays ignored.\n\nThe rule is bound to the path of the program file and to its publisher when it is signed, or to its fingerprint (the SHA-256 of the file) when it is not. It is never bound to the name alone: another file with the same name, or the same file replaced by a different one, is reported again.\n\nYou can remove a rule at any time from the list of ignored programs.",
     ),
     ("help_table.ignore.title", "Ignoring a program"),
 ];

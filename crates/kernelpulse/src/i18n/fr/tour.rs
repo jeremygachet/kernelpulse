@@ -17,7 +17,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.skip", "Passer"),
     (
         "tour.step.ai.body",
-        "Vous pouvez demander à une IA d'expliquer un processus. La clé d'API reste dans le trousseau du système et rien n'est envoyé tant que vous n'avez pas cliqué sur Analyser. Vous pouvez lire le dossier avant.",
+        "Une IA peut expliquer un processus : un clic donne une fiche courte, puis vous posez d'autres questions. La clé d'API reste dans le trousseau et rien n'est envoyé avant votre clic sur Analyser. Vous pouvez lire le dossier avant.",
     ),
     ("tour.step.ai.title", "Analyse par IA (facultative)"),
     (
@@ -27,7 +27,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.step.alerts.title", "Alertes"),
     (
         "tour.step.apps.body",
-        "Les applications sont listées avec leur impact sur l'ordinateur (processeur et mémoire). Cliquez sur l'une d'elles pour voir qui l'édite et ce qu'elle fait.",
+        "Les applications sont listées avec leur impact (processeur et mémoire). Cliquez sur un en-tête pour trier, sur une ligne pour voir qui l'édite et ce qu'elle fait, ou ouvrez le menu de la ligne : priorité, événements, etc.",
     ),
     ("tour.step.apps.title", "Vos applications"),
     (
@@ -42,7 +42,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.step.help.title", "L'aide à portée de main"),
     (
         "tour.step.history.body",
-        "Courbes du processeur et de la mémoire sur les dernières heures et jours. Les mesures encore en mémoire sont incluses : le graphique va jusqu'à maintenant. Choisissez une période en haut.",
+        "Courbes du processeur et de la mémoire, des 5 dernières minutes aux 30 derniers jours. Les mesures encore en mémoire sont incluses : le graphique va jusqu'à maintenant. Choisissez une période en haut.",
     ),
     ("tour.step.history.title", "Historique et courbes"),
     (

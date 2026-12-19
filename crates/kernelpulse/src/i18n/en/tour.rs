@@ -20,7 +20,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.skip", "Skip"),
     (
         "tour.step.ai.body",
-        "Optionally, ask an AI to explain a process. The API key is kept in your system keychain, and nothing is sent until you click Analyze. You can read the dossier first.",
+        "An AI can explain a process: one click gives a short sheet, then you can ask more. The API key stays in your system keychain and nothing is sent until you click Analyze. You can read the dossier first.",
     ),
     ("tour.step.ai.title", "AI analysis (optional)"),
     (
@@ -30,7 +30,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.step.alerts.title", "Alerts"),
     (
         "tour.step.apps.body",
-        "Applications are listed with their impact on the computer (processor and memory). Click one to see who makes it and what it does.",
+        "Applications are listed with their impact (processor and memory). Click a header to sort, click a row to see who makes it and what it does, or open the row's menu for priority, events and more.",
     ),
     ("tour.step.apps.title", "Your applications"),
     (
@@ -45,7 +45,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.step.help.title", "Help is one key away"),
     (
         "tour.step.history.body",
-        "Curves of CPU and memory over the past hours and days. Measurements still waiting in memory are included, so the graph reaches up to now. Pick a period at the top.",
+        "Curves of CPU and memory, from the last 5 minutes to the last 30 days. Measurements still waiting in memory are included, so the graph reaches up to now. Pick a period at the top.",
     ),
     ("tour.step.history.title", "History and graphs"),
     (
