@@ -597,6 +597,89 @@ fn header_gauge_shows_the_total_or_a_dash() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// A partial reading: the figures are lower bounds, and say so.
+// ---------------------------------------------------------------------------------------------
+
+fn partial_usage(total: f32, per_process: &[(u32, f32)]) -> GpuUsage {
+    GpuUsage {
+        partial: true,
+        ..usage(total, per_process)
+    }
+}
+
+#[test]
+fn a_partial_header_gauge_is_a_lower_bound() {
+    let app = common::test_app(None);
+    with_gpu(&app, Some(partial_usage(3.0, &[(801, 3.0)])));
+    let mut harness = common::harness(app);
+    harness.run();
+    harness.get_by_label_contains("≥ 3.0%");
+}
+
+#[test]
+fn a_complete_header_gauge_is_exact() {
+    let app = common::test_app(None);
+    with_gpu(&app, Some(usage(3.0, &[(801, 3.0)])));
+    let mut harness = common::harness(app);
+    harness.run();
+    harness.get_by_label_contains("3.0%");
+    assert!(harness.query_by_label_contains("≥").is_none());
+}
+
+#[test]
+fn a_partial_header_gauge_explains_itself_on_hover() {
+    let app = common::test_app(None);
+    with_gpu(&app, Some(partial_usage(3.0, &[(801, 3.0)])));
+    let mut harness = common::harness(app);
+    harness.run();
+    let pos = harness
+        .get_by_label_contains("≥ 3.0%")
+        .rect()
+        .center();
+    harness.hover_at(pos);
+    harness.run_steps(4);
+    harness.get_by_label_contains("could not be read");
+}
+
+#[test]
+fn a_group_with_an_unread_member_is_a_lower_bound() {
+    // 823 is missing from the reading: the group of 822 and 823 is at least what 822 uses.
+    let app = common::test_app(None);
+    with_gpu(&app, Some(partial_usage(90.0, &[(822, 10.0), (801, 60.0)])));
+    let mut app = app;
+    app.group_by_program = true;
+    let mut harness = common::harness(app);
+    harness.run();
+    assert!(harness.query_all_by_label_contains("≥ 10.0").count() >= 1);
+}
+
+#[test]
+fn a_group_whose_members_were_all_read_is_exact_even_in_a_partial_reading() {
+    let app = common::test_app(None);
+    with_gpu(
+        &app,
+        Some(partial_usage(90.0, &[(822, 10.0), (823, 15.5), (801, 60.0)])),
+    );
+    let mut app = app;
+    app.group_by_program = true;
+    let mut harness = common::harness(app);
+    harness.run();
+    assert!(harness.query_all_by_label_contains("25.5").count() >= 1);
+    assert!(harness.query_all_by_label_contains("≥ 25.5").count() == 0);
+}
+
+#[test]
+fn the_gpu_curve_is_named_a_lower_bound_while_the_reading_is_partial() {
+    use kernelpulse::ui::process_table::gpu_curve_name;
+    let partial = partial_usage(3.0, &[]);
+    let complete = usage(3.0, &[]);
+    assert_eq!(gpu_curve_name(Some(&complete)), "GPU %");
+    assert_ne!(gpu_curve_name(Some(&partial)), "GPU %");
+    assert!(gpu_curve_name(Some(&partial)).contains("GPU"));
+    assert_eq!(gpu_curve_name(None), "GPU %");
+}
+
+// ---------------------------------------------------------------------------------------------
 // Saved column layouts.
 // ---------------------------------------------------------------------------------------------
 
