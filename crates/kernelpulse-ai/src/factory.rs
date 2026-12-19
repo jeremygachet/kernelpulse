@@ -97,6 +97,21 @@ mod tests {
         None
     }
 
+    /// The page tells how long an abandoned request may still run.
+    #[test]
+    fn request_limits_follow_the_provider() {
+        assert_eq!(
+            request_limit(ProviderKind::ClaudeApi),
+            Some(Duration::from_secs(600))
+        );
+        assert_eq!(
+            request_limit(ProviderKind::GeminiApi),
+            Some(Duration::from_secs(120))
+        );
+        // Claude Code is stopped at once.
+        assert_eq!(request_limit(ProviderKind::ClaudeCodeCli), None);
+    }
+
     #[test]
     fn factory_builds_each_kind() {
         let store = MemoryStore::default();

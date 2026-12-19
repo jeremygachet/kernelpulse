@@ -549,15 +549,26 @@ fn abandon_then_analyze(kind: Kind, abandon: fn(&mut H), next: &str) {
     abandon(&mut h);
     h.step();
     h.step();
-    let waiting = "Waiting for the previous request to end";
+    let waiting = "The abandoned request cannot be interrupted.";
     match kind {
         Kind::Http => {
-            // It cannot be interrupted: nothing else can be sent until it ends.
+            // It cannot be interrupted: nothing else can be sent until it ends, and the page
+            // says why and for how long at most.
             for _ in 0..20 {
                 h.step();
                 assert!(shown(&h, waiting), "{kind:?} {next}");
+                assert!(shown(&h, "in 10 minutes at most ("), "{kind:?} {next}");
                 assert!(!enabled(&h, next), "{kind:?} {next}");
             }
+            h.get_by_label_contains(next).hover();
+            h.step();
+            h.step();
+            let reasons = h.query_all_by_label_contains(waiting).count();
+            assert!(
+                reasons >= 2,
+                "the greyed button gives the reason: {reasons}"
+            );
+            assert!(!shown(&h, "The dossier must be ready"));
             assert_eq!(gate.started.load(Ordering::SeqCst), 1);
             gate.open.store(true, Ordering::SeqCst);
         }
@@ -614,10 +625,20 @@ fn abandoning_again_still_waits_for_the_request() {
 
 #[test]
 fn the_new_analysis_button_says_that_the_request_is_abandoned() {
-    for (lang, word) in [(Lang::En, "abandoned"), (Lang::Fr, "abandonnée")] {
+    for (lang, words) in [
+        (Lang::En, ["abandoned", "API", "wait"]),
+        (Lang::Fr, ["abandonnée", "API", "attendre"]),
+    ] {
         let hint = i18n::lookup(lang, "ai.new_analysis_hint").unwrap();
-        assert!(hint.contains(word), "{hint}");
+        for word in words {
+            assert!(hint.contains(word), "{word}: {hint}");
+        }
     }
+    let wait = i18n::lookup(Lang::Fr, "ai.waiting_previous").unwrap();
+    assert!(
+        wait.contains("{minutes}") && wait.contains("{seconds}"),
+        "{wait}"
+    );
 }
 
 /// What is copied is what was read.
@@ -627,7 +648,7 @@ fn the_copied_answer_has_no_hidden_character() {
     app.ai.set_result(
         "firefox (PID 801)".into(),
         Ok(AiReport {
-            text: "Run a\u{202e}b\nthen\u{200b}c".into(),
+            text: "Run a\u{202e}b\nthen\u{200b}c\nall:\n\tmake\tx".into(),
             model: "m".into(),
             input_tokens: 1,
             output_tokens: 1,
@@ -635,7 +656,11 @@ fn the_copied_answer_has_no_hidden_character() {
     );
     let mut h = common::harness(app);
     h.run();
-    assert_eq!(copied_by(&mut h, "Copy the answer"), "Run a b\nthen c");
+    // Tabs are kept: a Makefile or tab-separated text must still work once pasted.
+    assert_eq!(
+        copied_by(&mut h, "Copy the answer"),
+        "Run a b\nthen c\nall:\n\tmake\tx"
+    );
 }
 
 /// The header says once that nothing leaves without a click.

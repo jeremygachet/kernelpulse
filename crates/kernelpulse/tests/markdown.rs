@@ -126,6 +126,18 @@ fn an_indented_code_block_may_start_with_wide_spaces() {
     }
 }
 
+/// A code block keeps its tabs (a Makefile needs them); elsewhere a tab is a space.
+#[test]
+fn tabs_are_kept_in_code_blocks_only() {
+    assert_eq!(
+        markdown_blocks("a\tb\n```\nall:\n\tmake\n```"),
+        [
+            Block::Text(0, "a b".into()),
+            Block::Code("all:\n\tmake".into())
+        ]
+    );
+}
+
 /// An answer is untrusted: whatever it holds, drawing it must not panic.
 #[test]
 fn odd_answers_never_panic() {
