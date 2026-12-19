@@ -122,6 +122,12 @@ impl PeriodFacts {
     }
 }
 
+/// The programs started most often, and whether every start of the period was counted.
+struct Starts {
+    ranked: Vec<(String, i64)>,
+    complete: bool,
+}
+
 /// The system tiers as one list of rows, summed up.
 const SYSTEM_ROWS: &str = "
     WITH u(ts, te, avg_cpu, max_cpu, avg_mem, max_mem, mem_total, avg_swap, max_swap, w) AS (
@@ -251,8 +257,7 @@ impl Store {
                 .then_with(|| x.name.cmp(&y.name))
         });
         alert_groups.truncate(TOP_ALERT_GROUPS);
-        let Some((most_started, starts_complete)) = self.most_started(span, TOP_STARTS, cancel)?
-        else {
+        let Some(starts) = self.most_started(span, TOP_STARTS, cancel)? else {
             return Ok(None);
         };
         Ok(Some(PeriodFacts {
@@ -264,8 +269,8 @@ impl Store {
             alert_groups,
             alert_group_total,
             alerts,
-            most_started,
-            starts_complete,
+            most_started: starts.ranked,
+            starts_complete: starts.complete,
         }))
     }
 
@@ -406,7 +411,7 @@ impl Store {
         range: (f64, f64),
         limit: usize,
         cancel: &AtomicBool,
-    ) -> Result<Option<(Vec<(String, i64)>, bool)>> {
+    ) -> Result<Option<Starts>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT name FROM process_events WHERE kind = 'start' AND ts >= ?1 AND ts <= ?2
              ORDER BY ts DESC LIMIT ?3",
@@ -430,7 +435,10 @@ impl Store {
         let mut ranked: Vec<(String, i64)> = counts.into_iter().collect();
         ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         ranked.truncate(limit);
-        Ok(Some((ranked, read < MAX_EVENT_ROWS)))
+        Ok(Some(Starts {
+            ranked,
+            complete: read < MAX_EVENT_ROWS,
+        }))
     }
 }
 
