@@ -241,10 +241,10 @@ pub struct App {
     // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
-    /// What the settings tab edits: ahead of `settings` only while an edit is in progress.
     /// The Diagnostic tab, and how it reads the machine.
     pub diagnostic: diagnostic_source::DiagnosticTab,
     top_bar: TopBar,
+    /// What the settings tab edits: ahead of `settings` only while an edit is in progress.
     pub settings_draft: Settings,
     /// State of the settings tab.
     settings_ui: settings_view::SettingsUi,
