@@ -23,6 +23,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_WORKERS: usize = 3;
 /// The access sources are looked at again after this long.
 const SOURCES_TTL: Duration = Duration::from_secs(600);
+/// A reading of the access sources that ended without an answer is tried again after this long.
+const SOURCES_RETRY: Duration = Duration::from_secs(5);
 
 /// Where the facts about a file come from, and what the card's buttons do with it: the system in
 /// the real application, a scripted one in the tests. Reads may be slow: only a worker thread
@@ -132,6 +134,8 @@ pub struct FileCache {
     alive: Arc<AtomicUsize>,
     timeout: Duration,
     sources: SourcesCache,
+    /// Pause before a failed reading of the access sources is tried again.
+    sources_retry: Duration,
     /// The launch of Open location or System properties under way, and the program it is for.
     launch: Option<(String, Receiver<bool>)>,
     /// The last launch failed, and the program it was for.
@@ -173,6 +177,7 @@ impl FileCache {
             alive: Arc::new(AtomicUsize::new(0)),
             timeout,
             sources: SourcesCache::default(),
+            sources_retry: SOURCES_RETRY,
             launch: None,
             launch_failed: None,
         }
@@ -217,6 +222,12 @@ impl FileCache {
         self.in_flight.clear();
         self.worker = None;
         self.sources = SourcesCache::default();
+    }
+
+    /// Waits `delay` before a failed reading of the access sources is tried again (tests only: it
+    /// keeps them short).
+    pub fn set_sources_retry(&mut self, delay: Duration) {
+        self.sources_retry = delay;
     }
 
     pub fn provider(&self) -> &Arc<dyn FileInfoProvider> {
@@ -348,7 +359,7 @@ impl FileCache {
     /// again rarely. `None` until the first answer.
     pub fn access_sources(&mut self, ctx: &egui::Context, inline: bool) -> Option<AccessSources> {
         let provider = self.provider.clone();
-        self.sources.get(ctx, inline, &provider)
+        self.sources.get(ctx, inline, &provider, self.sources_retry)
     }
 }
 
@@ -357,6 +368,8 @@ impl FileCache {
 struct SourcesCache {
     value: Option<(Instant, AccessSources)>,
     pending: Option<Receiver<AccessSources>>,
+    /// When the last reading failed: it is not tried again at once, every frame.
+    failed_at: Option<Instant>,
 }
 
 impl SourcesCache {
@@ -365,20 +378,26 @@ impl SourcesCache {
         ctx: &egui::Context,
         inline: bool,
         provider: &Arc<dyn FileInfoProvider>,
+        retry: Duration,
     ) -> Option<AccessSources> {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
                 Ok(sources) => {
                     self.value = Some((Instant::now(), sources));
                     self.pending = None;
+                    self.failed_at = None;
                 }
-                // The thread ended without an answer: ask again.
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending = None,
+                // The thread ended without an answer: ask again, but not at once.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.failed_at = Some(Instant::now());
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
         let stale = self.value.is_none_or(|(at, _)| at.elapsed() >= SOURCES_TTL);
-        if stale && self.pending.is_none() {
+        let waiting = self.failed_at.is_some_and(|at| at.elapsed() < retry);
+        if stale && self.pending.is_none() && !waiting {
             if inline {
                 self.value = Some((Instant::now(), provider.access_sources()));
             } else {
@@ -391,8 +410,9 @@ impl SourcesCache {
                         let _ = answer.send(provider.access_sources());
                         ctx.request_repaint();
                     });
-                if spawned.is_ok() {
-                    self.pending = Some(pending);
+                match spawned {
+                    Ok(_) => self.pending = Some(pending),
+                    Err(_) => self.failed_at = Some(Instant::now()),
                 }
             }
         }

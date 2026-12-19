@@ -607,6 +607,45 @@ fn a_failed_write_stays_said_and_can_be_retried() {
     assert_eq!(journal.lines(), ["write Light", "reload"]);
 }
 
+/// A collector whose answer to "read the settings again" ends in a panic.
+struct PanickingRunner;
+
+impl MaintenanceRunner for PanickingRunner {
+    fn run_now(&self) -> anyhow::Result<MaintenanceReport> {
+        Ok(MaintenanceReport::default())
+    }
+
+    fn reload_settings(&self) -> anyhow::Result<()> {
+        panic!("scripted failure");
+    }
+}
+
+/// A panic while the collector is told is a collector that could not be told: it is said, and
+/// the window does not wait for an answer that will never come.
+#[test]
+fn a_panic_while_telling_the_collector_is_a_failed_tell() {
+    let mut app = common::test_app(None);
+    app.maintenance = Arc::new(PanickingRunner);
+    app.set_settings_writer(|_: &Settings| Ok(()));
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+    h.get_by_label("Light").click();
+    settle(&mut h, "the failure is shown", |h| {
+        h.query_by_label_contains("could not be told").is_some()
+    });
+    // A second change is told as well: the thread is still there.
+    h.get_by_label("Dark").click();
+    h.run();
+    let start = Instant::now();
+    drop(h);
+    assert!(
+        start.elapsed() < Duration::from_millis(800),
+        "closing waited {:?}",
+        start.elapsed()
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // When an edit is over
 

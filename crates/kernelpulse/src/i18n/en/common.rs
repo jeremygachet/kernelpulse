@@ -16,7 +16,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("common.banner.last_record", "Last record: {time}."),
     (
         "common.banner.may_stop_with_parent",
-        "The collector may stop when the program that opened KernelPulse (a terminal, for example) is closed.",
+        "The collector may stop when the program that opened KernelPulse (a terminal, for example) is closed. If the history stops, click \"Start the collector\" again.",
     ),
     ("common.banner.start", "Start the collector"),
     (

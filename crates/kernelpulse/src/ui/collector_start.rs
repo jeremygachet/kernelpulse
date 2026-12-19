@@ -297,10 +297,13 @@ impl CollectorStart {
             self.start = Start::Idle;
         }
         self.update_start(ctx);
-        if self.absent && !matches!(self.start, Start::Starting { .. }) {
+        let coming = matches!(mode, SourceMode::Collector | SourceMode::Connecting);
+        // Not connected, not about to be, and no start under way (a refusal included): the
+        // collector that was started is gone, or it is not the one that answers.
+        if !coming && !matches!(self.start, Start::Starting { .. }) {
             self.may_stop_with_parent = false;
         }
-        if matches!(mode, SourceMode::Collector | SourceMode::Connecting) {
+        if coming {
             self.forget_facts();
             return;
         }

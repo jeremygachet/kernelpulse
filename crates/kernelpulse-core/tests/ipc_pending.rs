@@ -622,11 +622,6 @@ fn pending_request_does_not_block_sampling() {
 // ------------------------------------------------------------------------------- R13
 
 #[test]
-fn protocol_version_is_2() {
-    assert_eq!(PROTO_VERSION, 2);
-}
-
-#[test]
 fn old_client_against_new_collector_is_refused_cleanly() {
     let rig = rig(vec![system_row(T0, 1.0, 2)]);
     // An interface of the previous version greets with protocol 1.

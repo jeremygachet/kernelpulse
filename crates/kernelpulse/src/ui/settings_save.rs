@@ -230,7 +230,12 @@ fn tell_collector(requests: &Receiver<Tell>, outcomes: &Sender<Outcome>, progres
             tell = next;
             taken += 1;
         }
-        let failed = tell.collector.reload_settings();
+        // A panic is a collector that could not be told: this thread must go on, or no one is
+        // told again and every close waits for it.
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tell.collector.reload_settings()
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the collector failed while it was told.")));
         lock(progress).told += taken;
         progress.1.notify_all();
         // A collector that was told has nothing to show: no frame for it.
