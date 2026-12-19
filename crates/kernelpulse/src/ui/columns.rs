@@ -203,7 +203,7 @@ pub struct TableState {
     pub sort: (SortKey, bool),
     pub tab: Tab,
     pub panel_width: f32,
-    /// Declared here, used by T22 (grouping of processes by program).
+    /// Whether the table groups the processes by program (`process_table`).
     pub group_by_program: bool,
 }
 

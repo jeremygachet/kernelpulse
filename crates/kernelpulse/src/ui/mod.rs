@@ -237,7 +237,7 @@ pub struct App {
     pub columns: columns::ColumnConfig,
     /// Width of the details panel, remembered between launches.
     pub panel_width: f32,
-    /// Grouping of the processes by program (used by T22; remembered here).
+    /// The table groups the processes by program; remembered between launches.
     pub group_by_program: bool,
     pub selected: Option<Pid>,
     pub pending: Option<PendingAction>,
