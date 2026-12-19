@@ -267,6 +267,9 @@ impl App {
     /// Applies `change` to the ignore rules of the live settings and of the settings draft (so
     /// that saving the settings tab does not bring a removed rule back), then saves them.
     fn update_ignore_rules(&mut self, change: impl Fn(&mut Vec<IgnoreRule>)) {
+        // A file that could not be read at the start and can be now comes first: the rule is
+        // added to its rules, not to the defaults that would be written over it.
+        super::settings_view::adopt_file_if_readable(self);
         change(&mut self.settings_draft.ignore);
         let snapshot = match self.settings.write() {
             Ok(mut s) => {

@@ -60,6 +60,13 @@ pub fn kill_unavailable(row: &AppRow) -> Option<&'static str> {
     (row.total == 0).then(|| tr!("common.protection.reason.own"))
 }
 
+/// Why the program cannot be closed from the card: Close stops the instances by name
+/// (`Scope::Group`), and KernelPulse's own are left out, with what they started: a program made of
+/// them only has nothing to close, even when a process of another program runs under it.
+pub fn close_unavailable(row: &AppRow) -> Option<&'static str> {
+    (row.closable == 0).then(|| tr!("common.protection.reason.own"))
+}
+
 /// Why the folder of the program cannot be opened.
 fn location_unavailable(row: &AppRow) -> Option<&'static str> {
     if row.exe.is_some() {

@@ -321,7 +321,20 @@ impl App {
         if let Some(storage) = cc.storage {
             app.restore_state(storage);
         }
-        app.set_settings_writer(Settings::save);
+        // Settings that come from a failed read are the defaults: the file they replace is kept.
+        let fault_cell = app.settings_fault.clone();
+        app.set_settings_writer(move |settings: &Settings| {
+            let unread = fault_cell
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(SettingsFault::retention_unknown);
+            if unread {
+                settings.save_replacing_unread()
+            } else {
+                settings.save()
+            }
+        });
         app.set_settings_reader(Arc::new(Settings::read));
         app.set_settings_fault(fault);
         app.set_priority_provider(Box::new(SystemPriority));
@@ -688,6 +701,7 @@ impl App {
     /// Applies `change` to the live settings and to the settings draft (so that saving the
     /// settings tab does not undo it), then saves the settings file.
     fn update_settings(&mut self, change: impl Fn(&mut Settings)) {
+        self.adopt_readable_file();
         change(&mut self.settings_draft);
         let snapshot = match self.settings.write() {
             Ok(mut s) => {
@@ -697,6 +711,14 @@ impl App {
             Err(_) => return,
         };
         self.save_by_itself(snapshot);
+    }
+
+    /// The settings file was unreadable when the interface started and can be read now: its
+    /// settings replace the defaults in force. A small edit made right after (a language, a
+    /// notice seen) is then applied on top of them by the caller, instead of on the defaults
+    /// that would be written over the file.
+    fn adopt_readable_file(&mut self) {
+        settings_view::adopt_file_if_readable(self);
     }
 
     /// Saves a change nobody asked to save (a notice seen, a language chosen on the way). Not
@@ -717,6 +739,7 @@ impl App {
     /// Chooses the interface language (`None` follows the system), effective on the next frame
     /// without a restart, and remembered in the settings file.
     pub fn set_language(&mut self, language: Option<Lang>) {
+        self.adopt_readable_file();
         self.settings_draft.language = language;
         let snapshot = match self.settings.write() {
             Ok(mut s) => {

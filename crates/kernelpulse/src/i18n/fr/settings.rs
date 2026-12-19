@@ -145,6 +145,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "settings.refresh",
         "Actualisation de la fenêtre toutes les (s)",
     ),
+    (
+        "settings.reread_not_applied",
+        "Le fichier des réglages peut de nouveau être lu : ses réglages sont affichés, et votre modification n'a pas été appliquée. Refaites-la si vous la voulez toujours.",
+    ),
     ("settings.reset", "Rétablir les valeurs par défaut"),
     (
         "settings.reset.name",

@@ -226,6 +226,37 @@ fn right_click_row(harness: &mut Harness<'static, App>, name: &str) {
     harness.run();
 }
 
+/// The group entries of KernelPulse's own program are unavailable, as in the simple mode: they
+/// would open a confirmation that reaches nothing.
+#[test]
+fn group_entries_of_kernelpulse_itself_are_unavailable() {
+    let (runner, _) = MockRunner::new(ProtectedList::empty());
+    let mut app = app_with(runner, Lang::En);
+    {
+        let mut shared = app.collector.shared.lock().expect("shared state");
+        let own = ProcInfo {
+            pid: std::process::id(),
+            name: "kernelpulse".into(),
+            cpu: 900.0,
+            ..shared.snapshot.processes[0].clone()
+        };
+        shared.snapshot.processes.push(own);
+    }
+    app.sort = kernelpulse::ui::SortKey::Cpu;
+    let mut harness = common::harness(app);
+    harness.run();
+    right_click_row(&mut harness, "kernelpulse");
+    for label in [
+        "Terminate all instances of kernelpulse",
+        "Kill all instances of kernelpulse",
+    ] {
+        let entry = harness.get_by_label(label);
+        assert!(entry.accesskit_node().is_disabled(), "{label}");
+    }
+    // The other entries of the menu are still there.
+    harness.get_by_label("Terminate (SIGTERM)");
+}
+
 #[test]
 fn context_menu_offers_tree_and_group_actions() {
     for (label, action, scope) in [
