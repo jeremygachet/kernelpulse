@@ -124,7 +124,9 @@ pub struct FileCache {
     provider: Arc<dyn FileInfoProvider>,
     /// `None`: the read failed or was given up.
     entries: HashMap<String, (Instant, Option<FileInfo>)>,
-    in_flight: HashMap<String, Instant>,
+    /// Files asked of the worker: `None` while they wait their turn, the start of the read once
+    /// the worker has taken them. Only a started read is timed.
+    in_flight: HashMap<String, Option<Instant>>,
     worker: Option<Worker>,
     /// Worker threads still running, the ones that were given up included.
     alive: Arc<AtomicUsize>,
@@ -138,7 +140,13 @@ pub struct FileCache {
 
 struct Worker {
     requests: Sender<String>,
-    results: Receiver<(String, Option<FileInfo>)>,
+    results: Receiver<Answer>,
+}
+
+/// What the worker says: it has taken a file, or it is done with it (`None`: the read failed).
+enum Answer {
+    Started(String),
+    Done(String, Option<FileInfo>),
 }
 
 /// Counts a worker thread as alive until it ends, however it ends.
@@ -217,9 +225,18 @@ impl FileCache {
 
     fn poll(&mut self) {
         let Some(worker) = &self.worker else { return };
-        while let Ok((key, info)) = worker.results.try_recv() {
-            self.in_flight.remove(&key);
-            self.entries.insert(key, (Instant::now(), info));
+        while let Ok(answer) = worker.results.try_recv() {
+            match answer {
+                Answer::Started(key) => {
+                    if let Some(since) = self.in_flight.get_mut(&key) {
+                        *since = Some(Instant::now());
+                    }
+                }
+                Answer::Done(key, info) => {
+                    self.in_flight.remove(&key);
+                    self.entries.insert(key, (Instant::now(), info));
+                }
+            }
         }
     }
 
@@ -235,7 +252,7 @@ impl FileCache {
             .as_ref()
             .is_some_and(|w| w.requests.send(exe.to_string()).is_ok());
         if sent {
-            self.in_flight.insert(exe.to_string(), Instant::now());
+            self.in_flight.insert(exe.to_string(), None);
         } else {
             // No worker could be had (too many are stuck, or the thread is gone): the file is
             // reported unreadable until the next try.
@@ -249,7 +266,7 @@ impl FileCache {
             return None;
         }
         let (requests, requested) = channel::<String>();
-        let (answer, results) = channel();
+        let (answer, results) = channel::<Answer>();
         let provider = self.provider.clone();
         let alive = Alive(self.alive.clone());
         self.alive.fetch_add(1, Ordering::SeqCst);
@@ -258,9 +275,13 @@ impl FileCache {
             .spawn(move || {
                 let _alive = alive;
                 while let Ok(exe) = requested.recv() {
+                    if answer.send(Answer::Started(exe.clone())).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
                     // A provider that panics only loses this file, not the thread's answers.
                     let info = catch_unwind(AssertUnwindSafe(|| provider.read(Path::new(&exe))));
-                    if answer.send((exe, info.ok())).is_err() {
+                    if answer.send(Answer::Done(exe, info.ok())).is_err() {
                         break;
                     }
                     ctx.request_repaint();
@@ -281,20 +302,32 @@ impl FileCache {
     /// worker takes over. `inline` reads on the spot (tests only).
     pub fn info(&mut self, ctx: &egui::Context, inline: bool, exe: &str) -> FileState {
         self.poll();
-        if self
+        let hung = self
             .in_flight
-            .get(exe)
-            .is_some_and(|since| since.elapsed() > self.timeout)
-        {
-            // The worker stays with its stuck read until it ends: it is left behind.
+            .iter()
+            .find(|(_, since)| since.is_some_and(|s| s.elapsed() > self.timeout))
+            .map(|(key, _)| key.clone());
+        if let Some(hung) = hung {
+            // The worker stays with its stuck read until it ends: it is left behind. The files
+            // that were waiting behind it are sent again to a new worker.
+            let waiting: Vec<String> = self
+                .in_flight
+                .keys()
+                .filter(|key| **key != hung)
+                .cloned()
+                .collect();
             self.in_flight.clear();
             self.worker = None;
-            self.entries.insert(exe.to_string(), (Instant::now(), None));
+            self.entries.insert(hung, (Instant::now(), None));
+            for key in waiting {
+                self.request(ctx, &key);
+            }
         }
+        let retry = self.timeout * 2;
         let fresh = self
             .entries
             .get(exe)
-            .is_some_and(|(at, _)| at.elapsed() < FILE_TTL);
+            .is_some_and(|(at, info)| at.elapsed() < if info.is_some() { FILE_TTL } else { retry });
         if !fresh {
             if inline {
                 let info = self.provider.read(Path::new(exe));
@@ -333,11 +366,16 @@ impl SourcesCache {
         inline: bool,
         provider: &Arc<dyn FileInfoProvider>,
     ) -> Option<AccessSources> {
-        if let Some(pending) = &self.pending
-            && let Ok(sources) = pending.try_recv()
-        {
-            self.value = Some((Instant::now(), sources));
-            self.pending = None;
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(sources) => {
+                    self.value = Some((Instant::now(), sources));
+                    self.pending = None;
+                }
+                // The thread ended without an answer: ask again.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
         let stale = self.value.is_none_or(|(at, _)| at.elapsed() >= SOURCES_TTL);
         if stale && self.pending.is_none() {

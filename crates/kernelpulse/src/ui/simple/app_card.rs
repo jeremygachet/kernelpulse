@@ -181,7 +181,8 @@ fn access_state(records: &[AppAccess], kind: AccessKind, source: Option<Source>)
     let own: Vec<&AppAccess> = records.iter().filter(|a| a.kind == kind).collect();
     if own.is_empty() {
         return match source {
-            Some(Source::Missing(_)) => tr!("simple.card.not_measured").to_string(),
+            // Not known (yet) or no source: not measured.
+            None | Some(Source::Missing(_)) => tr!("simple.card.not_measured").to_string(),
             Some(Source::Limited(_)) => tr!(
                 "simple.card.access.limited",
                 state = tr!("simple.card.access.none")

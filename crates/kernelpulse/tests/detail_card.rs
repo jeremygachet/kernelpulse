@@ -586,11 +586,16 @@ fn unknown_sources_are_not_measured_rather_than_nothing_seen() {
     let mut snapshot = snapshot();
     snapshot.extras.access = Some(vec![]);
     let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
-    let row = rows.iter().find(|r| r.name == "firefox").expect("firefox").clone();
+    let row = rows
+        .iter()
+        .find(|r| r.name == "firefox")
+        .expect("firefox")
+        .clone();
     let identity = Plain.identify(Path::new(FIREFOX_EXE), Lang::En);
     let measures = CardMeasures::new(&snapshot, &row);
-    let h = Harness::builder()
+    let mut h = Harness::builder()
         .with_size(egui::vec2(400.0, 1600.0))
+        .with_context_setup(|ctx| kernelpulse::ui::init_context(ctx, ThemePref::Dark, 1.0))
         .build_ui(move |ui| {
             i18n::set_lang(Lang::En);
             let facts = CardFacts {
@@ -602,6 +607,7 @@ fn unknown_sources_are_not_measured_rather_than_nothing_seen() {
             };
             app_card::show(ui, &row, &identity, Lang::En, &facts);
         });
+    h.run();
     let all: Vec<String> = h
         .query_all_by_label_contains("Camera")
         .map(|n| text_of(&n))

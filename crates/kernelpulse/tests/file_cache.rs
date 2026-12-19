@@ -174,7 +174,9 @@ fn a_given_up_file_is_tried_again_well_before_a_minute() {
     let provider = Scripted::new(Duration::ZERO);
     let mut cache = FileCache::with_timeout(provider.clone(), Duration::from_millis(300));
     cache.info(&ctx, false, "/x/panic1");
-    wait_for(&mut cache, &ctx, "/x/panic1", |s| *s == FileState::Unreadable);
+    wait_for(&mut cache, &ctx, "/x/panic1", |s| {
+        *s == FileState::Unreadable
+    });
     let start = Instant::now();
     while provider
         .reads
