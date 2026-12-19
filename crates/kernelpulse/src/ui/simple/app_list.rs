@@ -407,12 +407,13 @@ pub fn show_headers(
         };
         let space = if icon.is_some() || !sorted { "" } else { " " };
         let text = format!("{}{space}{arrow}", icon.unwrap_or(title));
-        ui.spacing_mut().interact_size = egui::vec2(range.span(), HEADER_HEIGHT);
         ui.spacing_mut().button_padding.x = 0.0;
+        // The click target is the whole column, the text stays at its left.
         let button = ui.add(
-            egui::Button::new(RichText::new(text).small().strong())
+            egui::Button::new((RichText::new(text).small().strong(), egui::Atom::grow()))
                 .frame(false)
-                .truncate(),
+                .truncate()
+                .min_size(egui::vec2(range.span(), HEADER_HEIGHT)),
         );
         ui.ctx().accesskit_node_builder(button.id, |node| {
             node.set_label(name);
