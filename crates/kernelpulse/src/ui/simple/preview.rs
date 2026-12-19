@@ -277,6 +277,21 @@ mod tests {
     }
 
     #[test]
+    fn the_past_of_a_program_is_not_rewritten_when_its_instances_change() {
+        // Back-to-back instances of one program, each ending as the next starts: the curve
+        // keeps the load the program had, not only what the running instance did.
+        let mut history = History::new(3600.0);
+        let mut last = snapshot(0.0, vec![]);
+        for ts in 1..=6 {
+            let pid = if ts <= 3 { 1 } else { 2 };
+            last = snapshot(f64::from(ts), vec![process(pid, "rustc", 360.0)]);
+            history.push(&last);
+        }
+        let rows = filled(&history, &last);
+        assert_eq!(rows[0].preview.cpu, [90.0; 6]);
+    }
+
+    #[test]
     fn the_curve_is_bounded_whatever_the_length_of_the_history() {
         let mut history = History::new(1e9);
         let mut last = snapshot(0.0, vec![]);
