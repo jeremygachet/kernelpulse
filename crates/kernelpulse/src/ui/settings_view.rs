@@ -23,7 +23,7 @@ use crate::tr;
 use kernelpulse_core::analyzer::AnomalyKind;
 use kernelpulse_core::config::{
     DEFAULT_CLAUDE_MODEL, NotifyPreset, ProviderKind, Responsiveness, Sensitivity, Settings,
-    ThemePref, UiMode, threshold_range as range,
+    SettingsFault, SettingsRead, ThemePref, UiMode, threshold_range as range,
 };
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::now_ts;
@@ -367,6 +367,14 @@ pub(super) fn settle(app: &mut App, ctx: &egui::Context) {
     if !app.settings_ui.confirm_shrink && app.tab == Tab::Settings && still_editing(app, ctx) {
         return;
     }
+    // The edit is over. The file may have been held by another program when the interface
+    // started, and been released since: what is in force then is the defaults, and the draft is
+    // an edit of the defaults. The file's settings come first, and the edit is not applied.
+    if adopt_file_if_readable(app) {
+        ctx.request_repaint();
+        app.notify(tr!("settings.reread_not_applied"), false);
+        return;
+    }
     let shrunk = app
         .settings
         .read()
@@ -436,6 +444,10 @@ fn apply(app: &mut App, ctx: &egui::Context) {
 
 /// Writes the settings in force and tells the collector, which reads the file again.
 fn save_live(app: &mut App) {
+    if adopt_file_if_readable(app) {
+        app.notify(tr!("settings.reread_not_applied"), false);
+        return;
+    }
     let Ok(live) = app.settings.read().map(|live| live.clone()) else {
         return;
     };
@@ -486,6 +498,11 @@ fn unreadable_line(app: &mut App, ui: &mut egui::Ui) {
 /// the file is still not right.
 fn read_again(app: &mut App) {
     let read = (app.settings_reader)();
+    adopt(app, read);
+}
+
+/// Makes what was read the settings in force, the draft and the retention page.
+fn adopt(app: &mut App, read: SettingsRead) {
     app.set_settings_fault(read.fault);
     if let Ok(mut live) = app.settings.write() {
         *live = read.settings.clone();
@@ -494,6 +511,31 @@ fn read_again(app: &mut App) {
     i18n::set_lang(app.current_lang());
     app.retention_ui.follow_settings();
     app.settings_ui.dirty = false;
+    app.settings_ui.confirm_shrink = false;
+    app.settings_ui.edited_field = None;
+}
+
+/// Looks at the settings file again before anything is written while its settings are unknown
+/// (the file could not be read, so what is in force is the defaults): when it can be read now
+/// it is adopted, and nothing is written over it. Whether it was not read, or is still not,
+/// the save goes on, which keeps the old file as `.bad`.
+pub(super) fn adopt_file_if_readable(app: &mut App) -> bool {
+    if !app
+        .settings_fault()
+        .is_some_and(|fault| fault.retention_unknown())
+    {
+        return false;
+    }
+    let read = (app.settings_reader)();
+    if read
+        .fault
+        .as_ref()
+        .is_some_and(SettingsFault::retention_unknown)
+    {
+        return false;
+    }
+    adopt(app, read);
+    true
 }
 
 /// The settings are not in the file: says so as long as it lasts, with a way to try again.

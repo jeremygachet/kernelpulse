@@ -1213,6 +1213,8 @@ fn a_damaged_file_survives_the_interface_until_the_user_saves() {
     let mut app = common::test_app(None);
     let target = path.clone();
     app.set_settings_writer(move |s: &Settings| s.save_to(&target));
+    let source = path.clone();
+    app.set_settings_reader(Arc::new(move || Settings::read_from(&source)));
     app.set_settings_fault(read.fault);
     app.tab = Tab::Settings;
     let mut h = common::settings_harness(app);

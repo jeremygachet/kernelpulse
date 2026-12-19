@@ -549,11 +549,12 @@ fn saving_over_a_file_that_was_never_read_keeps_it_even_when_it_is_intact() {
     };
     mine.save_to(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    Settings::default()
-        .save_to_replacing_unread(&path)
-        .unwrap();
+    Settings::default().save_to_replacing_unread(&path).unwrap();
     let bad = dir.path().join("settings.json.bad");
-    assert!(std::fs::read(&bad).unwrap() == bytes, "the copy is the file");
+    assert!(
+        std::fs::read(&bad).unwrap() == bytes,
+        "the copy is the file"
+    );
     assert_eq!(Settings::read_from(&path).settings, Settings::default());
 }
 
@@ -561,9 +562,7 @@ fn saving_over_a_file_that_was_never_read_keeps_it_even_when_it_is_intact() {
 fn saving_over_a_file_that_was_never_read_needs_no_copy_of_a_missing_one() {
     let dir = tempfile::tempdir().unwrap();
     let path = settings_path(&dir);
-    Settings::default()
-        .save_to_replacing_unread(&path)
-        .unwrap();
+    Settings::default().save_to_replacing_unread(&path).unwrap();
     assert!(path.exists());
     assert!(!dir.path().join("settings.json.bad").exists());
 }

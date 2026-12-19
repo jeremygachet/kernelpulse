@@ -127,6 +127,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("settings.preset.custom", "Custom"),
     ("settings.refresh", "Refresh of the window every (s)"),
+    (
+        "settings.reread_not_applied",
+        "The settings file can be read again: its settings are shown, and your change was not applied. Make it again if you still want it.",
+    ),
     ("settings.reset", "Restore the default values"),
     ("settings.reset.name", "Restore the default values: {part}"),
     ("settings.responsiveness", "Responsiveness"),

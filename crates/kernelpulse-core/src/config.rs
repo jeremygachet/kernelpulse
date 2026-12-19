@@ -916,6 +916,14 @@ impl Settings {
         self.save_to(&path)
     }
 
+    /// [`Settings::save`] for settings that come from a read that failed (see
+    /// [`Settings::save_to_replacing_unread`]).
+    pub fn save_replacing_unread(&self) -> anyhow::Result<()> {
+        let path =
+            config_path().ok_or_else(|| anyhow::anyhow!("configuration directory not found"))?;
+        self.save_to_replacing_unread(&path)
+    }
+
     /// Writes the settings to `path`, creating its directory. The content goes to a temporary
     /// file of the same directory, which then replaces the target in one step: a crash leaves
     /// either the old file or the new one, never a truncated one.
@@ -924,11 +932,23 @@ impl Settings {
     /// `<name>.bad` first, and nothing is written when it cannot be kept: the settings in
     /// memory may be the defaults, and the file the only copy of the user's.
     pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
+        self.write_to(path, Keep::Unusable)
+    }
+
+    /// [`Settings::save_to`] for settings that come from a read that failed (they are the
+    /// defaults, not the user's): whatever the file holds now is copied to `<name>.bad` first,
+    /// even when it reads fine. The file may have become readable since, and then it is the
+    /// user's settings, the only copy.
+    pub fn save_to_replacing_unread(&self, path: &Path) -> anyhow::Result<()> {
+        self.write_to(path, Keep::Anything)
+    }
+
+    fn write_to(&self, path: &Path, keep: Keep) -> anyhow::Result<()> {
         use std::io::Write;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        keep_unusable_file(path)?;
+        keep_file(path, keep)?;
         let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
         tmp_name.push(format!(".{}.tmp", std::process::id()));
         let tmp = path.with_file_name(tmp_name);
@@ -959,9 +979,19 @@ fn settings_text(bytes: &[u8]) -> Result<&str, String> {
     std::str::from_utf8(bytes).map_err(|e| format!("the text is not valid: {e}"))
 }
 
-/// Copies the file at `path` to `<name>.bad` when it exists and cannot be used as it is. A file
-/// that cannot be read at all cannot be kept either: that is an error, the save must not go on.
-fn keep_unusable_file(path: &Path) -> anyhow::Result<()> {
+/// What a save keeps of the file it replaces.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// A file that cannot be used as it is.
+    Unusable,
+    /// Any file: the settings written are not the user's.
+    Anything,
+}
+
+/// Copies the file at `path` to `<name>.bad` when it exists and is to be kept (see [`Keep`]). A
+/// file that cannot be read at all cannot be kept either: that is an error, the save must not go
+/// on.
+fn keep_file(path: &Path, keep: Keep) -> anyhow::Result<()> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -971,7 +1001,7 @@ fn keep_unusable_file(path: &Path) -> anyhow::Result<()> {
         ),
     };
     let intact = settings_text(&bytes).is_ok_and(|text| Settings::parse_lenient(text).1.is_none());
-    if intact {
+    if intact && matches!(keep, Keep::Unusable) {
         return Ok(());
     }
     let bad = bad_path(path);
