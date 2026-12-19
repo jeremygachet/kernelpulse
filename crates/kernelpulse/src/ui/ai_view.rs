@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -31,7 +32,7 @@ use super::{App, icons};
 use crate::tr;
 use kernelpulse_ai::context::{self, ContextInput, Segment, build, segments, transcript};
 use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore, get_key_or_env};
-use kernelpulse_ai::sheet::Sheet;
+use kernelpulse_ai::sheet::{Sheet, clean_answer};
 use kernelpulse_ai::{
     AiError, AiProvider, AiReport, Role, Turn, claude_cli, factory, system_prompt,
 };
@@ -217,6 +218,8 @@ struct Running {
     answer: Receiver<anyhow::Result<AiReport>>,
     started: Instant,
     question: Option<String>,
+    /// Tells the provider that nobody waits for the answer any more.
+    cancel: Arc<AtomicBool>,
 }
 
 pub struct AiUi {
@@ -236,6 +239,9 @@ pub struct AiUi {
     /// The first answer, split for display.
     sheet: Sheet,
     running: Option<Running>,
+    /// A request that was abandoned and whose thread has not ended: nothing is sent meanwhile, so
+    /// that there is never more than one request at a time.
+    abandoned: Option<Receiver<anyhow::Result<AiReport>>>,
     error: Option<anyhow::Error>,
     /// The question being typed.
     question: String,
@@ -269,6 +275,7 @@ impl Default for AiUi {
             answers: Vec::new(),
             sheet: Sheet::default(),
             running: None,
+            abandoned: None,
             error: None,
             question: String::new(),
             exact: false,
@@ -285,8 +292,9 @@ impl Default for AiUi {
 }
 
 impl AiUi {
-    /// Forgets the dossier and the conversation; a request in flight is abandoned (its answer is
-    /// dropped). The page prepares a new dossier when it is drawn.
+    /// Forgets the dossier and the conversation. A request in flight is abandoned: the provider is
+    /// told to stop it, when it can, and its answer is dropped. The page prepares a new dossier
+    /// when it is drawn.
     pub fn reset_for_target(&mut self) {
         self.prepared_for = self.target;
         self.preparing = None;
@@ -295,7 +303,10 @@ impl AiUi {
         self.who.clear();
         self.answers.clear();
         self.sheet = Sheet::default();
-        self.running = None;
+        if let Some(running) = self.running.take() {
+            running.cancel.store(true, Ordering::SeqCst);
+            self.abandoned = Some(running.answer);
+        }
         self.error = None;
         self.question.clear();
     }
@@ -495,6 +506,11 @@ impl AiUi {
                 Err(TryRecvError::Disconnected) => self.set_dossier(None),
             }
         }
+        if let Some(rx) = &self.abandoned
+            && !matches!(rx.try_recv(), Err(TryRecvError::Empty))
+        {
+            self.abandoned = None;
+        }
         let Some(running) = &self.running else {
             return;
         };
@@ -604,6 +620,7 @@ impl AiUi {
         let question = self.next_question();
         let is_first = self.answers.is_empty();
         if self.running.is_some()
+            || self.abandoned.is_some()
             || (!is_first && question.is_none())
             || self.questions_asked() >= MAX_QUESTIONS
         {
@@ -615,10 +632,15 @@ impl AiUi {
         let turns = self.turns(question.as_deref());
         let (tx, rx) = channel();
         let (backend, settings, ctx) = (self.backend.clone(), settings.clone(), ctx.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let abandoned = cancel.clone();
         std::thread::spawn(move || {
-            let r = backend
-                .build_provider(&settings, lang)
-                .and_then(|p| p.converse(&system_prompt(lang), &dossier, &turns));
+            let r = backend.build_provider(&settings, lang).and_then(|mut p| {
+                p.set_cancel(abandoned.clone());
+                // Reading the keyring may take a while: nothing leaves if it was too long.
+                anyhow::ensure!(!abandoned.load(Ordering::SeqCst), "abandoned");
+                p.converse(&system_prompt(lang), &dossier, &turns)
+            });
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -626,6 +648,7 @@ impl AiUi {
             answer: rx,
             started: Instant::now(),
             question,
+            cancel,
         });
         self.question.clear();
         self.error = None;
@@ -775,7 +798,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let kind = settings.ai_provider;
     // `None` while the first status refresh is running: nothing is claimed yet.
     let ready = ai.status.as_ref().map(|s| s.ready(kind));
-    let can_send = ready == Some(true) && ai.dossier.is_some() && ai.running.is_none();
+    let can_send = ready == Some(true)
+        && ai.dossier.is_some()
+        && ai.running.is_none()
+        && ai.abandoned.is_none();
     let tokens = fmt_num(estimate_tokens(&ai.outgoing(kind, lang)) as f64, 0);
     let t = theme::current(&ctx);
     let mut send = false;
@@ -862,6 +888,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ai.reset_for_target();
                 send = false;
                 ui.ctx().request_repaint();
+            }
+            if ai.abandoned.is_some() {
+                ui.spinner();
+                ui.label(tr!("ai.waiting_previous"));
             }
             if ai.preparing.is_some() {
                 ui.spinner();
@@ -964,7 +994,7 @@ fn conversation(ui: &mut egui::Ui, ai: &mut AiUi) {
             );
         }
         if ui.small_button(tr!("ai.copy")).clicked() {
-            ui.ctx().copy_text(r.text.clone());
+            ui.ctx().copy_text(clean_answer(&r.text));
         }
         ui.add_space(4.0);
         if answer.question.is_some() {

@@ -6,8 +6,8 @@ use egui_plot::{Legend, Line, LineStyle, Plot, PlotPoints};
 use super::icons;
 use super::theme::{self, Level, Series, StrokeStyle};
 use crate::{i18n, tr};
+use kernelpulse_ai::sheet::{clean_answer, closes_fence, opens_fence};
 use kernelpulse_core::model;
-use kernelpulse_core::text::is_hidden;
 
 /// Size in bytes, formatted for the current language.
 pub fn fmt_bytes(b: u64) -> String {
@@ -162,40 +162,25 @@ pub enum Block {
     Gap,
 }
 
-/// Splits an AI answer into blocks. It is untrusted text: hidden characters (bidirectional
-/// controls could show another command than the one copied) become spaces, and links and images
-/// have no block: they stay plain text.
+/// Splits an AI answer into blocks. It is untrusted text: it is cleaned first ([`clean_answer`]),
+/// and links and images have no block: they stay plain text.
 pub fn markdown_blocks(text: &str) -> Vec<Block> {
-    let clean: String = text
-        .chars()
-        .filter(|c| *c != '\r')
-        .map(|c| match c {
-            '\n' => c,
-            '\t' => ' ',
-            c if is_hidden(c) => ' ',
-            c => c,
-        })
-        .collect();
+    let clean = clean_answer(text);
     let mut blocks = Vec::new();
     // Indentation of each open list level.
     let mut levels: Vec<usize> = Vec::new();
     let mut lines = clean.lines();
     while let Some(line) = lines.next() {
         let body = line.trim_start();
-        let indent = line.len() - body.len();
+        // In characters: a space may take several bytes.
+        let indent = line.chars().take_while(|c| c.is_whitespace()).count();
         let body = body.trim_end();
-        if body
-            .strip_prefix("```")
-            .is_some_and(|info| !info.contains('`'))
-        {
+        if opens_fence(line) {
             let code: Vec<&str> = lines
                 .by_ref()
-                .take_while(|l| l.trim() != "```")
+                .take_while(|l| !closes_fence(l))
                 // The block may be indented under a list line.
-                .map(|l| {
-                    let own = l.len() - l.trim_start().len();
-                    l[own.min(indent)..].trim_end()
-                })
+                .map(|l| unindent(l, indent).trim_end())
                 .collect();
             blocks.push(Block::Code(code.join("\n")));
         } else if body.is_empty() {
@@ -219,6 +204,17 @@ pub fn markdown_blocks(text: &str) -> Vec<Block> {
         }
     }
     blocks
+}
+
+/// Removes the spaces at the start of `line`, `max` at most. Only plain spaces, one at a time.
+fn unindent(mut line: &str, max: usize) -> &str {
+    for _ in 0..max {
+        let Some(rest) = line.strip_prefix(' ') else {
+            break;
+        };
+        line = rest;
+    }
+    line
 }
 
 fn heading(body: &str) -> Option<(usize, &str)> {

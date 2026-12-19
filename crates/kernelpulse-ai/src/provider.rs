@@ -1,6 +1,8 @@
 //! Contract of an AI provider, shared by the Claude API, Gemini API and Claude Code CLI
 //! implementations.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -48,6 +50,9 @@ pub trait AiProvider: Send + Sync {
     /// Checks that the provider is reachable and the credentials are accepted, as cheaply as
     /// possible. Returns a short description of what was reached (for example the model).
     fn test_connection(&self) -> Result<String>;
+    /// Gives the flag that abandons the request in progress once it is set. Only a provider that
+    /// can stop a request uses it: an HTTP request goes on until the server answers.
+    fn set_cancel(&mut self, _cancel: Arc<AtomicBool>) {}
 }
 
 #[derive(Debug, Clone)]

@@ -69,7 +69,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.new_analysis", "New analysis"),
     (
         "ai.new_analysis_hint",
-        "Reads the current figures again and empties the conversation. Sends nothing.",
+        "Reads the current figures again and empties the conversation. A request in progress is abandoned: its answer will not be shown. Sends nothing.",
     ),
     (
         "ai.no_cli",
@@ -116,5 +116,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.title", "AI analysis of a process"),
     ("ai.view.exact", "Exact text"),
     ("ai.view.readable", "Readable"),
+    (
+        "ai.waiting_previous",
+        "Waiting for the previous request to end…",
+    ),
     ("ai.you", "You"),
 ];

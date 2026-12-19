@@ -75,7 +75,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.new_analysis", "Nouvelle analyse"),
     (
         "ai.new_analysis_hint",
-        "Relit les mesures actuelles et vide la conversation. N'envoie rien.",
+        "Relit les mesures actuelles et vide la conversation. Une demande en cours est abandonnée : sa réponse ne sera pas affichée. N'envoie rien.",
     ),
     (
         "ai.no_cli",
@@ -125,5 +125,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.title", "Analyse IA d'un processus"),
     ("ai.view.exact", "Texte exact"),
     ("ai.view.readable", "Lisible"),
+    (
+        "ai.waiting_previous",
+        "En attente de la fin de la demande précédente…",
+    ),
     ("ai.you", "Vous"),
 ];
