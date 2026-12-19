@@ -521,7 +521,8 @@ fn a_utf8_byte_order_mark_is_not_a_fault() {
 
 #[test]
 fn a_utf16_file_is_a_fault_that_says_so() {
-    let encodings: [([u8; 2], fn(u16) -> [u8; 2]); 2] = [
+    type Units = fn(u16) -> [u8; 2];
+    let encodings: [([u8; 2], Units); 2] = [
         ([0xFF, 0xFE], u16::to_le_bytes),
         ([0xFE, 0xFF], u16::to_be_bytes),
     ];

@@ -348,7 +348,7 @@ fn close_is_unavailable_for_kernelpulse_itself() {
 /// Close acts on the instances by name, and none is left.
 #[test]
 fn close_is_unavailable_for_kernelpulse_even_with_a_child_under_it() {
-    let mut app = default_app(verified());
+    let app = default_app(verified());
     {
         let mut shared = app.collector.shared.lock().expect("shared state");
         let template = shared.snapshot.processes[0].clone();
