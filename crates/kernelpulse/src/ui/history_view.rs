@@ -115,7 +115,7 @@ impl HistoryUi {
         let key = window.key(self.selected_program.clone().unwrap_or_default());
         if self
             .plots_load
-            .is_due(&key, period::refresh_every(window.span()))
+            .is_due(ctx, env, &key, period::refresh_every(window.span()))
         {
             // The measures in memory are left out: without a collector, a note says that the
             // curves come from the database.
@@ -137,7 +137,7 @@ impl HistoryUi {
         }
         let key = window.key("");
         let every = period::refresh_every(window.span()).max(LISTS_EVERY);
-        if self.lists_load.is_due(&key, every) {
+        if self.lists_load.is_due(ctx, env, &key, every) {
             let range = window.range();
             self.lists_load.start(ctx, env, key, move |store| {
                 let Some(store) = store else {

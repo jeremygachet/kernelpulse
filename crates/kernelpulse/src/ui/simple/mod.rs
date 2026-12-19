@@ -369,7 +369,10 @@ impl SimpleUi {
             live: false,
         });
         let key = period.key(&part);
-        if self.curves.is_due(&key, period::refresh_every(part.span())) {
+        if self
+            .curves
+            .is_due(ctx, env, &key, period::refresh_every(part.span()))
+        {
             let query = CurveQuery::new(env, &part, period.waiting(), live);
             self.curves.start(ctx, env, key, move |store| {
                 TimelineData::load(&query, store)

@@ -142,6 +142,10 @@ pub fn reach(tiers: &Tiers) -> f64 {
         .max(f64::from(tiers.hour_days) * DAY)
 }
 
+/// A window that changes under a drag is read once it has stayed the same this long: the
+/// readings of the windows in between would be thrown away.
+pub const SETTLE: Duration = Duration::from_millis(300);
+
 /// A live window (or any curve) is read again this often: the longer the window, the less a new
 /// measure changes it.
 pub fn refresh_every(span: f64) -> Duration {
@@ -435,11 +439,16 @@ pub fn relative_to(points: &[[f64; 2]], now: f64) -> Vec<[f64; 2]> {
 // ---------------------------------------------------------------------------------------------
 
 /// A reading of the history made on a worker thread, one at a time. While one runs, what is
-/// asked next waits: only the last window of a drag is read.
+/// asked next waits. While a window is dragged, its key changes at every frame: it is read once
+/// it has held still for [`SETTLE`] (see [`Env::settle`]), or when the mouse is let go.
 pub struct Load<T> {
     key: Option<LoadKey>,
     started: Option<Instant>,
     rx: Option<Receiver<anyhow::Result<T>>>,
+    /// The key asked for since the last reading, and since when it has not changed.
+    waiting: Option<(LoadKey, Instant)>,
+    /// How long until the key waited for has held still long enough.
+    wake: Option<Duration>,
 }
 
 impl<T> Default for Load<T> {
@@ -448,16 +457,63 @@ impl<T> Default for Load<T> {
             key: None,
             started: None,
             rx: None,
+            waiting: None,
+            wake: None,
         }
     }
 }
 
 impl<T: Send + 'static> Load<T> {
-    /// Whether `key` must be read: it is not what was read last, or that was `every` ago.
-    pub fn is_due(&self, key: &LoadKey, every: Duration) -> bool {
-        self.rx.is_none()
-            && (self.key.as_ref() != Some(key)
-                || self.started.is_none_or(|at| at.elapsed() >= every))
+    /// Whether `key` must be read now (see [`Load::is_due_at`]). When it must wait for the window
+    /// to hold still, a frame is asked for when the wait is over.
+    pub fn is_due(
+        &mut self,
+        ctx: &egui::Context,
+        env: &Env,
+        key: &LoadKey,
+        every: Duration,
+    ) -> bool {
+        let due = self.is_due_at(Instant::now(), key, every, env.settle);
+        if let Some(left) = self.wake.take() {
+            ctx.request_repaint_after(left);
+        }
+        due
+    }
+
+    /// Whether `key` must be read at `now`. Never while a reading is under way. The key read last
+    /// is read again after `every`. Another one is read at once the first time, or when `settle`
+    /// is zero; else once it has been asked for, unchanged, for `settle`.
+    pub fn is_due_at(
+        &mut self,
+        now: Instant,
+        key: &LoadKey,
+        every: Duration,
+        settle: Duration,
+    ) -> bool {
+        if self.rx.is_some() {
+            return false;
+        }
+        if self.key.as_ref() == Some(key) {
+            self.waiting = None;
+            return self
+                .started
+                .is_none_or(|at| now.saturating_duration_since(at) >= every);
+        }
+        if self.key.is_none() || settle.is_zero() {
+            return true;
+        }
+        let since = match &self.waiting {
+            Some((waited, since)) if waited == key => *since,
+            _ => {
+                self.waiting = Some((key.clone(), now));
+                now
+            }
+        };
+        let left = settle.saturating_sub(now.saturating_duration_since(since));
+        if !left.is_zero() {
+            self.wake = Some(left);
+        }
+        left.is_zero()
     }
 
     /// Makes the next [`Load::is_due`] true, once the reading under way is over.
@@ -476,6 +532,7 @@ impl<T: Send + 'static> Load<T> {
     ) {
         self.key = Some(key);
         self.started = Some(Instant::now());
+        self.waiting = None;
         let (tx, rx) = channel();
         self.rx = Some(rx);
         let db_path = env.db_path.clone();
@@ -533,7 +590,7 @@ impl TopAppLookup {
         }
         .key("");
         self.take();
-        if self.load.is_due(&key, Duration::MAX) {
+        if self.load.is_due(ctx, env, &key, Duration::MAX) {
             self.load
                 .start(ctx, env, key.clone(), move |store| match store {
                     Some(store) => store.top_app_in(range),
@@ -657,6 +714,9 @@ pub struct Env {
     pub process_every: f64,
     /// Longest time a measure normally waits before it is written (s).
     pub flush_secs: f64,
+    /// How long a window must stay the same before it is read: [`SETTLE`] while the mouse holds
+    /// the band, nothing otherwise.
+    pub settle: Duration,
     /// The zone of the clock labels: each instant is shown with the offset it had then.
     pub zone: TimeZone,
     pub db_path: PathBuf,
@@ -677,6 +737,11 @@ impl Env {
             system_every: s.persist_every_secs.max(cycle),
             process_every: (s.persist_process_secs as f64).max(cycle),
             flush_secs: f64::from(s.flush_interval_secs),
+            settle: if app.period.drag.is_some() {
+                SETTLE
+            } else {
+                Duration::ZERO
+            },
             zone: app.simple.zone.clone(),
             db_path: app.db_path.clone(),
             control: app.retention_ui.write_control.clone(),
@@ -883,7 +948,10 @@ impl PeriodUi {
             return &self.curves;
         }
         let key = self.key(&window);
-        if self.curves_load.is_due(&key, refresh_every(window.span())) {
+        if self
+            .curves_load
+            .is_due(ctx, env, &key, refresh_every(window.span()))
+        {
             self.curves_load
                 .start(ctx, env, key, move |store| query.system(store));
         }
@@ -935,7 +1003,10 @@ impl PeriodUi {
             live: to >= env.now,
         };
         let key = self.key(&band);
-        if self.overview_load.is_due(&key, refresh_every(band.span())) {
+        if self
+            .overview_load
+            .is_due(ctx, env, &key, refresh_every(band.span()))
+        {
             let query = CurveQuery::new(env, &band, self.waiting(), live);
             self.overview_load.start(ctx, env, key, move |store| {
                 let curve = query.system_points(store, OVERVIEW_POINTS)?;

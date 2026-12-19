@@ -16,8 +16,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use kernelpulse::ui::period::{
-    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Source, Window, band_labels, drawable, live_samples,
-    overview_range, segments, source, window_text, with_holes,
+    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Source, Window, band_labels, drawable,
+    live_samples, overview_range, segments, source, window_text, with_holes,
 };
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
@@ -613,7 +613,12 @@ fn the_interface_does_not_wait_for_the_history() {
     });
     assert!(load.poll().is_none(), "the caller goes on");
     assert!(
-        !load.is_due(&window(&app, Period::Day).key("other"), Duration::ZERO),
+        !load.is_due_at(
+            Instant::now(),
+            &window(&app, Period::Day).key("other"),
+            Duration::ZERO,
+            Duration::ZERO
+        ),
         "one reading at a time"
     );
     release.send(()).unwrap();
@@ -624,8 +629,9 @@ fn the_interface_does_not_wait_for_the_history() {
         std::thread::sleep(Duration::from_millis(5));
     };
     assert_eq!(answer, Ok(true), "no database: nothing is created");
-    assert!(!load.is_due(&key, Duration::from_secs(60)));
-    assert!(load.is_due(&key, Duration::ZERO));
+    let (now, zero) = (Instant::now(), Duration::ZERO);
+    assert!(!load.is_due_at(now, &key, Duration::from_secs(60), zero));
+    assert!(load.is_due_at(now, &key, zero, zero));
 
     // The same in the window: the answer comes in a later frame.
     let mut h = common::harness(app);
@@ -745,7 +751,12 @@ fn a_window_that_keeps_changing_is_read_once_it_holds_still() {
     assert!(!load.is_due_at(ms(100), &key(1), never, SETTLE));
     // Changed again at 200 ms: the wait starts over.
     assert!(!load.is_due_at(ms(200), &key(2), never, SETTLE));
-    assert!(!load.is_due_at(ms(200) + SETTLE - Duration::from_millis(1), &key(2), never, SETTLE));
+    assert!(!load.is_due_at(
+        ms(200) + SETTLE - Duration::from_millis(1),
+        &key(2),
+        never,
+        SETTLE
+    ));
     assert!(load.is_due_at(ms(200) + SETTLE, &key(2), never, SETTLE));
 }
 
@@ -802,10 +813,18 @@ fn the_readings_wait_while_the_window_is_held_by_the_mouse() {
     h.run();
     h.hover_at(from.lerp(to, 0.5));
     h.run();
-    assert_eq!(env(h.state(), Period::Hour).settle, SETTLE, "while dragging");
+    assert_eq!(
+        env(h.state(), Period::Hour).settle,
+        SETTLE,
+        "while dragging"
+    );
     h.hover_at(to);
     h.run();
     h.drop_at(to);
     h.run();
-    assert_eq!(env(h.state(), Period::Hour).settle, Duration::ZERO, "dropped");
+    assert_eq!(
+        env(h.state(), Period::Hour).settle,
+        Duration::ZERO,
+        "dropped"
+    );
 }
