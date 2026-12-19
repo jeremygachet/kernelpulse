@@ -285,6 +285,8 @@ pub struct SimpleUi {
     /// cycle, not once per frame.
     rows: Option<(u64, Vec<AppRow>)>,
     rows_builds: usize,
+    /// The curves of the programs, one more point per collection.
+    curves: preview::Curves,
     /// Order of the list, remembered between launches.
     pub sort: ListSort,
     /// The rows in that order.
@@ -307,6 +309,7 @@ impl SimpleUi {
             identity_lookup_inline: false,
             rows: None,
             rows_builds: 0,
+            curves: preview::Curves::default(),
             sort: ListSort::default(),
             ordered: None,
             events: None,
@@ -330,7 +333,9 @@ impl SimpleUi {
             super::confirm::own_pid(),
         );
         preview::fill(
+            &mut self.curves,
             &mut rows,
+            snapshot.system.ts,
             history,
             &snapshot.extras,
             snapshot.system.per_core.len(),

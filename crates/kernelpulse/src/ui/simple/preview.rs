@@ -1,6 +1,9 @@
 //! Preview of the consumption of an application in the list: the last minutes as a small curve
 //! and the current value. The series are computed once per collection, never per frame.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use eframe::egui::{self, Mesh, Pos2, RichText, Shape};
 
 use super::super::theme::{self, Level, Series};
@@ -8,7 +11,7 @@ use super::super::timeline::stroke_line;
 use super::app_list::{AppRow, CPU_HIGH, MEM_HIGH, name_label, percent_text};
 use super::list_layout::ListColumn;
 use crate::tr;
-use kernelpulse_core::history::{History, ProcSample};
+use kernelpulse_core::history::{History, MIN_GAP_SECS, ProcSample};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{SnapshotExtras, fmt_bytes, fmt_rate};
 
@@ -23,7 +26,8 @@ const CPU_FLOOR: f32 = 5.0;
 const MEM_FLOOR: f32 = 3.0;
 const DISK_FLOOR: f32 = 1024.0 * 1024.0;
 
-/// The last values of an application, oldest first: the sum over its running instances.
+/// The last values of an application, oldest first: the sum over its running instances at the
+/// time of each point.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Preview {
     /// % of the whole machine.
@@ -34,15 +38,64 @@ pub struct Preview {
     pub disk: Vec<f32>,
 }
 
-/// Fills in the curves and the connections of `rows`. `cores` and `mem_total` describe the
-/// machine, as for the current values.
+/// The curves of every program, kept from one collection to the next. The history forgets a
+/// process the moment it ends, so a curve rebuilt from it would show only the instances that
+/// are alive now: the past of a program that runs short-lived instances one after the other
+/// would read as idle. Here each collection adds one point to the program's own series.
+#[derive(Default)]
+pub struct Curves {
+    tracks: HashMap<String, Track>,
+    last_ts: Option<f64>,
+}
+
+struct Track {
+    preview: Preview,
+    /// Collections since the program was last running; 0 while it runs.
+    absent: usize,
+}
+
+/// Appends `value` to `series`, which keeps its last [`MAX_POINTS`] values.
+fn push(series: &mut Vec<f32>, value: f32) {
+    if series.len() >= MAX_POINTS {
+        series.remove(0);
+    }
+    series.push(value);
+}
+
+impl Preview {
+    fn push(&mut self, cpu: f32, mem: f32, disk: f32) {
+        push(&mut self.cpu, cpu);
+        push(&mut self.mem, mem);
+        push(&mut self.disk, disk);
+    }
+}
+
+/// Fills in the curves and the connections of `rows`, the applications of the collection made
+/// at `ts`. `cores` and `mem_total` describe the machine, as for the current values.
+///
+/// A program seen for the first time starts from what the history knows of its running
+/// instances; from then on its series only grows with the collections.
 pub fn fill(
+    curves: &mut Curves,
     rows: &mut [AppRow],
+    ts: f64,
     history: &History,
     extras: &SnapshotExtras,
     cores: usize,
     mem_total: u64,
 ) {
+    // A step back, or a long silence (the window was hidden, the machine slept): the old points
+    // no longer lead to the new ones.
+    if curves
+        .last_ts
+        .is_some_and(|last| ts < last || ts - last > MIN_GAP_SECS)
+    {
+        curves.tracks.clear();
+    }
+    curves.last_ts = Some(ts);
+    for track in curves.tracks.values_mut() {
+        track.absent += 1;
+    }
     let times: Vec<f64> = history
         .system
         .iter()
@@ -53,31 +106,23 @@ pub fn fill(
     let cores = cores.max(1) as f32;
     let mem_total = mem_total.max(1) as f64;
     for row in rows {
-        let preview = &mut row.preview;
-        for series in [&mut preview.cpu, &mut preview.mem, &mut preview.disk] {
-            *series = vec![0.0; times.len()];
-        }
-        for process in row.pids.iter().filter_map(|pid| history.procs.get(pid)) {
-            // Both sequences go back in time: the samples of a collection carry its time.
-            let mut samples = process.samples.iter().rev().peekable();
-            for (i, ts) in times.iter().enumerate() {
-                while samples.next_if(|s| s.ts > *ts).is_some() {}
-                let Some(ProcSample {
-                    cpu,
-                    mem,
-                    read_bps,
-                    write_bps,
-                    ..
-                }) = samples.next_if(|s| s.ts == *ts)
-                else {
-                    continue;
-                };
-                let at = times.len() - 1 - i;
-                preview.cpu[at] += cpu / cores;
-                preview.mem[at] += (*mem as f64 * 100.0 / mem_total) as f32;
-                preview.disk[at] += (read_bps + write_bps) as f32;
+        let now = (row.cpu_pct, row.mem_pct, row.disk_bps as f32);
+        let track = match curves.tracks.entry(row.name.clone()) {
+            Entry::Occupied(known) => {
+                let track = known.into_mut();
+                track.preview.push(now.0, now.1, now.2);
+                track
             }
-        }
+            Entry::Vacant(new) => {
+                let mut preview = seed(row, history, &times, cores, mem_total);
+                if preview.cpu.is_empty() {
+                    preview.push(now.0, now.1, now.2);
+                }
+                new.insert(Track { preview, absent: 0 })
+            }
+        };
+        track.absent = 0;
+        row.preview = track.preview.clone();
         // The instances that were read; unknown when none of them was.
         row.connections = row
             .pids
@@ -85,6 +130,42 @@ pub fn fill(
             .filter_map(|pid| extras.connections_of(*pid))
             .reduce(|a, b| a + b);
     }
+    // A program that is gone keeps its place in time (nothing) until its curve is all silence.
+    for track in curves.tracks.values_mut().filter(|t| t.absent > 0) {
+        track.preview.push(0.0, 0.0, 0.0);
+    }
+    curves.tracks.retain(|_, track| track.absent < MAX_POINTS);
+}
+
+/// The curves of `row` as far back as the history knows its running instances: the sum over
+/// them, oldest first.
+fn seed(row: &AppRow, history: &History, times: &[f64], cores: f32, mem_total: f64) -> Preview {
+    let mut preview = Preview::default();
+    for series in [&mut preview.cpu, &mut preview.mem, &mut preview.disk] {
+        *series = vec![0.0; times.len()];
+    }
+    for process in row.pids.iter().filter_map(|pid| history.procs.get(pid)) {
+        // Both sequences go back in time: the samples of a collection carry its time.
+        let mut samples = process.samples.iter().rev().peekable();
+        for (i, ts) in times.iter().enumerate() {
+            while samples.next_if(|s| s.ts > *ts).is_some() {}
+            let Some(ProcSample {
+                cpu,
+                mem,
+                read_bps,
+                write_bps,
+                ..
+            }) = samples.next_if(|s| s.ts == *ts)
+            else {
+                continue;
+            };
+            let at = times.len() - 1 - i;
+            preview.cpu[at] += cpu / cores;
+            preview.mem[at] += (*mem as f64 * 100.0 / mem_total) as f32;
+            preview.disk[at] += (read_bps + write_bps) as f32;
+        }
+    }
+    preview
 }
 
 /// Draws the cell of `column` (CPU, memory, disk or network), whose title is `title`.
@@ -256,10 +337,16 @@ mod tests {
         }
     }
 
-    fn filled(history: &History, last: &Snapshot) -> Vec<AppRow> {
+    fn fill_from(curves: &mut Curves, history: &History, last: &Snapshot) -> Vec<AppRow> {
         let mut rows = build_rows(&last.processes, &last.system, 4_000_000_000);
-        fill(&mut rows, history, &last.extras, 4, last.system.mem_total);
+        let (ts, mem_total) = (last.system.ts, last.system.mem_total);
+        fill(curves, &mut rows, ts, history, &last.extras, 4, mem_total);
         rows
+    }
+
+    /// The rows of a program seen for the first time: what the history knows of it.
+    fn filled(history: &History, last: &Snapshot) -> Vec<AppRow> {
+        fill_from(&mut Curves::default(), history, last)
     }
 
     #[test]
@@ -281,14 +368,54 @@ mod tests {
         // Back-to-back instances of one program, each ending as the next starts: the curve
         // keeps the load the program had, not only what the running instance did.
         let mut history = History::new(3600.0);
-        let mut last = snapshot(0.0, vec![]);
+        let mut curves = Curves::default();
+        let mut rows = Vec::new();
         for ts in 1..=6 {
             let pid = if ts <= 3 { 1 } else { 2 };
-            last = snapshot(f64::from(ts), vec![process(pid, "rustc", 360.0)]);
+            let last = snapshot(f64::from(ts), vec![process(pid, "rustc", 360.0)]);
             history.push(&last);
+            rows = fill_from(&mut curves, &history, &last);
         }
-        let rows = filled(&history, &last);
         assert_eq!(rows[0].preview.cpu, [90.0; 6]);
+    }
+
+    #[test]
+    fn a_program_that_is_gone_is_silent_then_forgotten() {
+        let mut history = History::new(3600.0);
+        let mut curves = Curves::default();
+        let first = snapshot(1.0, vec![process(1, "a", 40.0)]);
+        history.push(&first);
+        fill_from(&mut curves, &history, &first);
+        for ts in 2..=(MAX_POINTS as i32 + 1) {
+            let last = snapshot(f64::from(ts) * 0.5, vec![process(2, "b", 0.0)]);
+            history.push(&last);
+            fill_from(&mut curves, &history, &last);
+            assert!(curves.tracks.len() <= 2);
+        }
+        assert_eq!(
+            curves.tracks.len(),
+            1,
+            "a is forgotten once its curve is flat"
+        );
+        let back = snapshot(40.0, vec![process(1, "a", 40.0)]);
+        history.push(&back);
+        let rows = fill_from(&mut curves, &history, &back);
+        assert_eq!(rows[0].preview.cpu.last(), Some(&10.0));
+    }
+
+    #[test]
+    fn a_long_silence_starts_the_curves_again() {
+        let mut history = History::new(3600.0);
+        let mut curves = Curves::default();
+        for ts in [1.0, 2.0, 3.0] {
+            let last = snapshot(ts, vec![process(1, "a", 40.0)]);
+            history.push(&last);
+            fill_from(&mut curves, &history, &last);
+        }
+        let later = snapshot(1000.0, vec![process(1, "a", 40.0)]);
+        history.push(&later);
+        let rows = fill_from(&mut curves, &history, &later);
+        assert_eq!(rows[0].preview.cpu, [10.0]);
     }
 
     #[test]
