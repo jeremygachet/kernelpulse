@@ -160,11 +160,12 @@ pub fn programs_kept_days(window: &Window, env: &Env) -> Option<u32> {
 /// A line that says why what concerns the programs is blank at the far end of `window`.
 pub fn programs_note(ui: &mut egui::Ui, window: &Window, env: &Env) {
     if let Some(days) = programs_kept_days(window, env) {
-        ui.label(
-            RichText::new(tr!("period.programs_kept", n = days))
-                .small()
-                .weak(),
-        );
+        let text = if days == 1 {
+            tr!("period.programs_kept_one").to_string()
+        } else {
+            tr!("period.programs_kept_other", n = days)
+        };
+        ui.label(RichText::new(text).small().weak());
     }
 }
 

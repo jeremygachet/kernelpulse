@@ -24,7 +24,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("period.per_hour", "averages per hour"),
     ("period.per_minute", "averages per minute"),
     (
-        "period.programs_kept",
+        "period.programs_kept_one",
+        "Programs are only kept for 1 day: the disk curve and everything about a program is blank before that.",
+    ),
+    (
+        "period.programs_kept_other",
         "Programs are only kept for {n} days: the disk curve and everything about a program is blank before that.",
     ),
     ("period.read_error", "Cannot read the history: {error}"),

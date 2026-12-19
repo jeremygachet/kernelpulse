@@ -24,7 +24,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("period.per_hour", "moyennes par heure"),
     ("period.per_minute", "moyennes par minute"),
     (
-        "period.programs_kept",
+        "period.programs_kept_one",
+        "Les programmes ne sont conservés que 1 jour : la courbe du disque et tout ce qui concerne un programme sont vides avant.",
+    ),
+    (
+        "period.programs_kept_other",
         "Les programmes ne sont conservés que {n} jours : la courbe du disque et tout ce qui concerne un programme sont vides avant.",
     ),
     (
