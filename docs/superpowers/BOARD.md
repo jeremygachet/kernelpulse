@@ -332,9 +332,9 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 | P1 | Habituel de chaque programme, dérive, tri des fausses alertes (calcul local) | Sonnet high | L | P0 | Fusionné | lot3-P1-baseline | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (3 mineurs) |
 | P2 | Regroupement des alertes en incidents (calcul local) | Sonnet medium | M | P0 | Fusionné | lot3-P2-incidents | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 3 : approuvée |
 | P3 | Dossier IA complet par programme, dates locales | Sonnet medium | M | P0 | Fusionné | lot3-P3-program-dossier | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 2 : approuvée (2 mineurs) |
-| P4 | « Expliquer cette alerte », même si le processus a disparu | Sonnet high | M | P0 | En cours (agent) | lot3-P4 | 70c18c1.. | 2026-12-19 (lancé) | Relecture high (vie privée) |
+| P4 | « Expliquer cette alerte », même si le processus a disparu | Sonnet high | M | P0 | Fusionné | lot3-P4-explain-alert | 70c18c1..a1ccc94 | 2026-12-19 | Relecture high 2 : approuvée (2 mineurs : masquage des chemins) |
 | P5 | « Faire le point » sur la machine pour une période | Sonnet high | L | P0 | Fusionné | lot3-P5-machine-report | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (2 mineurs) |
-| P6 | Tâches suspendables : machine à états, énergie, collecteur | Sonnet high | L | P0 | En cours (agent) | lot3-P6 | 70c18c1.. | 2026-12-19 (lancé) | Relecture high (concurrence) |
+| P6 | Tâches suspendables : machine à états, énergie, collecteur | Sonnet high | L | P0 | Fusionné | lot3-P6-jobs-core | 70c18c1..a1ccc94 | 2026-12-19 | Relecture high 1 : approuvée (3 mineurs) |
 | P7 | Tâches : écrans, analyses IA différées | Sonnet medium | M | P0 | Fusionné | lot3-P7-jobs-ui | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (3 mineurs, dont envoi différé à corriger) |
 | P8 | Modèle et effort par type d'analyse | Sonnet medium | M | P0 | Fusionné | lot3-P8-model-effort | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (1 mineur) |
 | P9 | Documentation transverse, revue d'ensemble | Sonnet low | M | P1 à P8 | Backlog | — | — | 2026-12-19 | — |
