@@ -621,6 +621,7 @@ fn app_cell(
     lines(ui, true, |ui| {
         let name = RichText::new(&identity.display_name).family(theme::semibold_family());
         let mut button = ui.add(egui::Button::new(name).frame(false).truncate());
+        keep_in_view(&button);
         if let Some(folded) = folded {
             ui.ctx().accesskit_node_builder(button.id, |node| {
                 node.set_description(folded);
@@ -675,6 +676,7 @@ fn actions_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> Opti
     ui.scope_builder(builder, |ui| {
         let unavailable = row_menu::kill_unavailable(row);
         let response = destructive_button(ui, kill_button_text(), unavailable.is_none());
+        keep_in_view(&response);
         // The button was named after its icon and word: name it after what it stops instead.
         name_button(
             &response,
@@ -696,6 +698,7 @@ fn actions_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> Opti
                 .min_size(egui::Vec2::splat(TARGET))
                 .frame(false),
         );
+        keep_in_view(&button);
         let label = tr!("simple.menu.button", name = &identity.display_name);
         name_button(&button, &label);
         egui::Popup::menu(&button).show(|ui| {
@@ -706,6 +709,13 @@ fn actions_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> Opti
         button.on_hover_text(label);
     });
     action
+}
+
+/// Scrolls the list to a button the keyboard has just reached.
+fn keep_in_view(button: &egui::Response) {
+    if button.gained_focus() {
+        button.scroll_to_me(None);
+    }
 }
 
 /// Names a button for the screen reader.

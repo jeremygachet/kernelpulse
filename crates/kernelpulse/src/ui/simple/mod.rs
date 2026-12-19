@@ -53,6 +53,8 @@ const TIMELINE_BUCKETS: usize = 240;
 const TIMELINE_REFRESH: Duration = Duration::from_secs(30);
 /// An identity is looked up again after this long (a signature check that failed is retried).
 const IDENTITY_TTL: Duration = Duration::from_secs(60);
+/// Rows drawn above and below the ones in view, so that Tab finds the next row.
+const ROWS_KEPT_BEYOND_VIEW: usize = 2;
 /// Width of the side panel (card and alert feed).
 const SIDE_WIDTH: f32 = 360.0;
 
@@ -591,14 +593,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         {
             simple.sort = sort;
         }
+        // Only the rows in view are drawn, and a few more on each side: Tab can only go to a
+        // widget that exists, and the one it reaches is scrolled into view.
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
-                for row in &rows[range] {
+            .show_viewport(ui, |ui, viewport| {
+                let step = ROW_HEIGHT + ui.spacing().item_spacing.y;
+                let count = rows.len();
+                ui.set_height((step * count as f32 - ui.spacing().item_spacing.y).max(0.0));
+                let first = ((viewport.min.y / step).floor().max(0.0) as usize)
+                    .saturating_sub(ROWS_KEPT_BEYOND_VIEW);
+                let last = (((viewport.max.y / step).ceil().max(0.0) as usize)
+                    + ROWS_KEPT_BEYOND_VIEW)
+                    .min(count);
+                let (left, top, width) = (
+                    ui.max_rect().min.x,
+                    ui.max_rect().min.y,
+                    ui.max_rect().width(),
+                );
+                for (index, row) in rows.iter().enumerate().take(last).skip(first) {
+                    let place = egui::Rect::from_min_size(
+                        egui::pos2(left, top + index as f32 * step),
+                        egui::vec2(width, ROW_HEIGHT),
+                    );
                     let identity =
                         simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
-                    let action = app_list::show_row(ui, &layout, row, &identity, lang, is_selected);
+                    let action = ui
+                        .scope_builder(
+                            egui::UiBuilder::new().max_rect(place).id_salt(&row.name),
+                            |ui| app_list::show_row(ui, &layout, row, &identity, lang, is_selected),
+                        )
+                        .inner;
                     if let Some(action) = action {
                         row_action = Some((action, row.clone()));
                     }
