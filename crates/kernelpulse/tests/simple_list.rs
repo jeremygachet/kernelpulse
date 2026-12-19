@@ -496,6 +496,98 @@ fn the_menu_kills_after_the_usual_confirmation() {
     assert_eq!(pending.name, "cargo");
 }
 
+/// Counts the stops that reach the runner; nothing real is touched.
+#[derive(Clone, Default)]
+struct Stops(Arc<Mutex<Vec<String>>>);
+
+impl ActionRunner for Stops {
+    fn os(&self) -> Os {
+        Os::current()
+    }
+    fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan {
+        plan(scope, target, procs, &ProtectedList::empty(), 4_000_000_000)
+    }
+    fn run(&self, request: &ActionRequest, _: &[ProcInfo]) -> Result<TreeReport, ActionError> {
+        self.0
+            .lock()
+            .expect("calls")
+            .push(request.target.name.clone());
+        Err(ActionError::Failed("recorded".into()))
+    }
+}
+
+fn key_event(harness: &mut Harness<'static, App>, key: egui::Key, repeat: bool) {
+    harness.event(egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+}
+
+#[test]
+fn a_held_enter_on_the_kill_entry_never_kills() {
+    let stops = Stops::default();
+    let mut app = simple_app();
+    app.set_action_runner(Box::new(stops.clone()));
+    let mut harness = run(app);
+    harness
+        .get_by_role_and_label(Role::Button, "Actions for cargo")
+        .focus();
+    harness.run();
+    key_event(&mut harness, egui::Key::Enter, false);
+    harness.run();
+    // Tab to the Kill entry of the menu, press Enter and keep it down.
+    key_event(&mut harness, egui::Key::Tab, false);
+    harness.run();
+    key_event(&mut harness, egui::Key::Enter, false);
+    for _ in 0..6 {
+        key_event(&mut harness, egui::Key::Enter, true);
+    }
+    harness.run();
+    assert!(
+        harness.state().pending.is_some() || !stops.0.lock().expect("calls").is_empty(),
+        "the sequence must reach the Kill entry"
+    );
+    assert!(
+        stops.0.lock().expect("calls").is_empty(),
+        "the confirmation must be answered on purpose: {:?}",
+        stops.0.lock().expect("calls")
+    );
+}
+
+#[test]
+fn an_enter_in_the_first_frame_of_the_confirmation_does_not_confirm() {
+    let stops = Stops::default();
+    let mut app = simple_app();
+    app.set_action_runner(Box::new(stops.clone()));
+    let mut harness = run(app);
+    harness.state_mut().pending = Some(kernelpulse::ui::PendingAction::new(
+        960,
+        "cargo",
+        0,
+        Action::Kill,
+        Scope::GroupTree,
+    ));
+    key_event(&mut harness, egui::Key::Enter, false);
+    assert!(stops.0.lock().expect("calls").is_empty());
+}
+
+#[test]
+fn the_confirmation_of_a_kill_opens_on_cancel() {
+    let (mut harness, _) = recorded(simple_app());
+    choose(&mut harness, "cargo", &format!("{} Kill", icons::SKULL));
+    harness.run();
+    assert!(harness.state().pending.is_some());
+    let focused = harness
+        .get_by_role_and_label(Role::Button, "Cancel")
+        .accesskit_node()
+        .is_focused();
+    assert!(focused, "the safe answer is the one under the keyboard");
+}
+
 #[test]
 fn the_menu_button_works_with_the_keyboard() {
     let mut harness = run(simple_app());
