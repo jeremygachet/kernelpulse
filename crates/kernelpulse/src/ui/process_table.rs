@@ -550,11 +550,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     };
     let mut toggled: Option<String> = None;
     let anomalous: HashMap<Pid, Severity> =
-        g.analyzer.active.iter().fold(HashMap::new(), |mut m, a| {
-            let e = m.entry(a.pid).or_insert(a.severity);
-            *e = (*e).max(a.severity);
-            m
-        });
+        g.analyzer
+            .active
+            .iter()
+            .filter(|a| a.pid != 0)
+            .fold(HashMap::new(), |mut m, a| {
+                let e = m.entry(a.pid).or_insert(a.severity);
+                *e = (*e).max(a.severity);
+                m
+            });
     let ncores = g.snapshot.system.per_core.len().max(1) as f32;
     let row_h = theme::row_height(app.settings.read().ok().and_then(|s| s.ui_mode));
     let t = theme::current(ui.ctx());
