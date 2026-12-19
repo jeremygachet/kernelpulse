@@ -743,6 +743,7 @@ fn snapshot_extras_roundtrip_and_default_to_not_measured() {
         gpu: Some(GpuUsage {
             total_pct: 42.5,
             per_process: Some(BTreeMap::from([(7, 40.0), (9, 2.5)])),
+            partial: true,
         }),
         connections: Some(BTreeMap::from([(7, 12)])),
         connections_partial: true,
@@ -764,4 +765,12 @@ fn snapshot_extras_roundtrip_and_default_to_not_measured() {
     extras.connections_partial = false;
     assert_eq!(extras.connections_of(8), Some(0));
     assert_eq!(SnapshotExtras::default().connections_of(7), None);
+
+    let mut gpu = extras.gpu.expect("a GPU");
+    assert_eq!(gpu.of(7), Some(40.0));
+    assert_eq!(gpu.of(8), None, "unreadable is not idle");
+    gpu.partial = false;
+    assert_eq!(gpu.of(8), Some(0.0));
+    gpu.per_process = None;
+    assert_eq!(gpu.of(7), None, "the source only gives a total");
 }
