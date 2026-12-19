@@ -504,3 +504,35 @@ fn saving_over_a_good_file_leaves_no_bad_copy() {
     Settings::default().save_to(&path).unwrap();
     assert!(!dir.path().join("settings.json.bad").exists());
 }
+
+// A file saved by Notepad or `Set-Content -Encoding UTF8` starts with a byte order mark.
+
+#[test]
+fn a_utf8_byte_order_mark_is_not_a_fault() {
+    let mut bytes = b"\xEF\xBB\xBF".to_vec();
+    bytes.extend_from_slice(br#"{"refresh_ms": 640}"#);
+    let (read, path, dir) = fault_of(&bytes);
+    assert_eq!(read.fault, None);
+    assert_eq!(read.settings.refresh_ms, 640);
+    // It is an intact file: saving over it keeps no copy.
+    Settings::default().save_to(&path).unwrap();
+    assert!(!dir.path().join("settings.json.bad").exists());
+}
+
+#[test]
+fn a_utf16_file_is_a_fault_that_says_so() {
+    let encodings: [([u8; 2], fn(u16) -> [u8; 2]); 2] = [
+        ([0xFF, 0xFE], u16::to_le_bytes),
+        ([0xFE, 0xFF], u16::to_be_bytes),
+    ];
+    for (mark, units) in encodings {
+        let mut bytes = mark.to_vec();
+        for unit in r#"{"refresh_ms": 640}"#.encode_utf16() {
+            bytes.extend_from_slice(&units(unit));
+        }
+        let (read, _path, _dir) = fault_of(&bytes);
+        let fault = read.fault.expect("a UTF-16 file is not read");
+        assert!(fault.retention_unknown());
+        assert!(fault.to_string().contains("UTF-16"), "{fault}");
+    }
+}

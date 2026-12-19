@@ -922,3 +922,22 @@ fn a_file_read_at_the_start_leaves_no_fault() {
         RetentionPolicy::preset(Preset::LongTerm)
     );
 }
+
+/// The fault goes only once the settings of the file are in force: a maintenance due in between
+/// must not purge with the defaults.
+#[test]
+fn a_reload_stores_the_settings_before_it_clears_the_fault() {
+    let file: FileState = Arc::new(Mutex::new(long_term_file()));
+    let reader_file = file.clone();
+    let ctx = RunContext::from_read(damaged_file(), Vec::new())
+        .with_settings_reader(Arc::new(move || reader_file.lock().unwrap().clone()));
+    let config = ctx.ipc_config();
+    let _ = (config.reload_settings)();
+    // The server stores what the closure returns only after it returns.
+    assert_eq!(*ctx.settings_fault.read().unwrap(), None);
+    assert_eq!(
+        ctx.settings.read().unwrap().retention,
+        RetentionPolicy::preset(Preset::LongTerm),
+        "the fault was cleared while the defaults were in force"
+    );
+}

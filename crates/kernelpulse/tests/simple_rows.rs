@@ -720,6 +720,22 @@ fn own_processes_are_excluded_from_a_group_by_name_too() {
     assert_eq!(planned.members.len(), 3);
 }
 
+/// What the card's Close reaches is the instances by name, KernelPulse's own left out: a program
+/// of KernelPulse's processes only has none, whatever it started.
+#[test]
+fn a_row_counts_the_instances_that_closing_reaches() {
+    let own_pid = std::process::id();
+    let mut procs = processes();
+    procs.push(proc(own_pid, 1, "kernelpulse"));
+    procs.push(proc(980, own_pid, "helper"));
+    let snapshot = snapshot_of(procs);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, own_pid);
+    let own = row(&rows, "kernelpulse");
+    assert_eq!(own.closable, 0);
+    assert_eq!(own.total, 1, "its helper is not KernelPulse's own process");
+    assert_eq!(row(&rows, "firefox").closable, 3);
+}
+
 #[cfg(unix)]
 #[test]
 fn pid_reuse_is_refused_by_identity_check() {

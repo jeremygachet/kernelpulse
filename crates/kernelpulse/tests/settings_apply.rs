@@ -1115,6 +1115,11 @@ fn open_with_unreadable_file() -> (Harness<'static, App>, Arc<Journal>) {
         Ok(())
     });
     app.set_settings_fault(Some(damaged()));
+    // The file is still not readable when it is looked at again.
+    app.set_settings_reader(Arc::new(|| SettingsRead {
+        settings: Settings::default(),
+        fault: Some(damaged()),
+    }));
     app.tab = Tab::Settings;
     let mut h = common::settings_harness(app);
     h.run();
@@ -1234,4 +1239,78 @@ fn a_damaged_file_survives_the_interface_until_the_user_saves() {
         bytes,
         "the old file is kept"
     );
+}
+
+// The file was held by another program at the start and is free now: what is in it is the user's
+// settings, not the defaults the interface started with.
+
+/// The page started on the defaults, with the real writer and reader on a file that is fine now.
+fn open_on_a_file_that_became_readable() -> (Harness<'static, App>, std::path::PathBuf, Vec<u8>, Settings, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let on_disk = Settings {
+        refresh_ms: 2_345,
+        retention: kernelpulse_core::retention::RetentionPolicy::preset(
+            kernelpulse_core::retention::Preset::LongTerm,
+        ),
+        ..Settings::default()
+    };
+    on_disk.save_to(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let mut app = common::test_app(None);
+    let (target, source) = (path.clone(), path.clone());
+    app.set_settings_writer(move |s: &Settings| s.save_to(&target));
+    app.set_settings_reader(Arc::new(move || Settings::read_from(&source)));
+    app.set_settings_fault(Some(SettingsFault::Unreadable("used by another process".into())));
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+    (h, path, bytes, on_disk, dir)
+}
+
+#[test]
+fn applying_after_the_file_became_readable_does_not_overwrite_it() {
+    let (mut h, path, bytes, on_disk, _dir) = open_on_a_file_that_became_readable();
+    h.get_by_label("Light").click();
+    h.run();
+    settle(&mut h, "the file is adopted", |h| {
+        h.state().settings_fault().is_none()
+    });
+    for _ in 0..5 {
+        h.run();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        std::fs::read(&path).unwrap() == bytes,
+        "the real file was overwritten"
+    );
+    let state = h.state();
+    assert_eq!(*state.settings.read().unwrap(), on_disk);
+    assert_eq!(state.settings_draft, on_disk);
+    drop(h);
+    assert!(std::fs::read(&path).unwrap() == bytes);
+}
+
+#[test]
+fn the_user_is_told_that_the_change_was_not_applied() {
+    let (mut h, _path, _bytes, _on_disk, _dir) = open_on_a_file_that_became_readable();
+    h.get_by_label("Light").click();
+    h.run();
+    settle(&mut h, "the notice is shown", |h| {
+        h.query_by_label_contains("was not applied").is_some()
+    });
+}
+
+#[test]
+fn a_change_made_on_the_way_goes_on_top_of_the_file_that_became_readable() {
+    let (mut h, path, _bytes, on_disk, _dir) = open_on_a_file_that_became_readable();
+    h.state_mut().set_language(Some(Lang::Fr));
+    settle(&mut h, "the language is written", |_| {
+        Settings::read_from(&path).settings.language == Some(Lang::Fr)
+    });
+    let written = Settings::read_from(&path);
+    assert_eq!(written.fault, None);
+    assert_eq!(written.settings.retention, on_disk.retention, "the file's settings are kept");
+    assert_eq!(written.settings.refresh_ms, 2_345);
+    assert!(!path.with_file_name("settings.json.bad").exists());
 }

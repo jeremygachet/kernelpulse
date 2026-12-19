@@ -344,6 +344,40 @@ fn close_is_unavailable_for_kernelpulse_itself() {
     assert!(calls.all().is_empty());
 }
 
+/// KernelPulse with a process of another program under it: the row still has something to kill, but
+/// Close acts on the instances by name, and none is left.
+#[test]
+fn close_is_unavailable_for_kernelpulse_even_with_a_child_under_it() {
+    let mut app = default_app(verified());
+    {
+        let mut shared = app.collector.shared.lock().expect("shared state");
+        let template = shared.snapshot.processes[0].clone();
+        let own = ProcInfo {
+            pid: std::process::id(),
+            name: "kernelpulse".into(),
+            exe: Some("/usr/bin/kernelpulse".into()),
+            cpu: 800.0,
+            ..template.clone()
+        };
+        let child = ProcInfo {
+            pid: 4_242,
+            ppid: Some(own.pid),
+            name: "worker".into(),
+            exe: Some("/usr/bin/worker".into()),
+            ..template
+        };
+        shared.snapshot.processes.push(own);
+        shared.snapshot.processes.push(child);
+    }
+    let mut harness = run(app);
+    harness
+        .get_by_role_and_label(Role::Button, "kernelpulse")
+        .click();
+    harness.run();
+    let close = harness.get_by_role_and_label(Role::Button, "Close");
+    assert!(close.accesskit_node().is_disabled(), "Close is enabled");
+}
+
 #[test]
 fn protected_app_close_requires_typed_name() {
     let label = "Type the exact process name to confirm:";
