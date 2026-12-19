@@ -170,6 +170,12 @@ fn an_alert_linking_two_open_incidents_merges_them() {
     assert_eq!(group(&a, &all, GAP).len(), 1);
 }
 
+fn open_store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("history.sqlite3")).unwrap();
+    (dir, store)
+}
+
 fn event(ts: f64, name: &str, parent: &str) -> ProcEvent {
     ProcEvent {
         ts,
@@ -195,7 +201,7 @@ fn stored(ts: f64, name: &str) -> Anomaly {
 
 #[test]
 fn the_store_gives_alerts_and_the_one_parent_of_each_program() {
-    let mut store = Store::open_in_memory().unwrap();
+    let (_dir, mut store) = open_store();
     store
         .record_events(&[
             event(900.0, "a.exe", "launcher.exe"),
@@ -232,7 +238,7 @@ fn the_store_gives_alerts_and_the_one_parent_of_each_program() {
 
 #[test]
 fn the_store_query_is_bounded_by_the_limit_and_keeps_the_newest() {
-    let mut store = Store::open_in_memory().unwrap();
+    let (_dir, mut store) = open_store();
     let rows: Vec<_> = (0..10).map(|i| stored(1_000.0 + f64::from(i), "a.exe")).collect();
     store.record_anomalies(&rows).unwrap();
     let data = store.incident_data((0.0, 5_000.0), 3).unwrap();
@@ -240,10 +246,10 @@ fn the_store_query_is_bounded_by_the_limit_and_keeps_the_newest() {
     assert!(data.anomalies.iter().all(|a| a.ts >= 1_007.0));
 }
 
-/// Measure: 2 000 alerts over a day, 150 programs, 20 parents, on the in-memory store.
+/// Measure: 2 000 alerts over a day, 150 programs, 20 parents, on a database file.
 #[test]
 fn two_thousand_alerts_group_quickly() {
-    let mut store = Store::open_in_memory().unwrap();
+    let (_dir, mut store) = open_store();
     let kinds = [AnomalyKind::CrashLoop, AnomalyKind::MemoryLeak, AnomalyKind::SustainedCpu];
     let events: Vec<_> = (0..150)
         .map(|p| event(1.0, &format!("prog{p}.exe"), &format!("parent{}.exe", p % 20)))

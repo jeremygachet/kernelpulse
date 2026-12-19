@@ -85,6 +85,28 @@ pub struct StoredAnomaly {
     pub message: String,
 }
 
+/// What the grouping of alerts into incidents needs for a period (see
+/// [`Store::incident_data`]).
+#[derive(Debug, Clone, Default)]
+pub struct IncidentData {
+    /// The alerts of the period, newest first.
+    pub anomalies: Vec<StoredAnomaly>,
+    /// Program name to the one parent it was started by during the period. A program with no
+    /// parent recorded (rows before schema v4) or with several different ones is absent.
+    pub parents: std::collections::HashMap<String, String>,
+}
+
+impl IncidentData {
+    /// The incidents of these alerts, oldest first (see [`crate::insights::incidents::group`]).
+    pub fn incidents(&self, gap_secs: f64) -> Vec<crate::insights::Incident> {
+        crate::insights::incidents::group(
+            &self.anomalies,
+            &|name| self.parents.get(name).cloned(),
+            gap_secs,
+        )
+    }
+}
+
 /// Past anomalies of one program and kind, counted (see [`Store::recent_anomalies_grouped`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupedAnomaly {
@@ -613,6 +635,40 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The newest `limit` alerts of `range` with the parent of their program, in one query:
+    /// the parents come from the starts recorded in the same period, and a program only has
+    /// one when all its starts agree.
+    pub fn incident_data(&self, range: (f64, f64), limit: usize) -> Result<IncidentData> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.ts, a.pid, a.name, a.kind, a.severity, a.message, COALESCE(p.parent, '') \
+             FROM anomalies a LEFT JOIN ( \
+                 SELECT name, MIN(parent) AS parent FROM process_events \
+                 WHERE kind = 'start' AND parent <> '' AND ts >= ?1 AND ts <= ?2 \
+                 GROUP BY name HAVING COUNT(DISTINCT parent) = 1) p ON p.name = a.name \
+             WHERE a.ts >= ?1 AND a.ts <= ?2 ORDER BY a.ts DESC LIMIT ?3",
+        )?;
+        let mut data = IncidentData::default();
+        let rows = stmt.query_map(params![range.0, range.1, limit as i64], |r| {
+            let anomaly = StoredAnomaly {
+                ts: r.get(0)?,
+                pid: r.get(1)?,
+                name: r.get(2)?,
+                kind: r.get(3)?,
+                severity: r.get(4)?,
+                message: r.get(5)?,
+            };
+            Ok((anomaly, r.get::<_, String>(6)?))
+        })?;
+        for row in rows {
+            let (anomaly, parent) = row?;
+            if !parent.is_empty() {
+                data.parents.entry(anomaly.name.clone()).or_insert(parent);
+            }
+            data.anomalies.push(anomaly);
+        }
+        Ok(data)
     }
 
     /// The anomalies of the period, one line per (name, kind), most recently detected first.
