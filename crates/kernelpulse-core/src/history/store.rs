@@ -85,6 +85,85 @@ pub struct StoredAnomaly {
     pub message: String,
 }
 
+/// What the grouping of alerts into incidents needs for a period (see
+/// [`Store::incident_data`]).
+#[derive(Debug, Clone, Default)]
+pub struct IncidentData {
+    /// The alerts of the period, newest first.
+    pub anomalies: Vec<StoredAnomaly>,
+    /// Program name to the one parent it was started by during the period. A program with no
+    /// parent recorded (rows before schema v4) or with several different ones is absent.
+    pub parents: std::collections::HashMap<String, String>,
+}
+
+impl IncidentData {
+    /// The incidents of these alerts, oldest first (see [`crate::insights::incidents::group`]).
+    pub fn incidents(&self, gap_secs: f64) -> Vec<crate::insights::Incident> {
+        crate::insights::incidents::group(
+            &self.anomalies,
+            &|name| self.parents.get(name).cloned(),
+            gap_secs,
+        )
+    }
+
+    /// The incidents and their alerts, newest first, `max_shown` of them at most. Meant to be
+    /// built once per reading, off the interface thread: a frame only draws the result.
+    /// Information alerts are left out unless `show_info`.
+    pub fn list(&self, show_info: bool, gap_secs: f64, max_shown: usize) -> IncidentList {
+        use crate::analyzer::Severity;
+        use crate::insights::incidents::severity_of;
+        let kept: Vec<StoredAnomaly> = self
+            .anomalies
+            .iter()
+            .filter(|a| show_info || severity_of(&a.severity) != Severity::Info)
+            .cloned()
+            .collect();
+        let parents = |name: &str| self.parents.get(name).cloned();
+        let incidents = crate::insights::incidents::group(&kept, &parents, gap_secs);
+        IncidentList {
+            alerts: kept.len(),
+            total: incidents.len(),
+            shown: incidents
+                .into_iter()
+                .rev()
+                .take(max_shown)
+                .map(|incident| {
+                    let alerts = kept
+                        .iter()
+                        .filter(|a| {
+                            a.ts >= incident.from
+                                && a.ts <= incident.to
+                                && incident.programs.contains(&a.name)
+                        })
+                        .cloned()
+                        .collect();
+                    ListedIncident { incident, alerts }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// An incident with the alerts it groups, ready to be drawn.
+#[derive(Debug, Clone)]
+pub struct ListedIncident {
+    pub incident: crate::insights::Incident,
+    /// Newest first. The alerts of programs the incident does not list (it lists ten at most)
+    /// are not here: compare with `incident.alerts`.
+    pub alerts: Vec<StoredAnomaly>,
+}
+
+/// The incidents of a period as the view draws them (see [`IncidentData::list`]).
+#[derive(Debug, Clone, Default)]
+pub struct IncidentList {
+    /// Alerts grouped (after the choice about information alerts).
+    pub alerts: usize,
+    /// Incidents found, shown or not.
+    pub total: usize,
+    /// The newest incidents first, at most the cap given to `list`.
+    pub shown: Vec<ListedIncident>,
+}
+
 /// Past anomalies of one program and kind, counted (see [`Store::recent_anomalies_grouped`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupedAnomaly {
@@ -613,6 +692,40 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The newest `limit` alerts of `range` with the parent of their program, in one query:
+    /// the parents come from the starts recorded in the same period, and a program only has
+    /// one when all its starts agree.
+    pub fn incident_data(&self, range: (f64, f64), limit: usize) -> Result<IncidentData> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.ts, a.pid, a.name, a.kind, a.severity, a.message, COALESCE(p.parent, '') \
+             FROM anomalies a LEFT JOIN ( \
+                 SELECT name, MIN(parent) AS parent FROM process_events \
+                 WHERE kind = 'start' AND parent <> '' AND ts >= ?1 AND ts <= ?2 \
+                 GROUP BY name HAVING COUNT(DISTINCT parent) = 1) p ON p.name = a.name \
+             WHERE a.ts >= ?1 AND a.ts <= ?2 ORDER BY a.ts DESC LIMIT ?3",
+        )?;
+        let mut data = IncidentData::default();
+        let rows = stmt.query_map(params![range.0, range.1, limit as i64], |r| {
+            let anomaly = StoredAnomaly {
+                ts: r.get(0)?,
+                pid: r.get(1)?,
+                name: r.get(2)?,
+                kind: r.get(3)?,
+                severity: r.get(4)?,
+                message: r.get(5)?,
+            };
+            Ok((anomaly, r.get::<_, String>(6)?))
+        })?;
+        for row in rows {
+            let (anomaly, parent) = row?;
+            if !parent.is_empty() {
+                data.parents.entry(anomaly.name.clone()).or_insert(parent);
+            }
+            data.anomalies.push(anomaly);
+        }
+        Ok(data)
     }
 
     /// The anomalies of the period, one line per (name, kind), most recently detected first.

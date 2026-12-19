@@ -13,6 +13,7 @@ pub mod diagnostic_view;
 pub mod help;
 mod history_view;
 pub mod icons;
+mod incidents_view;
 pub mod live;
 pub mod local_time;
 pub mod period;
@@ -264,6 +265,8 @@ pub struct App {
     pub retention_ui: retention_view::RetentionUi,
     /// Signature checks of the programs listed in the problems tab.
     problems: problems_view::SignatureChecks,
+    /// The "By incident" view of the problems tab.
+    incidents: incidents_view::IncidentsUi,
     /// Theme preference and text scale (as bits) last applied to the egui context.
     applied_theme: Option<(ThemePref, u32)>,
     /// Language of the system, used while the settings do not choose one.
@@ -471,6 +474,7 @@ impl App {
             settings_ui: settings_view::SettingsUi::default(),
             retention_ui,
             problems: problems_view::SignatureChecks::default(),
+            incidents: incidents_view::IncidentsUi::default(),
             applied_theme: None,
             system_lang,
             // Tests never write the real settings file.
