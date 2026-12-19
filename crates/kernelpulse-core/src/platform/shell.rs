@@ -64,6 +64,15 @@ pub fn extended_path(path: &Path) -> PathBuf {
 /// Only one launch at a time: a second click while one is under way starts nothing.
 static LAUNCHING: AtomicBool = AtomicBool::new(false);
 
+/// Takes the single launch back when dropped: at the end of the job, and when it panics.
+struct EndsLaunch;
+
+impl Drop for EndsLaunch {
+    fn drop(&mut self) {
+        LAUNCHING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Runs `job` on a dedicated thread (the system calls can take long, and some need a thread of
 /// their own to live on). `None` when a launch is already under way or no thread could start;
 /// otherwise the receiver gets `true` when the job succeeded, `false` when it failed.
@@ -76,8 +85,9 @@ fn launch(file: &Path, job: fn(&Path) -> bool) -> Option<Receiver<bool>> {
     let spawned = std::thread::Builder::new()
         .name("shell-launch".into())
         .spawn(move || {
+            let ends = EndsLaunch;
             let ok = imp::on_com_thread(|| job(&file));
-            LAUNCHING.store(false, Ordering::SeqCst);
+            drop(ends);
             let _ = answer.send(ok);
         });
     if spawned.is_err() {
