@@ -1,10 +1,10 @@
-# KernelPulse — Tableau de suivi (lots 1, 1b, 1c et 2)
+# KernelPulse — Tableau de suivi (lots 1, 1b, 1c, 2 et 3)
 
 Vue humaine de l'avancement du lot 1, du lot 1b et du lot 1c (sections « Lot 1b » et « Lot 1c » plus bas, synthèses et compteurs propres), tenue à la main dans ce seul fichier, suivi par git. Le contrôleur d'exécution (superpowers:subagent-driven-development : un agent neuf par tâche dans son worktree `lot1-Txx-…` (lot 1b : `lot1b-<ID>-<nom>`), relu par un agent neuf avant la tâche suivante, TDD strict, fusion `--no-ff` dans `lot1`, push de `lot1` et des branches de tâche (`lot1-Txx-…`, `lot1b-…`) uniquement, jamais `master`) met ce tableau à jour ; son registre interne `.superpowers/sdd/…/progress.md` reste sa carte de reprise.
 
-Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md) · [lot 2](plans/2026-12-18-lot2.md)
+Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md) · [lot 2](plans/2026-12-18-lot2.md) · [lot 3](plans/2026-12-19-lot3.md)
 
-Dernière mise à jour : 2026-12-18
+Dernière mise à jour : 2026-12-19
 
 ## Synthèse
 
@@ -308,6 +308,37 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 | E12 | Documentation transverse, revue d'ensemble, build et installation | Sonnet | M | E1 à E11, E13 | Fusionné | lot2-E12-docs | ..2c54dfd | 2026-12-19 | Documentation et aide intégrée (FR/EN) ; revue d'ensemble en 3 parties, puis 3 tours de correctifs (fichier de réglages illisible, GPU partiel, Fermer sur KernelPulse, textes) |
 | E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | Fusionné | lot2-E13-diagnostic-tab | ..57415ee | 2026-12-19 | Relecture 2 : approuvée. Barre du haut sur deux lignes |
 
+## Lot 3
+
+Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'historique), nouvelles analyses IA, tâches lourdes suspendables et différables. P0 d'abord (contrat, schéma v4, sujets d'analyse), puis P1 à P8 en parallèle, un worktree chacune, puis P9. Modèle : Sonnet partout, effort proportionné à la tâche (aucun Opus). Pousser, construire et installer : seulement sur demande.
+
+### Synthèse du lot 3
+
+| Statut | Nombre |
+|---|---|
+| Backlog | 9 |
+| Prêt | 1 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 0 |
+| Bloqué | 0 |
+| Abandonné | 0 |
+
+**Fusionné : 0 / 10**
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| P0 | Contrat partagé : habituel, incidents, tâches, sujets d'analyse, schéma v4 (parent), protocole 4 | Sonnet high | M | — | Prêt | — | — | 2026-12-19 | Relecture high |
+| P1 | Habituel de chaque programme, dérive, tri des fausses alertes (calcul local) | Sonnet high | L | P0 | Backlog | — | — | 2026-12-19 | — |
+| P2 | Regroupement des alertes en incidents (calcul local) | Sonnet medium | M | P0 | Backlog | — | — | 2026-12-19 | — |
+| P3 | Dossier IA complet par programme, dates locales | Sonnet medium | M | P0 | Backlog | — | — | 2026-12-19 | — |
+| P4 | « Expliquer cette alerte », même si le processus a disparu | Sonnet high | M | P0 | Backlog | — | — | 2026-12-19 | Relecture high (vie privée) |
+| P5 | « Faire le point » sur la machine pour une période | Sonnet high | L | P0 | Backlog | — | — | 2026-12-19 | — |
+| P6 | Tâches suspendables : machine à états, énergie, collecteur | Sonnet high | L | P0 | Backlog | — | — | 2026-12-19 | Relecture high (concurrence) |
+| P7 | Tâches : écrans, analyses IA différées | Sonnet medium | M | P0 | Backlog | — | — | 2026-12-19 | — |
+| P8 | Modèle et effort par type d'analyse | Sonnet medium | M | P0 | Backlog | — | — | 2026-12-19 | — |
+| P9 | Documentation transverse, revue d'ensemble | Sonnet low | M | P1 à P8 | Backlog | — | — | 2026-12-19 | — |
+
 ## À planifier
 
 **Les 15 demandes ci-dessous sont réalisées par le lot 2** (section précédente) et restent ici comme spécification.
@@ -397,6 +428,11 @@ Demandes de Jeremy pas encore découpées en tâches : aucun ID, aucun statut, h
   - le conseil `--install-autostart` n'apparaît que si le démarrage automatique n'est pas installé ; aujourd'hui le texte est le même dans tous les cas ;
   - textes en français et en anglais.
 
+- **2026-12-19 — Analyse locale avant le LLM : habituel de chaque programme, tri des fausses alertes, incidents, dérive** (`core/insights/`, `analyzer.rs`, `problems_view.rs`, `simple/app_card.rs`) → lot 3, P1 et P2. Constaté sur l'historique réel (lecture seule) : 61 % des alertes sont des redémarrages en boucle, 50 alertes de fuite mémoire sur 57 jugeables restent dans la plage habituelle du programme, 1 877 alertes forment 198 incidents. Calcul **statistique, sans dépendance, tout en local** ; le tri abaisse la gravité (jamais Critique, Usurpation ni Nouvelle application), dit pourquoi, se coupe par un réglage.
+- **2026-12-19 — Trois analyses IA de plus** (`kernelpulse-ai/context_*.rs`, `ai_view.rs`) → lot 3, P3, P4 et P5 : dossier complet par programme (toutes les instances, éditeur, GPU, habituel, tendance ; dates locales, la date UTC non dite est corrigée) ; « Expliquer cette alerte » à partir de l'historique, même si le processus a disparu (demande d'enregistrer le programme parent de chaque démarrage : schéma v4) ; « Faire le point » sur la machine pour une période.
+- **2026-12-19 — Tâches lourdes suspendables, reprenables et différables** (`core/jobs/`, `platform/power.rs`, collecteur, onglet Diagnostic) → lot 3, P6 et P7 : déclencheurs maintenant / quand le PC est inactif / à telle heure, conditions sur secteur et inactif, point de reprise, état visible. Une analyse IA différée garde le dossier figé que l'utilisateur a validé et ne part que si l'interface est ouverte.
+- **2026-12-19 — Modèle et effort proportionnés par type d'analyse** (`kernelpulse-ai/factory.rs`, `settings_view.rs`) → lot 3, P8 : fiche medium, alerte low, point high, plafonnés par le réglage ; modèle par type en option ; dit à l'écran avant l'envoi.
+
 ## Procédure de mise à jour
 
 Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans un worktree de tâche (les agents de tâche et de relecture n'y touchent pas : sinon conflits de fusion) et jamais sur `master`. Avant de créer `lot1`, commiter ce fichier sur `master` (`chore(board): initial board`), puis créer `lot1` à partir de là.
@@ -411,6 +447,8 @@ Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans u
 6. Bloqué exige une raison dans Note ; il se lève (retour à Prêt ou En cours) une fois la cause résolue, avec une ligne de Journal. Tout passage à Abandonné ou Bloqué est inscrit au Journal. Ne jamais supprimer de ligne (utiliser Abandonné).
 
 Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 16 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 16). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
+
+Lot 3 : même procédure ; la synthèse du lot 3 se recompte à part (« Fusionné : n / 10 ») ; contrôle des nombres avec `grep -c '^| P[0-9] | .* | <Statut> |' BOARD.md`.
 
 Lot 1c : même procédure ; la synthèse du lot 1c se recompte à part (« Fusionné : n / 8 ») ; contrôle des nombres avec `grep -c '^| [NS][0-9] | .* | <Statut> |' BOARD.md` (les 7 statuts, total 8).
 
@@ -679,3 +717,4 @@ Le plus récent en dernier.
 - 2026-12-19 03:36 — Lot 2 : E2, E3, E5, E6, E7, E9 fusionnées dans lot1 (clippy strict du projet entier propre). E8 en correction, E10 en relecture, E4 et E13 en correction. Les agents de code passent sur Sonnet à la demande de l'utilisateur
 - 2026-12-19 — Lot 2 : E4, E8, E10, E13 fusionnées dans lot1 (10a4a08), clippy strict du projet entier propre. Restent : retouches mineures, E12 (documentation), revue d'ensemble, push, build, installation. Rien n'est poussé ni installé
 - 2026-12-19 — Lot 2 terminé : 14 / 14 fusionnées (ba680e9), clippy strict propre, suite complète = uniquement les échecs connus de Windows ; poussé (lot1 et master) ; construit en release et installé sur ce PC (collecteur relancé, démarrage automatique et réglages intacts). Restent hors lot : courbes grisées pendant le glissement de la bande, jointure par numéro de processus réutilisé, marqueur de build dans le script d'installation, captures Linux à réenregistrer, code Linux non compilé ici
+- 2026-12-19 — Lot 3 ajouté : étude de l'analyse IA, répartition calcul local / LLM, 10 tâches (P0 à P9) planifiées, P0 Prêt ; les autres attendent P0
