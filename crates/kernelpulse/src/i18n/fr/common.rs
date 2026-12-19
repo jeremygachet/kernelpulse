@@ -19,7 +19,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "common.banner.may_stop_with_parent",
-        "Le collecteur peut s'arrêter quand le programme qui a ouvert KernelPulse (un terminal, par exemple) est fermé.",
+        "Le collecteur peut s'arrêter quand le programme qui a ouvert KernelPulse (un terminal, par exemple) est fermé. Si l'historique s'arrête, cliquez de nouveau sur « Démarrer le collecteur ».",
     ),
     ("common.banner.start", "Démarrer le collecteur"),
     (
