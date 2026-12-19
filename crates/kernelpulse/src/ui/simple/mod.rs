@@ -5,6 +5,7 @@
 pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
+pub mod file_details;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::collector_start::StartAdvice;
 use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
 use super::live::SourceMode;
 use super::period::{self, CurveQuery, Env, Load, LoadKey, Period, PeriodUi, TopAppLookup, Window};
@@ -24,8 +26,9 @@ use super::tour::{steps, tour_anchor_rect};
 use super::{App, PendingAction, Tab};
 use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
-use app_card::CardAction;
+use app_card::{CardAction, CardFacts, CardMeasures};
 use app_list::{AppRow, ROW_HEIGHT, build_rows};
+use file_details::{FileCache, FileInfoProvider, FileState, NoFiles};
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
@@ -36,7 +39,8 @@ use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Snapshot;
 
 /// The command that makes the collector start with the user's session. The interface shows it
-/// and copies it; it never runs it (the interface starts no program).
+/// and copies it; it never runs it (the only program the interface starts is the collector, see
+/// `ui/collector_start.rs`).
 pub const AUTOSTART_COMMAND: &str = "kernelpulse-collector --install-autostart";
 
 /// An identity is looked up again after this long (a signature check that failed is retried).
@@ -234,6 +238,11 @@ pub struct SimpleUi {
     window: Option<LoadKey>,
     top_app: TopAppLookup,
     identities: IdentityCache,
+    /// The facts about the file of the program whose card is open.
+    files: FileCache,
+    /// The measures of the open card, with the program and the collector cycle they are for: the
+    /// access records are searched once per cycle, not once per frame.
+    measures: Option<(String, u64, CardMeasures)>,
     /// "Ignore in future" clicked on an alert whose program is not identified yet: the rule is
     /// bound to the identity, so it is added once the lookup has landed.
     pending_ignore: Option<(PathBuf, kernelpulse_core::analyzer::AnomalyKind)>,
@@ -259,6 +268,8 @@ impl SimpleUi {
             window: None,
             top_app: TopAppLookup::default(),
             identities: IdentityCache::new(Arc::new(PlainIdentity)),
+            files: FileCache::new(Arc::new(NoFiles)),
+            measures: None,
             pending_ignore: None,
             utc_offset_secs: timeline::local_utc_offset_secs(),
             identity_lookup_inline: false,
@@ -293,6 +304,24 @@ impl SimpleUi {
     /// Replaces where the identities come from; the ones looked up so far are forgotten.
     pub fn set_identity_provider(&mut self, provider: Arc<dyn IdentityProvider>) {
         self.identities.set_provider(provider);
+    }
+
+    /// The measures of the card of `row`, recomputed when the cycle or the program changed.
+    fn measures_for(&mut self, snapshot: &Snapshot, row: &AppRow) -> CardMeasures {
+        let cycle = snapshot.system.ts.to_bits();
+        match &self.measures {
+            Some((name, at, measures)) if *name == row.name && *at == cycle => measures.clone(),
+            _ => {
+                let measures = CardMeasures::new(snapshot, row);
+                self.measures = Some((row.name.clone(), cycle, measures.clone()));
+                measures
+            }
+        }
+    }
+
+    /// Replaces where the facts about a program's file come from; what was read is forgotten.
+    pub fn set_file_info_provider(&mut self, provider: Arc<dyn FileInfoProvider>) {
+        self.files.set_provider(provider);
     }
 
     /// The identity to show for a program (see [`IdentityCache::display`]).
@@ -379,9 +408,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total, mode, live) = {
+    let (rows, anomalies, now, mem_total, mode, live, measures) = {
         let Ok(g) = shared.lock() else { return };
         let rows = app.simple.rows_for(&g.snapshot);
+        let selected_row = app
+            .simple
+            .selected
+            .as_ref()
+            .and_then(|name| rows.iter().find(|r| &r.name == name));
+        let measures = selected_row.map(|row| app.simple.measures_for(&g.snapshot, row));
         let mut anomalies: Vec<_> = g
             .analyzer
             .active
@@ -409,6 +444,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             g.snapshot.system.mem_total,
             g.mode,
             period::live_samples(&g.history),
+            measures,
         )
     };
     let env = Env::new(app, Period::Hour, now, mem_total);
@@ -446,12 +482,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .resizable(true)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if let Some(row) = selected_row {
+                if let (Some(row), Some(measures)) = (selected_row, &measures) {
                     let identity =
                         app.simple
                             .identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
+                    let inline = app.simple.identity_lookup_inline;
+                    let file = match row.exe.as_deref() {
+                        Some(exe) => app.simple.files.info(ui.ctx(), inline, exe),
+                        None => FileState::Loading,
+                    };
+                    let launch_failed = row
+                        .exe
+                        .as_deref()
+                        .is_some_and(|exe| app.simple.files.launch_failed(ui.ctx(), exe));
+                    let sources = app.simple.files.access_sources(ui.ctx(), inline);
+                    let facts = CardFacts {
+                        measures,
+                        file: &file,
+                        sources,
+                        launch_failed,
+                        can_show_properties: app.simple.files.provider().has_properties(),
+                    };
                     card_action =
-                        app_card::show(ui, row, &identity, lang).map(|a| (a, row.clone()));
+                        app_card::show(ui, row, &identity, lang, &facts).map(|a| (a, row.clone()));
                     ui.separator();
                 }
                 let feed = ui.scope(|ui| alerts_feed::show(ui, &alerts));
@@ -460,6 +513,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
 
+    let advice = app.collector_start.advice();
     let mut clicked: Option<String> = None;
     let mut kill: Option<AppRow> = None;
     egui::CentralPanel::default().show(ui, |ui| {
@@ -487,7 +541,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.tab = Tab::Settings;
         }
         if app.period.nothing_recorded() && !matches!(mode, SourceMode::Collector) {
-            empty_history(ui);
+            empty_history(ui, advice);
         }
         timeline::show(ui, &mut simple.timeline, &simple.data, &timeline_env);
         ui.add_space(8.0);
@@ -545,14 +599,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     apply_pending_ignore(app, ui.ctx(), lang);
 }
 
-/// Empty timeline while no collector records: what is missing, and the exact command to copy.
-/// Nothing is started from here.
-fn empty_history(ui: &mut egui::Ui) {
+/// Empty timeline while no collector records: what is missing, and how to start the collector:
+/// the exact command to copy, or where the button of the banner is. Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
     ui.label(format!(
         "{} {}",
         Level::Info.icon(),
         tr!("timeline.empty.title")
     ));
+    if advice != StartAdvice::Command {
+        if advice == StartAdvice::Button {
+            ui.label(tr!("timeline.empty.start"));
+        }
+        ui.add_space(4.0);
+        return;
+    }
     ui.label(tr!("timeline.empty.command"));
     ui.horizontal(|ui| {
         ui.add(
@@ -616,6 +677,14 @@ fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {
             app.ai.target = Some(row.rep_pid);
             app.ai.reset_for_target();
             app.tab = Tab::Ai;
+        }
+        CardAction::OpenLocation | CardAction::Properties => {
+            let Some(exe) = row.exe.as_deref().map(Path::new) else {
+                return;
+            };
+            app.simple
+                .files
+                .launch(&exe.to_string_lossy(), action == CardAction::Properties);
         }
     }
 }

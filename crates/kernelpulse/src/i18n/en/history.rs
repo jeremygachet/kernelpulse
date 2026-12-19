@@ -26,6 +26,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The collector records it. If it is not running, start it with your session: copy this command and run it in a terminal:",
     ),
     ("history.empty.copy", "Copy the command"),
+    (
+        "history.empty.start",
+        "To start the collector, the button \"Start the collector\" is at the top of the window.",
+    ),
     ("history.empty.title", "No history yet."),
     ("history.event.end", "end"),
     ("history.event.start", "start"),

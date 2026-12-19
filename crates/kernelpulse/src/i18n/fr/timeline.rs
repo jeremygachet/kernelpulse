@@ -12,6 +12,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("timeline.empty.copy", "Copier la commande"),
     (
+        "timeline.empty.start",
+        "Pour le lancer, le bouton « Démarrer le collecteur » est en haut de la fenêtre.",
+    ),
+    (
         "timeline.empty.title",
         "Pas encore d'historique : le collecteur n'est pas lancé.",
     ),

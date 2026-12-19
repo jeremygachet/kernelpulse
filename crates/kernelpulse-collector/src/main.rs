@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
 use kernelpulse_collector::cli::{self, Kind, Parsed};
 use kernelpulse_collector::lock::{InstanceLock, LockError, default_lock_dir};
+use kernelpulse_collector::panic_log::install_panic_hook;
 use kernelpulse_collector::uninstall::{
     Outcome, Uninstaller, delete_keys_with, interface_next_to, own_folders,
 };
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
         }
     };
     init_logging(&cli);
+    install_panic_hook();
     // Before any thread is spawned: on Linux the priority is per thread and inherited.
     if let Err(e) = lower_own_priority() {
         log::warn!("could not lower the collector priority: {e:#}");
@@ -88,10 +90,14 @@ fn main() -> ExitCode {
         log::warn!("cannot watch for the end of the session, the write buffer may be lost: {e}");
     }
     let result = run(ctx);
-    // The final write is done (`run` flushes the buffer before it returns): release the
-    // handlers that hold the end of the session back.
+    if result.is_ok() {
+        log::info!("collector stopped");
+    }
+    let code = finish(result);
+    // The final write is done (`run` flushes the buffer before it returns) and the log is
+    // complete: release the handlers that hold the end of the session back.
     mark_complete();
-    finish(result)
+    code
 }
 
 fn autostart_for_current_exe() -> Option<Autostart> {

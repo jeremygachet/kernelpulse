@@ -17,7 +17,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.skip", "Passer"),
     (
         "tour.step.ai.body",
-        "Vous pouvez demander à une IA d'expliquer un processus. La clé d'API reste dans le trousseau du système et rien n'est envoyé tant que vous n'avez pas relu le dossier et cliqué sur Envoyer pour analyse.",
+        "Vous pouvez demander à une IA d'expliquer un processus. La clé d'API reste dans le trousseau du système et rien n'est envoyé tant que vous n'avez pas cliqué sur Analyser. Vous pouvez lire le dossier avant.",
     ),
     ("tour.step.ai.title", "Analyse par IA (facultative)"),
     (

@@ -77,7 +77,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.ai_thread_stopped",
-        "Cliquez de nouveau sur Envoyer pour analyse.",
+        "Envoyez de nouveau votre demande.",
     ),
     (
         "help_simple.next.ai_timeout",
@@ -85,7 +85,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.collector_absent",
-        "Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
+        "Cliquez sur « Démarrer le collecteur » en haut de la fenêtre.",
     ),
     (
         "help_simple.next.collector_rejected",

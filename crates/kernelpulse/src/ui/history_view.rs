@@ -19,6 +19,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::collector_start::StartAdvice;
 use super::help::next_step::{ErrorKind, next_step};
 use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
 use super::period::{self, CurveQuery, Env, Load, PendingPoll, Period, Window, window_plot};
@@ -209,15 +210,21 @@ fn pending_notes(ui: &mut egui::Ui, pending: Option<&Result<Arc<PendingRows>, St
     }
 }
 
-/// Nothing recorded yet: what is missing, and the exact command to copy. Nothing is started
-/// from here.
-fn empty_history(ui: &mut egui::Ui) {
+/// Nothing recorded yet: what is missing, and how to start the collector: the exact command to
+/// copy, or where the button of the banner is. Nothing is started from here.
+fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
     ui.add_space(8.0);
     ui.label(format!(
         "{} {}",
         Level::Info.icon(),
         tr!("history.empty.title")
     ));
+    if advice != StartAdvice::Command {
+        if advice == StartAdvice::Button {
+            ui.label(tr!("history.empty.start"));
+        }
+        return;
+    }
     ui.label(tr!("history.empty.command"));
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true));
@@ -244,6 +251,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let db_path = app.db_path.clone();
     let env = Env::new(app, Period::Hour, now_ts(), mem_total);
     let window = app.period.window(&env);
+    let advice = app.collector_start.advice();
     let h = &mut app.history;
     if h.pending
         .poll(&env.control, window.from, sample_ts, ui.ctx())
@@ -292,7 +300,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         pending_notes(ui, h.pending.answer.as_ref());
         if h.is_empty() && app.period.nothing_recorded() {
-            empty_history(ui);
+            empty_history(ui, advice);
             return;
         }
 
