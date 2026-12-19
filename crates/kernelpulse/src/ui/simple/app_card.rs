@@ -311,7 +311,12 @@ pub fn show(
         });
     });
     ui.horizontal_wrapped(|ui| {
-        if destructive_button(ui, tr!("simple.card.close"), true).clicked() {
+        // Closing a program is stopping it: KernelPulse itself is left out, like in the list.
+        let unavailable = super::row_menu::kill_unavailable(row);
+        let close = destructive_button(ui, tr!("simple.card.close"), unavailable.is_none());
+        if let Some(reason) = unavailable {
+            close.on_disabled_hover_text(reason);
+        } else if close.clicked() {
             action = Some(CardAction::Close);
         }
         if ui.button(tr!("simple.card.explain")).clicked() {

@@ -9,7 +9,7 @@
 //!    the one that was displayed), and
 //! 2. refuses a protected process (see [`protection`]) unless the caller passes its exact name.
 //!
-//! The calls without these checks (`send`, `send_tree`, `send_group`) are an implementation
+//! The calls without these checks (`send`, `send_tree`) are an implementation
 //! detail of this module.
 
 use std::collections::{HashMap, HashSet};
@@ -542,6 +542,14 @@ fn group_tree_plan(name: &str, procs: &[ProcInfo], list: &ProtectedList, own_pid
     plan_members(members, name.to_string(), procs, list, own_pid)
 }
 
+/// What `Scope::Group` reaches for the program called `name`, without KernelPulse's own
+/// processes, like [`group_tree_plan`]: the confirmation and the send agree on it.
+fn group_plan(name: &str, procs: &[ProcInfo], list: &ProtectedList, own_pid: Pid) -> Plan {
+    let mut members = group_members(name, procs);
+    members.retain(|m| !is_own_process(m, list.os, own_pid));
+    plan_members(members, name.to_string(), procs, list, own_pid)
+}
+
 fn group_members(name: &str, procs: &[ProcInfo]) -> Vec<ProcTarget> {
     procs
         .iter()
@@ -586,7 +594,7 @@ pub fn plan(
     let members = match scope {
         Scope::Single => vec![target.clone()],
         Scope::Tree => tree_members(target, procs),
-        Scope::Group => group_members(&target.name, procs),
+        Scope::Group => return group_plan(&target.name, procs, list, own_pid),
         Scope::GroupTree => return group_tree_plan(&target.name, procs, list, own_pid),
     };
     plan_members(members, target.name.clone(), procs, list, own_pid)
@@ -734,15 +742,6 @@ pub(crate) fn send_tree(
     send_members(&tree_members(root, procs), action)
 }
 
-/// Every process called `name`.
-pub(crate) fn send_group(
-    name: &str,
-    action: Action,
-    procs: &[ProcInfo],
-) -> Result<TreeReport, ActionError> {
-    send_members(&group_members(name, procs), action)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Public, verified API
 // ---------------------------------------------------------------------------------------------
@@ -790,8 +789,9 @@ pub fn send_tree_checked(
     send_tree(root, action, procs)
 }
 
-/// Sends `action` to every process called `name`. When one of them is protected, `typed_name`
-/// must be exactly `name`.
+/// Sends `action` to every process called `name`, except KernelPulse's own (the interface and
+/// the collector, even with the name typed). When one of them is protected, `typed_name` must be
+/// exactly `name`.
 pub fn send_group_checked(
     name: &str,
     action: Action,
@@ -800,10 +800,14 @@ pub fn send_group_checked(
     own_pid: u32,
     typed_name: Option<&str>,
 ) -> Result<TreeReport, ActionError> {
-    let members = group_members(name, procs);
-    let plan = plan_members(members, name.to_string(), procs, list, own_pid);
+    let plan = group_plan(name, procs, list, own_pid);
     require_name(plan.protection, name, typed_name)?;
-    send_group(name, action, procs)
+    if plan.members.is_empty() {
+        return Err(ActionError::Failed(
+            "no process to act on (KernelPulse never stops its own processes)".to_string(),
+        ));
+    }
+    send_members(&plan.members, action)
 }
 
 /// Sends `action` to every process called `name` and to all their descendants (whatever their
