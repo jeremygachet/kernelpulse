@@ -170,6 +170,7 @@ pub fn run_value(exe: &Path) -> String {
 
 /// `Exec=` argument of a `.desktop` file: quoted path, with the reserved characters escaped
 /// for the quoting level and then for the string level of the format.
+#[cfg_attr(windows, allow(dead_code))]
 fn desktop_exec(exe: &Path) -> String {
     let mut quoted = String::from("\"");
     for c in exe.to_string_lossy().chars() {
@@ -282,20 +283,58 @@ impl Autostart {
 
     pub fn install(&self) -> Result<(), AutostartError> {
         let exe = self.checked_exe()?;
-        let record = AutostartRecord {
-            sha256: sha256_hex(&exe)?,
-            exe: exe.clone(),
-        };
+        let previous = fs::read(self.record_path()).ok();
         // The record comes first: an entry must never exist without the hash that verifies it.
+        self.write_record(&exe)?;
+        self.write_entry(&exe).inspect_err(|_| {
+            // Best effort: the record describes the entry that is still there, if any.
+            let _ = match previous {
+                Some(bytes) => self.replace_record(&bytes),
+                None => fs::remove_file(self.record_path()),
+            };
+        })
+    }
+
+    /// Records the hash of this program again after an update, when it is the registered one.
+    /// The platform entry is not touched: the path has not changed, and the user may have
+    /// switched the automatic start off. Returns false when there was nothing to refresh.
+    pub fn refresh(&self) -> Result<bool, AutostartError> {
+        match self.record() {
+            Some(record) if same_program(&record.exe, &self.exe) => {
+                self.write_record(&record.exe)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// The registered program, when it is another copy that still exists.
+    pub fn other_copy(&self) -> Option<PathBuf> {
+        self.record()
+            .map(|record| record.exe)
+            .filter(|exe| exe.exists() && !same_program(exe, &self.exe))
+    }
+
+    fn record(&self) -> Option<AutostartRecord> {
+        let text = fs::read_to_string(self.record_path()).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    fn write_record(&self, exe: &Path) -> Result<(), AutostartError> {
+        let record = AutostartRecord {
+            sha256: sha256_hex(exe)?,
+            exe: exe.to_path_buf(),
+        };
         fs::create_dir_all(&self.config_dir)?;
         let json = serde_json::to_string_pretty(&record)
             .map_err(|e| AutostartError::Backend(e.to_string()))?;
-        let record_path = self.record_path();
-        let tmp = record_path.with_extension("json.tmp");
+        Ok(self.replace_record(json.as_bytes())?)
+    }
+
+    fn replace_record(&self, json: &[u8]) -> io::Result<()> {
+        let tmp = self.record_path().with_extension("json.tmp");
         fs::write(&tmp, json)?;
-        fs::rename(&tmp, &record_path)?;
-        self.write_entry(&exe)?;
-        Ok(())
+        fs::rename(&tmp, self.record_path())
     }
 
     pub fn uninstall(&self) -> Result<(), AutostartError> {
@@ -310,10 +349,7 @@ impl Autostart {
 
     /// Recomputes the SHA-256 of the registered binary. Call once at collector start.
     pub fn verify(&self) -> Verification {
-        let record = fs::read_to_string(self.record_path())
-            .ok()
-            .and_then(|text| serde_json::from_str::<AutostartRecord>(&text).ok());
-        let Some(record) = record else {
+        let Some(record) = self.record() else {
             // No usable record: harmless without an entry, but with one the binary that starts
             // at login can no longer be checked.
             return if self.entry_exists() {
@@ -415,6 +451,16 @@ impl Autostart {
             .unwrap_or(false);
         enabled || self.record_path().exists()
     }
+}
+
+/// Whether two paths name the same program, links resolved.
+fn same_program(a: &Path, b: &Path) -> bool {
+    let resolve = |p: &Path| {
+        p.canonicalize()
+            .map_or_else(|_| normalize(p), strip_verbatim)
+    };
+    let (a, b) = (resolve(a), resolve(b));
+    starts_with_case(&a, &b, cfg!(windows)) && starts_with_case(&b, &a, cfg!(windows))
 }
 
 fn remove_if_present(file: &Path) -> Result<(), AutostartError> {

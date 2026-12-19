@@ -206,6 +206,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le collecteur n'est pas lancé",
     ),
     (
+        "diagnostic.reason.gpu_busy_percent",
+        "Source : un seul chiffre du pilote graphique pour tout l'ordinateur, rien par programme",
+    ),
+    (
+        "diagnostic.reason.gpu_drm_clients",
+        "Source : le pilote graphique (DRM), programme par programme",
+    ),
+    (
+        "diagnostic.reason.gpu_drm_clients_own",
+        "Source : le pilote graphique (DRM), pour vos programmes seulement",
+    ),
+    (
+        "diagnostic.reason.gpu_engine_counters",
+        "Source : compteurs des moteurs GPU de Windows",
+    ),
+    (
+        "diagnostic.reason.gpu_no_counters",
+        "Le pilote graphique ne publie aucun chiffre d'utilisation",
+    ),
+    (
         "diagnostic.reason.needs_admin",
         "Nécessite les droits d'administrateur",
     ),

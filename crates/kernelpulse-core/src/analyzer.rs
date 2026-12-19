@@ -755,6 +755,11 @@ struct Member {
     id: String,
     path: String,
     severity: Severity,
+    /// What the alert shows while this member is the one it stands for.
+    pid: Pid,
+    name: String,
+    start_time: u64,
+    message: String,
 }
 
 /// The new applications of one folder, seen within [`NEW_APP_GROUP_SECS`] of each other.
@@ -784,24 +789,73 @@ impl Group {
     fn add(&mut self, member: Member, now: f64) {
         self.last_member = now;
         self.worst = self.worst.max(member.severity);
-        if let Some(known) = self.members.iter_mut().find(|m| m.id == member.id) {
-            // The same program again (its content changed): not a new program.
-            known.severity = member.severity;
-            return;
+        // The same program again (its content changed) is not a new program, but it is the
+        // latest one: members stay in the order they were last seen.
+        if let Some(at) = self.members.iter().position(|m| m.id == member.id) {
+            self.members.remove(at);
+        } else {
+            self.total += 1;
+            if self.members.len() >= MAX_GROUP_MEMBERS {
+                // The newcomer takes the place of the oldest signed program. With none, an
+                // unsigned newcomer takes the oldest slot; a signed one is only counted: an
+                // unsigned program is never pushed out by a signed one.
+                match self
+                    .members
+                    .iter()
+                    .position(|m| m.severity < Severity::Warning)
+                {
+                    Some(at) => {
+                        self.members.remove(at);
+                    }
+                    None if member.severity >= Severity::Warning => {
+                        self.members.remove(0);
+                    }
+                    None => return,
+                }
+            }
         }
-        self.total += 1;
-        if self.members.len() < MAX_GROUP_MEMBERS {
-            self.members.push(member);
-        } else if member.severity >= Severity::Warning
-            && let Some(slot) = self
+        self.members.push(member);
+    }
+
+    /// Takes out the members `ignored` covers. Returns whether the group goes on: while programs
+    /// are still counted, it does. After a removal `e` shows what remains: the latest member's
+    /// process, the worst severity (also the new peak, so that a more serious program is new
+    /// again) and a message counting only them. Nothing changes when no member is removed.
+    fn forget(&mut self, e: &mut Episode, mut ignored: impl FnMut(&str) -> bool) -> bool {
+        let before = self.members.len();
+        self.members.retain(|m| !ignored(&m.path));
+        let removed = before - self.members.len();
+        if removed == 0 {
+            return true;
+        }
+        self.total = self.total.saturating_sub(removed);
+        if let Some(last) = self.members.last() {
+            self.worst = self
                 .members
-                .iter_mut()
-                .rev()
-                .find(|m| m.severity < Severity::Warning)
-        {
-            // An unsigned program takes the place of a signed one: it is never left out.
-            *slot = member;
+                .iter()
+                .map(|m| m.severity)
+                .max()
+                .unwrap_or(last.severity);
+            e.peak = self.worst;
+            e.exe = Some(last.path.clone());
+            e.start_time = last.start_time;
+            e.anomaly.pid = last.pid;
+            e.anomaly.name = last.name.clone();
+        } else {
+            // Only counted programs are left: the alert stands for none that is known, so it
+            // carries the identity of none (least of all an ignored one). Their severity may be
+            // a warning, so the group stays rather than hide an unsigned program.
+            e.exe = None;
+            e.start_time = 0;
+            e.anomaly.pid = 0;
+            e.anomaly.name.clone_from(&self.dir);
         }
+        e.anomaly.severity = self.worst;
+        e.anomaly.message = match self.members.last() {
+            Some(last) if self.total <= 1 => last.message.clone(),
+            _ => self.message(),
+        };
+        self.total > 0
     }
 
     /// The anomaly message: a header, then one path per line, the unsigned programs first, and
@@ -832,6 +886,14 @@ impl Group {
         }
         msg
     }
+}
+
+/// Whether an alert message is the one of a group of new programs ("12 new programs in …").
+fn is_group_message(message: &str) -> bool {
+    let first = message.lines().next().unwrap_or_default();
+    first
+        .split_once(" new programs in ")
+        .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The folder of an executable: as displayed, and as compared (lower case on Windows, slashes
@@ -966,6 +1028,56 @@ impl Analyzer {
     fn is_ignored(&self, h: &History, pid: Pid, kind: AnomalyKind, rules: &[IgnoreRule]) -> bool {
         let exe = h.procs.get(&pid).and_then(|s| s.exe.as_deref());
         ignored_by(&*self.identity, self.os, exe, kind, rules)
+    }
+
+    /// Drops the episodes `ignored` covers, and from a group only the covered members.
+    fn prune(
+        episodes: &mut HashMap<EpisodeKey, Episode>,
+        mut ignored: impl FnMut(Option<&str>, AnomalyKind) -> bool,
+    ) {
+        episodes.retain(|_, e| {
+            let Some(mut g) = e.group.take() else {
+                return !ignored(e.exe.as_deref(), e.anomaly.kind);
+            };
+            let kind = e.anomaly.kind;
+            let left = g.forget(e, |path| ignored(Some(path), kind));
+            e.group = Some(g);
+            left
+        });
+    }
+
+    /// Hides at once what a new ignore rule covers, without waiting for the next cycle (which
+    /// drops it for good). The rule is matched on the path alone, the path of an alert being
+    /// that of its process in `h`. The alerts of `active` are filtered in place, never rebuilt
+    /// from the episodes: with a collector there are none. A grouped alert, whose members are
+    /// not known here, stays as it is unless an episode of this analyzer recomputed it; a
+    /// lone program is dropped.
+    pub fn hide_program(&mut self, h: &History, rule: &IgnoreRule) {
+        let os = self.os;
+        // The groups as the alerts show them, to find them again once recomputed.
+        let groups: Vec<(EpisodeKey, Pid, AnomalyKind, f64)> = self
+            .episodes
+            .iter()
+            .filter(|(_, e)| e.group.is_some())
+            .map(|(k, e)| (k.clone(), e.anomaly.pid, e.anomaly.kind, e.since))
+            .collect();
+        Self::prune(&mut self.episodes, |exe, kind| {
+            exe.is_some_and(|p| rule.path_matches(p, os)) && rule.covers(kind)
+        });
+        let episodes = &self.episodes;
+        self.active.retain_mut(|a| {
+            let group = groups
+                .iter()
+                .find(|(_, pid, kind, since)| *pid == a.pid && *kind == a.kind && *since == a.since)
+                .and_then(|(key, ..)| episodes.get(key));
+            if let Some(e) = group {
+                *a = e.anomaly.clone();
+                return true;
+            }
+            let exe = h.procs.get(&a.pid).and_then(|s| s.exe.as_deref());
+            let covered = exe.is_some_and(|p| rule.path_matches(p, os)) && rule.covers(a.kind);
+            !covered || is_group_message(&a.message)
+        });
     }
 
     /// Time of the cycle: the latest system sample.
@@ -1187,8 +1299,8 @@ impl Analyzer {
         if !cfg.ignore.is_empty() {
             let (identity, os) = (&*self.identity, self.os);
             found.retain(|d| !ignored_by(identity, os, d.exe.as_deref(), d.kind, &cfg.ignore));
-            self.episodes.retain(|_, e| {
-                !ignored_by(identity, os, e.exe.as_deref(), e.anomaly.kind, &cfg.ignore)
+            Self::prune(&mut self.episodes, |exe, kind| {
+                ignored_by(identity, os, exe, kind, &cfg.ignore)
             });
         }
 
@@ -1230,6 +1342,10 @@ impl Analyzer {
                     id: program_exe(self.os, Some(exe)).unwrap_or_default(),
                     path: exe.to_string(),
                     severity: a.severity,
+                    pid: a.pid,
+                    name: a.name.clone(),
+                    start_time,
+                    message: a.message.clone(),
                 };
                 kept.extend(self.record_group(now, a, start_time, (dir, dir_key), member));
                 continue;
@@ -1562,6 +1678,7 @@ mod tests {
             ts: 100.0,
             cpu: 0.0,
             mem_used: 0,
+            gpu: None,
         });
         let events: Vec<_> = (0..5)
             .map(|i| ProcEvent {
@@ -1591,6 +1708,7 @@ mod tests {
             ts: 100.0,
             cpu: 0.0,
             mem_used: 0,
+            gpu: None,
         });
         let events: Vec<_> = (0..5)
             .map(|i| ProcEvent {
@@ -2975,6 +3093,323 @@ mod tests {
         let kept = admit_new(&mut rig, running.clone(), found);
         assert_eq!(kept.len(), 1);
         assert_eq!(of_kind(&rig.a.active, AnomalyKind::NewApplication).len(), 2);
+    }
+
+    /// Three unsigned programs of one folder as one alert, under an analyzer that knows the
+    /// publisher of every file.
+    fn group_of_three() -> (Rig, Vec<ProcInfo>) {
+        let (a, _) = analyzer_with(Some("Acme Corp"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..3 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &Signature::Unsigned, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        (rig, running)
+    }
+
+    fn ignore_tool(i: u32) -> Settings {
+        settings_with(vec![rule(
+            &format!("{DEPS}/tool-{i:03}"),
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )])
+    }
+
+    #[test]
+    fn ignoring_one_member_of_a_group_only_removes_that_member() {
+        for ignored in [0, 1, 2] {
+            let (mut rig, running) = group_of_three();
+            rig.cfg = ignore_tool(ignored);
+            rig.step(5.0, running.clone());
+            let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+            assert_eq!(apps.len(), 1, "member {ignored}: {apps:?}");
+            let msg = &apps[0].message;
+            assert!(msg.contains("2 new programs"), "member {ignored}: {msg}");
+            for i in 0..3 {
+                let listed = msg.contains(&format!("{DEPS}/tool-{i:03}"));
+                assert_eq!(listed, i != ignored, "member {ignored}, tool {i}: {msg}");
+            }
+            let shown = running.iter().find(|p| p.pid == apps[0].pid).unwrap();
+            assert_ne!(
+                shown.name,
+                format!("tool-{ignored:03}"),
+                "the PID shown is a remaining one"
+            );
+            // It does not come back, neither by the next cycle nor by the watcher.
+            let again = vec![new_app(
+                &running[ignored as usize],
+                &Signature::Unsigned,
+                rig.ts,
+            )];
+            assert!(admit_new(&mut rig, running.clone(), again).is_empty());
+            let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+            assert!(
+                apps[0].message.contains("2 new programs"),
+                "{}",
+                apps[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn group_leaves_with_its_last_member_and_a_lone_member_gets_its_own_message() {
+        let (mut rig, running) = group_of_three();
+        rig.cfg = ignore_tool(0);
+        rig.step(5.0, running.clone());
+        rig.cfg = settings_with(vec![
+            rule(
+                &format!("{DEPS}/tool-000"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+            rule(
+                &format!("{DEPS}/tool-001"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+        ]);
+        rig.step(5.0, running.clone());
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(
+            !apps[0].message.contains("new programs"),
+            "{}",
+            apps[0].message
+        );
+        assert_eq!(apps[0].name, "tool-002");
+        rig.cfg = settings_with(vec![
+            rule(
+                &format!("{DEPS}/tool-000"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+            rule(
+                &format!("{DEPS}/tool-001"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+            rule(
+                &format!("{DEPS}/tool-002"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                None,
+            ),
+        ]);
+        rig.step(5.0, running);
+        assert!(rig.a.active.is_empty());
+        assert!(rig.a.episodes.is_empty());
+    }
+
+    #[test]
+    fn hide_program_takes_a_member_out_of_a_group_at_once() {
+        let (mut rig, _) = group_of_three();
+        let r = ignore_tool(1).ignore.remove(0);
+        rig.a.hide_program(&rig.h, &r);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(
+            apps[0].message.contains("2 new programs"),
+            "{}",
+            apps[0].message
+        );
+        assert!(!apps[0].message.contains("tool-001"));
+    }
+
+    #[test]
+    fn hide_program_filters_the_alerts_without_rebuilding_them_from_episodes() {
+        // With a collector the analyzer holds the alerts it was given and no episode.
+        let (a, _) = analyzer_with(Some("Acme Corp"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let running = vec![tool_in(DEPS, 0), tool_in(DEPS, 1)];
+        rig.step(5.0, running.clone());
+        let alert = |p: &ProcInfo, kind| Anomaly {
+            pid: p.pid,
+            name: p.name.clone(),
+            kind,
+            severity: Severity::Warning,
+            message: "injected".into(),
+            since: 1.0,
+        };
+        let group = Anomaly {
+            message: format!("2 new programs in {DEPS}\n{DEPS}/tool-000\n{DEPS}/tool-001"),
+            ..alert(&running[1], AnomalyKind::NewApplication)
+        };
+        rig.a.active = vec![
+            alert(&running[0], AnomalyKind::Impersonation),
+            alert(&running[0], AnomalyKind::MemoryHog),
+            alert(&running[1], AnomalyKind::MemoryHog),
+            group.clone(),
+        ];
+        let rule_for = |i: u32, kind| {
+            rule(
+                &format!("{DEPS}/tool-{i:03}"),
+                IgnoreBinding::Publisher("Acme Corp".into()),
+                kind,
+            )
+        };
+        // Every kind on tool-000: its hog goes, the impersonation and the others stay.
+        rig.a.hide_program(&rig.h, &rule_for(0, None));
+        assert_eq!(rig.a.active.len(), 3, "{:?}", rig.a.active);
+        assert!(
+            rig.a
+                .active
+                .iter()
+                .any(|a| a.kind == AnomalyKind::Impersonation)
+        );
+        // The group stays: the interface does not know its members.
+        let rule = rule_for(1, None);
+        rig.a.hide_program(&rig.h, &rule);
+        assert_eq!(
+            kinds(&rig.a),
+            vec![AnomalyKind::Impersonation, AnomalyKind::NewApplication]
+        );
+        // A lone new application of that program goes.
+        rig.a.active = vec![Anomaly {
+            message: "first time seen".into(),
+            ..group
+        }];
+        rig.a.hide_program(&rig.h, &rule);
+        assert!(rig.a.active.is_empty());
+    }
+
+    #[test]
+    fn an_unrelated_rule_leaves_a_group_alone_whoever_was_seen_last() {
+        let (mut rig, running) = group_of_three();
+        // The oldest member is seen again: it is the one the alert shows now.
+        let again = vec![new_app(&running[0], &Signature::Unsigned, rig.ts)];
+        admit_new(&mut rig, running.clone(), again);
+        let before = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].clone();
+        assert_eq!(before.pid, running[0].pid);
+        rig.cfg = settings_with(vec![rule(
+            "/somewhere/else",
+            IgnoreBinding::Publisher("Acme Corp".into()),
+            None,
+        )]);
+        rig.step(5.0, running.clone());
+        let after = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].clone();
+        assert_eq!(after, before);
+        // Removing another member keeps the re-seen one as the one shown.
+        rig.cfg = ignore_tool(1);
+        rig.step(5.0, running.clone());
+        let after = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].clone();
+        assert_eq!(after.pid, running[0].pid);
+    }
+
+    #[test]
+    fn a_more_serious_member_is_new_again_after_the_worst_one_was_ignored() {
+        let (a, _) = analyzer_with(Some("Acme Corp"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = vec![tool_in(DEPS, 0), tool_in(DEPS, 1)];
+        let found = vec![new_app(&running[0], &Signature::Unsigned, rig.ts)];
+        admit_new(&mut rig, running.clone(), found);
+        let found = vec![new_app(&running[1], &signed(), rig.ts)];
+        admit_new(&mut rig, running.clone(), found);
+        rig.cfg = ignore_tool(0);
+        rig.step(5.0, running.clone());
+        running.push(tool_in(DEPS, 2));
+        let found = vec![new_app(&running[2], &Signature::Unsigned, rig.ts)];
+        let kept = admit_new(&mut rig, running, found);
+        assert_eq!(
+            kept.len(),
+            1,
+            "an unsigned program is worse than what is left"
+        );
+    }
+
+    #[test]
+    fn a_group_larger_than_its_memory_survives_while_programs_are_counted() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..70 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &signed(), rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let shown = of_kind(&rig.a.active, AnomalyKind::NewApplication)[0].pid;
+        assert_eq!(shown, running[69].pid);
+        // Ignore every program the group remembers: six are only counted, the alert stays.
+        let rules: Vec<_> = rig
+            .a
+            .episodes
+            .values()
+            .flat_map(|e| e.group.iter().flat_map(|g| g.members.iter()))
+            .map(|m| rule(&m.path, IgnoreBinding::Publisher("x".into()), None))
+            .collect();
+        assert_eq!(rules.len(), 64);
+        rig.cfg = settings_with(rules);
+        rig.step(5.0, running);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert!(
+            apps[0].message.contains("6 new programs"),
+            "{}",
+            apps[0].message
+        );
+    }
+
+    #[test]
+    fn signed_newcomers_never_push_out_unsigned_members_of_a_full_group() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..70 {
+            running.push(tool_in(DEPS, i));
+            let sig = if i < 64 {
+                Signature::Unsigned
+            } else {
+                signed()
+            };
+            let found = vec![new_app(&running[i as usize], &sig, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let g = rig
+            .a
+            .episodes
+            .values()
+            .find_map(|e| e.group.as_ref())
+            .unwrap();
+        assert_eq!(g.total, 70);
+        assert!(g.members.iter().all(|m| m.severity == Severity::Warning));
+        assert_eq!(g.worst, Severity::Warning);
+    }
+
+    #[test]
+    fn a_count_only_alert_names_no_ignored_program() {
+        let (a, _) = analyzer_with(Some("x"), None);
+        let mut rig = Rig::with(a, Settings::default());
+        let mut running = Vec::new();
+        for i in 0..70 {
+            running.push(tool_in(DEPS, i));
+            let found = vec![new_app(&running[i as usize], &Signature::Unsigned, rig.ts)];
+            admit_new(&mut rig, running.clone(), found);
+        }
+        let rules: Vec<_> = rig
+            .a
+            .episodes
+            .values()
+            .flat_map(|e| e.group.iter().flat_map(|g| g.members.iter()))
+            .map(|m| rule(&m.path, IgnoreBinding::Publisher("x".into()), None))
+            .collect();
+        rig.cfg = settings_with(rules);
+        rig.step(5.0, running);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].pid, 0);
+        assert!(!apps[0].name.starts_with("tool-"), "{}", apps[0].name);
+        assert_eq!(apps[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn hide_program_recomputes_the_group_it_shows_even_when_the_shown_member_goes() {
+        let (mut rig, running) = group_of_three();
+        let r = ignore_tool(2).ignore.remove(0);
+        rig.a.hide_program(&rig.h, &r);
+        let apps = of_kind(&rig.a.active, AnomalyKind::NewApplication);
+        assert_eq!(apps.len(), 1);
+        assert_ne!(apps[0].pid, running[2].pid);
+        assert!(apps[0].message.contains("2 new programs"));
     }
 
     #[test]

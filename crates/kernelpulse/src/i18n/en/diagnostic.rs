@@ -185,6 +185,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The collector is not running",
     ),
     (
+        "diagnostic.reason.gpu_busy_percent",
+        "Source: one figure of the graphics driver for the whole computer, nothing per program",
+    ),
+    (
+        "diagnostic.reason.gpu_drm_clients",
+        "Source: the graphics driver (DRM), program by program",
+    ),
+    (
+        "diagnostic.reason.gpu_drm_clients_own",
+        "Source: the graphics driver (DRM), for your own programs only",
+    ),
+    (
+        "diagnostic.reason.gpu_engine_counters",
+        "Source: Windows GPU engine counters",
+    ),
+    (
+        "diagnostic.reason.gpu_no_counters",
+        "The graphics driver publishes no usage figure",
+    ),
+    (
         "diagnostic.reason.needs_admin",
         "Needs administrator rights",
     ),

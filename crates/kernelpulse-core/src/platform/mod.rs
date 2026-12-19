@@ -9,6 +9,8 @@ pub mod consent;
 pub mod console;
 pub mod file_stamp;
 pub mod fs_perms;
+#[cfg(windows)]
+pub mod gpu_engines;
 pub mod idle;
 #[cfg(windows)]
 pub mod net_table;
