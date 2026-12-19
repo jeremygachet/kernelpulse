@@ -32,7 +32,7 @@ de l'utilisateur (AppControl : 72 h en gratuit, 14 j à 49 $, 30 j à 89 $/an).
 | Fonctionnalité AppControl | AC | KernelPulse | Comment le faire gratuitement (Linux / Windows) | Lot |
 |---|---|---|---|---|
 | CPU, mémoire, disque en direct | G | ✅ | sysinfo | — |
-| GPU en direct et historique | G | 📋 A8 | Linux : sysfs AMD/Intel, NVML (bibliothèque NVIDIA gratuite) ; Windows : compteurs PDH « GPU Engine » | 2 |
+| GPU en direct (historique : non enregistré) | G | ✅ A8 (lot 2) | Windows : compteurs de performance « GPU Engine » lus par Perflib (par processus : le type de moteur le plus occupé ; rendu logiciel et NPU écartés) ; Linux : temps de moteur DRM par client dans `/proc/<pid>/fdinfo`, sinon `gpu_busy_percent` (total seulement) ; pas de NVML ; mémoire vidéo non faite | 2 |
 | Réseau montant / descendant en direct et historique | G | 📋 A6 | sysinfo (interfaces) | 1 |
 | Températures CPU / GPU, historique | G / P | 📋 A9 | Linux : hwmon via sysinfo ; Windows : WMI (couverture partielle, dépend du matériel) | 2 |
 | Température des disques | P | 🆕 | Linux : hwmon `drivetemp` / SMART (lecture) ; Windows : WMI `MSFT_StorageReliabilityCounter` | 3 |
@@ -82,8 +82,8 @@ de l'utilisateur (AppControl : 72 h en gratuit, 14 j à 49 $, 30 j à 89 $/an).
 | Fonctionnalité AppControl | AC | KernelPulse | Comment le faire gratuitement | Lot |
 |---|---|---|---|---|
 | Alerte « nouvelle application jamais vue » (surtout non signée) | G | 🆕 M4 | table des exécutables connus (chemin + empreinte) ; première apparition → notification | 1 |
-| Accès caméra / micro / localisation par application | G | 🆕 M9 | Windows : registre `CapabilityAccessManager\ConsentStore` (dates d'usage par application, sans droits admin) ; Linux : micro via PipeWire / PulseAudio, caméra via `/dev/video*` ouverts (balayage léger toutes les 5 s), localisation via GeoClue | 2 |
-| Connexions réseau par application | G | 📋 D3 | Linux `/proc/net/*` + `sock_diag` ; Windows `GetExtendedTcpTable` / `GetExtendedUdpTable` | 2 |
+| Accès caméra / micro / localisation par application | G | 🟡 M9 (lot 2) | Windows : registre `CapabilityAccessManager\ConsentStore`, utilisateur et machine, en lecture seule, sans droits admin, toutes les 10 s au plus (quelques applications intégrées ou du Store ne peuvent pas être rapprochées : « Limitée » en permanence) ; Linux : vu tant que cela dure par les périphériques vidéo et audio ouverts (derrière un serveur de son, c'est le serveur qui est montré), retenu 24 h en mémoire ; localisation non mesurée sous Linux ; code Linux pas encore compilé ni exécuté | 2 |
+| Connexions réseau par application | G | 🟡 D3 (lot 2) | le **nombre** de connexions TCP établies et de points d'écoute UDP ouverts par programme, toutes les 5 s au plus, aucune adresse conservée ; Windows : tables de l'IP helper (famille `GetExtendedTcpTable` / `GetExtendedUdpTable`) ; Linux : sans droits d'administrateur, les programmes des autres utilisateurs ne peuvent pas être lus ; pas de débit par programme | 2 |
 | Alerte « première connexion d'une application » | P | 🆕 M9 | à partir des connexions | 2 |
 | Alerte programme ajouté au démarrage | P | 🆕 M9 | surveiller les emplacements de démarrage : Windows clés `Run`, dossier Démarrage, tâches planifiées, services ; Linux `~/.config/autostart`, `/etc/xdg/autostart`, unités systemd utilisateur, crontab | 2 |
 | **Gérer** les programmes au démarrage (activer / désactiver) | ✗ | 🆕 M9 | mêmes emplacements, modifications réversibles | 2 |
@@ -113,7 +113,7 @@ Bascule **Simple / Avancé** dans la barre du haut (mémorisée). Le mode simple
 défaut ; le mode avancé est l'interface actuelle (jauges par cœur, table htop, arbre, signaux).
 
 1. **Ligne de temps** en haut (M3) : courbes CPU / mémoire / disque / réseau sur la période choisie
-   (1 h, 24 h, 7 j…), zones d'inactivité grisées ; survol d'un pic → « causé par Firefox (62 %) » ;
+   (5 min, 1 h, 3 h, 1 jour, 3 jours, 14 jours ou 30 jours : la période affichée, construite au lot 2), zones d'inactivité grisées ; survol d'un pic → « causé par Firefox (62 %) » ;
    clic → la liste dessous montre les applications de cet instant ; glisser pour zoomer.
 2. **Liste des applications** (M1) : une ligne par application (pas par processus), avec icône, nom
    convivial, éditeur et badge « Vérifié / Non signé », impact (Faible / Moyen / Élevé) au lieu de
