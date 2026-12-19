@@ -6,14 +6,14 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::collector_start::{
-    CollectorControl, StartError, SystemCollector, start_in_folder,
+    CollectorControl, StartError, Started, SystemCollector, start_in_folder,
 };
 use kernelpulse::ui::live::{FallbackReason, SourceMode};
 use kernelpulse::ui::local_time::format_local;
@@ -24,19 +24,27 @@ use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::client::COLLECTOR_EXE;
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::SystemStats;
+use kernelpulse_core::platform::detached::Detached;
 
 const START: &str = "Start the collector";
+/// A start without anything to add.
+const FREE: Started = Started {
+    may_stop_with_parent: false,
+};
+const TIED: Started = Started {
+    may_stop_with_parent: true,
+};
 
 /// A scripted system: counts the starts, and answers what the test says.
 #[derive(Clone)]
 struct Script {
     starts: Arc<AtomicUsize>,
-    outcome: Result<(), StartError>,
+    outcome: Result<Started, StartError>,
     autostart: bool,
 }
 
 impl Script {
-    fn new(outcome: Result<(), StartError>, autostart: bool) -> Self {
+    fn new(outcome: Result<Started, StartError>, autostart: bool) -> Self {
         Self {
             starts: Arc::default(),
             outcome,
@@ -46,7 +54,7 @@ impl Script {
 }
 
 impl CollectorControl for Script {
-    fn start(&self) -> Result<(), StartError> {
+    fn start(&self) -> Result<Started, StartError> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         self.outcome.clone()
     }
@@ -131,7 +139,7 @@ fn banner_shows_the_last_record_in_both_modes_and_languages() {
         ),
     ] {
         for ui_mode in [UiMode::Simple, UiMode::Advanced] {
-            let script = Script::new(Ok(()), true);
+            let script = Script::new(Ok(FREE), true);
             let h = run(app(&script, ABSENT, ui_mode, lang, &db));
             assert!(has(&h, &sentence), "{lang:?} {ui_mode:?}: {sentence}");
             h.get_by_role_and_label(Role::Button, &button(start));
@@ -141,7 +149,7 @@ fn banner_shows_the_last_record_in_both_modes_and_languages() {
 
 #[test]
 fn banner_without_any_record_gives_no_time() {
-    let h = absent(&Script::new(Ok(()), true));
+    let h = absent(&Script::new(Ok(FREE), true));
     assert!(has(&h, "history is not being recorded"));
     assert!(!has(&h, "Last record"));
 }
@@ -150,7 +158,7 @@ fn banner_without_any_record_gives_no_time() {
 fn autostart_advice_only_when_it_is_not_installed() {
     for installed in [false, true] {
         for ui_mode in [UiMode::Simple, UiMode::Advanced] {
-            let script = Script::new(Ok(()), installed);
+            let script = Script::new(Ok(FREE), installed);
             let mut app = app(&script, ABSENT, ui_mode, Lang::En, &common::temp_db_path());
             // The empty history of both modes carries the same advice as the banner.
             app.tab = Tab::History;
@@ -179,7 +187,7 @@ fn empty_history_points_to_the_button_only_when_it_is_there() {
         (SourceMode::Connecting, false),
     ] {
         for ui_mode in [UiMode::Simple, UiMode::Advanced] {
-            let script = Script::new(Ok(()), true);
+            let script = Script::new(Ok(FREE), true);
             let mut app = app(&script, mode, ui_mode, Lang::En, &common::temp_db_path());
             app.tab = Tab::History;
             let h = run(app);
@@ -204,7 +212,7 @@ fn only_an_absent_collector_can_be_started() {
         SourceMode::InProcess(FallbackReason::VersionMismatch),
     ] {
         let h = run(app(
-            &Script::new(Ok(()), true),
+            &Script::new(Ok(FREE), true),
             mode,
             UiMode::Advanced,
             Lang::En,
@@ -223,7 +231,7 @@ fn only_an_absent_collector_can_be_started() {
 
 #[test]
 fn the_button_starts_the_collector_once() {
-    let script = Script::new(Ok(()), true);
+    let script = Script::new(Ok(FREE), true);
     let mut h = absent(&script);
     assert_eq!(script.starts.load(Ordering::SeqCst), 0, "never by itself");
     click_start(&mut h);
@@ -273,7 +281,7 @@ fn a_failed_start_is_told_with_what_to_do() {
 
 #[test]
 fn a_collector_that_never_answers_is_told() {
-    let script = Script::new(Ok(()), true);
+    let script = Script::new(Ok(FREE), true);
     let mut app = app(
         &script,
         ABSENT,
@@ -288,13 +296,93 @@ fn a_collector_that_never_answers_is_told() {
     h.get_by_role_and_label(Role::Button, &button(START));
 }
 
+/// The banner goes away as soon as the collector answers: the sentence stays until it is read.
+#[test]
+fn a_collector_that_may_stop_with_its_starter_is_told_until_it_is_read() {
+    for (lang, start, sentence, read) in [
+        (Lang::En, START, "The collector may stop when", "Got it"),
+        (
+            Lang::Fr,
+            "Démarrer le collecteur",
+            "Le collecteur peut s'arrêter quand",
+            "Compris",
+        ),
+    ] {
+        for ui_mode in [UiMode::Simple, UiMode::Advanced] {
+            for (outcome, told) in [(TIED, true), (FREE, false)] {
+                let script = Script::new(Ok(outcome), true);
+                let mut h = run(app(&script, ABSENT, ui_mode, lang, &common::temp_db_path()));
+                assert!(!has(&h, sentence), "nothing was started yet");
+                h.get_by_role_and_label(Role::Button, &button(start))
+                    .click();
+                h.run_steps(3);
+                assert_eq!(has(&h, sentence), told, "{lang:?} {ui_mode:?}, starting");
+                set_mode(h.state(), SourceMode::Collector);
+                h.run_steps(3);
+                assert_eq!(has(&h, sentence), told, "{lang:?} {ui_mode:?}, connected");
+                if told {
+                    h.get_by_role_and_label(Role::Button, read).click();
+                    h.run_steps(3);
+                    assert!(!has(&h, sentence), "{lang:?} {ui_mode:?}, read");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stopped_collector_has_nothing_left_to_tell() {
+    let mut h = absent(&Script::new(Ok(TIED), true));
+    click_start(&mut h);
+    set_mode(h.state(), SourceMode::Collector);
+    h.run_steps(2);
+    assert!(has(&h, "The collector may stop when"));
+    set_mode(h.state(), ABSENT);
+    h.run_steps(2);
+    assert!(!has(&h, "The collector may stop when"), "it did stop");
+}
+
+/// The start is watched for a moment: the collector may answer before that is over.
+#[test]
+fn what_a_start_tells_after_the_connection_is_not_lost() {
+    struct Late(Arc<AtomicBool>);
+    impl CollectorControl for Late {
+        fn start(&self) -> Result<Started, StartError> {
+            let begin = Instant::now();
+            while !self.0.load(Ordering::SeqCst) && begin.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(TIED)
+        }
+        fn autostart_installed(&self) -> bool {
+            true
+        }
+    }
+    let release = Arc::new(AtomicBool::new(false));
+    let mut h = absent(&Script::new(Ok(FREE), true));
+    h.state_mut()
+        .set_collector_control(Box::new(Late(release.clone())));
+    h.state_mut().collector_start.inline = false;
+    click_start(&mut h);
+    set_mode(h.state(), SourceMode::Collector);
+    h.run_steps(3);
+    assert!(!has(&h, "The collector may stop when"), "not known yet");
+    release.store(true, Ordering::SeqCst);
+    let begin = Instant::now();
+    while !has(&h, "The collector may stop when") && begin.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    assert!(has(&h, "The collector may stop when"));
+}
+
 /// The application starts the collector and reads the facts on worker threads: a slow system
 /// never freezes the window.
 #[test]
 fn the_window_does_not_wait_for_the_system() {
     struct Slow(Arc<AtomicUsize>);
     impl CollectorControl for Slow {
-        fn start(&self) -> Result<(), StartError> {
+        fn start(&self) -> Result<Started, StartError> {
             std::thread::sleep(Duration::from_millis(1_500));
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(StartError::Missing)
@@ -305,7 +393,7 @@ fn the_window_does_not_wait_for_the_system() {
     }
     let starts = Arc::new(AtomicUsize::new(0));
     let mut app = app(
-        &Script::new(Ok(()), true),
+        &Script::new(Ok(FREE), true),
         ABSENT,
         UiMode::Advanced,
         Lang::En,
@@ -350,8 +438,8 @@ fn only_the_collector_of_the_folder_is_started() {
 }
 
 /// A shell that ends at once with `code`: it plays the started collector.
-fn ends_with(code: i32) -> std::io::Result<std::process::Child> {
-    if cfg!(windows) {
+fn ends_with(code: i32) -> std::io::Result<Detached> {
+    let child = if cfg!(windows) {
         Command::new("cmd")
             .args(["/c", &format!("exit {code}")])
             .spawn()
@@ -359,7 +447,28 @@ fn ends_with(code: i32) -> std::io::Result<std::process::Child> {
         Command::new("sh")
             .args(["-c", &format!("exit {code}")])
             .spawn()
-    }
+    }?;
+    Ok(Detached {
+        child,
+        may_stop_with_parent: true,
+    })
+}
+
+/// A shell that runs for about a second.
+fn waits() -> std::io::Result<Detached> {
+    let mut command = if cfg!(windows) {
+        let mut c = Command::new("ping");
+        c.args(["-n", "2", "127.0.0.1"]);
+        c
+    } else {
+        let mut c = Command::new("sleep");
+        c.arg("1");
+        c
+    };
+    Ok(Detached {
+        child: command.stdout(std::process::Stdio::null()).spawn()?,
+        may_stop_with_parent: true,
+    })
 }
 
 #[test]
@@ -371,8 +480,16 @@ fn a_collector_that_fails_at_once_is_a_failed_start() {
         start_in_folder(dir.path(), watch, |_| ends_with(3)),
         Err(StartError::Exited(Some(3)))
     );
-    // Code 0: another collector was already running.
-    assert_eq!(start_in_folder(dir.path(), watch, |_| ends_with(0)), Ok(()));
+    // Code 0: another collector was already running, and this start says nothing about it.
+    assert_eq!(
+        start_in_folder(dir.path(), watch, |_| ends_with(0)),
+        Ok(FREE)
+    );
+    // Still there at the end of the watch.
+    assert_eq!(
+        start_in_folder(dir.path(), Duration::ZERO, |_| waits()),
+        Ok(TIED)
+    );
 }
 
 #[test]

@@ -181,8 +181,8 @@ fn harmless_program() -> PathBuf {
 
 #[test]
 fn detached_program_starts() {
-    let mut child = spawn_detached(&harmless_program()).expect("it starts");
-    assert!(child.wait().unwrap().success());
+    let mut started = spawn_detached(&harmless_program()).expect("it starts");
+    assert!(started.child.wait().unwrap().success());
 }
 
 #[test]
@@ -235,18 +235,18 @@ fn a_job_that_forbids_breaking_away_gets_a_second_try() {
         tried.push(breakaway);
         if breakaway { Err(denied()) } else { Ok(7) }
     });
-    assert_eq!(result.unwrap(), 7);
+    assert_eq!(result.unwrap(), (7, true), "it stays in the job");
     assert_eq!(tried, [true, false]);
     let said = warnings();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("may stop together"), "{said:?}");
 
     let mut tried = Vec::new();
-    with_breakaway_fallback(|breakaway| {
+    let free = with_breakaway_fallback(|breakaway| {
         tried.push(breakaway);
-        Ok(())
-    })
-    .unwrap();
+        Ok(7)
+    });
+    assert_eq!(free.unwrap(), (7, false));
     assert_eq!(tried, [true], "no second try after a success");
 
     let mut tried = Vec::new();
