@@ -632,7 +632,7 @@ fn a_panic_while_telling_the_collector_is_a_failed_tell() {
     h.run();
     h.get_by_label("Light").click();
     settle(&mut h, "the failure is shown", |h| {
-        h.query_by_label_contains("no answer").is_some()
+        h.query_by_label_contains("could not be told").is_some()
     });
     // A second change is told as well: the thread is still there.
     h.get_by_label("Dark").click();
