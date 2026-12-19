@@ -3067,6 +3067,218 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    // -- Triage of the alerts against the usual range --
+
+    const MIB: u64 = 1 << 20;
+
+    /// The usual range of "pgworker" and "busy": `minutes` of history, processor up to
+    /// `cpu_p95` % and memory up to `mem_p95_mib` MiB.
+    fn usual_for(minutes: u32, cpu_p95: f32, mem_p95_mib: u64) -> Arc<BaselineSet> {
+        let range = crate::insights::UsualRange {
+            minutes,
+            days: 5,
+            cpu_p50: cpu_p95 / 4.0,
+            cpu_p95,
+            mem_p50: mem_p95_mib * MIB / 2,
+            mem_p95: mem_p95_mib * MIB,
+            mem_max: mem_p95_mib * MIB * 2,
+            instances_p50: 1,
+            instances_p95: 1,
+        };
+        Arc::new(BaselineSet::from_ranges([
+            ("pgworker".to_string(), range),
+            ("busy".to_string(), range),
+        ]))
+    }
+
+    fn triage_rig(usual: Arc<BaselineSet>, cfg: Settings) -> Rig {
+        Rig::with(Analyzer::new().with_usual(usual), cfg)
+    }
+
+    /// A steady leak of 10 MiB a minute from 200 MiB (a warning), one cycle every 5 s; returns
+    /// the leak alerts raised, in order.
+    fn leak_run(rig: &mut Rig, cycles: u32) -> Vec<Anomaly> {
+        let growing = |_: u32, i: u32| (200 + u64::from(i) * 10 / 12) * MIB;
+        let mut raised = Vec::new();
+        for i in 0..cycles {
+            let new = rig.step(5.0, pool_cycle(1, i, growing));
+            raised.extend(of_kind(&new, AnomalyKind::MemoryLeak).into_iter().cloned());
+        }
+        raised
+    }
+
+    /// A program at 95 % of a core for `cycles` cycles of 5 s.
+    fn busy_run(rig: &mut Rig, cycles: u32) -> Vec<Anomaly> {
+        let mut raised = Vec::new();
+        for _ in 0..cycles {
+            let mut p = ep_proc(500, "busy", "/opt/busy/busy", 5, CALM_MEM);
+            p.cpu = 95.0;
+            let new = rig.step(5.0, vec![p]);
+            raised.extend(
+                of_kind(&new, AnomalyKind::SustainedCpu)
+                    .into_iter()
+                    .cloned(),
+            );
+        }
+        raised
+    }
+
+    #[test]
+    fn a_leak_within_the_usual_memory_is_lowered_to_information_with_its_message() {
+        let mut rig = triage_rig(usual_for(5_000, 4.0, 1_000), Settings::default());
+        let raised = leak_run(&mut rig, 120);
+        assert_eq!(raised.len(), 1, "{raised:?}");
+        assert_eq!(raised[0].severity, Severity::Info);
+        assert!(raised[0].is_lowered_by_triage());
+        assert!(raised[0].message.starts_with("steady growth"), "{raised:?}");
+        // Still listed, still the same alert.
+        let active = of_kind(&rig.a.active, AnomalyKind::MemoryLeak);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].severity, Severity::Info);
+    }
+
+    #[test]
+    fn a_leak_above_the_usual_memory_stays_a_warning() {
+        let mut rig = triage_rig(usual_for(5_000, 4.0, 100), Settings::default());
+        let raised = leak_run(&mut rig, 120);
+        assert_eq!(raised.len(), 1, "{raised:?}");
+        assert_eq!(raised[0].severity, Severity::Warning);
+        assert!(!raised[0].is_lowered_by_triage());
+    }
+
+    #[test]
+    fn a_program_with_too_little_history_is_never_lowered() {
+        use crate::insights::MIN_RELIABLE_MINUTES;
+        let few = MIN_RELIABLE_MINUTES - 1;
+        let mut rig = triage_rig(usual_for(few, 4.0, 1_000), Settings::default());
+        assert_eq!(leak_run(&mut rig, 120)[0].severity, Severity::Warning);
+        // The threshold itself is enough history.
+        let mut rig = triage_rig(usual_for(MIN_RELIABLE_MINUTES, 4.0, 1_000), Settings::default());
+        assert_eq!(leak_run(&mut rig, 120)[0].severity, Severity::Info);
+    }
+
+    #[test]
+    fn a_program_without_a_range_is_never_lowered() {
+        let mut rig = triage_rig(Arc::new(BaselineSet::default()), Settings::default());
+        assert_eq!(leak_run(&mut rig, 120)[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn a_critical_leak_is_never_lowered() {
+        // 30 MiB a minute: ten times the floor of a leak is critical.
+        let mut rig = triage_rig(usual_for(5_000, 4.0, 100_000), Settings::default());
+        let fast = |_: u32, i: u32| (200 + u64::from(i) * 5 / 2) * MIB;
+        let mut raised = Vec::new();
+        for i in 0..120 {
+            let new = rig.step(5.0, pool_cycle(1, i, fast));
+            raised.extend(of_kind(&new, AnomalyKind::MemoryLeak).into_iter().cloned());
+        }
+        assert!(!raised.is_empty());
+        assert!(
+            raised.iter().all(|a| a.severity == Severity::Critical),
+            "{raised:?}"
+        );
+    }
+
+    #[test]
+    fn the_triage_stops_with_its_setting_and_with_the_analysis() {
+        for (enabled, triage) in [(true, false), (false, true), (false, false)] {
+            let mut cfg = Settings::default();
+            cfg.insights.enabled = enabled;
+            cfg.insights.triage = triage;
+            let mut rig = triage_rig(usual_for(5_000, 4.0, 1_000), cfg);
+            let raised = leak_run(&mut rig, 120);
+            assert_eq!(
+                raised[0].severity,
+                Severity::Warning,
+                "enabled {enabled}, triage {triage}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_leak_that_leaves_the_usual_range_is_raised_again_as_a_warning() {
+        // The leak starts within the usual 260 MiB and goes past it.
+        let mut rig = triage_rig(usual_for(5_000, 4.0, 260), Settings::default());
+        let raised = leak_run(&mut rig, 120);
+        let severities: Vec<Severity> = raised.iter().map(|a| a.severity).collect();
+        assert_eq!(severities, [Severity::Info, Severity::Warning], "{raised:?}");
+    }
+
+    #[test]
+    fn a_sustained_processor_use_within_the_usual_range_is_lowered() {
+        let mut rig = triage_rig(usual_for(5_000, 100.0, 1_000), Settings::default());
+        let raised = busy_run(&mut rig, 12);
+        assert_eq!(raised.len(), 1, "{raised:?}");
+        assert_eq!(raised[0].severity, Severity::Info);
+        assert!(raised[0].is_lowered_by_triage());
+        let mut rig = triage_rig(usual_for(5_000, 50.0, 1_000), Settings::default());
+        assert_eq!(busy_run(&mut rig, 12)[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn the_triage_keeps_to_leaks_and_sustained_processor_use() {
+        // A memory hog (30 % of the RAM) is a warning whatever the program usually weighs.
+        let mut rig = triage_rig(usual_for(5_000, 4.0, 100_000), Settings::default());
+        let new = rig.step(
+            5.0,
+            vec![ep_proc(500, "busy", "/opt/busy/busy", 5, WARN_MEM)],
+        );
+        let hog = of_kind(&new, AnomalyKind::MemoryHog);
+        assert_eq!(hog.len(), 1);
+        assert_eq!(hog[0].severity, Severity::Warning);
+        for kind in AnomalyKind::ALL {
+            let lowers = matches!(kind, AnomalyKind::MemoryLeak | AnomalyKind::SustainedCpu);
+            assert_eq!(triage::can_lower(*kind, Severity::Warning), lowers, "{kind:?}");
+            assert!(!triage::can_lower(*kind, Severity::Critical), "{kind:?}");
+            assert!(!triage::can_lower(*kind, Severity::Info), "{kind:?}");
+            assert_eq!(triage::is_lowered(*kind, Severity::Info), lowers, "{kind:?}");
+            assert!(!triage::is_lowered(*kind, Severity::Warning), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn the_rules_never_give_information_for_the_kinds_the_triage_lowers() {
+        // What makes a pair kind and severity enough to tell a lowered alert: the two rules give
+        // a warning or a critical alert, never information.
+        let t = Thresholds::default();
+        let series = |cpu: f32, mem: &dyn Fn(usize) -> u64| {
+            let mut s = ProcSeries {
+                pid: 1,
+                name: "x".into(),
+                exe: None,
+                ppid: None,
+                parent: String::new(),
+                start_time: 1,
+                first_seen: 0.0,
+                last_seen: 0.0,
+                samples: VecDeque::new(),
+                alive: true,
+            };
+            for i in 0..200 {
+                s.samples.push_back(ProcSample {
+                    ts: i as f64 * 5.0,
+                    cpu,
+                    mem: mem(i),
+                    read_bps: 0.0,
+                    write_bps: 0.0,
+                    state: ProcState::Running,
+                    children: 0,
+                });
+            }
+            s
+        };
+        for per_cycle in [1u64, 2, 5, 40, 400] {
+            let s = series(100.0, &|i| 100 * MIB + i as u64 * per_cycle * MIB / 4);
+            for r in [check_memory_leak(&s, &t), check_sustained_cpu(&s, &t)]
+                .into_iter()
+                .flatten()
+            {
+                assert_ne!(r.0, Severity::Info, "{r:?}");
+            }
+        }
+    }
+
     // -- Bursts of new applications --
 
     const DEPS: &str = "/home/user/proj/target/debug/deps";
