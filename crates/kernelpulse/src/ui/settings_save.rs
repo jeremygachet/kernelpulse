@@ -1,5 +1,7 @@
-//! Writes the settings file, then tells the collector, on a worker thread: a slow disk or a
-//! collector slow to answer never holds a frame, and the writes keep their order.
+//! Writes the settings file, then tells the collector, off the frame: a slow disk or a collector
+//! slow to answer never holds a frame. Two threads: one writes, in order, and never waits for
+//! the collector; the other tells it, and a request made while it is busy is replaced by the
+//! newer one.
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -14,6 +16,10 @@ pub type SettingsWriter = Arc<dyn Fn(&Settings) -> anyhow::Result<()> + Send + S
 
 /// How long closing the window waits for a write under way.
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
+
+/// How long closing the window then waits for the collector to be told: a collector that does
+/// not answer soon will read the file when it starts again.
+const TELL_WAIT: Duration = Duration::from_secs(1);
 
 /// A repaint slightly later rather than at once: it is enough to show the outcome, and it does
 /// not count as an animation.
@@ -36,13 +42,30 @@ pub(super) enum Outcome {
     TellFailed(String),
 }
 
+/// What the two threads have done, for the window that closes.
+#[derive(Default)]
+struct Progress {
+    /// The last job whose write is over, whatever its result.
+    written: u64,
+    /// The collector told to read the file again, and the ones that were told or given up.
+    asked: u64,
+    told: u64,
+}
+
+type Shared = Arc<(Mutex<Progress>, Condvar)>;
+
+/// A collector to tell, once the file holds the settings.
+struct Tell {
+    collector: Arc<dyn MaintenanceRunner>,
+    ctx: Option<egui::Context>,
+}
+
 pub(super) struct SettingsSaver {
     write: SettingsWriter,
     /// Started with the first write.
     worker: Option<(Sender<Job>, Receiver<Outcome>)>,
     sent: u64,
-    /// The last job whose write is over, whatever its result.
-    written: Arc<(Mutex<u64>, Condvar)>,
+    progress: Shared,
     ctx: Option<egui::Context>,
     /// The last write failed: the settings page says so until a write succeeds.
     pub(super) failed: bool,
@@ -54,7 +77,7 @@ impl SettingsSaver {
             write,
             worker: None,
             sent: 0,
-            written: Arc::default(),
+            progress: Arc::default(),
             ctx: None,
             failed: false,
         }
@@ -80,8 +103,8 @@ impl SettingsSaver {
             let (jobs, rx) = channel();
             let (tx, outcomes) = channel();
             let write = self.write.clone();
-            let written = self.written.clone();
-            std::thread::spawn(move || run(&*write, &rx, &tx, &written));
+            let progress = self.progress.clone();
+            std::thread::spawn(move || run(&*write, &rx, &tx, &progress));
             (jobs, outcomes)
         });
         if jobs.send(job).is_err() {
@@ -112,7 +135,7 @@ impl SettingsSaver {
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if !done.is_empty() || *lock(&self.written) < self.sent {
+                    if !done.is_empty() || lock(&self.progress).written < self.sent {
                         self.failed = true;
                     }
                     break;
@@ -123,20 +146,23 @@ impl SettingsSaver {
     }
 }
 
-fn lock(written: &(Mutex<u64>, Condvar)) -> std::sync::MutexGuard<'_, u64> {
-    written.0.lock().unwrap_or_else(|e| e.into_inner())
+fn lock(progress: &(Mutex<Progress>, Condvar)) -> std::sync::MutexGuard<'_, Progress> {
+    progress.0.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Drop for SettingsSaver {
-    /// A change made just before the window closes is still written.
+    /// A change made just before the window closes is still written, and the collector is told
+    /// if it answers within a second. Past that it reads the file when it starts again.
     fn drop(&mut self) {
         // Without its jobs the worker stops after the last one.
         self.worker = None;
         let sent = self.sent;
-        let _ = self
-            .written
-            .1
-            .wait_timeout_while(lock(&self.written), CLOSE_WAIT, |done| *done < sent);
+        let (_, changed) = &*self.progress;
+        let guard = changed
+            .wait_timeout_while(lock(&self.progress), CLOSE_WAIT, |p| p.written < sent)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+        let _ = changed.wait_timeout_while(guard, TELL_WAIT, |p| p.told < p.asked);
     }
 }
 
@@ -144,8 +170,14 @@ fn run(
     write: &(dyn Fn(&Settings) -> anyhow::Result<()> + Send + Sync),
     jobs: &Receiver<Job>,
     outcomes: &Sender<Outcome>,
-    written: &(Mutex<u64>, Condvar),
+    progress: &Shared,
 ) {
+    let (tells, requests) = channel();
+    {
+        let outcomes = outcomes.clone();
+        let progress = progress.clone();
+        std::thread::spawn(move || tell_collector(&requests, &outcomes, &progress));
+    }
     // The collector of a change whose write failed is told with the next write.
     let mut untold: Option<Arc<dyn MaintenanceRunner>> = None;
     while let Ok(mut job) = jobs.recv() {
@@ -159,28 +191,53 @@ fn run(
         }
         let tell = job.tell.or_else(|| untold.take());
         let saved = write(&job.settings);
-        *lock(written) = job.seq;
-        written.1.notify_all();
         let repaint = || {
             if let Some(ctx) = &job.ctx {
                 ctx.request_repaint_after(REPAINT_DELAY);
             }
         };
-        if let Err(e) = saved {
-            untold = tell;
-            let _ = outcomes.send(Outcome::SaveFailed(format!("{e:#}")));
-            repaint();
-            continue;
+        match saved {
+            Err(e) => {
+                untold = tell;
+                let _ = outcomes.send(Outcome::SaveFailed(format!("{e:#}")));
+            }
+            Ok(()) => {
+                let _ = outcomes.send(Outcome::Saved {
+                    announce: job.announce,
+                });
+                if let Some(collector) = tell {
+                    // Counted before the write is, so that a closing window sees it.
+                    lock(progress).asked += 1;
+                    let _ = tells.send(Tell {
+                        collector,
+                        ctx: job.ctx.clone(),
+                    });
+                }
+            }
         }
-        let _ = outcomes.send(Outcome::Saved {
-            announce: job.announce,
-        });
+        lock(progress).written = job.seq;
+        progress.1.notify_all();
         repaint();
-        if let Some(collector) = tell
-            && let Err(e) = collector.reload_settings()
-        {
+    }
+}
+
+/// Tells the collector, one request at a time: the ones that came while it was busy are
+/// replaced by the last, which makes it read the file as it is now.
+fn tell_collector(requests: &Receiver<Tell>, outcomes: &Sender<Outcome>, progress: &Shared) {
+    while let Ok(mut tell) = requests.recv() {
+        let mut taken = 1;
+        while let Ok(next) = requests.try_recv() {
+            tell = next;
+            taken += 1;
+        }
+        let result = tell.collector.reload_settings();
+        if let Err(e) = result {
             let _ = outcomes.send(Outcome::TellFailed(format!("{e:#}")));
-            repaint();
+        }
+        lock(progress).told += taken;
+        progress.1.notify_all();
+        if let Some(ctx) = &tell.ctx {
+            ctx.request_repaint_after(REPAINT_DELAY);
         }
     }
 }
