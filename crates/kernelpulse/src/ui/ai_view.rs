@@ -35,12 +35,12 @@ use crate::tr;
 use kernelpulse_ai::context::{
     self, ContextInput, Segment, build, segments, system_zone, transcript,
 };
-use kernelpulse_ai::context_alert::{self, AlertInput};
+use kernelpulse_ai::context_alert::{self, AlertInput, Presence};
 use kernelpulse_ai::context_machine::{self, MachineInput};
 use kernelpulse_ai::context_program::{self, ProgramInput};
 use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore, get_key_or_env};
 use kernelpulse_ai::sheet::{Sheet, clean_answer};
-use kernelpulse_ai::subject::{AiSubject, AnalysisKind};
+use kernelpulse_ai::subject::{AiSubject, AlertRef, AnalysisKind};
 use kernelpulse_ai::{
     AiError, AiProvider, AiReport, Role, Turn, claude_cli, factory, system_prompt,
 };
@@ -782,6 +782,14 @@ fn subject_label(subject: &AiSubject, name: &str) -> String {
     }
 }
 
+/// The "Explain this alert" button, the same on every list of alerts. It is there for every
+/// alert, also one without a process or whose process is gone: the dossier comes from the history.
+pub(super) fn explain_alert_button(ui: &mut egui::Ui) -> bool {
+    ui.small_button(tr!("ai_alert.explain"))
+        .on_hover_text(tr!("ai_alert.explain_hint"))
+        .clicked()
+}
+
 /// Makes the dossier of `subject`, or `None` when it is a process that is gone. Only a process
 /// needs the history and the live data; the others start from their own header.
 fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) -> Option<Dossier> {
@@ -800,9 +808,7 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
     match subject {
         AiSubject::Process(pid) => process_dossier(shared, db_path, *pid),
         AiSubject::Program(name) => program_dossier(shared, db_path, name),
-        AiSubject::Alert(alert) => system_dossier(alert.name.clone(), &|system| {
-            context_alert::build(&AlertInput { alert, system })
-        }),
+        AiSubject::Alert(alert) => alert_dossier(shared, db_path, alert),
         AiSubject::Machine { from, to } => system_dossier(String::new(), &|system| {
             context_machine::build(&MachineInput {
                 from: *from,
@@ -870,6 +876,59 @@ fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option
     Some(Dossier {
         name: name.to_string(),
         text,
+    })
+}
+
+/// Makes the dossier of an alert from the history, which is read read-only and without the
+/// collector lock; the lock is taken once to copy the system figures and count the live
+/// instances of the program.
+fn alert_dossier(shared: &Mutex<Shared>, db_path: &Path, alert: &AlertRef) -> Option<Dossier> {
+    let (system, instances) = {
+        let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let live = g.snapshot.processes.iter().filter(|p| p.name == alert.name);
+        (g.snapshot.system.clone(), live.count())
+    };
+    let mut input = AlertInput::new(alert, &system);
+    input.private_words = context_alert::private_words(&system, &|key| std::env::var(key).ok());
+    let store = if db_path.exists() && !alert.name.is_empty() {
+        Store::open_read_only(db_path).ok()
+    } else {
+        None
+    };
+    if let Some(store) = &store {
+        input.events = store
+            .events_with_cmd(
+                &alert.name,
+                context_alert::event_window(alert.ts),
+                context_alert::EVENT_LIMIT,
+            )
+            .unwrap_or_default();
+        input.neighbours = store
+            .anomalies_between(
+                &alert.name,
+                context_alert::neighbour_window(alert.ts),
+                context_alert::NEIGHBOUR_LIMIT,
+            )
+            .unwrap_or_default();
+    }
+    input.presence = if instances > 0 {
+        Presence::Running { instances }
+    } else {
+        // The newest event of the program tells when it went, when it was an exit.
+        let last = store.as_ref().and_then(|s| {
+            let from = context_alert::event_window(alert.ts).0;
+            s.events_with_cmd(&alert.name, (from, now_ts()), 1).ok()
+        });
+        Presence::Gone {
+            last_exit: last
+                .and_then(|rows| rows.into_iter().next())
+                .filter(|row| row.event.kind == "exit")
+                .map(|row| row.event.ts),
+        }
+    };
+    Some(Dossier {
+        name: alert.name.clone(),
+        text: context_alert::build(&input),
     })
 }
 

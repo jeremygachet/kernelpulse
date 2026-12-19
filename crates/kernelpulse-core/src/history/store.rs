@@ -75,6 +75,14 @@ pub struct StoredEvent {
     pub parent: String,
 }
 
+/// A start or an exit of a program with the command line the history kept for it (masked when
+/// it was written; empty for old rows).
+#[derive(Debug, Clone)]
+pub struct StoredEventCmd {
+    pub event: StoredEvent,
+    pub cmd: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct StoredAnomaly {
     pub ts: f64,
@@ -670,6 +678,58 @@ impl Store {
                 kind: r.get(3)?,
                 lifetime: r.get(4)?,
                 parent: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The newest starts and exits of one program inside `range`, with their command lines,
+    /// newest first. The window is bounded by the caller: only the time index serves it.
+    pub fn events_with_cmd(
+        &self,
+        name: &str,
+        range: (f64, f64),
+        limit: usize,
+    ) -> Result<Vec<StoredEventCmd>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, pid, name, kind, lifetime, parent, cmd FROM process_events
+             WHERE ts >= ?1 AND ts <= ?2 AND name = ?3 ORDER BY ts DESC LIMIT ?4",
+        )?;
+        let rows = stmt.query_map(params![range.0, range.1, name, limit as i64], |r| {
+            Ok(StoredEventCmd {
+                event: StoredEvent {
+                    ts: r.get(0)?,
+                    pid: r.get(1)?,
+                    name: r.get(2)?,
+                    kind: r.get(3)?,
+                    lifetime: r.get(4)?,
+                    parent: r.get(5)?,
+                },
+                cmd: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The anomalies of one program inside `range`, newest first.
+    pub fn anomalies_between(
+        &self,
+        name: &str,
+        range: (f64, f64),
+        limit: usize,
+    ) -> Result<Vec<StoredAnomaly>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, pid, name, kind, severity, message FROM anomalies
+             WHERE ts >= ?1 AND ts <= ?2 AND name = ?3 ORDER BY ts DESC LIMIT ?4",
+        )?;
+        let rows = stmt.query_map(params![range.0, range.1, name, limit as i64], |r| {
+            Ok(StoredAnomaly {
+                ts: r.get(0)?,
+                pid: r.get(1)?,
+                name: r.get(2)?,
+                kind: r.get(3)?,
+                severity: r.get(4)?,
+                message: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

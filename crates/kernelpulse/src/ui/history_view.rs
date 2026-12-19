@@ -19,6 +19,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
+use super::ai_view::explain_alert_button;
 use super::collector_start::StartAdvice;
 use super::help::next_step::{ErrorKind, next_step};
 use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
@@ -30,6 +31,7 @@ use super::widgets::{fmt_bytes, fmt_num};
 use super::{App, Tab, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
+use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_core::history::store::{StoredAnomaly, StoredEvent, TopConsumer};
 use kernelpulse_core::ipc::PendingRows;
 use kernelpulse_core::model::now_ts;
@@ -173,6 +175,16 @@ impl HistoryUi {
 }
 
 /// What a reading gave, or nothing with the reason to show.
+/// The alert of a row of the history, as the list holds it.
+fn alert_ref(a: &StoredAnomaly) -> AlertRef {
+    AlertRef {
+        ts: a.ts,
+        pid: u32::try_from(a.pid).unwrap_or(0),
+        name: a.name.clone(),
+        kind: a.kind.clone(),
+    }
+}
+
 fn value_or_reason<T: Default>(answer: Result<T, String>) -> (T, Option<String>) {
     match answer {
         Ok(value) => (value, None),
@@ -273,6 +285,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     h.refresh(ui.ctx(), &env, &window);
 
+    let mut explain: Option<AlertRef> = None;
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading(tr!("history.title"));
@@ -528,6 +541,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .column(Column::initial(190.0))
                     .column(Column::initial(70.0))
                     .column(Column::initial(150.0))
+                    .column(Column::initial(150.0))
                     .column(Column::remainder().clip(true))
                     .header(20.0, |mut hd| {
                         for t in [
@@ -536,6 +550,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             tr!("history.col.anomaly"),
                             tr!("history.col.pid"),
                             tr!("history.col.program"),
+                            "",
                             tr!("history.col.detail"),
                         ] {
                             hd.col(|ui| {
@@ -563,6 +578,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.label(&a.name);
                             });
                             row.col(|ui| {
+                                if explain_alert_button(ui) {
+                                    explain = Some(alert_ref(a));
+                                }
+                            });
+                            row.col(|ui| {
                                 ui.label(&a.message);
                             });
                         });
@@ -573,4 +593,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             h.selected_program = Some(name);
         }
     });
+    if let Some(alert) = explain {
+        app.ai.open(AiSubject::Alert(alert));
+        app.tab = Tab::Ai;
+    }
 }
