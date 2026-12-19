@@ -756,6 +756,28 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_folder_with_a_space_leaks_no_part_of_the_name_on_forward_slash_paths() {
+        let words = vec!["Jérémy Gachet".to_string(), "JEREMY-PC".to_string()];
+        for text in [
+            "node C:/Users/Jérémy Gachet/work/app.js",
+            "node \"C:/Users/Jérémy Gachet/work/app.js\" --x",
+            "--user-data-dir=C:/Users/Jérémy Gachet/AppData/x",
+            "/mnt/c/Users/Jérémy Gachet/work",
+            r"C:\Users\Jérémy Gachet\work",
+            "built by Gachet on JEREMY-PC",
+        ] {
+            let out = private_text(text, &words);
+            assert!(
+                !out.contains("Gachet") && !out.contains("Jérémy") && !out.contains("JEREMY"),
+                "{text} -> {out}"
+            );
+        }
+        // A user name that is not the folder name: the folder is still hidden whole.
+        let out = private_text("C:/Users/Alice Martin/x", &["amartin".to_string()]);
+        assert_eq!(out, "C:/Users/<user>/x");
+    }
+
+    #[test]
     fn a_share_loses_its_server_but_a_device_path_is_kept() {
         assert_eq!(hide_unc(r"\\srv\share\x"), r"\\<host>\share\x");
         assert_eq!(hide_unc(r"--p=\\srv\share"), r"--p=\\<host>\share");

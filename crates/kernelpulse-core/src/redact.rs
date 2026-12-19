@@ -497,6 +497,16 @@ mod tests {
         );
         // Not a home directory.
         assert_eq!(redact_home("/homework/x"), "/homework/x");
+        // Forward slashes on a Windows drive: the name may hold spaces and ends at the slash.
+        assert_eq!(
+            redact_home("C:/Users/Alice Martin/work/app.js"),
+            "C:/Users/<user>/work/app.js"
+        );
+        assert_eq!(
+            redact_home("/mnt/c/Users/Alice Martin/work"),
+            "/mnt/c/Users/<user>/work"
+        );
+        assert_eq!(redact_home("/Users/alice bob"), "/Users/<user> bob");
         assert_eq!(redact_home("/opt/users/x"), "/opt/users/x");
     }
 
