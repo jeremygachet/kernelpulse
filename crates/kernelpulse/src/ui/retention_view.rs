@@ -126,6 +126,11 @@ impl RetentionUi {
         self.purge.is_some()
     }
 
+    /// The collector is being asked about its write buffer: its answer will repaint.
+    pub fn asking_collector(&self) -> bool {
+        self.pending_rx.is_some()
+    }
+
     /// Preset currently selected (`Custom` once any value was edited).
     pub fn preset(&self) -> Preset {
         self.preset.unwrap_or(Preset::Custom)

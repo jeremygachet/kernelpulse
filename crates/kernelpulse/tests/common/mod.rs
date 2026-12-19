@@ -438,16 +438,18 @@ pub fn harness(app: App) -> Harness<'static, App> {
 }
 
 /// [`harness`] on the Settings tab, once the checks this page starts on worker threads when it
-/// opens are over: a late answer would repaint in the middle of a test.
+/// opens are over (the AI provider, the write buffer of the collector): a late answer would
+/// repaint in the middle of a test.
 pub fn settings_harness(app: App) -> Harness<'static, App> {
     let checking = [Lang::En, Lang::Fr]
         .map(|lang| i18n::lookup(lang, "settings.ai_checking").expect("catalog key"));
     let mut harness = harness(app);
     for _ in 0..300 {
         harness.run_ok();
-        if checking
-            .iter()
-            .all(|text| harness.query_by_label(text).is_none())
+        if !harness.state().retention_ui.asking_collector()
+            && checking
+                .iter()
+                .all(|text| harness.query_by_label(text).is_none())
         {
             return harness;
         }

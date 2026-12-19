@@ -230,14 +230,15 @@ fn tell_collector(requests: &Receiver<Tell>, outcomes: &Sender<Outcome>, progres
             tell = next;
             taken += 1;
         }
-        let result = tell.collector.reload_settings();
-        if let Err(e) = result {
-            let _ = outcomes.send(Outcome::TellFailed(format!("{e:#}")));
-        }
+        let failed = tell.collector.reload_settings();
         lock(progress).told += taken;
         progress.1.notify_all();
-        if let Some(ctx) = &tell.ctx {
-            ctx.request_repaint_after(REPAINT_DELAY);
+        // A collector that was told has nothing to show: no frame for it.
+        if let Err(e) = failed {
+            let _ = outcomes.send(Outcome::TellFailed(format!("{e:#}")));
+            if let Some(ctx) = &tell.ctx {
+                ctx.request_repaint_after(REPAINT_DELAY);
+            }
         }
     }
 }

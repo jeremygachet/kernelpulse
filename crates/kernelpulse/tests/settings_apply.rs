@@ -469,7 +469,9 @@ fn writes_keep_their_order_and_the_collector_comes_after() {
             || lines == ["write Dark", "reload"],
         "{lines:?}"
     );
-    h.get_by_label_contains("Settings saved");
+    settle(&mut h, "the save is said", |h| {
+        h.query_by_label_contains("Settings saved").is_some()
+    });
 }
 
 #[test]
