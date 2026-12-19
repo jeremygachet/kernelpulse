@@ -9,6 +9,8 @@ use anyhow::Result;
 
 pub use kernelpulse_core::config::ProviderKind;
 
+use crate::subject::AnalysisKind;
+
 /// Who wrote a turn of the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -40,6 +42,14 @@ impl Turn {
     }
 }
 
+/// What a request is for, so that a provider can size it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Analysis {
+    pub kind: AnalysisKind,
+    /// The first answer of the conversation; follow-up questions keep the limits they had.
+    pub first: bool,
+}
+
 /// An AI provider: sends a dossier and a conversation to a model and returns its next answer.
 /// Nothing is remembered between two calls: everything is sent each time.
 pub trait AiProvider: Send + Sync {
@@ -53,6 +63,9 @@ pub trait AiProvider: Send + Sync {
     /// Gives the flag that abandons the request in progress once it is set. Only a provider that
     /// can stop a request uses it: an HTTP request goes on until the server answers.
     fn set_cancel(&mut self, _cancel: Arc<AtomicBool>) {}
+    /// Tells what the next requests are for. Only a provider with a setting to size a request
+    /// (the Claude API: effort and answer length) uses it.
+    fn set_analysis(&mut self, _analysis: Analysis) {}
 }
 
 #[derive(Debug, Clone)]

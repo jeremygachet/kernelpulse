@@ -844,3 +844,16 @@ fn snapshot_extras_roundtrip_and_default_to_not_measured() {
     gpu.per_process = None;
     assert_eq!(gpu.of(7), None, "the source only gives a total");
 }
+
+#[test]
+fn model_per_kind_of_analysis_is_read_tolerantly() {
+    // A file from before lot 3 has none: every kind uses the model of the provider.
+    let s: Settings = serde_json::from_str("{}").expect("settings");
+    assert!(s.ai_kind_models.is_empty());
+    let s: Settings =
+        serde_json::from_str(r#"{"ai_kind_models":{"alert":"claude-small"}}"#).expect("settings");
+    assert_eq!(s.ai_kind_models["alert"], "claude-small");
+    let written = serde_json::to_string(&s).expect("serialize settings");
+    let again: Settings = serde_json::from_str(&written).expect("round trip");
+    assert_eq!(again, s);
+}

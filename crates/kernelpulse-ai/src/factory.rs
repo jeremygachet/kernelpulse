@@ -12,9 +12,10 @@ use crate::claude_cli::ClaudeCliProvider;
 use crate::gemini::{self, GeminiProvider};
 use crate::keys::{KeyError, SecretStore, get_key_or_env};
 use crate::provider::{AiError, AiProvider, Timeouts};
+use crate::subject::{AnalysisKind, effective_effort};
 
 /// Gemini model used when the settings name none.
-const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-pro";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-pro";
 /// Same limits as the Claude API provider (an analysis with adaptive reasoning can be long).
 const CLAUDE_TIMEOUTS: Timeouts = Timeouts {
     connect: Duration::from_secs(10),
@@ -29,6 +30,50 @@ pub fn request_limit(kind: ProviderKind) -> Option<Duration> {
         ProviderKind::ClaudeApi => Some(CLAUDE_TIMEOUTS.global),
         ProviderKind::GeminiApi => Some(gemini::PRODUCTION_TIMEOUTS.global),
         ProviderKind::ClaudeCodeCli => None,
+    }
+}
+
+/// The settings as they apply to a request of `kind`: the model chosen for that kind, when there
+/// is one, replaces the model of the selected provider.
+pub fn for_kind(settings: &Settings, kind: AnalysisKind) -> Settings {
+    let mut settings = settings.clone();
+    let own = settings
+        .ai_kind_models
+        .get(kind.key())
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty());
+    if let Some(model) = own {
+        settings.ai_models.insert(settings.ai_provider, model);
+    }
+    settings
+}
+
+/// What a request of one kind will use, as the page tells it before anything is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallPlan {
+    /// `None`: Claude Code chooses its own model.
+    pub model: Option<String>,
+    /// `None`: this provider has no effort the program can set.
+    pub effort: Option<&'static str>,
+}
+
+/// The model and effort a request of `kind` uses with `settings`.
+pub fn call_plan(settings: &Settings, kind: AnalysisKind) -> CallPlan {
+    let settings = for_kind(settings, kind);
+    let model = settings.ai_models.get(&settings.ai_provider).cloned();
+    match settings.ai_provider {
+        ProviderKind::ClaudeApi => CallPlan {
+            model: Some(model.unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.into())),
+            effort: Some(effective_effort(&settings.ai_effort, kind)),
+        },
+        ProviderKind::GeminiApi => CallPlan {
+            model: Some(model.unwrap_or_else(|| DEFAULT_GEMINI_MODEL.into())),
+            effort: None,
+        },
+        ProviderKind::ClaudeCodeCli => CallPlan {
+            model: None,
+            effort: None,
+        },
     }
 }
 

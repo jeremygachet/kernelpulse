@@ -20,6 +20,7 @@ use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
 use super::{App, Tab, icons, retention_view};
 use crate::i18n::{self, tr_key};
 use crate::tr;
+use kernelpulse_ai::subject::AnalysisKind;
 use kernelpulse_core::analyzer::AnomalyKind;
 use kernelpulse_core::config::{
     DEFAULT_CLAUDE_MODEL, NotifyPreset, ProviderKind, Responsiveness, Sensitivity, Settings,
@@ -126,6 +127,7 @@ impl SettingsPart {
             Self::Ai => {
                 s.ai_provider = d.ai_provider;
                 s.ai_models = d.ai_models;
+                s.ai_kind_models = d.ai_kind_models;
                 s.ai_effort = d.ai_effort;
             }
         }
@@ -295,6 +297,10 @@ pub(super) fn normalize_ai_models(s: &mut Settings) {
         *model = model.trim().to_string();
     }
     s.ai_models.retain(|_, m| !m.is_empty());
+    for model in s.ai_kind_models.values_mut() {
+        *model = model.trim().to_string();
+    }
+    s.ai_kind_models.retain(|_, m| !m.is_empty());
     s.ai_models
         .entry(ProviderKind::ClaudeApi)
         .or_insert_with(|| DEFAULT_CLAUDE_MODEL.to_string());
@@ -1176,6 +1182,35 @@ fn ai_advanced(app: &mut App, ui: &mut egui::Ui) {
             }
             r
         });
+        // Blank: the model above. The hint shows what that is.
+        let provider_model = d
+            .ai_models
+            .get(&kind)
+            .cloned()
+            .unwrap_or_else(|| default_model.to_string());
+        for analysis in AnalysisKind::ALL {
+            let label = match analysis {
+                AnalysisKind::Sheet => tr!("settings.ai_kind_model.sheet"),
+                AnalysisKind::Alert => tr!("settings.ai_kind_model.alert"),
+                AnalysisKind::Report => tr!("settings.ai_kind_model.report"),
+            };
+            row(ui, label, |ui| {
+                let mut own = d
+                    .ai_kind_models
+                    .get(analysis.key())
+                    .cloned()
+                    .unwrap_or_default();
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut own)
+                        .hint_text(&provider_model)
+                        .desired_width(260.0),
+                );
+                if r.changed() {
+                    d.ai_kind_models.insert(analysis.key().to_string(), own);
+                }
+                r
+            });
+        }
         if kind == ProviderKind::ClaudeApi {
             row(ui, tr!("settings.ai_effort"), |ui| {
                 egui::ComboBox::from_id_salt("effort")

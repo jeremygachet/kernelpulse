@@ -556,6 +556,9 @@ pub struct Settings {
     pub ai_provider: ProviderKind,
     /// Model per provider. Always has an entry for [`ProviderKind::ClaudeApi`].
     pub ai_models: HashMap<ProviderKind, String>,
+    /// Model per kind of analysis (`sheet`, `alert`, `report`); a kind that is not there uses
+    /// the model of the provider.
+    pub ai_kind_models: HashMap<String, String>,
     pub ignore: Vec<IgnoreRule>,
     /// General switch of the desktop notifications. When it is off, the impersonation and
     /// startup security alerts stop too (the interface warns about it).
@@ -597,6 +600,7 @@ impl Default for Settings {
             retention: RetentionPolicy::default(),
             ai_provider: ProviderKind::ClaudeApi,
             ai_models: HashMap::from([(ProviderKind::ClaudeApi, DEFAULT_CLAUDE_MODEL.to_string())]),
+            ai_kind_models: HashMap::new(),
             ignore: Vec::new(),
             notifications: true,
             notification_policy: NotificationPolicy::default(),
@@ -680,6 +684,7 @@ struct SettingsWire {
     retention: Option<RetentionPolicy>,
     ai_provider: Option<ProviderKind>,
     ai_models: Option<HashMap<ProviderKind, String>>,
+    ai_kind_models: Option<HashMap<String, String>>,
     ignore: Option<Vec<IgnoreRule>>,
     notifications: Option<bool>,
     notification_policy: Option<NotificationPolicy>,
@@ -735,6 +740,7 @@ impl Settings {
             retention: w.retention.map_or(d.retention, RetentionPolicy::clamped),
             ai_provider: w.ai_provider.unwrap_or(d.ai_provider),
             ai_models,
+            ai_kind_models: w.ai_kind_models.unwrap_or(d.ai_kind_models),
             ignore: w.ignore.unwrap_or(d.ignore),
             notifications: w.notifications.unwrap_or(d.notifications),
             notification_policy: w.notification_policy.unwrap_or(d.notification_policy),

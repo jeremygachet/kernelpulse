@@ -40,6 +40,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "settings.ai_key_unavailable",
         "The keyring is not available and no environment variable holds a key.",
     ),
+    (
+        "settings.ai_kind_model.alert",
+        "Model for alert explanations",
+    ),
+    (
+        "settings.ai_kind_model.report",
+        "Model for reports on the machine",
+    ),
+    ("settings.ai_kind_model.sheet", "Model for sheets"),
     ("settings.ai_model", "Model"),
     ("settings.ai_provider", "Provider"),
     ("settings.ai_provider.claude_api", "Claude API"),

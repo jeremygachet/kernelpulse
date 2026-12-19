@@ -42,7 +42,8 @@ use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore, get_key_or_env};
 use kernelpulse_ai::sheet::{Sheet, clean_answer};
 use kernelpulse_ai::subject::{AiSubject, AlertRef, AnalysisKind};
 use kernelpulse_ai::{
-    AiError, AiProvider, AiReport, Role, Turn, claude_cli, factory, system_prompt,
+    AiError, AiProvider, AiReport, Role, Turn, claude_cli, factory, provider::Analysis,
+    system_prompt,
 };
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
 use kernelpulse_core::history::store::Store;
@@ -694,9 +695,14 @@ impl AiUi {
         let cancel = Arc::new(AtomicBool::new(false));
         let abandoned = cancel.clone();
         let limit = factory::request_limit(settings.ai_provider);
+        let settings = factory::for_kind(&settings, kind);
         std::thread::spawn(move || {
             let r = backend.build_provider(&settings, lang).and_then(|mut p| {
                 p.set_cancel(abandoned.clone());
+                p.set_analysis(Analysis {
+                    kind,
+                    first: is_first,
+                });
                 // Reading the keyring may take a while: nothing leaves if it was too long.
                 anyhow::ensure!(!abandoned.load(Ordering::SeqCst), "abandoned");
                 p.converse(&system_prompt(lang, kind), &dossier, &turns)
@@ -763,6 +769,16 @@ fn model_label(settings: &Settings, kind: ProviderKind) -> String {
             ProviderKind::ClaudeApi => DEFAULT_CLAUDE_MODEL.to_string(),
             _ => tr!("ai.model_default").to_string(),
         })
+}
+
+/// The model and effort a request of `kind` will use, as one sentence.
+fn plan_line(settings: &Settings, kind: AnalysisKind) -> String {
+    let plan = factory::call_plan(settings, kind);
+    match (plan.model, plan.effort) {
+        (Some(model), Some(effort)) => tr!("ai.plan", model = model, effort = effort),
+        (Some(model), None) => tr!("ai.plan_no_effort", model = model),
+        (None, _) => tr!("ai.plan_cli").to_string(),
+    }
 }
 
 /// Provider, model and effort of the settings, as one line.
@@ -1058,6 +1074,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && ai.running.is_none()
         && ai.abandoned.is_none();
     let tokens = fmt_num(estimate_tokens(&ai.outgoing(kind, lang)) as f64, 0);
+    let plan = plan_line(&settings, ai.analysis_kind());
     let t = theme::current(&ctx);
     let mut send = false;
 
@@ -1067,7 +1084,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !ai.answers.is_empty() {
         egui::Panel::bottom("ai_warning").show(ui, |ui| {
             ui.add_space(4.0);
-            send |= question_zone(ui, ai, can_send, &tokens);
+            send |= question_zone(ui, ai, can_send, &tokens, &plan);
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
@@ -1127,6 +1144,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
             None => tr!("ai.stopping_previous").to_string(),
         });
+        ui.label(RichText::new(&plan).weak());
         ui.horizontal(|ui| {
             if ai.answers.is_empty() {
                 let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
@@ -1333,7 +1351,13 @@ fn sheet(ui: &mut egui::Ui, sheet: &Sheet) {
 }
 
 /// Suggested questions, question field and send button. Returns whether "Send" was clicked.
-fn question_zone(ui: &mut egui::Ui, ai: &mut AiUi, can_send: bool, tokens: &str) -> bool {
+fn question_zone(
+    ui: &mut egui::Ui,
+    ai: &mut AiUi,
+    can_send: bool,
+    tokens: &str,
+    plan: &str,
+) -> bool {
     if ai.questions_asked() >= MAX_QUESTIONS {
         ui.add(egui::Label::new(tr!("ai.limit", max = MAX_QUESTIONS)).wrap());
         return false;
@@ -1387,11 +1411,14 @@ fn question_zone(ui: &mut egui::Ui, ai: &mut AiUi, can_send: bool, tokens: &str)
         .inner;
     ui.add(
         egui::Label::new(
-            RichText::new(tr!(
-                "ai.cost",
-                n = ai.questions_asked() + 1,
-                max = MAX_QUESTIONS,
-                tokens = tokens
+            RichText::new(format!(
+                "{} {plan}",
+                tr!(
+                    "ai.cost",
+                    n = ai.questions_asked() + 1,
+                    max = MAX_QUESTIONS,
+                    tokens = tokens
+                )
             ))
             .weak(),
         )
