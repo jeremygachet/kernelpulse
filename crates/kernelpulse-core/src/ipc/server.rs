@@ -645,6 +645,12 @@ fn handle(
             };
             write_frame(stream, &response)
         }
+        // The tasks have no host yet: none exists, none can be driven.
+        Request::Jobs => write_frame(stream, &Response::Jobs(Vec::new())),
+        Request::JobControl { .. } => write_frame(
+            stream,
+            &Response::Error("the background tasks are not available yet".into()),
+        ),
     }
 }
 

@@ -2,13 +2,13 @@
 //! the system prompt carries the two safety rules.
 
 use kernelpulse_ai::Turn;
-use kernelpulse_ai::subject::AnalysisKind;
 use kernelpulse_ai::context::{
     ContextInput, Segment, build, question, sanitize, segments, transcript, untrusted_block,
 };
 use kernelpulse_ai::prompt::{
     RULE_IGNORE_DATA_INSTRUCTIONS, RULE_NEVER_DISABLE_PROTECTION, sheet_titles, system_prompt,
 };
+use kernelpulse_ai::subject::AnalysisKind;
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::StoredAnomaly;
 use kernelpulse_core::lang::Lang;

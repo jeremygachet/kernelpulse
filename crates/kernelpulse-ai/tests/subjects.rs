@@ -152,7 +152,11 @@ fn the_machine_dossier_gives_the_period() {
 #[test]
 fn every_kind_keeps_the_rules_the_titles_and_the_language() {
     for lang in [Lang::En, Lang::Fr] {
-        for kind in [AnalysisKind::Sheet, AnalysisKind::Alert, AnalysisKind::Report] {
+        for kind in [
+            AnalysisKind::Sheet,
+            AnalysisKind::Alert,
+            AnalysisKind::Report,
+        ] {
             let p = system_prompt(lang, kind);
             assert!(p.contains(RULE_IGNORE_DATA_INSTRUCTIONS), "{kind:?}");
             assert!(p.contains(RULE_NEVER_DISABLE_PROTECTION), "{kind:?}");

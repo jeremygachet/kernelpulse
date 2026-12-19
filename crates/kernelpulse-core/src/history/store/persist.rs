@@ -21,7 +21,7 @@ use crate::redact::redact_for_storage;
 // One text per kind of row, shared by every write path so that they cannot drift apart.
 pub(super) const INSERT_SYSTEM: &str = "INSERT INTO system_samples (ts, cpu, mem_used, mem_total, swap_used, load1) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 pub(super) const INSERT_PROCESS: &str = "INSERT INTO process_samples (ts, pid, name, cpu, mem, read_bps, write_bps) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-pub(super) const INSERT_EVENT: &str = "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+pub(super) const INSERT_EVENT: &str = "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd, parent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 pub(super) const INSERT_ANOMALY: &str = "INSERT INTO anomalies (ts, pid, name, kind, severity, message) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 
 /// One per-process row to persist: the aggregate of a process over a write window. Also sent
@@ -281,7 +281,8 @@ impl Store {
                                 e.name,
                                 e.kind.as_str(),
                                 e.lifetime,
-                                redact_for_storage(&e.cmd)
+                                redact_for_storage(&e.cmd),
+                                e.parent
                             ])
                             .map_err(at)?;
                         rows_written += 1;

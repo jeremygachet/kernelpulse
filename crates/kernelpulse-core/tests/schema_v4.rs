@@ -169,7 +169,10 @@ fn opening_twice_migrates_once_and_changes_nothing() {
     v3_database(&path);
 
     let mut conn = raw(&path);
-    assert!(schema::migrate(&mut conn).unwrap(), "the first call migrates");
+    assert!(
+        schema::migrate(&mut conn).unwrap(),
+        "the first call migrates"
+    );
     assert!(!schema::migrate(&mut conn).unwrap(), "the second finds v4");
     drop(conn);
 
@@ -204,11 +207,9 @@ fn a_reader_that_ignores_the_column_still_works_on_a_v4_database() {
     )
     .unwrap();
     let (name, parent): (String, String) = c
-        .query_row(
-            "SELECT name, parent FROM process_events",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        .query_row("SELECT name, parent FROM process_events", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     assert_eq!((name.as_str(), parent.as_str()), ("a", ""));
 }

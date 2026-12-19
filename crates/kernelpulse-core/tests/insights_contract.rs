@@ -174,7 +174,11 @@ fn infos() -> Vec<JobInfo> {
         JobState::Failed("disk full".into()),
         JobState::Cancelled,
     ];
-    let triggers = [Trigger::Now, Trigger::WhenIdle, Trigger::At(1_800_000_000.5)];
+    let triggers = [
+        Trigger::Now,
+        Trigger::WhenIdle,
+        Trigger::At(1_800_000_000.5),
+    ];
     let kinds = [
         JobKind::BaselineRefresh,
         JobKind::HistoryScan,
@@ -203,7 +207,10 @@ fn infos() -> Vec<JobInfo> {
 fn job_types_roundtrip_postcard_and_json() {
     for info in infos() {
         let bytes = postcard::to_stdvec(&info).expect("encode");
-        assert_eq!(postcard::from_bytes::<JobInfo>(&bytes).expect("decode"), info);
+        assert_eq!(
+            postcard::from_bytes::<JobInfo>(&bytes).expect("decode"),
+            info
+        );
         let text = serde_json::to_string(&info).expect("json");
         assert_eq!(serde_json::from_str::<JobInfo>(&text).expect("parse"), info);
     }
@@ -233,7 +240,11 @@ fn every_job_state_and_reason_has_a_label_key() {
         assert!(info.state.label_key().starts_with("jobs.state."));
         assert!(info.kind.label_key().starts_with("jobs.kind."));
     }
-    for reason in [WaitReason::NotIdle, WaitReason::OnBattery, WaitReason::NotYet] {
+    for reason in [
+        WaitReason::NotIdle,
+        WaitReason::OnBattery,
+        WaitReason::NotYet,
+    ] {
         assert!(reason.label_key().starts_with("jobs.wait."));
     }
     for d in [

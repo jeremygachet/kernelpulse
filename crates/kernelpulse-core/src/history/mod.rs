@@ -38,6 +38,9 @@ pub struct ProcSeries {
     /// Parent process, when the system reports one. Refreshed on every collection (a process
     /// can be reparented).
     pub ppid: Option<Pid>,
+    /// Name of the parent program when the process was first seen; empty when unknown. Kept for
+    /// the exit event: the parent may be gone by then.
+    pub parent: String,
     pub start_time: u64,
     pub first_seen: f64,
     pub last_seen: f64,
@@ -164,6 +167,21 @@ impl History {
             s.alive = false;
         }
 
+        // Name of a parent program, from this snapshot. Built on the first use only: most
+        // collections start no process.
+        let mut names: Option<HashMap<Pid, &str>> = None;
+        let mut parent_name = |ppid: Option<Pid>| -> String {
+            let names = names.get_or_insert_with(|| {
+                snap.processes
+                    .iter()
+                    .map(|p| (p.pid, p.name.as_str()))
+                    .collect()
+            });
+            ppid.and_then(|pp| names.get(&pp))
+                .map(|name| (*name).to_string())
+                .unwrap_or_default()
+        };
+
         for p in &snap.processes {
             let sample = ProcSample {
                 ts,
@@ -185,6 +203,7 @@ impl History {
                 }
             }
             let series = self.procs.entry(p.pid).or_insert_with(|| {
+                let parent = parent_name(p.ppid);
                 if self.initialized {
                     new_events.push(ProcEvent {
                         ts,
@@ -193,6 +212,7 @@ impl History {
                         kind: ProcEventKind::Started,
                         lifetime: 0.0,
                         cmd: p.redacted_command_line(),
+                        parent: parent.clone(),
                     });
                 }
                 ProcSeries {
@@ -200,6 +220,7 @@ impl History {
                     name: p.name.clone(),
                     exe: None,
                     ppid: p.ppid,
+                    parent,
                     start_time: p.start_time,
                     first_seen: ts,
                     last_seen: ts,
@@ -271,6 +292,7 @@ fn exit_event(s: &ProcSeries, ts: f64) -> ProcEvent {
         kind: ProcEventKind::Exited,
         lifetime: s.last_seen - s.first_seen,
         cmd: String::new(),
+        parent: s.parent.clone(),
     }
 }
 
@@ -444,7 +466,10 @@ mod tests {
         again.ppid = Some(2);
         let ev = h.push(&snap(1.0, vec![root(1), root(2), again]));
         let exited = ev.iter().find(|e| e.kind == ProcEventKind::Exited).unwrap();
-        let started = ev.iter().find(|e| e.kind == ProcEventKind::Started).unwrap();
+        let started = ev
+            .iter()
+            .find(|e| e.kind == ProcEventKind::Started)
+            .unwrap();
         assert_eq!(exited.parent, "p1");
         assert_eq!(started.parent, "p2");
     }

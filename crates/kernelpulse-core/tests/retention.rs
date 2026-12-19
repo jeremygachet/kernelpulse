@@ -620,7 +620,7 @@ fn purge_respects_each_type_duration() {
     }
     for days in [20.0, 40.0] {
         c.execute(
-            "INSERT INTO process_events VALUES (?1, 1, 'e', 'start', 0.0, '')",
+            "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'e', 'start', 0.0, '')",
             [ago(days)],
         )
         .unwrap();
@@ -659,7 +659,7 @@ fn purge_deletes_in_batches() {
     let tx = c.unchecked_transaction().unwrap();
     for i in 0..12_345 {
         tx.execute(
-            "INSERT INTO process_events VALUES (?1, 1, 'e', 'start', 0.0, '')",
+            "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'e', 'start', 0.0, '')",
             [NOW - 100.0 * DAY + i as f64],
         )
         .unwrap();
@@ -683,7 +683,7 @@ fn purge_does_not_block_writer() {
         let tx = c.unchecked_transaction().unwrap();
         for i in 0..60_000 {
             tx.execute(
-                "INSERT INTO process_events VALUES (?1, 1, 'old', 'start', 0.0, 'cmd')",
+                "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'old', 'start', 0.0, 'cmd')",
                 [NOW - 200.0 * DAY + i as f64],
             )
             .unwrap();
@@ -856,7 +856,7 @@ fn maintenance_runs_every_step_and_records_its_time() {
         insert_system(&c, NOW - 3.0 * DAY + i as f64, 10.0);
     }
     c.execute(
-        "INSERT INTO process_events VALUES (?1, 1, 'e', 'start', 0.0, '')",
+        "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'e', 'start', 0.0, '')",
         [NOW - 60.0 * DAY],
     )
     .unwrap();

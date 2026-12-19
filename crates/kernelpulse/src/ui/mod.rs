@@ -1,6 +1,7 @@
 //! Graphical interface (egui / eframe).
 
 pub mod about;
+mod ai_schedule;
 mod ai_view;
 pub mod app_icon;
 pub mod collector_start;

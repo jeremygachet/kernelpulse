@@ -16,14 +16,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::analyzer::Anomaly;
 use crate::history::buffer::PendingRow;
+use crate::jobs::{JobAction, JobInfo};
 use crate::model::{ProcEvent, Snapshot};
 
 /// Version of the protocol, checked in the `Hello` exchange: both sides must speak the same one
-/// (no negotiation). Version 2 added `Pending` / `FlushNow`, version 3 `Snapshot::extras`.
+/// (no negotiation). Version 2 added `Pending` / `FlushNow`, version 3 `Snapshot::extras`,
+/// version 4 `ProcEvent::parent` and the background tasks (`Jobs` / `JobControl`).
 ///
 /// New variants go at the end of `Request` and `Response`: postcard encodes a variant by its
 /// position, and a peer of another version must still read the greeting and the refusal.
-pub const PROTO_VERSION: u16 = 3;
+pub const PROTO_VERSION: u16 = 4;
 
 /// Most internal rows (a per-process window counts one per process) in one `Response::Pending`.
 pub const MAX_PENDING_ROWS: usize = 5_000;
@@ -53,6 +55,13 @@ pub enum Request {
     },
     /// Write the buffer now ("Write now"). Version 2.
     FlushNow,
+    /// The background tasks of the collector. Version 4.
+    Jobs,
+    /// Suspend, resume or cancel one task. Version 4.
+    JobControl {
+        id: u64,
+        action: JobAction,
+    },
 }
 
 // `Live` carries a whole snapshot, far larger than the other variants. Boxing it would change how
@@ -84,6 +93,9 @@ pub enum Response {
     },
     /// Answer to `Request::FlushNow`. Version 2.
     Flushed(FlushReport),
+    /// Answer to `Request::Jobs`: every task, the finished ones included while they are kept.
+    /// Version 4.
+    Jobs(Vec<JobInfo>),
 }
 
 /// Health of the collector, shown in the diagnostic tab.

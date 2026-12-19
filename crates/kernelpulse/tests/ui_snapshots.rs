@@ -202,5 +202,11 @@ screen!(
     &["Première détection"]
 );
 screen!(history, Tab::History, |_| {}, &["Database:"], &["Base :"]);
-screen!(ai, Tab::Ai, |app| app.ai.open(AiSubject::Process(801)), &[], &[]);
+screen!(
+    ai,
+    Tab::Ai,
+    |app| app.ai.open(AiSubject::Process(801)),
+    &[],
+    &[]
+);
 screen!(settings, Tab::Settings, |_| {}, &[], &[]);

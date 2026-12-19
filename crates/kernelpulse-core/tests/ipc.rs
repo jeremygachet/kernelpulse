@@ -342,7 +342,10 @@ fn hello_is_answered_with_the_collector_version() {
 fn jobs_are_answered_empty_and_their_control_is_refused_for_now() {
     let rig = rig();
     let mut client = rig.connect();
-    assert_eq!(client.request(&Request::Jobs).unwrap(), Response::Jobs(vec![]));
+    assert_eq!(
+        client.request(&Request::Jobs).unwrap(),
+        Response::Jobs(vec![])
+    );
     let reply = client
         .request(&Request::JobControl {
             id: 1,

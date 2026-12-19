@@ -111,7 +111,7 @@ fn populate(path: &Path, rng: &mut Rng) {
             }
         }
         let mut event = tx
-            .prepare("INSERT INTO process_events VALUES (?1, ?2, ?3, 'start', 0.0, ?4)")
+            .prepare("INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, ?2, ?3, 'start', 0.0, ?4)")
             .unwrap();
         let mut anomaly = tx
             .prepare(
@@ -274,12 +274,23 @@ const ALL_TABLES: [&str; 10] = [
     "known_executables",
 ];
 
-/// Every row of every table, as text, in a stable order (duplicates kept).
+/// Every row of every table, as text, in a stable order (duplicates kept). The column that
+/// schema v4 adds is left out: a migration must keep what was there, not what it adds (its own
+/// tests, in `schema_v4.rs`, look at the new column).
 fn dump(conn: &Connection) -> Vec<(String, Vec<String>)> {
     ALL_TABLES
         .iter()
         .map(|table| {
-            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns: String = conn
+                .query_row(
+                    "SELECT group_concat(name) FROM pragma_table_info(?1) WHERE name <> 'parent'",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let mut stmt = conn
+                .prepare(&format!("SELECT {columns} FROM {table}"))
+                .unwrap();
             let width = stmt.column_count();
             let mut rows: Vec<String> = stmt
                 .query_map([], |r| {
@@ -643,7 +654,7 @@ fn leave_free_pages(path: &Path, rows: usize) {
     let tx = c.transaction().unwrap();
     {
         let mut insert = tx
-            .prepare("INSERT INTO process_events VALUES (?1, 1, 'scratch', 'start', 0.0, ?2)")
+            .prepare("INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'scratch', 'start', 0.0, ?2)")
             .unwrap();
         for i in 0..rows {
             insert

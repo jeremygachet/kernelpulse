@@ -17,6 +17,7 @@ use super::tour::{steps, tour_anchor, tour_anchor_rect};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
 use super::{App, PendingAction, SortKey, Tab, icons};
 use crate::tr;
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::{self, Action, ProcTarget, Scope, is_own_process};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
@@ -846,8 +847,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
         app.pending = ctx_action;
     }
     if let Some(pid) = analyze {
-        app.ai.target = Some(pid);
-        app.ai.reset_for_target();
+        app.ai.open(AiSubject::Process(pid));
         app.tab = Tab::Ai;
     }
 }
