@@ -83,6 +83,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ai.pick",
         "Pick a process: right-click in the table then 'Analyze with AI', or use the button of the details panel.",
     ),
+    ("ai.plan", "Model {model}, effort {effort}."),
+    (
+        "ai.plan_cli",
+        "Model chosen by Claude Code; KernelPulse sets no effort for it.",
+    ),
+    (
+        "ai.plan_no_effort",
+        "Model {model}; KernelPulse sets no effort for this provider.",
+    ),
     ("ai.preparing", "Preparing the dossier…"),
     (
         "ai.question_hint",

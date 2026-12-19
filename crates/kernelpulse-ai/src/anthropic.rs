@@ -4,13 +4,16 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::provider::{
-    AiError, AiProvider, AiReport, Role, Timeouts, Turn, claude_input_tokens, http,
+    AiError, AiProvider, AiReport, Analysis, Role, Timeouts, Turn, claude_input_tokens, http,
 };
+use crate::subject::effective_effort;
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
 /// Automatic server-side fallback if the main model declines the request.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// Answer limit of a follow-up question, and of a request nobody told the kind of.
+const MAX_TOKENS: u32 = 16000;
 
 pub struct AnthropicProvider {
     api_key: String,
@@ -18,6 +21,8 @@ pub struct AnthropicProvider {
     effort: String,
     base_url: String,
     agent: ureq::Agent,
+    /// What the requests are for; `None` keeps the effort of the settings and `MAX_TOKENS`.
+    analysis: Option<Analysis>,
 }
 
 impl AnthropicProvider {
@@ -38,6 +43,7 @@ impl AnthropicProvider {
                 .trim_end_matches('/')
                 .to_string(),
             agent: http::build_agent(timeouts),
+            analysis: None,
         }
     }
 
@@ -59,11 +65,22 @@ impl AnthropicProvider {
             };
             json!({ "role": role, "content": turn.text })
         }));
+        let (effort, max_tokens) = match self.analysis {
+            Some(a) => (
+                effective_effort(&self.effort, a.kind),
+                if a.first {
+                    a.kind.max_tokens()
+                } else {
+                    MAX_TOKENS
+                },
+            ),
+            None => (self.effort.as_str(), MAX_TOKENS),
+        };
         json!({
             "model": self.model,
-            "max_tokens": 16000,
+            "max_tokens": max_tokens,
             "thinking": { "type": "adaptive" },
-            "output_config": { "effort": self.effort },
+            "output_config": { "effort": effort },
             "fallbacks": "default",
             "system": system_prompt,
             "messages": messages,
@@ -137,6 +154,10 @@ impl AiProvider for AnthropicProvider {
     fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> Result<AiReport> {
         let body = self.post(&self.request_body(system, dossier, turns))?;
         parse_response(&body)
+    }
+
+    fn set_analysis(&mut self, analysis: Analysis) {
+        self.analysis = Some(analysis);
     }
 
     fn test_connection(&self) -> Result<String> {

@@ -720,7 +720,7 @@ fn an_unknown_error_is_shown_as_is() {
 /// The model of one kind is typed in the advanced settings and applied at once, like the others.
 #[test]
 fn a_model_typed_for_a_kind_is_applied_and_blank_means_the_provider_model() {
-    let (mut app, _) = settings_app();
+    let (app, _) = settings_app();
     app.settings.write().unwrap().ui_mode = Some(kernelpulse_core::config::UiMode::Advanced);
     let mut harness = common::harness(app);
     show_ai_section(&mut harness);
@@ -732,7 +732,8 @@ fn a_model_typed_for_a_kind_is_applied_and_blank_means_the_provider_model() {
         .type_text("claude-small");
     harness.key_press(eframe::egui::Key::Enter);
     harness.run();
-    let live = |h: &Harness<'static, App>| h.state().settings.read().unwrap().ai_kind_models.clone();
+    let live =
+        |h: &Harness<'static, App>| h.state().settings.read().unwrap().ai_kind_models.clone();
     wait_until(&mut harness, "the model is applied", |h| {
         live(h).get("alert").map(String::as_str) == Some("claude-small")
     });
@@ -750,7 +751,8 @@ fn the_ai_page_says_model_and_effort_of_the_kind() {
     {
         let mut live = app.settings.write().unwrap();
         live.ai_effort = "xhigh".into();
-        live.ai_kind_models.insert("sheet".into(), "claude-mid".into());
+        live.ai_kind_models
+            .insert("sheet".into(), "claude-mid".into());
     }
     let mut harness = common::harness(app);
     harness.run();

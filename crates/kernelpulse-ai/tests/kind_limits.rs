@@ -2,6 +2,7 @@
 //! (no network, no real key).
 
 #[path = "support/mock_server.rs"]
+#[allow(dead_code)]
 mod mock_server;
 
 use std::time::Duration;
@@ -85,7 +86,10 @@ fn the_first_answer_is_limited_by_kind() {
         // What the request already did stays.
         assert_eq!(body["thinking"]["type"], "adaptive");
         assert_eq!(body["fallbacks"], "default");
-        assert_eq!(body["messages"][0]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(
+            body["messages"][0]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
     }
 }
 
@@ -99,7 +103,9 @@ fn a_follow_up_keeps_the_limit_it_had() {
 #[test]
 fn a_provider_told_nothing_behaves_as_before() {
     let server = MockServer::start(vec![Reply::Json(200, claude_ok())]);
-    provider(&server, "xhigh").converse("sys", "ctx", &[]).unwrap();
+    provider(&server, "xhigh")
+        .converse("sys", "ctx", &[])
+        .unwrap();
     let body = sent(&server);
     assert_eq!(body["max_tokens"], 16000);
     assert_eq!(body["output_config"]["effort"], "xhigh");
@@ -131,17 +137,25 @@ fn a_model_set_for_a_kind_replaces_the_provider_model_for_that_kind_only() {
     let alert = factory::for_kind(&s, AnalysisKind::Alert);
     assert_eq!(alert.ai_models[&ProviderKind::ClaudeApi], "claude-small");
     let sheet = factory::for_kind(&s, AnalysisKind::Sheet);
-    assert_eq!(sheet.ai_models[&ProviderKind::ClaudeApi], DEFAULT_CLAUDE_MODEL);
+    assert_eq!(
+        sheet.ai_models[&ProviderKind::ClaudeApi],
+        DEFAULT_CLAUDE_MODEL
+    );
     // A blank entry means the provider's model.
     let blank = with_kind_model(AnalysisKind::Alert, "   ");
     let alert = factory::for_kind(&blank, AnalysisKind::Alert);
-    assert_eq!(alert.ai_models[&ProviderKind::ClaudeApi], DEFAULT_CLAUDE_MODEL);
+    assert_eq!(
+        alert.ai_models[&ProviderKind::ClaudeApi],
+        DEFAULT_CLAUDE_MODEL
+    );
 }
 
 #[test]
 fn the_plan_says_model_and_effort_before_anything_is_sent() {
-    let mut s = Settings::default();
-    s.ai_effort = "xhigh".into();
+    let s = Settings {
+        ai_effort: "xhigh".into(),
+        ..Settings::default()
+    };
     let plan = factory::call_plan(&s, AnalysisKind::Alert);
     assert_eq!(plan.model.as_deref(), Some(DEFAULT_CLAUDE_MODEL));
     assert_eq!(plan.effort, Some("low"));
@@ -152,8 +166,10 @@ fn the_plan_says_model_and_effort_before_anything_is_sent() {
     assert_eq!(plan.effort, Some("high"));
 
     // Gemini and Claude Code have no effort the program can set: the plan says so with `None`.
-    let mut s = Settings::default();
-    s.ai_provider = ProviderKind::GeminiApi;
+    let mut s = Settings {
+        ai_provider: ProviderKind::GeminiApi,
+        ..Settings::default()
+    };
     let plan = factory::call_plan(&s, AnalysisKind::Sheet);
     assert_eq!(plan.model.as_deref(), Some(DEFAULT_GEMINI_MODEL));
     assert_eq!(plan.effort, None);

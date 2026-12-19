@@ -43,6 +43,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "settings.ai_key_unavailable",
         "Le trousseau n'est pas disponible et aucune variable d'environnement ne contient de clé.",
     ),
+    (
+        "settings.ai_kind_model.alert",
+        "Modèle pour expliquer une alerte",
+    ),
+    (
+        "settings.ai_kind_model.report",
+        "Modèle pour le point sur la machine",
+    ),
+    ("settings.ai_kind_model.sheet", "Modèle pour les fiches"),
     ("settings.ai_model", "Modèle"),
     ("settings.ai_provider", "Fournisseur"),
     ("settings.ai_provider.claude_api", "Claude API"),
