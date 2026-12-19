@@ -1139,7 +1139,11 @@ fn nothing_is_saved_by_itself_while_the_file_could_not_be_read() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(journal.lines().is_empty(), "{:?}", journal.lines());
-    assert_eq!(live(&h).language, Some(Lang::Fr), "the choice is still in force");
+    assert_eq!(
+        live(&h).language,
+        Some(Lang::Fr),
+        "the choice is still in force"
+    );
 }
 
 #[test]
@@ -1151,10 +1155,11 @@ fn retrying_adopts_the_file_once_it_can_be_read() {
         ..Settings::default()
     };
     let answer = fixed.clone();
-    h.state_mut().set_settings_reader(Arc::new(move || SettingsRead {
-        settings: answer.clone(),
-        fault: None,
-    }));
+    h.state_mut()
+        .set_settings_reader(Arc::new(move || SettingsRead {
+            settings: answer.clone(),
+            fault: None,
+        }));
     h.get_by_label("Retry").click();
     h.run();
     h.run();
@@ -1213,7 +1218,11 @@ fn a_damaged_file_survives_the_interface_until_the_user_saves() {
         h.run();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read(&path).unwrap(), bytes, "not touched by itself");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "not touched by itself"
+    );
 
     h.get_by_label("Light").click();
     h.run();

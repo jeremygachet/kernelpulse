@@ -755,31 +755,118 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Why `settings.json` could not be used as it is. The file exists: an absent file is no fault,
+/// its defaults are right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsFault {
+    /// The file could not be read (another program holds it, the text is not valid).
+    Unreadable(String),
+    /// The file is not a JSON object of settings.
+    Damaged(String),
+    /// These fields are invalid, the others were kept.
+    Fields(Vec<String>),
+}
+
+impl SettingsFault {
+    /// Whether the retention policy that was read cannot be trusted: it is the default because
+    /// the file could not be read, or because its own `retention` is invalid. What the
+    /// collector deletes depends on it.
+    pub fn retention_unknown(&self) -> bool {
+        match self {
+            Self::Unreadable(_) | Self::Damaged(_) => true,
+            Self::Fields(fields) => fields.iter().any(|f| f == "retention"),
+        }
+    }
+}
+
+impl std::fmt::Display for SettingsFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(why) | Self::Damaged(why) => f.write_str(why),
+            Self::Fields(fields) => write!(f, "invalid fields: {}", fields.join(", ")),
+        }
+    }
+}
+
+/// What reading `settings.json` gave: the settings to use (the defaults for what could not be
+/// read) and what was wrong with the file, if anything.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettingsRead {
+    pub settings: Settings,
+    pub fault: Option<SettingsFault>,
+}
+
+/// The fault of the settings file, shared between the places that must know it.
+pub type SharedFault = std::sync::Arc<std::sync::RwLock<Option<SettingsFault>>>;
+
+/// Reads with `read`, again after `pause` while the retention policy is unknown, up to
+/// `attempts` times: a file held by an antivirus at logon is free a moment later.
+pub fn read_with_retries(
+    read: &dyn Fn() -> SettingsRead,
+    attempts: u32,
+    pause: std::time::Duration,
+    sleep: &dyn Fn(std::time::Duration),
+) -> SettingsRead {
+    let mut result = read();
+    for _ in 1..attempts {
+        if !result
+            .fault
+            .as_ref()
+            .is_some_and(SettingsFault::retention_unknown)
+        {
+            break;
+        }
+        sleep(pause);
+        result = read();
+    }
+    result
+}
+
 impl Settings {
+    /// The settings of the current user; the defaults when they cannot be read (see
+    /// [`Settings::read`]).
     pub fn load() -> Self {
-        config_path()
-            .map(|p| Self::load_from(&p))
-            .unwrap_or_default()
+        Self::read().settings
+    }
+
+    /// Reads the settings of the current user, and says what was wrong with the file.
+    pub fn read() -> SettingsRead {
+        config_path().map_or_else(SettingsRead::default, |p| Self::read_from(&p))
+    }
+
+    /// Reads the settings stored at `path`; the defaults when it holds none.
+    pub fn load_from(path: &Path) -> Self {
+        Self::read_from(path).settings
     }
 
     /// Reads the settings stored at `path`.
     ///
-    /// A missing file gives the defaults. A file that cannot be read as a whole, or in which
-    /// some field is invalid (for instance a value written by a newer version), is copied to
-    /// `<name>.bak` first (the next save would overwrite it), and every valid field is kept:
-    /// only the invalid ones fall back to their default.
-    pub fn load_from(path: &Path) -> Self {
+    /// A missing file gives the defaults and no fault. A file that cannot be read as a whole, or
+    /// in which some field is invalid (for instance a value written by a newer version), is a
+    /// fault, and is copied to `<name>.bak` first (the next save would overwrite it); every
+    /// valid field is kept, only the invalid ones fall back to their default.
+    pub fn read_from(path: &Path) -> SettingsRead {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SettingsRead::default(),
             Err(e) => {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!("cannot read {}: {e}", path.display());
-                }
-                return Self::default();
+                log::warn!("cannot read {}: {e}", path.display());
+                return SettingsRead {
+                    settings: Self::default(),
+                    fault: Some(SettingsFault::Unreadable(format!("{e}"))),
+                };
             }
         };
-        let (settings, intact) = Self::parse_lenient(&String::from_utf8_lossy(&bytes));
-        if !intact {
+        let (settings, fault) = match std::str::from_utf8(&bytes) {
+            Ok(text) => Self::parse_lenient(text),
+            Err(e) => (
+                Self::default(),
+                Some(SettingsFault::Unreadable(format!(
+                    "the text is not valid: {e}"
+                ))),
+            ),
+        };
+        if fault.is_some() {
             let backup = backup_path(path);
             log::warn!(
                 "{} is damaged or has invalid fields, kept as {}",
@@ -790,17 +877,28 @@ impl Settings {
                 log::warn!("cannot write {}: {e}", backup.display());
             }
         }
-        settings
+        SettingsRead { settings, fault }
     }
 
-    /// Parses settings text; the flag is false when something had to be dropped.
-    fn parse_lenient(text: &str) -> (Self, bool) {
+    /// Parses settings text; the fault says what had to be dropped.
+    fn parse_lenient(text: &str) -> (Self, Option<SettingsFault>) {
         if let Ok(settings) = serde_json::from_str::<Settings>(text) {
-            return (settings, true);
+            return (settings, None);
         }
-        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(text) else {
-            return (Self::default(), false);
+        let fields = match serde_json::from_str(text) {
+            Ok(serde_json::Value::Object(fields)) => fields,
+            Ok(_) => {
+                let fault = SettingsFault::Damaged("the file is not a list of settings".into());
+                return (Self::default(), Some(fault));
+            }
+            Err(e) => {
+                return (
+                    Self::default(),
+                    Some(SettingsFault::Damaged(format!("{e}"))),
+                );
+            }
         };
+        let mut dropped = Vec::new();
         let valid: serde_json::Map<String, serde_json::Value> = fields
             .into_iter()
             .filter(|(key, value)| {
@@ -808,12 +906,13 @@ impl Settings {
                 let ok = serde_json::from_value::<SettingsWire>(one.into()).is_ok();
                 if !ok {
                     log::warn!("settings field `{key}` is invalid, using its default");
+                    dropped.push(key.clone());
                 }
                 ok
             })
             .collect();
         let settings = serde_json::from_value(valid.into()).unwrap_or_default();
-        (settings, false)
+        (settings, Some(SettingsFault::Fields(dropped)))
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -825,11 +924,16 @@ impl Settings {
     /// Writes the settings to `path`, creating its directory. The content goes to a temporary
     /// file of the same directory, which then replaces the target in one step: a crash leaves
     /// either the old file or the new one, never a truncated one.
+    ///
+    /// A file that could not be read as it is (see [`Settings::read_from`]) is copied to
+    /// `<name>.bad` first, and nothing is written when it cannot be kept: the settings in
+    /// memory may be the defaults, and the file the only copy of the user's.
     pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
         use std::io::Write;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        keep_unusable_file(path)?;
         let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
         tmp_name.push(format!(".{}.tmp", std::process::id()));
         let tmp = path.with_file_name(tmp_name);
@@ -844,6 +948,39 @@ impl Settings {
         })?;
         Ok(())
     }
+}
+
+/// Copies the file at `path` to `<name>.bad` when it exists and cannot be used as it is. A file
+/// that cannot be read at all cannot be kept either: that is an error, the save must not go on.
+fn keep_unusable_file(path: &Path) -> anyhow::Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => anyhow::bail!(
+            "{} cannot be read, so it is not replaced: {e}",
+            path.display()
+        ),
+    };
+    let intact =
+        std::str::from_utf8(&bytes).is_ok_and(|text| Settings::parse_lenient(text).1.is_none());
+    if intact {
+        return Ok(());
+    }
+    let bad = bad_path(path);
+    std::fs::write(&bad, &bytes).map_err(|e| {
+        anyhow::anyhow!(
+            "{} is damaged and cannot be kept as {}, so it is not replaced: {e}",
+            path.display(),
+            bad.display()
+        )
+    })
+}
+
+/// `settings.json` -> `settings.json.bad`.
+fn bad_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bad");
+    path.with_file_name(name)
 }
 
 /// `settings.json` -> `settings.json.bak`.

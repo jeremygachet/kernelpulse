@@ -3,8 +3,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use kernelpulse_collector::cli::{Parsed, parse};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
@@ -12,7 +12,6 @@ use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env};
 use kernelpulse_core::config::{Settings, SettingsFault, SettingsRead};
-use kernelpulse_core::retention::{Preset, RetentionPolicy};
 use kernelpulse_core::history::store::Store;
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
@@ -21,6 +20,7 @@ use kernelpulse_core::ipc::transport::Endpoint;
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::{Request, Response};
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
+use kernelpulse_core::retention::{Preset, RetentionPolicy};
 use kernelpulse_core::sampler::Clock;
 
 const BASE_WALL: f64 = 1_700_000_000.0;
@@ -780,10 +780,7 @@ fn long_term_file() -> SettingsRead {
 }
 
 /// A collector started while the file was damaged: it runs on the defaults and re-reads `file`.
-fn collector_after_a_bad_read(
-    db: PathBuf,
-    file: &FileState,
-) -> (Collector, RunContext, TestClock) {
+fn collector_after_a_bad_read(db: PathBuf, file: &FileState) -> (Collector, RunContext, TestClock) {
     let file = file.clone();
     let ctx = RunContext::from_read(damaged_file(), Vec::new())
         .with_settings_reader(Arc::new(move || file.lock().unwrap().clone()));
@@ -890,7 +887,10 @@ fn the_purge_follows_the_file_once_it_can_be_read() {
     );
     assert_eq!(*observer.settings_fault.read().unwrap(), None);
     let live = observer.live.read().unwrap();
-    assert_eq!(live.status.store_error, None, "the skipped one is forgotten");
+    assert_eq!(
+        live.status.store_error, None,
+        "the skipped one is forgotten"
+    );
     assert!(live.status.last_maintenance_ts.is_some());
 }
 
