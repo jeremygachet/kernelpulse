@@ -327,12 +327,6 @@ pub(crate) fn when_local(ts: f64, tz: &TimeZone) -> String {
     )
 }
 
-pub(crate) fn when_utc(ts: f64) -> String {
-    jiff::Timestamp::from_second(ts as i64)
-        .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
-}
-
 pub fn build(i: &ContextInput) -> String {
     let p = i.proc_;
     let mut o = String::new();
