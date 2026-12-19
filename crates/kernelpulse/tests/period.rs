@@ -14,9 +14,11 @@ use eframe::egui::{self, Key, Pos2, Rect};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::period::{
-    CurveQuery, Env, Load, MAX_POINTS, Period, Source, Window, drawable, live_samples,
-    overview_range, segments, source, with_holes,
+    CurveQuery, Env, Load, MAX_POINTS, Period, Source, Window, band_labels, drawable,
+    live_samples, overview_range, segments, source, window_text, with_holes,
 };
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
 use kernelpulse_core::history::SystemSample;
@@ -645,4 +647,77 @@ fn the_simple_timeline_reads_its_zoom_in_detail() {
     h.run();
     assert!(h.state().simple.timeline.zoom.is_none());
     assert_eq!(h.state().simple.timeline_range(), Some((NOW - HOUR, NOW)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Daylight saving time
+
+fn paris() -> TimeZone {
+    TimeZone::get("Europe/Paris").expect("the time zone database")
+}
+
+fn utc(text: &str) -> f64 {
+    text.parse::<Timestamp>().unwrap().as_second() as f64
+}
+
+#[test]
+fn the_dates_of_a_window_follow_the_zone_of_each_instant() {
+    // 2023-10-29 01:00 UTC: the clocks of Paris go back from 03:00 to 02:00. A window over the
+    // change has one end in summer time and the other in winter time.
+    let (from, to) = (utc("2023-10-28T12:00:00Z"), utc("2023-10-29T12:00:00Z"));
+    let window = Window {
+        from,
+        to,
+        live: false,
+    };
+    assert_eq!(
+        window_text(&window, &paris()),
+        "28/10 14:00 to 29/10 13:00"
+    );
+    // Spring: 2024-03-31 01:00 UTC, from 02:00 to 03:00.
+    let window = Window {
+        from: utc("2024-03-30T12:00:00Z"),
+        to: utc("2024-03-31T12:00:00Z"),
+        live: false,
+    };
+    assert_eq!(
+        window_text(&window, &paris()),
+        "30/03 13:00 to 31/03 14:00"
+    );
+}
+
+#[test]
+fn the_ends_of_the_band_follow_the_zone_of_each_instant() {
+    let now = utc("2024-01-01T00:00:00Z");
+    // Autumn, a band of two hours over the change: times of the day.
+    let band = (utc("2023-10-29T00:15:00Z"), utc("2023-10-29T01:45:00Z"));
+    assert_eq!(band_labels(band, now, &paris()), ["02:15", "02:45"]);
+    // Spring.
+    let band = (utc("2024-03-31T00:15:00Z"), utc("2024-03-31T01:45:00Z"));
+    assert_eq!(band_labels(band, now, &paris()), ["01:15", "03:45"]);
+    // A band of several days: dates, and the end is "now" when it reaches the present.
+    let band = (utc("2023-10-20T00:00:00Z"), now);
+    assert_eq!(band_labels(band, now, &paris()), ["20/10", "now"]);
+}
+
+#[test]
+fn the_window_shown_across_a_change_is_in_the_zone_of_each_instant() {
+    let (_dir, db) = database(&[(HOUR, 0.0)]);
+    let mut app = advanced(&db);
+    app.simple.zone = paris();
+    // The clock of the fixture (2023-11-14) is in winter time: a fixed offset would show the
+    // summer end of this window one hour late.
+    let env = env(&app, Period::Hour);
+    app.period.set_window(
+        utc("2023-10-28T12:00:00Z"),
+        utc("2023-10-29T12:00:00Z"),
+        &env,
+    );
+    let mut h = common::harness(app);
+    h.run();
+    assert!(
+        h.query_all_by_label_contains("28/10 14:00 to 29/10 13:00")
+            .count()
+            >= 1
+    );
 }
