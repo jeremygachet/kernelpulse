@@ -113,13 +113,20 @@ fn read_table<R: Row>(fill: impl Fn(*mut u32, &mut u32) -> u32) -> Result<Vec<R>
         match fill(ptr, &mut size) {
             NO_ERROR if !buf.is_empty() => return Ok(rows(&buf)),
             ERROR_INSUFFICIENT_BUFFER => {
-                buf = vec![0; (size as usize).div_ceil(4).max(1)];
+                // Room to spare: the table keeps growing while it is read.
+                let wanted = (size as usize).saturating_add(slack(size as usize));
+                buf = vec![0; wanted.div_ceil(4).max(1)];
                 size = (buf.len() * 4) as u32;
             }
             rc => return Err(rc),
         }
     }
     Err(ERROR_INSUFFICIENT_BUFFER)
+}
+
+/// Extra bytes asked beyond the size the system reported: a quarter, and at least a page.
+fn slack(size: usize) -> usize {
+    (size / 4).max(4096)
 }
 
 /// The rows announced by the first word of `buf`, never more than it can hold.

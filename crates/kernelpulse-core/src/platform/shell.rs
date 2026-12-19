@@ -535,8 +535,7 @@ mod tests {
         let first = launch(Path::new("file"), panics).expect("the first launch starts");
         // No answer will come: the job died, and the channel closes.
         assert!(first.recv().is_err());
-        let second =
-            launch(Path::new("file"), succeeds).expect("the next launch is not refused");
+        let second = launch(Path::new("file"), succeeds).expect("the next launch is not refused");
         assert_eq!(second.recv(), Ok(true));
     }
 }
