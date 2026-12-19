@@ -727,7 +727,7 @@ fn a_row_counts_the_instances_that_closing_reaches() {
     let own_pid = std::process::id();
     let mut procs = processes();
     procs.push(proc(own_pid, 1, "kernelpulse"));
-    procs.push(proc(980, own_pid, "helper"));
+    procs.push(proc(own_pid + 1, own_pid, "helper"));
     let snapshot = snapshot_of(procs);
     let rows = build_rows(&snapshot.processes, &snapshot.system, own_pid);
     let own = row(&rows, "kernelpulse");

@@ -9,7 +9,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 
 use super::columns::ColumnId;
-use super::confirm::destructive_button;
+use super::confirm::{destructive_button, own_pid};
 use super::help::{HelpTopic, TableTopic, help_icon};
 use super::live::Shared;
 use super::theme::{self, Level};
@@ -17,8 +17,9 @@ use super::tour::{steps, tour_anchor, tour_anchor_rect};
 use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_rate, usage_level};
 use super::{App, PendingAction, SortKey, Tab, icons};
 use crate::tr;
-use kernelpulse_core::actions::{self, Action, Scope};
+use kernelpulse_core::actions::{self, Action, ProcTarget, Scope, is_own_process};
 use kernelpulse_core::analyzer::Severity;
+use kernelpulse_core::config::Os;
 use kernelpulse_core::model::{GpuUsage, GroupGpu, Pid, ProcInfo, ProcState};
 
 /// How long a priority read stays valid.
@@ -583,6 +584,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
     let mut clicked: Option<Pid> = None;
     let mut ctx_action: Option<PendingAction> = None;
     let mut analyze: Option<Pid> = None;
+    let own_only = own_only_names(&g.snapshot.processes);
 
     // egui_extras stores the widths by column position: keying the state by the shown columns, in
     // order, gives every layout its own widths, so hiding or moving a column does not hand its
@@ -793,7 +795,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                             Scope::Group,
                         ),
                     ] {
-                        if ui.button(label).clicked() {
+                        // KernelPulse's own processes are never stopped: a group made of them
+                        // only has nothing to reach, and says so instead of opening a
+                        // confirmation that fails.
+                        let unavailable = (scope == Scope::Group && own_only.contains(&p.name))
+                            .then(|| tr!("common.protection.reason.own"));
+                        if menu_entry(ui, label, unavailable) {
                             ctx_action = Some(PendingAction::from_proc(p, action, scope));
                             ui.close();
                         }
@@ -1044,6 +1051,11 @@ fn group_row(
         let Some(first) = group.members.first() else {
             return;
         };
+        let unavailable = group
+            .members
+            .iter()
+            .all(|m| is_own_process(&ProcTarget::from_proc(m), Os::current(), own_pid()))
+            .then(|| tr!("common.protection.reason.own"));
         for (text, action) in [
             (
                 tr!("common.menu.terminate_group", name = group.name),
@@ -1054,10 +1066,39 @@ fn group_row(
                 Action::Kill,
             ),
         ] {
-            if ui.button(text).clicked() {
+            if menu_entry(ui, text, unavailable) {
                 *ctx_action = Some(PendingAction::from_proc(first, action, Scope::Group));
                 ui.close();
             }
         }
     });
+}
+
+/// A menu entry that says why it is unavailable instead of opening something that fails.
+fn menu_entry(ui: &mut egui::Ui, label: String, unavailable: Option<&'static str>) -> bool {
+    let button = ui.add_enabled(unavailable.is_none(), egui::Button::new(label));
+    match unavailable {
+        Some(reason) => {
+            button.on_disabled_hover_text(reason);
+            false
+        }
+        None => button.clicked(),
+    }
+}
+
+/// The programs made of KernelPulse's own processes only: their group actions reach nothing.
+fn own_only_names(procs: &[ProcInfo]) -> HashSet<String> {
+    let (os, own) = (Os::current(), own_pid());
+    let mut names: HashSet<&str> = HashSet::new();
+    let mut foreign: HashSet<&str> = HashSet::new();
+    for p in procs {
+        names.insert(&p.name);
+        if !is_own_process(&ProcTarget::from_proc(p), os, own) {
+            foreign.insert(&p.name);
+        }
+    }
+    names
+        .difference(&foreign)
+        .map(|n| (*n).to_string())
+        .collect()
 }

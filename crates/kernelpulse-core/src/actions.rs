@@ -527,7 +527,7 @@ fn tree_members(root: &ProcTarget, procs: &[ProcInfo]) -> Vec<ProcTarget> {
 
 /// Whether `m` is one of KernelPulse's own processes (the interface, or the collector by name):
 /// never stopped from the interface, whatever is typed.
-fn is_own_process(m: &ProcTarget, os: Os, own_pid: Pid) -> bool {
+pub fn is_own_process(m: &ProcTarget, os: Os, own_pid: Pid) -> bool {
     m.pid == own_pid
         || ["kernelpulse", "kernelpulse-collector"].iter().any(|n| {
             same_name(os, n, &m.name)

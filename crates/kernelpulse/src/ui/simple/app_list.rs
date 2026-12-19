@@ -18,7 +18,7 @@ use super::list_layout::{ListColumn, ListLayout};
 use super::preview::{self, Preview};
 use super::row_menu::{self, RowAction};
 use crate::tr;
-use kernelpulse_core::actions::ChildIndex;
+use kernelpulse_core::actions::{ChildIndex, ProcTarget, is_own_process};
 use kernelpulse_core::config::Os;
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::model::{Pid, ProcInfo, SystemStats};
@@ -85,6 +85,8 @@ pub struct AppRow {
     pub total: usize,
     /// `total` minus the instances.
     pub subprocesses: usize,
+    /// Instances that closing the program reaches (`Scope::Group`): KernelPulse's own left out.
+    pub closable: usize,
     pub pids: Vec<Pid>,
     /// PID and start time of each instance: a PID alone can belong to another process by the
     /// time an action reaches it.
@@ -146,10 +148,15 @@ pub fn build_rows(procs: &[ProcInfo], system: &SystemStats, own_pid: u32) -> Vec
             let total = index
                 .group_tree_foreign(name, procs, Os::current(), own_pid)
                 .len();
+            let closable = members
+                .iter()
+                .filter(|p| !is_own_process(&ProcTarget::from_proc(p), Os::current(), own_pid))
+                .count();
             AppRow {
                 name: name.to_string(),
                 instances: members.len(),
                 total,
+                closable,
                 subprocesses: total.saturating_sub(members.len()),
                 pids: members.iter().map(|p| p.pid).collect(),
                 members: members.iter().map(|p| (p.pid, p.start_time)).collect(),
