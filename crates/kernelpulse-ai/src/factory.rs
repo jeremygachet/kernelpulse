@@ -22,6 +22,16 @@ const CLAUDE_TIMEOUTS: Timeouts = Timeouts {
 };
 const CLI_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Longest time a request of `kind` may run. `None`: it stops as soon as it is abandoned
+/// (Claude Code); an HTTP request cannot be interrupted and runs until it ends or times out.
+pub fn request_limit(kind: ProviderKind) -> Option<Duration> {
+    match kind {
+        ProviderKind::ClaudeApi => Some(CLAUDE_TIMEOUTS.global),
+        ProviderKind::GeminiApi => Some(gemini::PRODUCTION_TIMEOUTS.global),
+        ProviderKind::ClaudeCodeCli => None,
+    }
+}
+
 /// Builds the provider selected by `settings.ai_provider`. Keys come from `store`, then from
 /// `env`. `lang` is accepted for the callers' convenience; the answer language is carried by
 /// the system prompt they pass to `converse`.

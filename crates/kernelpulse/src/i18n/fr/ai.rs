@@ -75,7 +75,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.new_analysis", "Nouvelle analyse"),
     (
         "ai.new_analysis_hint",
-        "Relit les mesures actuelles et vide la conversation. Une demande en cours est abandonnée : sa réponse ne sera pas affichée. N'envoie rien.",
+        "Relit les mesures actuelles et vide la conversation. Une demande en cours est abandonnée : sa réponse ne sera pas affichée. Avec un fournisseur par API (Claude, Gemini), elle ne peut pas être interrompue : la prochaine analyse devra peut-être attendre sa fin. N'envoie rien.",
     ),
     (
         "ai.no_cli",
@@ -109,6 +109,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.sent.dossier", "Dossier"),
     ("ai.sent.instructions", "Consignes de KernelPulse"),
     ("ai.sent.question", "Votre question"),
+    ("ai.stopping_previous", "Arrêt de la demande précédente…"),
     ("ai.suggest.close", "Puis-je le fermer sans risque ?"),
     ("ai.suggest.memory", "Pourquoi autant de mémoire ?"),
     ("ai.suggest.startup", "Comment l'empêcher de démarrer ?"),
@@ -127,7 +128,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.view.readable", "Lisible"),
     (
         "ai.waiting_previous",
-        "En attente de la fin de la demande précédente…",
+        "La demande abandonnée ne peut pas être interrompue. Vous pourrez relancer l'analyse à sa fin, dans {minutes} minutes au plus ({seconds} s écoulées).",
     ),
     ("ai.you", "Vous"),
 ];

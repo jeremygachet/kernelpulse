@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, RichText, text::LayoutJob};
 
@@ -220,6 +220,15 @@ struct Running {
     question: Option<String>,
     /// Tells the provider that nobody waits for the answer any more.
     cancel: Arc<AtomicBool>,
+    /// Longest time the request may run, when it cannot be interrupted.
+    limit: Option<Duration>,
+}
+
+/// A request that nobody waits for any more, until its thread ends.
+struct Abandoned {
+    answer: Receiver<anyhow::Result<AiReport>>,
+    started: Instant,
+    limit: Option<Duration>,
 }
 
 pub struct AiUi {
@@ -241,7 +250,7 @@ pub struct AiUi {
     running: Option<Running>,
     /// A request that was abandoned and whose thread has not ended: nothing is sent meanwhile, so
     /// that there is never more than one request at a time.
-    abandoned: Option<Receiver<anyhow::Result<AiReport>>>,
+    abandoned: Option<Abandoned>,
     error: Option<anyhow::Error>,
     /// The question being typed.
     question: String,
@@ -305,7 +314,11 @@ impl AiUi {
         self.sheet = Sheet::default();
         if let Some(running) = self.running.take() {
             running.cancel.store(true, Ordering::SeqCst);
-            self.abandoned = Some(running.answer);
+            self.abandoned = Some(Abandoned {
+                answer: running.answer,
+                started: running.started,
+                limit: running.limit,
+            });
         }
         self.error = None;
         self.question.clear();
@@ -506,8 +519,8 @@ impl AiUi {
                 Err(TryRecvError::Disconnected) => self.set_dossier(None),
             }
         }
-        if let Some(rx) = &self.abandoned
-            && !matches!(rx.try_recv(), Err(TryRecvError::Empty))
+        if let Some(old) = &self.abandoned
+            && !matches!(old.answer.try_recv(), Err(TryRecvError::Empty))
         {
             self.abandoned = None;
         }
@@ -634,6 +647,7 @@ impl AiUi {
         let (backend, settings, ctx) = (self.backend.clone(), settings.clone(), ctx.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         let abandoned = cancel.clone();
+        let limit = factory::request_limit(settings.ai_provider);
         std::thread::spawn(move || {
             let r = backend.build_provider(&settings, lang).and_then(|mut p| {
                 p.set_cancel(abandoned.clone());
@@ -649,6 +663,7 @@ impl AiUi {
             started: Instant::now(),
             question,
             cancel,
+            limit,
         });
         self.question.clear();
         self.error = None;
@@ -861,6 +876,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if !alive && ai.dossier.is_some() {
             ui.label(RichText::new(tr!("ai.ended")).weak());
         }
+        // Why nothing can be sent while an abandoned request runs.
+        let wait = ai.abandoned.as_ref().map(|old| match old.limit {
+            Some(limit) => tr!(
+                "ai.waiting_previous",
+                minutes = limit.as_secs() / 60,
+                seconds = old.started.elapsed().as_secs()
+            ),
+            None => tr!("ai.stopping_previous"),
+        });
         ui.horizontal(|ui| {
             if ai.answers.is_empty() {
                 let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
@@ -869,7 +893,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .fill(t.accent);
                 send |= ui
                     .add_enabled(can_send, button)
-                    .on_disabled_hover_text(tr!("ai.send_disabled"))
+                    .on_disabled_hover_text(wait.clone().unwrap_or_else(|| tr!("ai.send_disabled")))
                     .clicked();
             }
             let again = if ai.started() {
@@ -889,9 +913,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 send = false;
                 ui.ctx().request_repaint();
             }
-            if ai.abandoned.is_some() {
+            if let Some(wait) = &wait {
                 ui.spinner();
-                ui.label(tr!("ai.waiting_previous"));
+                ui.label(wait);
             }
             if ai.preparing.is_some() {
                 ui.spinner();

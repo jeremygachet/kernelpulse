@@ -69,7 +69,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.new_analysis", "New analysis"),
     (
         "ai.new_analysis_hint",
-        "Reads the current figures again and empties the conversation. A request in progress is abandoned: its answer will not be shown. Sends nothing.",
+        "Reads the current figures again and empties the conversation. A request in progress is abandoned: its answer will not be shown. With an API provider (Claude, Gemini) it cannot be interrupted, so the next analysis may have to wait for it to end. Sends nothing.",
     ),
     (
         "ai.no_cli",
@@ -103,6 +103,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.sent.dossier", "Dossier"),
     ("ai.sent.instructions", "Instructions of KernelPulse"),
     ("ai.sent.question", "Your question"),
+    ("ai.stopping_previous", "Stopping the previous request…"),
     ("ai.suggest.close", "Can I close it safely?"),
     ("ai.suggest.memory", "Why so much memory?"),
     ("ai.suggest.startup", "How do I keep it from starting?"),
@@ -118,7 +119,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.view.readable", "Readable"),
     (
         "ai.waiting_previous",
-        "Waiting for the previous request to end…",
+        "The abandoned request cannot be interrupted. You can analyze again when it ends, in {minutes} minutes at most ({seconds} s so far).",
     ),
     ("ai.you", "You"),
 ];

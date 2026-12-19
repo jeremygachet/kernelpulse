@@ -163,7 +163,8 @@ pub enum Block {
 }
 
 /// Splits an AI answer into blocks. It is untrusted text: it is cleaned first ([`clean_answer`]),
-/// and links and images have no block: they stay plain text.
+/// and links and images have no block: they stay plain text. A code block keeps its tabs; elsewhere
+/// a tab is one space.
 pub fn markdown_blocks(text: &str) -> Vec<Block> {
     let clean = clean_answer(text);
     let mut blocks = Vec::new();
@@ -171,6 +172,7 @@ pub fn markdown_blocks(text: &str) -> Vec<Block> {
     let mut levels: Vec<usize> = Vec::new();
     let mut lines = clean.lines();
     while let Some(line) = lines.next() {
+        let line = &line.replace('\t', " ");
         let body = line.trim_start();
         // In characters: a space may take several bytes.
         let indent = line.chars().take_while(|c| c.is_whitespace()).count();
@@ -364,6 +366,8 @@ fn code_block(ui: &mut egui::Ui, code: &str) {
             {
                 ui.ctx().copy_text(code.to_string());
             }
-            ui.add(egui::Label::new(RichText::new(code).monospace()).wrap());
+            // A tab has no width of its own in a label; the copy keeps it.
+            let shown = code.replace('\t', "    ");
+            ui.add(egui::Label::new(RichText::new(shown).monospace()).wrap());
         });
 }

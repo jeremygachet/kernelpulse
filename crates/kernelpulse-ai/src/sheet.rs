@@ -89,11 +89,18 @@ impl Sheet {
 }
 
 /// The text of an answer as it may be shown and copied: hidden characters (bidirectional controls
-/// could show another command than the one copied) become spaces; only line breaks stay.
+/// could show another command than the one copied) become spaces; only line breaks and tabs
+/// (a Makefile, tab-separated text) stay.
 pub fn clean_answer(text: &str) -> String {
     text.chars()
         .filter(|c| *c != '\r')
-        .map(|c| if c != '\n' && is_hidden(c) { ' ' } else { c })
+        .map(|c| {
+            if !matches!(c, '\n' | '\t') && is_hidden(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
