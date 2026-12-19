@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, Pos2, Rect};
 use egui_kittest::Harness;
@@ -16,7 +16,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use kernelpulse::ui::period::{
-    CurveQuery, Env, Load, MAX_POINTS, Period, Source, Window, band_labels, drawable, live_samples,
+    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Source, Window, band_labels, drawable, live_samples,
     overview_range, segments, source, window_text, with_holes,
 };
 use kernelpulse::ui::{App, Tab};
@@ -714,4 +714,98 @@ fn the_window_shown_across_a_change_is_in_the_zone_of_each_instant() {
             .count()
             >= 1
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading while the window is dragged
+
+/// A reading that has answered for `key`, so that the next one is for another window.
+fn answered(app: &mut App, key: &kernelpulse::ui::period::LoadKey) -> Load<()> {
+    app.period.read_inline = true;
+    let env = env(app, Period::Hour);
+    let mut load = Load::default();
+    load.start(&egui::Context::default(), &env, key.clone(), |_| Ok(()));
+    assert_eq!(load.poll(), Some(Ok(())));
+    load
+}
+
+#[test]
+fn a_window_that_keeps_changing_is_read_once_it_holds_still() {
+    let (_dir, db) = database(&[(HOUR, 0.0)]);
+    let mut app = advanced(&db);
+    let key = |end: i64| (HOUR as i64 * 1000, Some(end), String::new());
+    let mut load = answered(&mut app, &key(0));
+    let (t0, never) = (Instant::now(), Duration::from_secs(3_600));
+    let ms = |n: u64| t0 + Duration::from_millis(n);
+
+    // The key of the last reading is not read again before `every`.
+    assert!(!load.is_due_at(ms(0), &key(0), never, SETTLE));
+    // Another one waits until it has not changed for `SETTLE`.
+    assert!(!load.is_due_at(ms(0), &key(1), never, SETTLE));
+    assert!(!load.is_due_at(ms(100), &key(1), never, SETTLE));
+    // Changed again at 200 ms: the wait starts over.
+    assert!(!load.is_due_at(ms(200), &key(2), never, SETTLE));
+    assert!(!load.is_due_at(ms(200) + SETTLE - Duration::from_millis(1), &key(2), never, SETTLE));
+    assert!(load.is_due_at(ms(200) + SETTLE, &key(2), never, SETTLE));
+}
+
+#[test]
+fn a_window_is_read_at_once_when_nothing_is_dragged_and_for_the_first_time() {
+    let (_dir, db) = database(&[(HOUR, 0.0)]);
+    let mut app = advanced(&db);
+    let key = |end: i64| (HOUR as i64 * 1000, Some(end), String::new());
+    let t0 = Instant::now();
+    // Nothing was read yet: no wait, even with the delay of a drag.
+    let mut load = Load::<()>::default();
+    assert!(load.is_due_at(t0, &key(1), Duration::MAX, SETTLE));
+    // A click, a key or the list change the window in one step: no delay.
+    let mut load = answered(&mut app, &key(0));
+    assert!(load.is_due_at(t0, &key(1), Duration::MAX, Duration::ZERO));
+    // The refresh button reads again whatever the key.
+    load.again();
+    assert!(load.is_due_at(t0, &key(0), Duration::MAX, SETTLE));
+}
+
+#[test]
+fn only_one_reading_runs_at_a_time_whatever_the_key() {
+    let (_dir, db) = database(&[(HOUR, 0.0)]);
+    let mut app = advanced(&db);
+    app.period.read_inline = false;
+    let env = env(&app, Period::Hour);
+    let key = |end: i64| (HOUR as i64 * 1000, Some(end), String::new());
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let mut load = Load::default();
+    load.start(&egui::Context::default(), &env, key(0), move |_| {
+        let _ = wait.recv();
+        Ok(())
+    });
+    let later = Instant::now() + Duration::from_secs(60);
+    for end in 0..4 {
+        assert!(!load.is_due_at(later, &key(end), Duration::ZERO, Duration::ZERO));
+    }
+    release.send(()).unwrap();
+}
+
+#[test]
+fn the_readings_wait_while_the_window_is_held_by_the_mouse() {
+    let (_dir, db) = database(&[(DAY, 0.0)]);
+    let mut app = advanced(&db);
+    app.period.choose(Period::ThreeHours);
+    let mut h = common::harness(app);
+    h.run();
+    assert_eq!(env(h.state(), Period::Hour).settle, Duration::ZERO);
+    let rect = band_rect(&h);
+    let (from, to) = (at(rect, 0.94), at(rect, 0.44));
+    h.hover_at(from);
+    h.run();
+    h.drag_at(from);
+    h.run();
+    h.hover_at(from.lerp(to, 0.5));
+    h.run();
+    assert_eq!(env(h.state(), Period::Hour).settle, SETTLE, "while dragging");
+    h.hover_at(to);
+    h.run();
+    h.drop_at(to);
+    h.run();
+    assert_eq!(env(h.state(), Period::Hour).settle, Duration::ZERO, "dropped");
 }
