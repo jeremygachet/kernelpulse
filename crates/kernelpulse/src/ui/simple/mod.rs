@@ -5,6 +5,7 @@
 pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
+pub mod file_details;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,8 +23,9 @@ use super::tour::{steps, tour_anchor_rect};
 use super::{App, PendingAction, Tab};
 use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
-use app_card::CardAction;
+use app_card::{CardAction, CardFacts, CardMeasures};
 use app_list::{AppRow, ROW_HEIGHT, build_rows};
+use file_details::{FileCache, FileInfoProvider, FileState, NoFiles};
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
@@ -236,6 +238,11 @@ pub struct SimpleUi {
     loaded_at: Option<Instant>,
     store: Option<Store>,
     identities: IdentityCache,
+    /// The facts about the file of the program whose card is open.
+    files: FileCache,
+    /// The measures of the open card, with the program and the collector cycle they are for: the
+    /// access records are searched once per cycle, not once per frame.
+    measures: Option<(String, u64, CardMeasures)>,
     /// "Ignore in future" clicked on an alert whose program is not identified yet: the rule is
     /// bound to the identity, so it is added once the lookup has landed.
     pending_ignore: Option<(PathBuf, kernelpulse_core::analyzer::AnomalyKind)>,
@@ -260,6 +267,8 @@ impl SimpleUi {
             loaded_at: None,
             store: None,
             identities: IdentityCache::new(Arc::new(PlainIdentity)),
+            files: FileCache::new(Arc::new(NoFiles)),
+            measures: None,
             pending_ignore: None,
             utc_offset_secs: timeline::local_utc_offset_secs(),
             identity_lookup_inline: false,
@@ -294,6 +303,24 @@ impl SimpleUi {
     /// Replaces where the identities come from; the ones looked up so far are forgotten.
     pub fn set_identity_provider(&mut self, provider: Arc<dyn IdentityProvider>) {
         self.identities.set_provider(provider);
+    }
+
+    /// The measures of the card of `row`, recomputed when the cycle or the program changed.
+    fn measures_for(&mut self, snapshot: &Snapshot, row: &AppRow) -> CardMeasures {
+        let cycle = snapshot.system.ts.to_bits();
+        match &self.measures {
+            Some((name, at, measures)) if *name == row.name && *at == cycle => measures.clone(),
+            _ => {
+                let measures = CardMeasures::new(snapshot, row);
+                self.measures = Some((row.name.clone(), cycle, measures.clone()));
+                measures
+            }
+        }
+    }
+
+    /// Replaces where the facts about a program's file come from; what was read is forgotten.
+    pub fn set_file_info_provider(&mut self, provider: Arc<dyn FileInfoProvider>) {
+        self.files.set_provider(provider);
     }
 
     /// The identity to show for a program (see [`IdentityCache::display`]).
@@ -370,9 +397,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total, mode) = {
+    let (rows, anomalies, now, mem_total, mode, measures) = {
         let Ok(g) = shared.lock() else { return };
         let rows = app.simple.rows_for(&g.snapshot);
+        let selected_row = app
+            .simple
+            .selected
+            .as_ref()
+            .and_then(|name| rows.iter().find(|r| &r.name == name));
+        let measures = selected_row.map(|row| app.simple.measures_for(&g.snapshot, row));
         let mut anomalies: Vec<_> = g
             .analyzer
             .active
@@ -399,6 +432,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
             g.mode,
+            measures,
         )
     };
     app.simple.refresh_timeline(&app.db_path, now, mem_total);
@@ -434,12 +468,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .resizable(true)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if let Some(row) = selected_row {
+                if let (Some(row), Some(measures)) = (selected_row, &measures) {
                     let identity =
                         app.simple
                             .identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
+                    let inline = app.simple.identity_lookup_inline;
+                    let file = match row.exe.as_deref() {
+                        Some(exe) => app.simple.files.info(ui.ctx(), inline, exe),
+                        None => FileState::Loading,
+                    };
+                    let launch_failed = row
+                        .exe
+                        .as_deref()
+                        .is_some_and(|exe| app.simple.files.launch_failed(ui.ctx(), exe));
+                    let sources = app.simple.files.access_sources(ui.ctx(), inline);
+                    let facts = CardFacts {
+                        measures,
+                        file: &file,
+                        sources,
+                        launch_failed,
+                        can_show_properties: app.simple.files.provider().has_properties(),
+                    };
                     card_action =
-                        app_card::show(ui, row, &identity, lang).map(|a| (a, row.clone()));
+                        app_card::show(ui, row, &identity, lang, &facts).map(|a| (a, row.clone()));
                     ui.separator();
                 }
                 let feed = ui.scope(|ui| alerts_feed::show(ui, &alerts));
@@ -601,6 +652,14 @@ fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {
             app.ai.target = Some(row.rep_pid);
             app.ai.reset_for_target();
             app.tab = Tab::Ai;
+        }
+        CardAction::OpenLocation | CardAction::Properties => {
+            let Some(exe) = row.exe.as_deref().map(Path::new) else {
+                return;
+            };
+            app.simple
+                .files
+                .launch(&exe.to_string_lossy(), action == CardAction::Properties);
         }
     }
 }

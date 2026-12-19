@@ -1,6 +1,7 @@
 //! Which metrics are available on this machine, and why not when they are not.
 
 use super::{CapStatus, Capability};
+use crate::access::{AccessSources, Source};
 use crate::config::Os;
 use crate::gpu_usage::GpuSource;
 
@@ -11,6 +12,10 @@ pub const METRIC_KEYS: &[&str] = &[
     "sensors.temperature",
     "gpu.usage",
     "collector.history",
+    "net.connections",
+    "access.camera",
+    "access.microphone",
+    "access.location",
 ];
 
 /// Stable reason keys, the sources of the GPU figures included. Translated by the interface.
@@ -26,6 +31,12 @@ pub const REASON_KEYS: &[&str] = &[
     "gpu_drm_clients_own",
     "gpu_busy_percent",
     "collector_not_running",
+    "no_access_records",
+    "no_device_detected",
+    "through_sound_server",
+    "through_video_devices",
+    "some_apps_unmatched",
+    "records_partly_refused",
 ];
 
 /// What the platform offers right now; injectable so the logic is testable on any OS.
@@ -40,6 +51,7 @@ pub struct PlatformEnv {
     /// Where its figures come from (`gpu_usage::detect_source`).
     pub gpu_source: Option<GpuSource>,
     pub collector_running: bool,
+    pub access: AccessSources,
 }
 
 fn cap(metric: &str, reason: Option<&str>) -> Capability {
@@ -72,6 +84,17 @@ fn gpu_cap(env: &PlatformEnv) -> Capability {
     }
 }
 
+fn source_cap(metric: &str, source: Source) -> Capability {
+    match source {
+        Source::Complete => cap(metric, None),
+        Source::Limited(reason) => Capability {
+            status: CapStatus::Partial,
+            ..cap(metric, Some(reason))
+        },
+        Source::Missing(reason) => cap(metric, Some(reason)),
+    }
+}
+
 /// Availability of every metric in `METRIC_KEYS`, in that order.
 pub fn capabilities(env: &PlatformEnv) -> Vec<Capability> {
     let cpu = (env.os == Os::Windows).then_some("not_supported_on_os");
@@ -88,5 +111,9 @@ pub fn capabilities(env: &PlatformEnv) -> Vec<Capability> {
         cap("sensors.temperature", sensors),
         gpu_cap(env),
         cap("collector.history", collector),
+        source_cap("net.connections", env.access.connections),
+        source_cap("access.camera", env.access.camera),
+        source_cap("access.microphone", env.access.microphone),
+        source_cap("access.location", env.access.location),
     ]
 }

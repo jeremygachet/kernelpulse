@@ -38,8 +38,9 @@ libc.workspace = true
 # `platform::session_end`. `Win32_System_Performance` is for the GPU counters,
 # `Win32_System_Registry` for the camera / microphone / location records and the installed
 # programs entry, the two network features for the connection tables.
-# `Wdk_Graphics_Direct3D` tells the software graphics adapter from a GPU.
-windows-sys = { workspace = true, features = ["Win32_Security_Cryptography_Sip", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Registry", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Wdk_Graphics_Direct3D"] }
+# `Wdk_Graphics_Direct3D` tells the software graphics adapter from a GPU, `Win32_System_Com` is for
+# the shell launches of the detail sheet.
+windows-sys = { workspace = true, features = ["Wdk_Graphics_Direct3D", "Win32_Security_Cryptography_Sip", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Registry", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
 proptest.workspace = true
