@@ -78,7 +78,7 @@ impl PendingRow {
             Self::Processes { rows, .. } => {
                 OVERHEAD + rows.iter().map(process_row_bytes).sum::<usize>()
             }
-            Self::Event(e) => OVERHEAD + e.name.len() + e.cmd.len(),
+            Self::Event(e) => OVERHEAD + e.name.len() + e.cmd.len() + e.parent.len(),
             Self::Anomaly(a) => OVERHEAD + a.name.len() + a.message.len(),
         }
     }

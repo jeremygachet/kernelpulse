@@ -783,10 +783,15 @@ fn subject_label(subject: &AiSubject, name: &str) -> String {
 /// needs the history and the live data; the others start from their own header.
 fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) -> Option<Dossier> {
     let system_dossier = |name: String, build: &dyn Fn(&SystemStats) -> String| {
-        let g = shared.lock().ok()?;
+        // The lock is held only to copy the system figures: the builders of the later tasks read
+        // the history, and a slow build must never stall the frame that shares this lock.
+        let system = {
+            let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.snapshot.system.clone()
+        };
         Some(Dossier {
             name,
-            text: build(&g.snapshot.system),
+            text: build(&system),
         })
     };
     match subject {
