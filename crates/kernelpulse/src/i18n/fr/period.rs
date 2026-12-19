@@ -23,6 +23,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("period.per_hour", "moyennes par heure"),
     ("period.per_minute", "moyennes par minute"),
+    (
+        "period.read_error",
+        "Impossible de lire l'historique : {error}",
+    ),
+    ("period.reading", "Lecture de l'historique…"),
     ("period.thirty_days", "30 jours"),
     ("period.three_days", "3 jours"),
     ("period.three_hours", "3 h"),

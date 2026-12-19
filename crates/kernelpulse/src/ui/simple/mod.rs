@@ -19,7 +19,9 @@ use eframe::egui;
 use super::collector_start::StartAdvice;
 use super::help::{GeneralTopic, HelpTopic, SimpleTopic, help_icon};
 use super::live::SourceMode;
-use super::period::{self, CurveQuery, Env, Load, LoadKey, Period, PeriodUi, TopAppLookup, Window};
+use super::period::{
+    self, CurveQuery, Env, Load, LoadKey, Period, PeriodUi, Shown, TopAppLookup, Window,
+};
 use super::theme::Level;
 use super::timeline::{self, TimelineData, TimelineEnv, TimelineState};
 use super::tour::{steps, tour_anchor_rect};
@@ -234,6 +236,8 @@ pub struct SimpleUi {
     pub timeline: TimelineState,
     data: TimelineData,
     curves: Load<TimelineData>,
+    /// What `data` stands for: it is only drawn while it is for the window shown.
+    curves_shown: Shown,
     /// The window `timeline` was zoomed in and selected on (see [`Window::key`]).
     window: Option<LoadKey>,
     top_app: TopAppLookup,
@@ -265,6 +269,7 @@ impl SimpleUi {
             timeline: TimelineState::default(),
             data: TimelineData::default(),
             curves: Load::default(),
+            curves_shown: Shown::Fresh,
             window: None,
             top_app: TopAppLookup::default(),
             identities: IdentityCache::new(Arc::new(PlainIdentity)),
@@ -382,6 +387,11 @@ impl SimpleUi {
             Some(Ok(data)) => self.data = data,
             Some(Err(e)) => log::warn!("cannot read the history: {e}"),
             None => {}
+        }
+        // What was read for another window, or not at all, is not drawn under this one.
+        self.curves_shown = self.curves.shown(&period.key(&part));
+        if self.curves_shown != Shown::Fresh {
+            self.data.curves = Default::default();
         }
         self.data.range = window.range();
     }
@@ -544,6 +554,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if on_title_line.unwrap_or_else(|| app.period.show(ui, &env, &live)) {
             app.tab = Tab::Settings;
         }
+        app.period.note(ui, &simple.curves_shown);
         if app.period.nothing_recorded() && !matches!(mode, SourceMode::Collector) {
             empty_history(ui, advice);
         }

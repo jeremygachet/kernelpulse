@@ -156,6 +156,22 @@ pub fn refresh_every(span: f64) -> Duration {
 /// present), in milliseconds, and what else the answer depends on.
 pub type LoadKey = (i64, Option<i64>, String);
 
+/// Whether two keys are for the same window: what else the answer depends on does not count.
+fn same_window(a: &LoadKey, b: &LoadKey) -> bool {
+    a.0 == b.0 && a.1 == b.1
+}
+
+/// What a view has to show of a reading, for the window it displays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shown {
+    /// The last answer is for this window.
+    Fresh,
+    /// Nothing was read for this window yet: what was read before is not drawn under it.
+    Reading,
+    /// The reading of this window failed, for this reason.
+    Failed(String),
+}
+
 /// The displayed window (Unix seconds).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Window {
@@ -449,6 +465,8 @@ pub struct Load<T> {
     waiting: Option<(LoadKey, Instant)>,
     /// How long until the key waited for has held still long enough.
     wake: Option<Duration>,
+    /// The key of the last answer, and why it failed if it did.
+    answered: Option<(LoadKey, Option<String>)>,
 }
 
 impl<T> Default for Load<T> {
@@ -459,6 +477,7 @@ impl<T> Default for Load<T> {
             rx: None,
             waiting: None,
             wake: None,
+            answered: None,
         }
     }
 }
@@ -516,6 +535,17 @@ impl<T: Send + 'static> Load<T> {
         left.is_zero()
     }
 
+    /// What to show of this reading for the window `key` stands for.
+    pub fn shown(&self, key: &LoadKey) -> Shown {
+        match &self.answered {
+            Some((answered, failure)) if same_window(answered, key) => match failure {
+                Some(why) => Shown::Failed(why.clone()),
+                None => Shown::Fresh,
+            },
+            _ => Shown::Reading,
+        }
+    }
+
     /// Makes the next [`Load::is_due`] true, once the reading under way is over.
     pub fn again(&mut self) {
         self.key = None;
@@ -560,6 +590,9 @@ impl<T: Send + 'static> Load<T> {
             Err(TryRecvError::Disconnected) => Err("the reading thread stopped".to_string()),
         };
         self.rx = None;
+        if let Some(key) = &self.key {
+            self.answered = Some((key.clone(), answer.as_ref().err().cloned()));
+        }
         Some(answer)
     }
 }
@@ -791,9 +824,12 @@ pub struct PeriodUi {
     /// `None` until the history was read once.
     overview: Option<Overview>,
     overview_load: Load<Overview>,
+    /// Why the history could not be read for the band, if so.
+    overview_error: Option<String>,
     /// CPU and memory curves of the Processes tab.
     curves: [Vec<[f64; 2]>; 2],
     curves_load: Load<[Vec<[f64; 2]>; 2]>,
+    curves_shown: Shown,
     /// The waiting rows, for the simple mode and the Processes tab (the History tab asks for its
     /// own, more often).
     pending: PendingPoll,
@@ -815,8 +851,10 @@ impl Default for PeriodUi {
             drag: None,
             overview: None,
             overview_load: Load::default(),
+            overview_error: None,
             curves: Default::default(),
             curves_load: Load::default(),
+            curves_shown: Shown::Fresh,
             pending: PendingPoll::new(Duration::from_secs(30)),
             pending_found: 0,
             controls_width: None,
@@ -945,6 +983,7 @@ impl PeriodUi {
         if query.source == Source::Memory || env.now <= 0.0 {
             self.curves = query.system(None).unwrap_or_default();
             self.curves_load = Load::default();
+            self.curves_shown = Shown::Fresh;
             return &self.curves;
         }
         let key = self.key(&window);
@@ -953,19 +992,53 @@ impl PeriodUi {
             .is_due(ctx, env, &key, refresh_every(window.span()))
         {
             self.curves_load
-                .start(ctx, env, key, move |store| query.system(store));
+                .start(ctx, env, key.clone(), move |store| query.system(store));
         }
         match self.curves_load.poll() {
             Some(Ok(curves)) => self.curves = curves,
             Some(Err(e)) => log::warn!("cannot read the history: {e}"),
             None => {}
         }
+        // What was read for another window, or not at all, is not drawn under this one.
+        self.curves_shown = self.curves_load.shown(&key);
+        if self.curves_shown != Shown::Fresh {
+            self.curves = Default::default();
+        }
         &self.curves
+    }
+
+    /// What the curves of [`PeriodUi::system_curves`] stand for.
+    pub fn curves_shown(&self) -> &Shown {
+        &self.curves_shown
+    }
+
+    /// A line under the controls when the view `own` stands for is not read yet, or when the
+    /// history could not be read (for it or for the band).
+    pub fn note(&self, ui: &mut egui::Ui, own: &Shown) {
+        let failure = match own {
+            Shown::Failed(why) => Some(why),
+            _ => self.overview_error.as_ref(),
+        };
+        if let Some(why) = failure {
+            let crit = theme::current(ui.ctx()).crit;
+            let text = format!(
+                "{} {}",
+                theme::Level::Crit.icon(),
+                tr!("period.read_error", error = why)
+            );
+            ui.label(RichText::new(text).small().color(crit));
+        } else if *own == Shown::Reading {
+            ui.label(RichText::new(tr!("period.reading")).small().weak());
+        }
     }
 
     /// No measure was ever recorded, as far as is known. False while the first reading is under
     /// way: the answer comes at once, and a message about a missing history would only flash.
     pub fn nothing_recorded(&self) -> bool {
+        if self.overview_error.is_some() {
+            // Not that nothing is recorded: it cannot be read.
+            return false;
+        }
         match &self.overview {
             Some(overview) => overview.oldest.is_none(),
             None => self.overview_load.rx.is_none(),
@@ -1017,8 +1090,14 @@ impl PeriodUi {
             });
         }
         match self.overview_load.poll() {
-            Some(Ok(overview)) => self.overview = Some(overview),
-            Some(Err(e)) => log::warn!("cannot read the history: {e}"),
+            Some(Ok(overview)) => {
+                self.overview = Some(overview);
+                self.overview_error = None;
+            }
+            Some(Err(e)) => {
+                log::warn!("cannot read the history: {e}");
+                self.overview_error = Some(e);
+            }
             None => {}
         }
     }

@@ -122,6 +122,7 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared, period: &mut PeriodUi, env: &Env
     let [cpu, mem] = period.system_curves(ui.ctx(), env, &live);
     let cpu = period::relative_to(cpu, now);
     let mem = period::relative_to(mem, now);
+    period.note(ui, &period.curves_shown().clone());
     let mut series = vec![
         (tr!("process.plot.cpu"), cpu, Series::Cpu),
         (tr!("process.plot.memory"), mem, Series::Memory),

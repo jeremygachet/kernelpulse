@@ -16,8 +16,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use kernelpulse::ui::period::{
-    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Shown, Source, Window, band_labels, drawable,
-    live_samples, overview_range, segments, source, window_text, with_holes,
+    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Shown, Source, Window, band_labels,
+    drawable, live_samples, overview_range, segments, source, window_text, with_holes,
 };
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};

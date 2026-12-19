@@ -22,7 +22,7 @@ use egui_extras::{Column, TableBuilder};
 use super::collector_start::StartAdvice;
 use super::help::next_step::{ErrorKind, next_step};
 use super::help::{GeneralTopic, HelpTopic, SettingsTopic, help_icon};
-use super::period::{self, CurveQuery, Env, Load, PendingPoll, Period, Window, window_plot};
+use super::period::{self, CurveQuery, Env, Load, PendingPoll, Period, Shown, Window, window_plot};
 use super::simple::AUTOSTART_COMMAND;
 use super::theme::{self, Level, Series};
 use super::tour::{steps, tour_anchor};
@@ -60,10 +60,12 @@ struct Lists {
 pub struct HistoryUi {
     plots: Plots,
     plots_load: Load<Plots>,
+    plots_shown: Shown,
     /// Why the last reading of the curves failed. Every reading tries again.
     plots_error: Option<String>,
     lists: Lists,
     lists_load: Load<Lists>,
+    lists_shown: Shown,
     /// Why the last reading of the lists failed.
     lists_error: Option<String>,
     selected_program: Option<String>,
@@ -84,9 +86,11 @@ impl Default for HistoryUi {
         Self {
             plots: Plots::default(),
             plots_load: Load::default(),
+            plots_shown: Shown::Fresh,
             plots_error: None,
             lists: Lists::default(),
             lists_load: Load::default(),
+            lists_shown: Shown::Fresh,
             lists_error: None,
             selected_program: None,
             sub: SubTab::Consumers,
@@ -155,6 +159,15 @@ impl HistoryUi {
         }
         if let Some(answer) = self.lists_load.poll() {
             (self.lists, self.lists_error) = value_or_reason(answer);
+        }
+        // What was read for another window is not shown under this one.
+        self.plots_shown = self.plots_load.shown(&window.key(""));
+        if self.plots_shown != Shown::Fresh {
+            self.plots = Plots::default();
+        }
+        self.lists_shown = self.lists_load.shown(&window.key(""));
+        if self.lists_shown != Shown::Fresh {
+            self.lists = Lists::default();
         }
     }
 }
@@ -298,6 +311,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if app.period.show(ui, &env, &live) {
             app.tab = Tab::Settings;
         }
+        let reading = [&h.plots_shown, &h.lists_shown].contains(&&Shown::Reading);
+        app.period.note(
+            ui,
+            if reading {
+                &Shown::Reading
+            } else {
+                &Shown::Fresh
+            },
+        );
         pending_notes(ui, h.pending.answer.as_ref());
         if h.is_empty() && app.period.nothing_recorded() {
             empty_history(ui, advice);
