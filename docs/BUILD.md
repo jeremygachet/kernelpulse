@@ -283,7 +283,7 @@ programs. Check with the real ones:
 - [ ] Priority change: in the details panel of a process, set the priority slider (a Unix `nice` value from -20 to 19) and click Apply. The message “Priority of <pid> set to <value>” appears and the priority class shown in Task Manager changes (<= -15 High, -14 to -1 Above normal, 0 Normal, 1 to 14 Below normal, above that Idle).
 - [ ] **R7**: closing `lsass.exe` asks to type the process name; cancel, do not confirm.
 - [ ] Desktop notifications appear for a detected problem. **CR20** (known, skipped): the toast sender label shows “Windows PowerShell” instead of KernelPulse because no application identifier (AUMID) is registered; record what you see, it is not a blocker.
-- [ ] Timeline: the inactivity band (hatched, “user away”) is drawn correctly.
+- [ ] Timeline: the CPU, memory and disk panels are drawn; the Network panel says “No data recorded” and no inactivity band is drawn (neither is recorded yet).
 - [ ] Full diagnostic: the Diagnostic tab (Advanced mode) shows the system state and the collector warnings, says when it was read, and **Read again** and **Copy the diagnostic report** work. The temperatures say that Windows gives them to administrators only.
 - [ ] Settings: moving a slider or leaving a field applies and saves at once (no Save button); making the settings file read-only shows “Your changes are not saved yet.” with **Retry**; shortening a retention duration asks for a confirmation.
 - [ ] Displayed period: the period list is shared by the simple mode, the Processes tab and the History tab; a period longer than the retention is greyed with its reason; the overview strip moves and resizes the window with the mouse and the keyboard; the labels follow the Windows time zone.

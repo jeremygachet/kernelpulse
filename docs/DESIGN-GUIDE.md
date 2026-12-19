@@ -73,7 +73,7 @@ CPU / memory gauges in advanced mode follow the same scale: < 50 % `ok`, 50–80
 | Disk | `#F472B6` | `#BE185D` | long dashes |
 | Network | `#38BDF8` | `#0369A1` | short dashes |
 | GPU | `#A3E635` | `#4D7C0F` | dotted |
-| User inactivity | `text_muted` bands at 8 % | same | hatched area |
+| User inactivity | `text_muted` bands at 8 % (reserved: the timeline does not draw them yet) | same | hatched area |
 
 The different stroke styles guarantee readability without colour (colour blindness, printing).
 
@@ -100,7 +100,7 @@ The different stroke styles guarantee readability without colour (colour blindne
 - **4 px grid:** 4, 8, 12, 16, 24, 32.
 - **Radii:** 6 px (buttons, fields, badges), 10 px (cards), 22 % (application icon).
 - **Row height:** simple mode 44 px (comfortable click area), advanced mode 20 px (htop density).
-- **Click targets:** ≥ 32 × 32 px in simple mode, ≥ 24 × 24 px in advanced mode; 8 px between two targets.
+- **Click targets:** two sizes, according to the control. The buttons of a row of the simple list (Kill, the "..." menu) and its header row are 32 px (`TARGET` in `ui/simple/app_list.rs`), and the whole row (44 px) is a target too. Every other control, in both modes, is at least 24 × 24 px: the icon-only buttons (`theme::icon_button`) and the minimum height of the standard controls (`theme::TARGET_SIZE`). 8 px between two targets.
 - **Elevation:** no drop shadows (rendering cost, sober style); hierarchy through `surface` / `surface_alt` / `border`.
 
 ## 6. Iconography
@@ -128,6 +128,9 @@ The different stroke styles guarantee readability without colour (colour blindne
 | System notification | title ≤ 40 characters, one sentence, no sensitive data |
 | Language selector | "FR | EN" in the top bar, active segment in `accent` |
 | Mode switch | "Simple | Advanced" in the top bar, next to the language |
+| Period strip (all views) | next to the list of periods; 26 px high, `surface_alt`, radius 6; the system CPU curve of the whole history in 1 px with the CPU series style; the start and end times in `text_muted` at both ends; the displayed window is a frame filled with `accent` at 18 % and outlined in 2 px `accent`, moved by dragging its body and resized by its edges (cursor changes accordingly); one slider for screen readers, with the keyboard keys in its hint |
+| Row menu (simple list) | the "..." button (32 px) of a row, or a right click; the same entries in both: Kill (destructive), Priority (Higher, Normal, Lower), Events..., Details..., Open file location; an entry that cannot be used is greyed out and says why in its tooltip |
+| Preview curve (simple list) | in the CPU, Memory and Disk columns: a curve 14 px high, the last minutes (60 points at most), drawn with the stroke style and colour of the series (section 3) and an area at 12 %; the current value is written under it and is highlighted (`warn` badge) when high; the scale has a floor so that noise near zero does not look like a load |
 
 ## 8. Charts
 
@@ -135,8 +138,9 @@ The different stroke styles guarantee readability without colour (colour blindne
 - Discreet horizontal grid (`border` at 50 %), no vertical grid in simple mode.
 - Horizontal axis in real clock times ("14:30") in simple mode, relative ("-5 min") in advanced mode.
 - Legend always visible; hover tooltip with value, time and the application responsible for the peak.
-- Timeline (simple mode): four stacked curves as small multiples rather than one overloaded graph;
-  idle periods hatched; selected range in `accent` at 12 %.
+- Timeline (simple mode): four stacked panels as small multiples rather than one overloaded graph
+  (CPU, memory, disk; the network panel stays empty, "No data recorded", until a network history exists);
+  idle periods are meant to be hatched but are not drawn yet; selected range in `accent` at 12 %.
 - No chart animates continuously: it is redrawn only when a new sample arrives.
 
 ## 9. Motion

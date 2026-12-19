@@ -28,7 +28,7 @@ use kernelpulse_core::model::SystemStats;
 /// 2023-11-14 22:13:20 UTC.
 const T0: f64 = 1_700_000_000.0;
 const HOUR: f64 = 3600.0;
-const CHART_LABEL: &str = "Timeline (CPU, memory, disk, network)";
+const CHART_LABEL: &str = "Timeline (CPU, memory, disk; network not recorded yet)";
 
 fn fixed(hours: i8) -> TimeZone {
     TimeZone::fixed(Offset::constant(hours))

@@ -2,7 +2,10 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("timeline.caused_by", "caused by {app} ({pct})"),
-    ("timeline.chart", "Timeline (CPU, memory, disk, network)"),
+    (
+        "timeline.chart",
+        "Timeline (CPU, memory, disk; network not recorded yet)",
+    ),
     (
         "timeline.empty.command",
         "To start it with your session, copy this command and run it in a terminal:",
@@ -16,7 +19,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "timeline.empty.title",
         "No history yet: the collector is not running.",
     ),
-    ("timeline.idle_legend", "Hatched: user away"),
+    ("timeline.idle_legend", "User-away bands: not recorded yet"),
     (
         "timeline.idle_unavailable",
         "Away periods are not detected on this system",

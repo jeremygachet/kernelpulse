@@ -59,7 +59,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | F. Anomaly detection | 14 | 0 | 7 | 8 active rules, episodes, notification policy and rule precision (lot 1c: F11, F19–F21), ignore tied to the binary (F10); security rules missing |
 | G. AI analysis | 7 | 1 | 12 | Claude API, Gemini, Claude Code, keyring, sheet and chat (lot 2); not tested live; streaming missing |
 | H. Interface | 6 | 1 | 13 | Including H15 ("not an antivirus" message) in lot 1; H11 and H16–H18 (help, guided tour, user guide) in lot 1b |
-| I. Platforms & distribution | 3 | 0 | 9 | Local Windows compilation never done; CI abandoned |
+| I. Platforms & distribution | 4 | 0 | 8 | Windows compiles locally (Windows 11 ARM64, lots 1c and 2), manual validation on a real machine pending; CI abandoned |
 | J. Retention and export | 0 | 1 | 8 | A single global duration today; batched writes (J9) in lot 1b; centralised export in lot 2 |
 | K. System diagnostics | 2 | 4 | 2 | Diagnostic tab with self-check and report (lot 2); breakdowns and global disk / network rates partly missing |
 | L. Performance | 0 | 0 | 9 | ≈ 7 % CPU and ≈ 125 MB today: far from the goal; Linux measurements of lot 1: 4 budgets out of 5 exceeded, writes ×12 |
@@ -72,7 +72,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
    mainly by separating a small collector without interface from the graphical interface (section L).
 3. **History is recorded only while the application is open.** The collector started with the session
    fixes this, and retention must become configurable per data type (sections E8, J).
-4. **Windows has never been compiled**: to be done locally on the Windows PC, without CI (section I).
+4. **Windows is compiled locally** (Windows 11 ARM64, lots 1c and 2) and passes the local checks, but the manual validation on a real machine is still pending, and no CI is used (section I).
 5. Detection will produce false positives (compilers, scripts) until there is an **allowlist** — tied to the binary (path + publisher or fingerprint), never to the name alone.
 6. **KernelPulse is not an antivirus** (directive 9): it helps understand the computer's activity, it does not replace the installed protection. A "red team" review (section N) added to lot 1 defences against prompt injection, system-name impersonation, secret leaks in the database, hijacking of automatic startup and the fake collector.
 7. **Lot 1b (follow-up)**: the Linux measurements of lot 1 exceed 4 budgets out of 5, the worst being disk writes (587 MB/day against 50, revised to 520 after W6). Lot 1b groups the writes in memory (J9), adds usage help (H11, H17), a guided tour (H16) and a user guide with `--help` (H18). The three other exceeded budgets (collector CPU, interface CPU and memory) are **not** part of it: decision pending (open point 11).
@@ -127,7 +127,7 @@ Platforms: **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limitation or differen
 | C7 | CPU affinity (choose the allowed cores) | htop `a` | ⬜ | | | P3 |
 | C8 | I/O priority (`ionice` / Windows I/O priority) | htop `i`, System Informer | ⬜ | | | P3 |
 | C9 | Privilege elevation to act on other users' processes (pkexec / UAC) | Task Manager | ⬜ | | | P2 |
-| C10 | Open the executable's location (simple list menu and application card, off the interface thread; "System properties" on Windows: lot 2, E8, E9) ✅; copy the command ⬜ | Process Explorer | 🟡 | ✓ | ✓ | P3 |
+| C10 | Open the executable's location (simple list menu and application card, off the interface thread; "File properties" on Windows: lot 2, E8, E9) ✅; copy the command ⬜ | Process Explorer | 🟡 | ✓ | ✓ | P3 |
 | C11 | Run `strace` / `lsof` on the process | htop `s` / `l` | ⬜ | | | P3 |
 
 ## D. Process detail
@@ -265,7 +265,7 @@ under Windows), never in clear text in the settings file. No AI call is made in 
 |---|---|---|---|
 | I1 | Ubuntu build and run | ✅ | — |
 | I2 | Unit tests (20): analysis, history, storage, masking, AI client | ✅ | — |
-| I3 | **Local** compilation on a Windows PC (never done to date); meanwhile, cross-check `cargo check --target x86_64-pc-windows-gnu` in `cargo xtask check` from lot 1 (T02) | ⬜ | **P1** |
+| I3 | **Local** compilation on a Windows PC: done on Windows 11 ARM64 (lots 1c and 2); the cross-check `cargo check --target x86_64-pc-windows-gnu` stays in `cargo xtask check` from lot 1 (T02) | ✅ | — |
 | I4 | ~~GitHub Actions CI~~ — **abandoned** (directive 8): delete `.github/workflows/ci.yml` before the first push | ⬜ | **P1** |
 | I4b | Local compilation guide for Windows and Linux (prerequisites, commands, checks: tests, clippy, fmt) | ⬜ | **P1** |
 | I4c | Creation of the GitHub repository and first push (without CI) | ⬜ | **P1** |
@@ -293,14 +293,14 @@ user; full comparison and design: [APPCONTROL.md](APPCONTROL.md). Everything is 
 | M6 | Priority kept between two launches | ⬜ | 2 |
 | M7 | Firewall per application / publisher | ⬜ | 3 |
 | M8 | Battery, power-hungry applications, critical temperature alert | ⬜ | 2 |
-| M9 | Privacy and startup. **Done (lot 2, E7, E8, E9)**: camera / microphone / location access per application (an icon in the simple list for a use seen in the last 24 h, a dot while in use; a state per kind in the card; matched by the full path of the executable, never the name alone; no source = no icon and "not measured", not "no access") and connections per application (see **D3**). *Windows*: the `CapabilityAccessManager\ConsentStore` records of the user and of the machine, read only, at most every 10 s; a few built-in Windows or Store applications cannot be matched, so the measure stays "Limited". *Linux*: seen while it lasts through open video devices and sound devices (a video device is not always a camera; behind a sound server the server is shown); the end is remembered for 24 h; location not measured; code not compiled or run yet. **Still to do**: first connection, startup programs (alert + management), modification of the `hosts` file | 🟡 | 2 |
+| M9 | Privacy and startup. **Done (lot 2, E7, E8, E9)**: camera / microphone / location access per application (an icon in the simple list for a use seen in the last 24 h, a filled icon on a tinted badge while in use; a state per kind in the card; matched by the full path of the executable, never the name alone; no source = no icon and "not measured", not "no access") and connections per application (see **D3**). *Windows*: the `CapabilityAccessManager\ConsentStore` records of the user and of the machine, read only, at most every 10 s; a few built-in Windows or Store applications cannot be matched, so the measure stays "Limited". *Linux*: seen while it lasts through open video devices and sound devices (a video device is not always a camera; behind a sound server the server is shown); the end is remembered for 24 h; location not measured; code not compiled or run yet. **Still to do**: first connection, startup programs (alert + management), modification of the `hosts` file | 🟡 | 2 |
 | M10 | Pin a moment of the timeline with a note | ⬜ | 3 |
 | M11 | Customisable dashboard | ⬜ | 3 |
 | M12 | Global keyboard shortcut | ⬜ | 3 |
 | M13 | Local read-only MCP server (query the history with your AI assistant, including Claude Code) — **hardened: see N11** (disabled by default, access token, read log, same masking as for the AI) | ⬜ | 3 |
 | M14 | Simple mode rows: **sub-process count** per program (descendants of any name) and a clear **Kill** button on every row (confirmation, protected programs need the typed name; "Close" stays in the sheet) | ✅ | 1 (lot 1c, S1) |
 | M15 | **Application list of the simple mode** (lot 2, E8): sortable headers (click, click again to reverse; remembered; announced to screen readers; the sorted column is named in the Application header when folded); the whole row selects on a click; a row menu (the "…" button or a right click): Kill (confirmation that opens on Cancel and ignores a held Enter), Priority (Higher / Normal / Lower), Events…, Details…, Open file location, with the reason when greyed; preview curves of CPU, memory and disk (60 points at most, from memory, one point per collection, computed once per collection) with the current value highlighted when high; connections instead of a rate for the network; access icons; the **Events** window (starts, stops and alerts of the last 7 days, 200 lines at most) is the only part that reads the database, once, off the interface thread; in a narrow window the description goes first, then the words of the badges and the curves, then the end of the name, then whole columns (Network, Disk, Signature, Processes, Memory, CPU, Impact), with what they held in the tooltip and the accessible name | ✅ | 2 (lot 2: E8) |
-| M16 | **Application card of the simple mode** (lot 2, E9): actions first, CPU / memory / disk / GPU / connections tiles (network rate "Not measured" with the reason), About, access state per kind, File block (**D13**), Open location and System properties (Windows) run off the interface thread, a failure shows "The system could not do that." | ✅ | 2 (lot 2: E9) |
+| M16 | **Application card of the simple mode** (lot 2, E9): actions first, CPU / memory / disk / GPU / connections tiles (network rate "Not measured" with the reason), About, access state per kind, File block (**D13**), Open location and File properties (Windows) run off the interface thread, a failure shows "The system could not do that." | ✅ | 2 (lot 2: E9) |
 
 ## J. Retention and data export
 
@@ -453,7 +453,7 @@ the user from their own mistakes; they do not make KernelPulse an antivirus (dir
   that runs many short commands can trigger "crash loop" (→ F10).
 - **Rights**: without administrator rights, Linux does not give the disk I/O of other users' processes,
   and raising the priority of a process is refused.
-- **Windows**: never compiled; threads per process not provided, signals limited to stop, average
+- **Windows**: compiled locally, manual validation on a real machine pending; threads per process not provided, signals limited to stop, average
   load emulated.
 - **Repository**: still contains a GitHub Actions workflow, contrary to directive 8 (→ I4).
 - **Lot 2 measures** (see A8, D3, M9): the network rate per program is not measurable without administrator rights (a count of connections is shown); the GPU is live only, not in the history; on Linux without administrator rights the GPU and the connections cover only your own programs; a few built-in Windows or Store applications cannot be matched to their camera, microphone and location records; on Linux the location is not measured and a video device is not always a camera. The Linux code of lot 2 was not compiled or run on the PC that built it.

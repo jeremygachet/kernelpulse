@@ -286,7 +286,7 @@ fn location_and_properties_buttons_call_the_system_once() {
     h.get_by_role_and_label(Role::Button, "Open location")
         .click();
     h.run();
-    h.get_by_role_and_label(Role::Button, "System properties")
+    h.get_by_role_and_label(Role::Button, "File properties")
         .click();
     h.run();
     assert_eq!(
@@ -313,7 +313,7 @@ fn texts_exist_in_french() {
     h.run();
     for expected in [
         "Ouvrir l'emplacement",
-        "Propriétés du système",
+        "Propriétés du fichier",
         "Non mesuré",
     ] {
         assert!(on_screen(&h, expected), "{expected:?} missing");

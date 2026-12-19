@@ -33,7 +33,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help.page.glossary.title", "Glossary"),
     (
         "help.page.history.body",
-        "The History tab draws the CPU, memory, disk and network curves over the period you choose, from 5 minutes to 30 days, and lists the events that were recorded: a program that started or stopped, or an alert. The strip next to the list of periods shows more of the history: drag its frame to move the period, or its edges to resize it. A period longer than the history kept is greyed out.\n\nHow long each level of detail is kept is set in Settings, then older data is removed automatically. The collector writes to the disk in batches: after a sudden stop (a power cut, a crash) up to one write delay of history can be missing, 5 minutes by default.",
+        "The History tab draws the CPU and memory curves of the whole computer over the period you choose, from 5 minutes to 30 days. Click a program in the list of biggest consumers to see its own CPU and memory curves. It also lists the events that were recorded: a program that started or stopped, or an alert. The strip next to the list of periods shows more of the history: drag its frame to move the period, or its edges to resize it. A period longer than the history kept is greyed out.\n\nHow long each level of detail is kept is set in Settings, then older data is removed automatically. The collector writes to the disk in batches: after a sudden stop (a power cut, a crash) up to one write delay of history can be missing, 5 minutes by default.",
     ),
     ("help.page.history.title", "History"),
     (
