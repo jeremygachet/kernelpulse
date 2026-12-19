@@ -209,11 +209,20 @@ pub fn cell(ui: &mut egui::Ui, row: &AppRow, column: ListColumn, title: &str, la
         let label = if high {
             let t = theme::current(ui.ctx());
             let level = Level::Warn;
-            let text = RichText::new(format!("{} {value}", level.icon())).color(level.color(&t));
+            // The warning icon goes first, as long as the figure keeps its whole width: the
+            // fill, the colour, the tooltip and the accessible name say "high" as well.
+            let room = ui.available_width() - 2.0 * HIGH_MARGIN;
+            let with_icon = format!("{} {value}", level.icon());
+            let shown = if text_width(ui, &with_icon) <= room {
+                with_icon
+            } else {
+                value.clone()
+            };
+            let text = RichText::new(shown).color(level.color(&t));
             egui::Frame::new()
                 .fill(level.bg(&t))
                 .corner_radius(theme::RADIUS_CONTROL)
-                .inner_margin(egui::Margin::symmetric(4, 0))
+                .inner_margin(egui::Margin::symmetric(HIGH_MARGIN as i8, 0))
                 .show(ui, |ui| ui.add(egui::Label::new(text).truncate()))
                 .inner
         } else {
@@ -222,6 +231,20 @@ pub fn cell(ui: &mut egui::Ui, row: &AppRow, column: ListColumn, title: &str, la
         name_label(&label, &name);
     });
     hover(ui, &name);
+}
+
+/// Space between the fill of a highlighted value and its text.
+const HIGH_MARGIN: f32 = 2.0;
+
+/// Width `text` takes in the body font.
+fn text_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.ctx().fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap(text.to_string(), font, egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    })
 }
 
 /// The number of connections. No system tells the traffic of a program without administrator

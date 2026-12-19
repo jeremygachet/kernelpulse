@@ -1004,7 +1004,7 @@ fn painted_texts(harness: &Harness<'static, App>) -> Vec<(String, bool)> {
 #[test]
 fn a_high_value_is_never_cut_short() {
     for scale in [1.0, 1.25, 1.5] {
-        for (lang, disk, memory) in [(Lang::En, "123.4", "3.9"), (Lang::Fr, "123,4", "3,9")] {
+        for (lang, disk, memory) in [(Lang::En, "123.4", "3.8"), (Lang::Fr, "123,4", "3,8")] {
             let app = simple_app();
             {
                 let mut settings = app.settings.write().expect("settings");
