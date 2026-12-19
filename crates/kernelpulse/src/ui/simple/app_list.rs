@@ -243,9 +243,10 @@ pub fn signature_rank(signature: &Signature) -> u8 {
     }
 }
 
-/// `rows` in the order of `sort`; equal rows are ordered by name, whatever the direction.
-/// `identity` gives the name a row is shown with, in lower case, and the rank of its signature;
-/// it is only asked when the order needs it.
+/// `rows` in the order of `sort`; equal rows are ordered by name, whatever the direction, in
+/// lower case: the name a row is shown with when the order looks at the identities, else the
+/// name of its program. `identity` gives that shown name and the rank of the signature; it is
+/// only asked when the order needs it.
 pub fn sort_rows(
     rows: Vec<AppRow>,
     sort: ListSort,
@@ -257,7 +258,7 @@ pub fn sort_rows(
             let (name, signature) = if sort.by_identity() {
                 identity(&row)
             } else {
-                Default::default()
+                (row.name.to_lowercase(), 0)
             };
             (name, signature, row)
         })
@@ -283,6 +284,7 @@ pub fn sort_rows(
         unknown(a)
             .cmp(&unknown(b))
             .then(order)
+            .then_with(|| name_a.cmp(name_b))
             .then_with(|| a.name.cmp(&b.name))
     });
     keyed.into_iter().map(|(_, _, row)| row).collect()

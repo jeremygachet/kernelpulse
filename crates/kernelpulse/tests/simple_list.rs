@@ -232,7 +232,12 @@ fn equal_rows_are_ordered_by_name_in_both_directions() {
         for pair in rows.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
             if a.total == b.total {
-                assert!(a.name < b.name, "{} then {}, desc {desc}", a.name, b.name);
+                assert!(
+                    a.name.to_lowercase() < b.name.to_lowercase(),
+                    "{} then {}, desc {desc}",
+                    a.name,
+                    b.name
+                );
             } else {
                 assert_eq!(a.total > b.total, desc, "{} then {}", a.name, b.name);
             }
