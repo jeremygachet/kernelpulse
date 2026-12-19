@@ -131,7 +131,8 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared, period: &mut PeriodUi, env: &Env
     // where it was not measured.
     let gpu = period::with_holes(&g.history.gpu_points(now), env.system_every);
     if !gpu.is_empty() {
-        series.push((tr!("process.plot.gpu"), gpu, Series::Gpu));
+        let usage = g.snapshot.extras.gpu.as_ref();
+        series.push((process_table::gpu_curve_name(usage), gpu, Series::Gpu));
     }
     period::window_plot(
         ui,
@@ -151,13 +152,22 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared, period: &mut PeriodUi, env: &Env
 fn gpu_meter(ui: &mut egui::Ui, g: &Shared, width: f32) {
     if let Some(u) = g.snapshot.extras.gpu.as_ref() {
         let pct = u.total_pct;
-        meter(
-            ui,
-            tr!("process.meter.gpu"),
-            pct / 100.0,
-            format!("{}%", fmt_num(f64::from(pct), 1)),
-            width,
-        );
+        let figure = format!("{}%", fmt_num(f64::from(pct), 1));
+        // The processes that could not be read are missing from the total: it is a lower bound.
+        let text = if u.partial {
+            tr!("process.gpu.at_least", value = figure)
+        } else {
+            figure
+        };
+        let rects = meter(ui, tr!("process.meter.gpu"), pct / 100.0, text, width);
+        if u.partial {
+            ui.interact(
+                rects.bar.union(rects.value),
+                ui.scope_id().with("gpu_partial"),
+                egui::Sense::hover(),
+            )
+            .on_hover_text(tr!("process.gpu.partial_hint"));
+        }
         return;
     }
     let t = theme::current(ui.ctx());

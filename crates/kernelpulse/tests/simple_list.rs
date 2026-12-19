@@ -16,7 +16,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::simple::app_list::{AppRow, ListSort, build_rows, sort_rows};
 use kernelpulse::ui::simple::list_layout::{ListColumn, ListLayout};
-use kernelpulse::ui::{App, icons};
+use kernelpulse::ui::{App, Tab, icons};
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
@@ -1047,6 +1047,30 @@ fn the_events_of_a_program_are_listed() {
         let mut name = db_path.clone().into_os_string();
         name.push(suffix);
         let _ = std::fs::remove_file(name);
+    }
+}
+
+/// The Events window belongs to the list: leaving the list closes it, and it does not come
+/// back, with lines that went stale, when the list is shown again.
+#[test]
+fn the_events_window_is_closed_by_leaving_the_list() {
+    for other in [Tab::Settings, Tab::Ai] {
+        let app = common::test_app(None);
+        app.settings.write().expect("settings").ui_mode = Some(UiMode::Simple);
+        let mut harness = run(app);
+        choose(&mut harness, "cargo", "Events…");
+        harness.get_by_label("Events of cargo");
+
+        harness.state_mut().tab = other;
+        harness.run();
+        assert!(harness.query_by_label("Events of cargo").is_none());
+        harness.state_mut().tab = Tab::Processes;
+        harness.run();
+        harness.run();
+        assert!(
+            harness.query_by_label("Events of cargo").is_none(),
+            "the window came back after {other:?}"
+        );
     }
 }
 

@@ -66,6 +66,8 @@ pub struct CardMeasures {
     pub disk_bps: f64,
     /// GPU use of all the instances, in % (at most 100).
     pub gpu_pct: Option<f32>,
+    /// Some instances were not measured: `gpu_pct` is a lower bound.
+    pub gpu_partial: bool,
     /// Connections of all the instances.
     pub connections: Option<u32>,
     /// Some instances could not be read: `connections` counts only the others.
@@ -92,20 +94,16 @@ impl CardMeasures {
             .collect();
         let connections = (!known.is_empty()).then(|| known.iter().sum());
         let connections_partial = !known.is_empty() && known.len() < row.pids.len();
+        // No per-process figure (a total only) is "not measured", never 0; an instance that
+        // could not be read is unknown, not idle.
+        let gpu = extras
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.of_group(row.pids.iter().copied()));
         Self {
             disk_bps,
-            // No per-process figure (a total only) is "not measured", never 0.
-            gpu_pct: extras
-                .gpu
-                .as_ref()
-                .and_then(|gpu| gpu.per_process.as_ref())
-                .map(|per_process| {
-                    row.pids
-                        .iter()
-                        .filter_map(|pid| per_process.get(pid))
-                        .sum::<f32>()
-                        .min(100.0)
-                }),
+            gpu_pct: gpu.map(|g| g.pct),
+            gpu_partial: gpu.is_some_and(|g| g.partial),
             connections,
             connections_partial,
             // The records of every file the instances run from; with no known path nothing can
@@ -313,7 +311,12 @@ pub fn show(
         });
     });
     ui.horizontal_wrapped(|ui| {
-        if destructive_button(ui, tr!("simple.card.close"), true).clicked() {
+        // Closing a program is stopping it: KernelPulse itself is left out, like in the list.
+        let unavailable = super::row_menu::kill_unavailable(row);
+        let close = destructive_button(ui, tr!("simple.card.close"), unavailable.is_none());
+        if let Some(reason) = unavailable {
+            close.on_disabled_hover_text(reason);
+        } else if close.clicked() {
             action = Some(CardAction::Close);
         }
         if ui.button(tr!("simple.card.explain")).clicked() {
@@ -337,7 +340,13 @@ pub fn show(
         (tr!("simple.card.tile.disk"), fmt_rate(measures.disk_bps)),
         (
             tr!("simple.card.tile.gpu"),
-            measured(measures.gpu_pct, percent_text),
+            measured(measures.gpu_pct, |pct| {
+                if measures.gpu_partial {
+                    tr!("simple.card.partial", value = percent_text(pct))
+                } else {
+                    percent_text(pct)
+                }
+            }),
         ),
         (
             tr!("simple.card.tile.connections"),

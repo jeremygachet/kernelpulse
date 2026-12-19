@@ -19,7 +19,8 @@ use super::{App, icons, local_time, theme, widgets};
 use crate::i18n::tr_key;
 use crate::tr;
 use kernelpulse_core::config::{
-    FlushPreset, MAX_FLUSH_INTERVAL_SECS, MIN_FLUSH_INTERVAL_SECS, Settings,
+    FlushPreset, MAX_FLUSH_INTERVAL_SECS, MIN_FLUSH_INTERVAL_SECS, Settings, SettingsFault,
+    SharedFault,
 };
 use kernelpulse_core::history::purge::DirectMaintenance;
 use kernelpulse_core::history::store::Store;
@@ -167,10 +168,19 @@ impl RetentionUi {
 pub struct LocalMaintenance {
     pub db_path: PathBuf,
     pub settings: Arc<RwLock<Settings>>,
+    /// The settings file could not be read: the policy in `settings` is a guess.
+    pub fault: SharedFault,
 }
 
 impl MaintenanceRunner for LocalMaintenance {
     fn run_now(&self) -> anyhow::Result<MaintenanceReport> {
+        if self
+            .fault
+            .read()
+            .is_ok_and(|f| f.as_ref().is_some_and(SettingsFault::retention_unknown))
+        {
+            anyhow::bail!("{}", tr!("retention.settings_unread"));
+        }
         let policy = self
             .settings
             .read()

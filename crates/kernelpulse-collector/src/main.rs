@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use kernelpulse_collector::autostart::{Autostart, LocationPolicy, startup_warnings};
 use kernelpulse_collector::cli::{self, Kind, Parsed};
@@ -15,7 +16,7 @@ use kernelpulse_collector::uninstall::{
 use kernelpulse_collector::{
     CappedLog, Cli, LOG_CAP_BYTES, RunContext, data_dir_warnings, data_dir_with_env, run, run_once,
 };
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{Settings, read_with_retries};
 use kernelpulse_core::platform::console::attach_parent_console;
 use kernelpulse_core::platform::priority::lower_own_priority;
 use kernelpulse_core::platform::session_end;
@@ -80,7 +81,20 @@ fn main() -> ExitCode {
     for w in &warnings {
         log::warn!("startup warning: {w}");
     }
-    let ctx = RunContext::new(Settings::load(), warnings);
+    // A file held for a moment (an antivirus at logon) is waited for: its retention decides
+    // what is deleted.
+    let read = read_with_retries(
+        &Settings::read,
+        5,
+        Duration::from_secs(1),
+        &std::thread::sleep,
+    );
+    if let Some(fault) = &read.fault {
+        log::warn!(
+            "settings.json cannot be used as it is ({fault}); no history is deleted while its retention is unknown"
+        );
+    }
+    let ctx = RunContext::from_read(read, warnings);
     // Logout, reboot, `kill`, Ctrl+C: end the loop so that the pending rows are written.
     if let Err(e) = install_handler(ctx.shutdown.clone()) {
         log::warn!("cannot watch for stop requests, the history window in memory may be lost: {e}");

@@ -87,6 +87,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "retention.reload_failed",
         "Settings saved, but the history writer could not be told: {error} Restart the collector so it picks up the new settings.",
     ),
+    (
+        "retention.settings_unread",
+        "Nothing was deleted: the settings file could not be read, so the durations it holds are unknown. Fix or retry reading it in the settings.",
+    ),
     ("retention.shrink.anomalies", "Anomalies"),
     ("retention.shrink.events", "Events"),
     ("retention.shrink.max_db", "Size ceiling"),

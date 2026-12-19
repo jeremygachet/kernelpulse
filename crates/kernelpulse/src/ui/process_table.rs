@@ -19,7 +19,7 @@ use super::{App, PendingAction, SortKey, Tab, icons};
 use crate::tr;
 use kernelpulse_core::actions::{self, Action, Scope};
 use kernelpulse_core::analyzer::Severity;
-use kernelpulse_core::model::{GpuUsage, Pid, ProcInfo, ProcState};
+use kernelpulse_core::model::{GpuUsage, GroupGpu, Pid, ProcInfo, ProcState};
 
 /// How long a priority read stays valid.
 pub const PRIORITY_TTL: Duration = Duration::from_secs(5);
@@ -224,14 +224,21 @@ pub fn process_gpu(usage: Option<&GpuUsage>, pid: Pid) -> Option<f32> {
     usage?.of(pid)
 }
 
-/// GPU use of a group: the sum over its instances, which the GPU itself caps at 100 %. `None` when
-/// no instance has a figure.
-pub fn group_gpu(usage: Option<&GpuUsage>, members: &[&ProcInfo]) -> Option<f32> {
-    members
-        .iter()
-        .filter_map(|p| process_gpu(usage, p.pid))
-        .reduce(|a, b| a + b)
-        .map(|sum| sum.min(100.0))
+/// GPU use of a group: the sum over its instances, which the GPU itself caps at 100 %, and
+/// whether some instances were not measured (the sum is then a lower bound). `None` when no
+/// instance has a figure.
+pub fn group_gpu(usage: Option<&GpuUsage>, members: &[&ProcInfo]) -> Option<GroupGpu> {
+    usage?.of_group(members.iter().map(|p| p.pid))
+}
+
+/// Name of the GPU curve of the header: it says "at least" while the reading is partial, as
+/// the gauge does.
+pub fn gpu_curve_name(usage: Option<&GpuUsage>) -> &'static str {
+    if usage.is_some_and(|u| u.partial) {
+        tr!("process.plot.gpu_partial")
+    } else {
+        tr!("process.plot.gpu")
+    }
 }
 
 /// Every instance of one program (processes sharing a name), with the totals of the group.
@@ -251,6 +258,8 @@ pub struct ProgramGroup<'a> {
     pub run_time: u64,
     /// GPU use of the group; `None` without a source. Filled by the table, which has the snapshot.
     pub gpu: Option<f32>,
+    /// Some instances were not measured: `gpu` is a lower bound.
+    pub gpu_partial: bool,
     /// Lowest PID of the group.
     pub first_pid: Pid,
     /// The PIDs of the instances, in ascending order.
@@ -343,6 +352,7 @@ fn group_programs_with<'a>(
                 write_bps: members.iter().map(|p| p.write_bps).sum(),
                 run_time: members.iter().map(|p| p.run_time).max().unwrap_or(0),
                 gpu: None,
+                gpu_partial: false,
                 first_pid: members[0].pid,
                 pids,
                 users,
@@ -400,7 +410,9 @@ fn build_group_rows<'a>(
 ) -> Vec<Row<'a>> {
     let mut groups = group_programs_cached(procs, &app.filter, snapshot_ts, cells);
     for group in &mut groups {
-        group.gpu = group_gpu(gpu, &group.members);
+        let figure = group_gpu(gpu, &group.members);
+        group.gpu = figure.map(|g| g.pct);
+        group.gpu_partial = figure.is_some_and(|g| g.partial);
     }
     groups.sort_by(|a, b| {
         if app.sort == SortKey::Gpu {
@@ -700,7 +712,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared) {
                                     pct = fmt_num(f64::from(p.cpu / ncores), 1)
                                 ));
                             }
-                            ColumnId::Gpu => gpu_cell(ui, process_gpu(gpu, p.pid), &t),
+                            ColumnId::Gpu => gpu_cell(ui, process_gpu(gpu, p.pid), false, &t),
                             ColumnId::Mem => {
                                 ui.monospace(fmt_bytes(p.mem));
                             }
@@ -839,18 +851,28 @@ fn plain_cell(ui: &mut egui::Ui) {
 }
 
 /// The GPU cell: the value, or a dash that says "not measured" when the machine has no source.
-fn gpu_cell(ui: &mut egui::Ui, value: Option<f32>, t: &theme::Tokens) {
+/// A `partial` value (a group with instances that were not measured) is a lower bound, and says so.
+fn gpu_cell(ui: &mut egui::Ui, value: Option<f32>, partial: bool, t: &theme::Tokens) {
     let Some(pct) = value else {
         ui.label("—").on_hover_text(tr!("process.gpu.not_measured"));
         return;
     };
-    let text = RichText::new(format!("{:>5}", fmt_num(f64::from(pct), 1))).monospace();
+    let number = fmt_num(f64::from(pct), 1);
+    let text = if partial {
+        RichText::new(tr!("process.gpu.at_least", value = number))
+    } else {
+        RichText::new(format!("{number:>5}"))
+    }
+    .monospace();
     let frac = pct / 100.0;
-    ui.label(if frac > 0.5 {
+    let label = ui.label(if frac > 0.5 {
         text.color(usage_level(frac.min(1.0)).color(t))
     } else {
         text
     });
+    if partial {
+        label.on_hover_text(tr!("process.gpu.partial_hint"));
+    }
 }
 
 /// How long the pointer must rest on a cell before the tooltip with all its values appears. It is
@@ -989,7 +1011,9 @@ fn group_row(
                 ColumnId::Cpu => {
                     ui.monospace(format!("{:>5}", fmt_num(f64::from(group.cpu), 1)));
                 }
-                ColumnId::Gpu => gpu_cell(ui, group.gpu, &theme::current(ui.ctx())),
+                ColumnId::Gpu => {
+                    gpu_cell(ui, group.gpu, group.gpu_partial, &theme::current(ui.ctx()))
+                }
                 ColumnId::Mem => {
                     ui.monospace(fmt_bytes(group.mem));
                 }

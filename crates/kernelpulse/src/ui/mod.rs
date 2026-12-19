@@ -35,7 +35,9 @@ use std::time::Instant;
 use eframe::egui::{self, RichText};
 
 use kernelpulse_core::actions::{Action, ProcTarget, Scope};
-use kernelpulse_core::config::{Settings, ThemePref, UiMode};
+use kernelpulse_core::config::{
+    Settings, SettingsFault, SettingsRead, SharedFault, ThemePref, UiMode,
+};
 use kernelpulse_core::history::store::default_db_path;
 use kernelpulse_core::ipc::client::{IpcMaintenance, IpcWriteControl};
 use kernelpulse_core::ipc::{LiveState, MaintenanceRunner, NoWriteControl, WriteControl};
@@ -66,6 +68,7 @@ fn maintenance_for(
     link: Option<&LiveLink>,
     db_path: &std::path::Path,
     settings: &Arc<RwLock<Settings>>,
+    fault: &SharedFault,
 ) -> Arc<dyn MaintenanceRunner> {
     match link {
         Some(link) => Arc::new(IpcMaintenance::new(
@@ -75,6 +78,7 @@ fn maintenance_for(
         None => Arc::new(retention_view::LocalMaintenance {
             db_path: db_path.to_path_buf(),
             settings: settings.clone(),
+            fault: fault.clone(),
         }),
     }
 }
@@ -233,7 +237,7 @@ pub struct App {
     pub columns: columns::ColumnConfig,
     /// Width of the details panel, remembered between launches.
     pub panel_width: f32,
-    /// Grouping of the processes by program (used by T22; remembered here).
+    /// The table groups the processes by program; remembered between launches.
     pub group_by_program: bool,
     pub selected: Option<Pid>,
     pub pending: Option<PendingAction>,
@@ -265,6 +269,11 @@ pub struct App {
     system_lang: Lang,
     /// Writes the settings file and tells the collector, in order, off the interface thread.
     settings_saver: settings_save::SettingsSaver,
+    /// Set while `settings.json` exists but could not be read: the settings in force are then
+    /// the defaults, and nothing is saved over the file until the user chooses to.
+    pub settings_fault: SharedFault,
+    /// Reads the settings file again ("Retry" of the settings page).
+    settings_reader: Arc<dyn Fn() -> SettingsRead + Send + Sync>,
     /// State of the simple mode.
     pub simple: simple::SimpleUi,
     /// Where the identity (publisher, signature, icon) of a program comes from (shared with the
@@ -292,7 +301,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let settings = Settings::load();
+        let SettingsRead { settings, fault } = Settings::read();
         init_context(&cc.egui_ctx, settings.theme, settings.text_scale);
         let draft = settings.clone();
         let settings = Arc::new(RwLock::new(settings));
@@ -313,6 +322,8 @@ impl App {
             app.restore_state(storage);
         }
         app.set_settings_writer(Settings::save);
+        app.set_settings_reader(Arc::new(Settings::read));
+        app.set_settings_fault(fault);
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
@@ -398,7 +409,8 @@ impl App {
             let shared = collector.shared.lock();
             shared.map_or((SourceMode::Fixed, None), |s| (s.mode, s.link.clone()))
         };
-        let maintenance = maintenance_for(link.as_ref(), &db_path, &settings);
+        let settings_fault = SharedFault::default();
+        let maintenance = maintenance_for(link.as_ref(), &db_path, &settings, &settings_fault);
         let mut retention_ui = retention_view::RetentionUi::default();
         retention_ui.write_control = write_control_for(link.as_ref());
         let notice_seen = settings.read().is_ok_and(|s| s.not_antivirus_notice_seen);
@@ -439,6 +451,9 @@ impl App {
             system_lang,
             // Tests never write the real settings file.
             settings_saver: settings_save::SettingsSaver::new(Arc::new(|_| Ok(()))),
+            settings_fault,
+            // Tests never read the real settings file; `App::new` installs the real reader.
+            settings_reader: Arc::new(SettingsRead::default),
             simple: simple::SimpleUi::new(),
             // Tests never read the files of the machine; `App::new` installs the system one.
             identity_provider: Arc::new(simple::PlainIdentity),
@@ -507,6 +522,28 @@ impl App {
         write: impl Fn(&Settings) -> anyhow::Result<()> + Send + Sync + 'static,
     ) {
         self.settings_saver = settings_save::SettingsSaver::new(Arc::new(write));
+    }
+
+    /// Says whether `settings.json` could not be read (nothing is saved over it by itself
+    /// while it is set). The application sets it from its first read, tests from theirs.
+    pub fn set_settings_fault(&mut self, fault: Option<SettingsFault>) {
+        *self
+            .settings_fault
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = fault;
+    }
+
+    /// Replaces where "Retry" reads the settings from (tests script it).
+    pub fn set_settings_reader(&mut self, reader: Arc<dyn Fn() -> SettingsRead + Send + Sync>) {
+        self.settings_reader = reader;
+    }
+
+    /// The fault of the settings file, if it has one.
+    pub fn settings_fault(&self) -> Option<SettingsFault> {
+        self.settings_fault
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Replaces where the identity of the programs comes from (tests script it).
@@ -659,7 +696,16 @@ impl App {
             }
             Err(_) => return,
         };
-        self.settings_saver.save(snapshot, None, false);
+        self.save_by_itself(snapshot);
+    }
+
+    /// Saves a change nobody asked to save (a notice seen, a language chosen on the way). Not
+    /// while the settings file could not be read: it may be the only copy of the user's
+    /// settings, and what is in memory then is the defaults.
+    fn save_by_itself(&mut self, snapshot: Settings) {
+        if self.settings_fault().is_none() {
+            self.settings_saver.save(snapshot, None, false);
+        }
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.
@@ -680,7 +726,7 @@ impl App {
             Err(_) => return,
         };
         i18n::set_lang(language.unwrap_or(self.system_lang));
-        self.settings_saver.save(snapshot, None, false);
+        self.save_by_itself(snapshot);
     }
 
     /// Switches `maintenance` and the write control of the retention section when the source
@@ -695,7 +741,12 @@ impl App {
             return;
         }
         self.maintenance_mode = mode;
-        self.maintenance = maintenance_for(link.as_ref(), &self.db_path, &self.settings);
+        self.maintenance = maintenance_for(
+            link.as_ref(),
+            &self.db_path,
+            &self.settings,
+            &self.settings_fault,
+        );
         self.retention_ui.write_control = write_control_for(link.as_ref());
     }
 
@@ -1121,6 +1172,10 @@ impl eframe::App for App {
         self.show_tour_offer(&ctx);
         about::show_about(self, &ctx);
         help::show(self, &ctx);
+        // The Events window is part of the list: it does not outlive a frame without the list.
+        if mode != UiMode::Simple || matches!(self.tab, Tab::Ai | Tab::Settings) {
+            self.simple.close_events();
+        }
         match (mode, self.tab) {
             (_, Tab::Ai) => ai_view::show(self, ui),
             (_, Tab::Settings) => settings_view::show(self, ui),

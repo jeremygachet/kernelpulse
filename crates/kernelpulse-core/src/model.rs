@@ -231,6 +231,32 @@ impl GpuUsage {
         let known = self.per_process.as_ref()?;
         known.get(&pid).copied().or((!self.partial).then_some(0.0))
     }
+
+    /// The use of a group of processes: the sum of the figures that are known, at most what the
+    /// whole GPU gives. `None` when no member has a figure.
+    pub fn of_group(&self, pids: impl IntoIterator<Item = Pid>) -> Option<GroupGpu> {
+        let mut sum = None;
+        let mut partial = false;
+        for pid in pids {
+            match self.of(pid) {
+                Some(pct) => *sum.get_or_insert(0.0) += pct,
+                None => partial = true,
+            }
+        }
+        sum.map(|pct: f32| GroupGpu {
+            pct: pct.min(100.0),
+            partial,
+        })
+    }
+}
+
+/// The GPU use of a group of processes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroupGpu {
+    /// What the known members use.
+    pub pct: f32,
+    /// Some members were not measured: `pct` is a lower bound.
+    pub partial: bool,
 }
 
 /// A device or a piece of information the system protects with a permission.

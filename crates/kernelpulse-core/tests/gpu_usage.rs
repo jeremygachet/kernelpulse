@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use kernelpulse_core::gpu_usage::{
     DrmClient, DrmClients, DrmReader, DrmReading, EngineTime, EngineTimes, GpuReader, GpuSampler,
-    Pace, adapter_luid, busy_percent, drm_usage, engine_shares, engine_usage,
+    Pace, adapter_luid, busy_percent, drm_usage, engine_reading, engine_shares, engine_usage,
     parse_engine_instance, parse_engine_times, parse_fdinfo,
 };
 use kernelpulse_core::model::GpuUsage;
@@ -174,6 +174,48 @@ fn share_is_the_busy_time_over_the_interval() {
     let cur = times(3_000, &[("a", 1_000), ("reused", 10), ("new", 1_500)]);
     assert_eq!(engine_shares(&prev, &cur), [("a".to_string(), 25.0)]);
     assert!(engine_shares(&cur, &cur).is_empty(), "no time has passed");
+}
+
+fn engine_times(at: i64, busy: &[(String, i64)]) -> EngineTimes {
+    EngineTimes {
+        at,
+        busy: busy.iter().cloned().collect(),
+    }
+}
+
+/// A process that starts using the GPU between two readings has no share yet: it is not known
+/// to be idle, so the reading of that cycle is partial and `of` does not answer 0 for it.
+#[test]
+fn a_process_new_to_the_counters_is_unmeasured_for_that_cycle() {
+    let (a, b) = (instance(10, 1, 0, "3D"), instance(20, 1, 0, "3D"));
+    let prev = engine_times(1_000, &[(a.clone(), 0)]);
+    let cur = engine_times(3_000, &[(a.clone(), 1_000), (b, 400)]);
+    let usage = engine_reading(&prev, &cur).unwrap();
+    assert!(usage.partial);
+    assert!(close(pct_of(&usage, 10), 50.0), "{usage:?}");
+    assert_eq!(usage.of(20), None, "unknown, not idle");
+}
+
+#[test]
+fn an_instance_whose_time_went_back_is_unmeasured_for_that_cycle() {
+    let a = instance(10, 1, 0, "3D");
+    let b = instance(20, 1, 0, "3D");
+    let prev = engine_times(1_000, &[(a.clone(), 100), (b.clone(), 900)]);
+    let cur = engine_times(3_000, &[(a, 1_100), (b, 10)]);
+    let usage = engine_reading(&prev, &cur).unwrap();
+    assert!(usage.partial);
+    assert_eq!(usage.of(20), None);
+}
+
+#[test]
+fn a_steady_reading_is_complete_and_an_idle_process_is_idle() {
+    let (a, b) = (instance(10, 1, 0, "3D"), instance(20, 1, 0, "3D"));
+    let prev = engine_times(1_000, &[(a.clone(), 0), (b.clone(), 7)]);
+    let cur = engine_times(3_000, &[(a, 1_000), (b, 7)]);
+    let usage = engine_reading(&prev, &cur).unwrap();
+    assert!(!usage.partial);
+    assert_eq!(usage.of(20), Some(0.0));
+    assert_eq!(usage.of(30), Some(0.0));
 }
 
 #[test]
@@ -640,4 +682,50 @@ fn real_counters_figures_and_cost() {
         (cpu_after - cpu_before) as f64 / f64::from(READINGS),
     );
     println!("source: {:?}", detect_source());
+}
+
+// ---------------------------------------------------------------------------------------------
+// A group of processes
+
+fn some(per_process: &[(u32, f32)], partial: bool) -> GpuUsage {
+    GpuUsage {
+        total_pct: 50.0,
+        per_process: Some(per_process.iter().copied().collect()),
+        partial,
+    }
+}
+
+#[test]
+fn a_group_is_the_sum_of_its_members_and_complete_when_the_reading_is() {
+    let usage = some(&[(801, 10.0), (802, 5.0), (1, 30.0)], false);
+    let group = usage.of_group([801, 802, 803]).unwrap();
+    assert!(close(group.pct, 15.0));
+    assert!(!group.partial, "803 is known to be idle");
+}
+
+#[test]
+fn a_group_with_an_unread_member_is_a_lower_bound() {
+    let usage = some(&[(801, 10.0), (802, 5.0)], true);
+    let group = usage.of_group([801, 802, 803]).unwrap();
+    assert!(close(group.pct, 15.0));
+    assert!(group.partial, "803 may use the GPU");
+    assert!(!usage.of_group([801, 802]).unwrap().partial);
+}
+
+#[test]
+fn a_group_with_no_known_member_is_not_measured() {
+    assert_eq!(some(&[(1, 30.0)], true).of_group([801, 802]), None);
+    let total_only = GpuUsage {
+        total_pct: 50.0,
+        per_process: None,
+        partial: false,
+    };
+    assert_eq!(total_only.of_group([801]), None);
+    assert_eq!(some(&[], false).of_group([]), None);
+}
+
+#[test]
+fn a_group_never_exceeds_the_whole_gpu() {
+    let usage = some(&[(1, 70.0), (2, 60.0)], false);
+    assert!(close(usage.of_group([1, 2]).unwrap().pct, 100.0));
 }

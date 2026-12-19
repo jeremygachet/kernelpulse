@@ -113,13 +113,20 @@ fn read_table<R: Row>(fill: impl Fn(*mut u32, &mut u32) -> u32) -> Result<Vec<R>
         match fill(ptr, &mut size) {
             NO_ERROR if !buf.is_empty() => return Ok(rows(&buf)),
             ERROR_INSUFFICIENT_BUFFER => {
-                buf = vec![0; (size as usize).div_ceil(4).max(1)];
+                // Room to spare: the table keeps growing while it is read.
+                let wanted = (size as usize).saturating_add(slack(size as usize));
+                buf = vec![0; wanted.div_ceil(4).max(1)];
                 size = (buf.len() * 4) as u32;
             }
             rc => return Err(rc),
         }
     }
     Err(ERROR_INSUFFICIENT_BUFFER)
+}
+
+/// Extra bytes asked beyond the size the system reported: a quarter, and at least a page.
+fn slack(size: usize) -> usize {
+    (size / 4).max(4096)
 }
 
 /// The rows announced by the first word of `buf`, never more than it can hold.
@@ -161,7 +168,7 @@ mod tests {
                 *size = 16 * calls.get();
                 return ERROR_INSUFFICIENT_BUFFER;
             }
-            assert_eq!(*size, 32);
+            assert!(*size >= 32, "the buffer holds what was asked for");
             // SAFETY: the buffer holds the 32 bytes asked for by the previous call.
             unsafe {
                 buf.write(1);
@@ -175,6 +182,27 @@ mod tests {
         );
         let refused = read_table::<MIB_UDPROW_OWNER_PID>(|_, _| 5);
         assert_eq!(refused.err(), Some(5));
+    }
+
+    /// A table that gets longer between every two calls: a buffer of exactly the reported size
+    /// is always too small by the next call, so the buffer needs some room to spare.
+    #[test]
+    fn a_table_that_grows_at_every_call_is_read_with_room_to_spare() {
+        let needed = std::cell::Cell::new(400u32);
+        let calls = std::cell::Cell::new(0);
+        let read: Result<Vec<MIB_UDPROW_OWNER_PID>, u32> = read_table(|buf, size| {
+            calls.set(calls.get() + 1);
+            let now = needed.get();
+            needed.set(now + 12);
+            if buf.is_null() || *size < now {
+                *size = now;
+                return ERROR_INSUFFICIENT_BUFFER;
+            }
+            // SAFETY: the buffer holds `*size` bytes, at least four.
+            unsafe { buf.write(0) };
+            NO_ERROR
+        });
+        assert!(read.is_ok(), "gave up after {} calls", calls.get());
     }
 
     #[test]

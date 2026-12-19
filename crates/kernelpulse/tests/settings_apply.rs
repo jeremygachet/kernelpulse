@@ -15,7 +15,9 @@ use eframe::egui::{self, Key, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 use kernelpulse::ui::{App, Tab, icons};
-use kernelpulse_core::config::{Sensitivity, Settings, ThemePref, UiMode};
+use kernelpulse_core::config::{
+    Sensitivity, Settings, SettingsFault, SettingsRead, ThemePref, UiMode,
+};
 use kernelpulse_core::ipc::{MaintenanceReport, MaintenanceRunner};
 use kernelpulse_core::lang::Lang;
 
@@ -1093,4 +1095,143 @@ fn the_page_fits_a_900_px_window() {
         }
         assert!(seen > 80, "only {seen} widgets were checked");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A settings file that exists but could not be read
+
+fn damaged() -> SettingsFault {
+    SettingsFault::Damaged("expected value at line 1".into())
+}
+
+/// The settings page, started while `settings.json` could not be read: it holds the defaults.
+fn open_with_unreadable_file() -> (Harness<'static, App>, Arc<Journal>) {
+    let mut app = common::test_app(None);
+    let journal = Arc::new(Journal::default());
+    app.maintenance = Arc::new(JournalRunner(journal.clone()));
+    let j = journal.clone();
+    app.set_settings_writer(move |s: &Settings| {
+        j.lines.lock().unwrap().push(format!("write {:?}", s.theme));
+        Ok(())
+    });
+    app.set_settings_fault(Some(damaged()));
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+    (h, journal)
+}
+
+#[test]
+fn the_page_says_the_file_could_not_be_read_and_offers_to_retry() {
+    let (h, journal) = open_with_unreadable_file();
+    h.get_by_label_contains("could not be read");
+    h.get_by_label_contains("expected value at line 1");
+    h.get_by_label("Retry");
+    assert!(journal.lines().is_empty());
+}
+
+#[test]
+fn nothing_is_saved_by_itself_while_the_file_could_not_be_read() {
+    let (mut h, journal) = open_with_unreadable_file();
+    h.state_mut().set_language(Some(Lang::Fr));
+    for _ in 0..5 {
+        h.run();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(journal.lines().is_empty(), "{:?}", journal.lines());
+    assert_eq!(
+        live(&h).language,
+        Some(Lang::Fr),
+        "the choice is still in force"
+    );
+}
+
+#[test]
+fn retrying_adopts_the_file_once_it_can_be_read() {
+    let (mut h, journal) = open_with_unreadable_file();
+    let fixed = Settings {
+        theme: ThemePref::Dark,
+        refresh_ms: 2_345,
+        ..Settings::default()
+    };
+    let answer = fixed.clone();
+    h.state_mut()
+        .set_settings_reader(Arc::new(move || SettingsRead {
+            settings: answer.clone(),
+            fault: None,
+        }));
+    h.get_by_label("Retry").click();
+    h.run();
+    h.run();
+    assert_eq!(live(&h), fixed);
+    assert!(h.query_by_label_contains("could not be read").is_none());
+    assert!(h.query_by_label("Retry").is_none());
+    assert!(journal.lines().is_empty(), "reading is not writing");
+}
+
+#[test]
+fn retrying_keeps_saying_it_while_the_file_cannot_be_read() {
+    let (mut h, _journal) = open_with_unreadable_file();
+    h.state_mut().set_settings_reader(Arc::new(|| SettingsRead {
+        settings: Settings::default(),
+        fault: Some(SettingsFault::Unreadable("used by another process".into())),
+    }));
+    h.get_by_label("Retry").click();
+    h.run();
+    h.run();
+    h.get_by_label_contains("used by another process");
+    h.get_by_label("Retry");
+}
+
+#[test]
+fn a_change_made_on_the_page_is_saved_and_ends_the_warning() {
+    let (mut h, journal) = open_with_unreadable_file();
+    h.get_by_label("Light").click();
+    h.run();
+    settle(&mut h, "the choice is written", |_| {
+        journal.lines().first().is_some_and(|l| l == "write Light")
+    });
+    settle(&mut h, "the warning is gone", |h| {
+        h.query_by_label_contains("could not be read").is_none()
+    });
+}
+
+/// With the real writer: the damaged file is never replaced by itself, and an explicit change
+/// keeps it, byte for byte, next to the new one.
+#[test]
+fn a_damaged_file_survives_the_interface_until_the_user_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let bytes = br#"{"refresh_ms": 500, "retention": {"system": "forever"}}"#;
+    std::fs::write(&path, bytes).unwrap();
+    let read = Settings::read_from(&path);
+    let mut app = common::test_app(None);
+    let target = path.clone();
+    app.set_settings_writer(move |s: &Settings| s.save_to(&target));
+    app.set_settings_fault(read.fault);
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+
+    h.state_mut().set_language(Some(Lang::En));
+    for _ in 0..5 {
+        h.run();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "not touched by itself"
+    );
+
+    h.get_by_label("Light").click();
+    h.run();
+    settle(&mut h, "the choice is written", |_| {
+        Settings::read_from(&path).settings.theme == ThemePref::Light
+    });
+    assert_eq!(
+        std::fs::read(dir.path().join("settings.json.bad")).unwrap(),
+        bytes,
+        "the old file is kept"
+    );
 }

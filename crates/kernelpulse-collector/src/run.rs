@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{Settings, SettingsFault, SettingsRead, SharedFault};
 use kernelpulse_core::history::buffer::PendingRow;
 use kernelpulse_core::history::known_exe::ExeWatcher;
 use kernelpulse_core::history::store::Store;
@@ -51,7 +51,16 @@ pub struct RunContext {
     pub flush: Arc<FlushHandle>,
     /// Stable warning keys found at startup (for example `autostart_hash_changed`).
     pub startup_warnings: Vec<String>,
+    /// Set while the retention policy in `settings` is a guess: `settings.json` exists but could
+    /// not be read (or its retention is invalid), so `settings` holds the defaults. No purge
+    /// runs until the file is read again.
+    pub settings_fault: SharedFault,
+    /// Reads `settings.json` again (the real file; tests inject their own).
+    pub settings_reader: SettingsReader,
 }
+
+/// Where the settings file is read again from.
+pub type SettingsReader = Arc<dyn Fn() -> SettingsRead + Send + Sync>;
 
 impl RunContext {
     /// A context for `settings`, with the cadence set to the background interval.
@@ -67,7 +76,27 @@ impl RunContext {
             maintenance_log: Arc::new(MaintenanceLog::default()),
             flush,
             startup_warnings,
+            settings_fault: SharedFault::default(),
+            settings_reader: Arc::new(Settings::read),
         }
+    }
+
+    /// A context for what was read from `settings.json`: when its retention cannot be trusted
+    /// the context starts on the defaults and holds the purge back (see
+    /// [`RunContext::settings_fault`]).
+    pub fn from_read(read: SettingsRead, startup_warnings: Vec<String>) -> Self {
+        let ctx = Self::new(read.settings, startup_warnings);
+        *ctx.settings_fault
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) =
+            read.fault.filter(SettingsFault::retention_unknown);
+        ctx
+    }
+
+    /// Replaces where the settings file is read again from.
+    pub fn with_settings_reader(mut self, reader: SettingsReader) -> Self {
+        self.settings_reader = reader;
+        self
     }
 
     /// The configuration of the IPC server that serves this collector: it shares the live
@@ -82,7 +111,33 @@ impl RunContext {
         );
         config.maintenance_log = self.maintenance_log.clone();
         config.write_buffer = Some(self.flush.clone());
+        // A file that cannot be read must not replace the settings in force by the defaults.
+        let (reader, current, fault) = (
+            self.settings_reader.clone(),
+            self.settings.clone(),
+            self.settings_fault.clone(),
+        );
+        config.reload_settings = Arc::new(move || read_again(&*reader, &current, &fault));
         config
+    }
+}
+
+/// Reads the settings file again. The settings of the file when its retention can be trusted
+/// (the fault is cleared), those in force otherwise (the fault is kept, or set): the defaults
+/// of an unreadable file are not settings.
+fn read_again(
+    reader: &(dyn Fn() -> SettingsRead + Send + Sync),
+    current: &RwLock<Settings>,
+    fault: &RwLock<Option<SettingsFault>>,
+) -> Settings {
+    let read = reader();
+    let unknown = read.fault.filter(SettingsFault::retention_unknown);
+    let kept = unknown.is_some();
+    *fault.write().unwrap_or_else(PoisonError::into_inner) = unknown;
+    if kept {
+        read_lock(current).clone()
+    } else {
+        read.settings
     }
 }
 
@@ -116,6 +171,8 @@ const FIRST_MAINTENANCE_DELAY_SECS: f64 = 60.0;
 const MAINTENANCE_EVERY_SECS: f64 = 3_600.0;
 /// A database that could not be opened is tried again this often.
 const STORE_RETRY_SECS: f64 = 60.0;
+/// A maintenance held back because the settings file cannot be read is tried again this often.
+const SETTINGS_RETRY_SECS: f64 = 300.0;
 
 fn clamp_interval_ms(ms: impl TryInto<u32>) -> u32 {
     ms.try_into()
@@ -275,6 +332,8 @@ pub struct Collector {
     store_bytes: u64,
     /// Whether this run is marked in the history (see [`Collector::track_run`]).
     run_tracked: bool,
+    /// The held-back maintenance was said in the log (once per episode).
+    fault_logged: bool,
     pid: u32,
 }
 
@@ -306,6 +365,7 @@ impl Collector {
             last_maintenance_ts: None,
             store_bytes: 0,
             run_tracked: false,
+            fault_logged: false,
             pid: std::process::id(),
         };
         collector.open_store();
@@ -650,6 +710,15 @@ impl Collector {
         }
         self.maintenance_started = true;
         self.next_maintenance = Some(ts + every);
+        if let Some(reason) = self.retention_held_back() {
+            // Nothing is deleted on the word of a guess; the collection goes on.
+            self.next_maintenance = Some(ts + SETTINGS_RETRY_SECS);
+            self.maintenance_error = Some(reason.clone());
+            if requested {
+                self.ctx.maintenance_log.record(Err(reason));
+            }
+            return;
+        }
         let policy = read_lock(&self.ctx.settings).retention.clone();
         let Some(store) = self.store.as_mut() else {
             return;
@@ -672,6 +741,48 @@ impl Collector {
                 .maintenance_log
                 .record(outcome.map_err(|e| format!("maintenance failed: {e:#}")));
         }
+    }
+
+    /// Why no maintenance may run: the settings file could not be read, so the retention policy
+    /// is the default, not the user's. The file is read again first, and the settings it holds
+    /// replace those in force once it can be read.
+    fn retention_held_back(&mut self) -> Option<String> {
+        if read_lock(&self.ctx.settings_fault).is_none() {
+            return None;
+        }
+        let old_background = read_lock(&self.ctx.settings).background_interval_ms;
+        let fresh = read_again(
+            &*self.ctx.settings_reader,
+            &self.ctx.settings,
+            &self.ctx.settings_fault,
+        );
+        let fault = read_lock(&self.ctx.settings_fault).clone();
+        if let Some(fault) = fault {
+            let reason = format!(
+                "maintenance skipped, nothing is deleted: settings.json cannot be read ({fault})"
+            );
+            if !std::mem::replace(&mut self.fault_logged, true) {
+                log::warn!("{reason}; the history is kept and read again later");
+            }
+            return Some(reason);
+        }
+        log::info!("settings.json can be read again, maintenance resumes");
+        self.fault_logged = false;
+        // The interval of the defaults was in force: follow the file, unless an interface asked
+        // for a faster one.
+        let cadence = &self.ctx.cadence;
+        if cadence.load(Ordering::Relaxed) == clamp_interval_ms(old_background) {
+            cadence.store(
+                clamp_interval_ms(fresh.background_interval_ms),
+                Ordering::Relaxed,
+            );
+        }
+        *self
+            .ctx
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = fresh;
+        None
     }
 
     /// Replaces the live state: the new snapshot, every active anomaly, the events detected by

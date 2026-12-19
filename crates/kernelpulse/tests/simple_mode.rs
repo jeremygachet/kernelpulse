@@ -307,6 +307,43 @@ fn close_button_confirms_then_closes_all_instances() {
     assert_eq!(calls[0].typed_name, None);
 }
 
+/// KernelPulse never stops its own processes: the row's Kill is unavailable for it, and so is the
+/// card's Close, for the same reason.
+#[test]
+fn close_is_unavailable_for_kernelpulse_itself() {
+    let mut app = default_app(verified());
+    {
+        let mut shared = app.collector.shared.lock().expect("shared state");
+        let own = ProcInfo {
+            pid: std::process::id(),
+            name: "kernelpulse".into(),
+            exe: Some("/usr/bin/kernelpulse".into()),
+            // The busiest program: its row is the first of the list.
+            cpu: 800.0,
+            ..shared.snapshot.processes[0].clone()
+        };
+        shared.snapshot.processes.push(own);
+    }
+    let calls = Calls::default();
+    app.set_action_runner(Box::new(MockRunner {
+        list: ProtectedList::empty(),
+        calls: calls.clone(),
+    }));
+    let mut harness = run(app);
+    harness
+        .get_by_role_and_label(Role::Button, "kernelpulse")
+        .click();
+    harness.run();
+    let close = harness.get_by_role_and_label(Role::Button, "Close");
+    assert!(close.accesskit_node().is_disabled(), "Close is enabled");
+    let pos = close.rect().center();
+    harness.hover_at(pos);
+    harness.run_steps(4);
+    harness.get_by_label_contains("KernelPulse itself");
+    assert!(harness.state().pending.is_none());
+    assert!(calls.all().is_empty());
+}
+
 #[test]
 fn protected_app_close_requires_typed_name() {
     let label = "Type the exact process name to confirm:";

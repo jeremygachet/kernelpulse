@@ -59,6 +59,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.cpu_pct", "Sustained CPU (% of a core)"),
     ("settings.crash_count", "Crash loop: quick exits"),
     ("settings.crash_window", "… within a window of (s)"),
+    (
+        "settings.file_unreadable",
+        "The settings file could not be read ({error}), so the default settings are shown. Nothing is saved over the file until you change a setting here; the old file is then kept as settings.json.bad.",
+    ),
     ("settings.for_at_least", "… for at least (s)"),
     ("settings.io_rate", "I/O storm: throughput (MiB/s)"),
     ("settings.language", "Language"),

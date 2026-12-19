@@ -428,6 +428,63 @@ fn a_gpu_total_without_per_process_figures_is_not_measured() {
     );
 }
 
+/// The instances of the card are 801, 802 and 803.
+fn card_with_gpu(per_process: &[(u32, f32)], partial: bool) -> Vec<String> {
+    let files = Files::default();
+    let app = app(&files);
+    inject(&app, |s| {
+        s.extras.gpu = Some(GpuUsage {
+            total_pct: 40.0,
+            per_process: Some(per_process.iter().copied().collect()),
+            partial,
+        });
+    });
+    texts(&open_card(app))
+}
+
+#[test]
+fn a_gpu_figure_with_unread_instances_is_partial() {
+    // 803 could not be read: what is known is a lower bound.
+    let all = card_with_gpu(&[(801, 10.0), (802, 5.0)], true);
+    assert!(
+        all.iter()
+            .any(|t| t.starts_with("GPU") && t.contains("15") && t.ends_with("(partial)")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_gpu_figure_of_instances_that_all_could_be_read_is_exact() {
+    let all = card_with_gpu(&[(801, 10.0), (802, 5.0), (803, 0.0)], true);
+    assert!(
+        all.iter()
+            .any(|t| t.starts_with("GPU") && t.contains("15") && !t.contains("partial")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn no_instance_among_the_readable_ones_is_not_measured_not_zero() {
+    let all = card_with_gpu(&[(1, 30.0)], true);
+    assert!(
+        all.iter()
+            .any(|t| t.starts_with("GPU") && t.contains("Not measured")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn instances_missing_from_a_complete_reading_are_idle() {
+    let all = card_with_gpu(&[(1, 30.0)], false);
+    assert!(
+        all.iter().any(|t| t.starts_with("GPU")
+            && t.contains('0')
+            && !t.contains("Not measured")
+            && !t.contains("partial")),
+        "{all:?}"
+    );
+}
+
 #[test]
 fn connections_known_for_some_instances_are_partial_and_none_known_is_not_measured() {
     let files = Files::default();

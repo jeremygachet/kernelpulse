@@ -3,15 +3,15 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use kernelpulse_collector::cli::{Parsed, parse};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env};
-use kernelpulse_core::config::Settings;
+use kernelpulse_core::config::{Settings, SettingsFault, SettingsRead};
 use kernelpulse_core::history::store::Store;
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
@@ -20,6 +20,7 @@ use kernelpulse_core::ipc::transport::Endpoint;
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::{Request, Response};
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
+use kernelpulse_core::retention::{Preset, RetentionPolicy};
 use kernelpulse_core::sampler::Clock;
 
 const BASE_WALL: f64 = 1_700_000_000.0;
@@ -117,11 +118,14 @@ fn collector_with(
     settings: Settings,
     warnings: Vec<String>,
 ) -> (Collector, RunContext, TestClock) {
+    collector_from(db, RunContext::new(settings, warnings))
+}
+
+fn collector_from(db: PathBuf, ctx: RunContext) -> (Collector, RunContext, TestClock) {
     let clock = TestClock::new();
     let source = FixedSource {
         clock: clock.clone(),
     };
-    let ctx = RunContext::new(settings, warnings);
     // The collector shares the context's `Arc`s: keep a second handle for the assertions.
     let observer = RunContext {
         settings: ctx.settings.clone(),
@@ -132,6 +136,8 @@ fn collector_with(
         maintenance_log: ctx.maintenance_log.clone(),
         flush: ctx.flush.clone(),
         startup_warnings: ctx.startup_warnings.clone(),
+        settings_fault: ctx.settings_fault.clone(),
+        settings_reader: ctx.settings_reader.clone(),
     };
     let mut collector = Collector::new(ctx, db, source);
     // The executable watcher reads the real files behind the processes: keep it off.
@@ -747,4 +753,172 @@ fn log_shared_by_two_writers_keeps_every_line_and_has_no_hole() {
     let bytes = std::fs::read(&path).unwrap();
     assert!(bytes.len() <= 1024, "size {}", bytes.len());
     assert!(!bytes.contains(&0), "the log has a NUL-filled hole");
+}
+
+// ---------------------------------------------------------------------------------------------
+// A settings file that exists but cannot be read must never make the collector purge with the
+// default retention.
+
+/// What the settings file "contains" for the collector: the test changes it between two tries.
+type FileState = Arc<Mutex<SettingsRead>>;
+
+fn damaged_file() -> SettingsRead {
+    SettingsRead {
+        settings: Settings::default(),
+        fault: Some(SettingsFault::Damaged("not json".into())),
+    }
+}
+
+fn long_term_file() -> SettingsRead {
+    SettingsRead {
+        settings: Settings {
+            retention: RetentionPolicy::preset(Preset::LongTerm),
+            ..Settings::default()
+        },
+        fault: None,
+    }
+}
+
+/// A collector started while the file was damaged: it runs on the defaults and re-reads `file`.
+fn collector_after_a_bad_read(db: PathBuf, file: &FileState) -> (Collector, RunContext, TestClock) {
+    let file = file.clone();
+    let ctx = RunContext::from_read(damaged_file(), Vec::new())
+        .with_settings_reader(Arc::new(move || file.lock().unwrap().clone()));
+    collector_from(db, ctx)
+}
+
+/// One event 60 days old: Standard keeps events 30 days, LongTerm 90.
+fn add_event_of_60_days(db: &Path) {
+    let mut store = Store::open(db).unwrap();
+    store
+        .record_events(&[kernelpulse_core::model::ProcEvent {
+            ts: BASE_WALL - 60.0 * 86_400.0,
+            pid: 4_242,
+            name: "old".into(),
+            kind: kernelpulse_core::model::ProcEventKind::Started,
+            lifetime: 0.0,
+            cmd: "old".into(),
+        }])
+        .unwrap();
+}
+
+fn events_in(db: &Path) -> i64 {
+    rusqlite::Connection::open(db)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM process_events", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn the_defaults_do_purge_when_the_file_was_read() {
+    // The control of the tests below: the same data goes with the default retention.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let (mut collector, observer, clock) = collector_on(db.clone(), vec![]);
+    clock.advance(5.0);
+    collector.cycle();
+    add_event_of_60_days(&db);
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(events_in(&db), 0);
+}
+
+#[test]
+fn no_purge_runs_while_the_settings_file_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let file: FileState = Arc::new(Mutex::new(damaged_file()));
+    let (mut collector, observer, clock) = collector_after_a_bad_read(db.clone(), &file);
+    clock.advance(5.0);
+    collector.cycle();
+    add_event_of_60_days(&db);
+
+    // Asked for, and due: neither purges, and the status says why.
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(events_in(&db), 1, "the history is kept");
+    let live = observer.live.read().unwrap();
+    assert!(
+        live.status
+            .store_error
+            .as_deref()
+            .is_some_and(|e| e.contains("settings")),
+        "{:?}",
+        live.status.store_error
+    );
+    assert_eq!(live.status.last_maintenance_ts, None);
+    drop(live);
+    for _ in 0..800 {
+        clock.advance(5.0);
+        collector.cycle();
+    }
+    assert_eq!(events_in(&db), 1, "the periodic maintenance does not purge");
+    assert!(
+        observer.live.read().unwrap().status.last_sample_ts > BASE_WALL,
+        "the collector keeps collecting"
+    );
+}
+
+#[test]
+fn the_purge_follows_the_file_once_it_can_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    let file: FileState = Arc::new(Mutex::new(damaged_file()));
+    let (mut collector, observer, clock) = collector_after_a_bad_read(db.clone(), &file);
+    clock.advance(5.0);
+    collector.cycle();
+    add_event_of_60_days(&db);
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(events_in(&db), 1);
+
+    // The antivirus lets go: the next maintenance reads the file again and uses its retention.
+    *file.lock().unwrap() = long_term_file();
+    observer.maintenance_now.store(true, Ordering::SeqCst);
+    clock.advance(5.0);
+    collector.cycle();
+    assert_eq!(events_in(&db), 1, "LongTerm keeps events 90 days");
+    assert_eq!(
+        observer.settings.read().unwrap().retention,
+        RetentionPolicy::preset(Preset::LongTerm)
+    );
+    assert_eq!(*observer.settings_fault.read().unwrap(), None);
+    let live = observer.live.read().unwrap();
+    assert_eq!(
+        live.status.store_error, None,
+        "the skipped one is forgotten"
+    );
+    assert!(live.status.last_maintenance_ts.is_some());
+}
+
+#[test]
+fn a_reload_that_cannot_read_the_file_keeps_the_settings_in_force() {
+    let file: FileState = Arc::new(Mutex::new(damaged_file()));
+    let reader_file = file.clone();
+    let ctx = RunContext::from_read(damaged_file(), Vec::new())
+        .with_settings_reader(Arc::new(move || reader_file.lock().unwrap().clone()));
+    ctx.settings.write().unwrap().refresh_ms = 4_321;
+    let config = ctx.ipc_config();
+
+    let kept = (config.reload_settings)();
+    assert_eq!(kept.refresh_ms, 4_321, "not the defaults");
+    assert!(ctx.settings_fault.read().unwrap().is_some());
+
+    *file.lock().unwrap() = long_term_file();
+    let fresh = (config.reload_settings)();
+    assert_eq!(fresh.retention, RetentionPolicy::preset(Preset::LongTerm));
+    assert_eq!(*ctx.settings_fault.read().unwrap(), None);
+}
+
+#[test]
+fn a_file_read_at_the_start_leaves_no_fault() {
+    let ctx = RunContext::from_read(long_term_file(), Vec::new());
+    assert_eq!(*ctx.settings_fault.read().unwrap(), None);
+    assert_eq!(
+        ctx.settings.read().unwrap().retention,
+        RetentionPolicy::preset(Preset::LongTerm)
+    );
 }

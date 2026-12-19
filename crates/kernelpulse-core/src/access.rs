@@ -727,7 +727,8 @@ mod tests {
     #[test]
     fn an_application_matches_by_its_full_path() {
         let windows = on_windows(r"C:\Program Files\Réunion\App.exe");
-        assert!(windows.matches(r"c:\program files\RÉUNION\app.EXE"));
+        // Escaped: the French guard rejects a literal accent in a message.
+        assert!(windows.matches("c:\\program files\\R\u{c9}UNION\\app.EXE"));
         assert!(!windows.matches("App.exe"));
         assert!(!windows.matches(r"C:\Temp\App.exe"));
         assert!(!windows.matches(""));
