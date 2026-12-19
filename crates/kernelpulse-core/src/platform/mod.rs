@@ -20,6 +20,7 @@ pub mod net_table;
 pub mod open_files;
 pub mod peer_cred;
 pub mod pipe_acl;
+pub mod power;
 pub mod priority;
 pub mod proc_ctl;
 pub mod session_end;

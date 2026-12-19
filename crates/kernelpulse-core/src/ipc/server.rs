@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Settings;
 use crate::history::buffer::PendingRow;
+use crate::jobs::{JobAction, JobInfo};
 use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
 use crate::ipc::{
     LiveState, MAX_PENDING_BYTES, MAX_PENDING_ROWS, MaintenanceReport, PROTO_VERSION, Request,
@@ -124,6 +125,15 @@ pub trait PendingSource: WriteControl {
     fn visit_rows(&self, visit: &mut dyn FnMut(&PendingRow) -> bool);
 }
 
+/// The background tasks of the collector, as the server sees them. Both calls are short: the
+/// tasks run on the collector loop, which never holds this list while it works.
+pub trait JobsAccess: Send + Sync {
+    /// Every task, the finished ones included while they are kept.
+    fn list(&self) -> Vec<JobInfo>;
+    /// Suspends, resumes or cancels one task. An error says why not (no such task, already over).
+    fn control(&self, id: u64, action: JobAction) -> Result<(), String>;
+}
+
 /// Everything the server shares with the collector, plus its own knobs.
 pub struct ServerConfig {
     pub live: Arc<RwLock<LiveState>>,
@@ -141,6 +151,8 @@ pub struct ServerConfig {
     pub write_timeout: Duration,
     /// The write buffer of the collector (`Pending`, `FlushNow`); `None` answers an error.
     pub write_buffer: Option<Arc<dyn PendingSource>>,
+    /// The background tasks (`Jobs`, `JobControl`); `None` answers no task and an error.
+    pub jobs: Option<Arc<dyn JobsAccess>>,
 }
 
 impl ServerConfig {
@@ -161,6 +173,7 @@ impl ServerConfig {
             reload_settings: Arc::new(Settings::load),
             write_timeout: Duration::from_secs(2),
             write_buffer: None,
+            jobs: None,
         }
     }
 }
