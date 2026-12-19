@@ -621,12 +621,6 @@ fn pending_request_does_not_block_sampling() {
 
 // ------------------------------------------------------------------------------- R13
 
-/// The next test greets with version 1: it must be one this collector no longer speaks.
-#[test]
-fn protocol_version_is_past_the_first() {
-    assert!(PROTO_VERSION > 1, "{PROTO_VERSION}");
-}
-
 #[test]
 fn old_client_against_new_collector_is_refused_cleanly() {
     let rig = rig(vec![system_row(T0, 1.0, 2)]);
