@@ -632,10 +632,7 @@ fn a_partial_header_gauge_explains_itself_on_hover() {
     with_gpu(&app, Some(partial_usage(3.0, &[(801, 3.0)])));
     let mut harness = common::harness(app);
     harness.run();
-    let pos = harness
-        .get_by_label_contains("≥ 3.0%")
-        .rect()
-        .center();
+    let pos = harness.get_by_label_contains("≥ 3.0%").rect().center();
     harness.hover_at(pos);
     harness.run_steps(4);
     harness.get_by_label_contains("could not be read");
@@ -658,7 +655,10 @@ fn a_group_whose_members_were_all_read_is_exact_even_in_a_partial_reading() {
     let app = common::test_app(None);
     with_gpu(
         &app,
-        Some(partial_usage(90.0, &[(822, 10.0), (823, 15.5), (801, 60.0)])),
+        Some(partial_usage(
+            90.0,
+            &[(822, 10.0), (823, 15.5), (801, 60.0)],
+        )),
     );
     let mut app = app;
     app.group_by_program = true;
