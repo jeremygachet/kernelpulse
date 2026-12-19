@@ -830,6 +830,39 @@ fn the_readings_wait_while_the_window_is_held_by_the_mouse() {
     );
 }
 
+#[test]
+fn the_window_is_read_in_the_frame_where_the_mouse_is_let_go() {
+    let (_dir, db) = database(&[(DAY, 0.0)]);
+    let mut app = advanced(&db);
+    app.period.read_inline = true;
+    app.period.choose(Period::ThreeHours);
+    let mut h = common::harness(app);
+    h.run();
+    let rect = band_rect(&h);
+    let (from, to) = (at(rect, 0.94), at(rect, 0.44));
+    h.hover_at(from);
+    h.run();
+    h.drag_at(from);
+    h.run();
+    h.hover_at(from.lerp(to, 0.5));
+    h.run();
+    h.hover_at(to);
+    h.run();
+    assert!(has_label(&h, "Reading the history"), "held back while held");
+    // The very frame of the release: the window is not asked to hold still any more.
+    h.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    assert!(
+        !has_label(&h, "Reading the history"),
+        "the read waited for the window to hold still"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // What is shown while a window is read, and when it cannot be
 
