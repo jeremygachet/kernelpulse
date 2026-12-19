@@ -168,10 +168,15 @@ fn seed(row: &AppRow, history: &History, times: &[f64], cores: f32, mem_total: f
     preview
 }
 
-/// Draws the cell of `column` (CPU, memory, disk or network), whose title is `title`.
-pub fn cell(ui: &mut egui::Ui, row: &AppRow, column: ListColumn, title: &str, lang: Lang) {
+/// What a resource column shows for `row`: its colour, its curve, the smallest top of the
+/// curve's scale, the value, and whether the value is a lot. `None` for the network.
+fn reading<'a>(
+    row: &'a AppRow,
+    column: ListColumn,
+    lang: Lang,
+) -> Option<(Series, &'a [f32], f32, String, bool)> {
     let preview = &row.preview;
-    let (series, points, floor, value, high) = match column {
+    Some(match column {
         ListColumn::Cpu => (
             Series::Cpu,
             &preview.cpu,
@@ -193,20 +198,41 @@ pub fn cell(ui: &mut egui::Ui, row: &AppRow, column: ListColumn, title: &str, la
             fmt_rate(row.disk_bps, lang),
             row.disk_bps >= DISK_HIGH,
         ),
-        _ => return network_cell(ui, row, title),
+        _ => return None,
+    })
+}
+
+/// The value of `column` for `row` in words ("Disk: 5.0 MiB/s"): the tooltip of the cell, the
+/// name the screen reader gives it, and what the row says of a column that has no room.
+pub fn spoken(row: &AppRow, column: ListColumn, title: &str, lang: Lang) -> String {
+    match reading(row, column, lang) {
+        Some((.., value, true)) => tr!("simple.apps.value_high", column = title, value = value),
+        Some((.., value, false)) => tr!("simple.apps.value", column = title, value = value),
+        None if row.connections.is_none() => connections_name(row, title),
+        None => tr!(
+            "simple.apps.value",
+            column = title,
+            value = connections_name(row, title)
+        ),
+    }
+}
+
+/// Draws the cell of `column` (CPU, memory, disk or network), whose title is `title`. Without
+/// `curves` it holds the value alone.
+pub fn cell(
+    ui: &mut egui::Ui,
+    row: &AppRow,
+    column: ListColumn,
+    title: &str,
+    lang: Lang,
+    curves: bool,
+) {
+    let Some((series, points, floor, value, high)) = reading(row, column, lang) else {
+        return network_cell(ui, row, title);
     };
-    let name = if high {
-        tr!("simple.apps.value_high", column = title, value = value)
-    } else {
-        tr!("simple.apps.value", column = title, value = value)
-    };
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(4.0);
-        let size = egui::vec2(ui.available_width(), CURVE_HEIGHT);
-        let (_, rect) = ui.allocate_space(size);
-        curve(ui, rect, points, floor, series);
-        let label = if high {
+    let name = spoken(row, column, title, lang);
+    let value_label = |ui: &mut egui::Ui| {
+        if high {
             let t = theme::current(ui.ctx());
             let level = Level::Warn;
             // The warning icon goes first, as long as the figure keeps its whole width: the
@@ -226,10 +252,21 @@ pub fn cell(ui: &mut egui::Ui, row: &AppRow, column: ListColumn, title: &str, la
                 .show(ui, |ui| ui.add(egui::Label::new(text).truncate()))
                 .inner
         } else {
-            ui.add(egui::Label::new(value).truncate())
-        };
-        name_label(&label, &name);
-    });
+            ui.add(egui::Label::new(value.clone()).truncate())
+        }
+    };
+    if curves {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add_space(4.0);
+            let size = egui::vec2(ui.available_width(), CURVE_HEIGHT);
+            let (_, rect) = ui.allocate_space(size);
+            curve(ui, rect, points, floor, series);
+            name_label(&value_label(ui), &name);
+        });
+    } else {
+        name_label(&value_label(ui), &name);
+    }
     hover(ui, &name);
 }
 
@@ -247,27 +284,27 @@ fn text_width(ui: &egui::Ui, text: &str) -> f32 {
     })
 }
 
+/// What is known of the connections of `row`, in words.
+fn connections_name(row: &AppRow, title: &str) -> String {
+    match row.connections {
+        Some(1) => tr!("simple.apps.connections_one").to_string(),
+        Some(n) => tr!("simple.apps.connections_other", n = n),
+        None => tr!(
+            "simple.apps.value",
+            column = title,
+            value = tr!("simple.apps.not_measured")
+        ),
+    }
+}
+
 /// The number of connections. No system tells the traffic of a program without administrator
 /// rights: the tooltip says so, rather than showing a figure that looks like one.
 fn network_cell(ui: &mut egui::Ui, row: &AppRow, title: &str) {
-    let (text, name) = match row.connections {
-        Some(1) => (
-            RichText::new("1"),
-            tr!("simple.apps.connections_one").to_string(),
-        ),
-        Some(n) => (
-            RichText::new(n.to_string()),
-            tr!("simple.apps.connections_other", n = n),
-        ),
-        None => (
-            RichText::new("—").weak(),
-            tr!(
-                "simple.apps.value",
-                column = title,
-                value = tr!("simple.apps.not_measured")
-            ),
-        ),
+    let text = match row.connections {
+        Some(n) => RichText::new(n.to_string()),
+        None => RichText::new("—").weak(),
     };
+    let name = connections_name(row, title);
     let label = ui.add(egui::Label::new(text).truncate());
     name_label(&label, &name);
     hover(

@@ -73,6 +73,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("simple.apps.not_measured", "non mesuré"),
     ("simple.apps.sorted_asc", "{column}, ordre croissant"),
+    (
+        "simple.apps.sorted_by_asc",
+        "{column}, trié par {by}, ordre croissant",
+    ),
+    (
+        "simple.apps.sorted_by_desc",
+        "{column}, trié par {by}, ordre décroissant",
+    ),
     ("simple.apps.sorted_desc", "{column}, ordre décroissant"),
     ("simple.apps.title", "Applications"),
     ("simple.apps.unknown_publisher", "Éditeur inconnu"),

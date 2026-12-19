@@ -227,7 +227,9 @@ fn the_cpu_and_the_memory_fit_beside_the_side_panel_at_900_px() {
 
 #[test]
 fn a_narrow_row_keeps_values_and_drops_the_curves() {
+    assert!(ListLayout::new(1400.0, 1.0).curves);
     let narrow = ListLayout::new(500.0, 1.0);
+    assert!(!narrow.curves, "{narrow:?}");
     for column in [ListColumn::Cpu, ListColumn::Memory] {
         let range = narrow.range(column).expect("the value stays");
         assert!(range.span() <= 64.0, "{column:?} {range:?}");

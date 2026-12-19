@@ -394,20 +394,37 @@ pub fn show_headers(
             _ => None,
         }
         .filter(|_| layout.compact);
-        let sorted = sort.column == column;
-        let (arrow, name) = match sorted {
-            false => ("", title.to_string()),
-            true if sort.desc => (
-                icons::CARET_DOWN,
-                tr!("simple.apps.sorted_desc", column = title),
-            ),
-            true => (
-                icons::CARET_UP,
-                tr!("simple.apps.sorted_asc", column = title),
-            ),
+        // The column the list is sorted by has no room: the header of the application says it.
+        let folded = match header_key(sort.column) {
+            Some((key, true))
+                if column == ListColumn::App && layout.range(sort.column).is_none() =>
+            {
+                Some(tr!(key))
+            }
+            _ => None,
         };
-        let space = if icon.is_some() || !sorted { "" } else { " " };
-        let text = format!("{}{space}{arrow}", icon.unwrap_or(title));
+        let sorted = sort.column == column;
+        let arrow = match (sorted || folded.is_some(), sort.desc) {
+            (false, _) => "",
+            (true, true) => icons::CARET_DOWN,
+            (true, false) => icons::CARET_UP,
+        };
+        let name = match (folded, sorted, sort.desc) {
+            (Some(by), _, true) => tr!("simple.apps.sorted_by_desc", column = title, by = by),
+            (Some(by), _, false) => tr!("simple.apps.sorted_by_asc", column = title, by = by),
+            (None, false, _) => title.to_string(),
+            (None, true, true) => tr!("simple.apps.sorted_desc", column = title),
+            (None, true, false) => tr!("simple.apps.sorted_asc", column = title),
+        };
+        let space = if icon.is_some() || arrow.is_empty() {
+            ""
+        } else {
+            " "
+        };
+        let text = match folded {
+            Some(by) => format!("{title}{space}{arrow} {by}"),
+            None => format!("{}{space}{arrow}", icon.unwrap_or(title)),
+        };
         ui.spacing_mut().button_padding.x = 0.0;
         // The click target is the whole column, the text stays at its left.
         let button = ui.add(
@@ -418,6 +435,7 @@ pub fn show_headers(
         );
         ui.ctx().accesskit_node_builder(button.id, |node| {
             node.set_label(name);
+            // The sort direction is the one of the column the header names.
             if sorted {
                 node.set_sort_direction(if sort.desc {
                     SortDirection::Descending
@@ -481,7 +499,10 @@ pub fn show_row(
         let mut cell = cell_ui(ui, rect, range, (&row.name, column));
         let ui = &mut cell;
         match column {
-            ListColumn::App => whole = whole.union(app_cell(ui, row, identity)),
+            ListColumn::App => {
+                let folded = folded_text(layout, row, identity, lang);
+                whole = whole.union(app_cell(ui, row, identity, folded.as_deref()));
+            }
             ListColumn::Processes => processes_cell(ui, row, layout.compact),
             ListColumn::Signature if layout.compact => {
                 let (level, word) = app_card::signature_badge(&identity.signature);
@@ -512,7 +533,7 @@ pub fn show_row(
             }
             ListColumn::Cpu | ListColumn::Memory | ListColumn::Disk | ListColumn::Network => {
                 if let Some((key, _)) = header_key(column) {
-                    preview::cell(ui, row, column, tr!(key), lang);
+                    preview::cell(ui, row, column, tr!(key), lang, layout.curves);
                 }
             }
             ListColumn::Actions => action = actions_cell(ui, row, identity),
@@ -551,8 +572,46 @@ fn cell_ui(
     cell
 }
 
-/// Icon, name (a button, returned: it selects the application), accesses and publisher.
-fn app_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> egui::Response {
+/// What the columns that have no room would have said about `row`, one line each.
+fn folded_text(
+    layout: &ListLayout,
+    row: &AppRow,
+    identity: &AppIdentity,
+    lang: kernelpulse_core::lang::Lang,
+) -> Option<String> {
+    let lines: Vec<String> = ListColumn::ALL
+        .into_iter()
+        .filter(|column| layout.range(*column).is_none())
+        .filter_map(|column| {
+            let (key, _) = header_key(column)?;
+            let title = tr!(key);
+            Some(match column {
+                ListColumn::Processes => format!("{title}: {}", instances_text(row.total)),
+                ListColumn::Signature => {
+                    format!(
+                        "{title}: {}",
+                        app_card::signature_badge(&identity.signature).1
+                    )
+                }
+                ListColumn::Impact => format!("{title}: {}", tr!(row.impact.label_key())),
+                ListColumn::Cpu | ListColumn::Memory | ListColumn::Disk | ListColumn::Network => {
+                    preview::spoken(row, column, title, lang)
+                }
+                ListColumn::App | ListColumn::Description | ListColumn::Actions => return None,
+            })
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Icon, name (a button, returned: it selects the application), accesses and publisher. The
+/// tooltip and the description of the button carry `folded`, what the row could not show.
+fn app_cell(
+    ui: &mut egui::Ui,
+    row: &AppRow,
+    identity: &AppIdentity,
+    folded: Option<&str>,
+) -> egui::Response {
     super::super::app_icon::show(
         ui,
         identity.icon_key.as_deref(),
@@ -561,7 +620,13 @@ fn app_cell(ui: &mut egui::Ui, row: &AppRow, identity: &AppIdentity) -> egui::Re
     );
     lines(ui, true, |ui| {
         let name = RichText::new(&identity.display_name).family(theme::semibold_family());
-        let button = ui.add(egui::Button::new(name).frame(false).truncate());
+        let mut button = ui.add(egui::Button::new(name).frame(false).truncate());
+        if let Some(folded) = folded {
+            ui.ctx().accesskit_node_builder(button.id, |node| {
+                node.set_description(folded);
+            });
+            button = button.on_hover_text(folded);
+        }
         let publisher = identity
             .publisher
             .clone()

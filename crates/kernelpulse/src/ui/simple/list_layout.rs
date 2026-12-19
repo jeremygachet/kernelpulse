@@ -46,20 +46,26 @@ impl ListColumn {
         ListColumn::Actions,
     ];
 
-    /// The columns left out one after the other when even the shortest name does not fit.
+    /// The columns left out one after the other when even the shortest name does not fit: the
+    /// ones that say least about what the program does to the machine go first.
     const DROPPED: [ListColumn; 7] = [
         ListColumn::Network,
         ListColumn::Disk,
-        ListColumn::Memory,
         ListColumn::Signature,
         ListColumn::Processes,
+        ListColumn::Memory,
         ListColumn::Cpu,
         ListColumn::Impact,
     ];
 
-    /// Width at a text size of 100 %, for the columns whose width is fixed.
-    fn width(self, compact: bool) -> f32 {
+    /// Width at a text size of 100 %, for the columns whose width is fixed. Without `curves` the
+    /// resource columns only hold their value.
+    fn width(self, compact: bool, curves: bool) -> f32 {
         match self {
+            ListColumn::Cpu if !curves => 56.0,
+            ListColumn::Memory if !curves => 60.0,
+            ListColumn::Disk if !curves => 64.0,
+            ListColumn::Network if !curves => 48.0,
             ListColumn::App | ListColumn::Description => 0.0,
             ListColumn::Processes if compact => 36.0,
             ListColumn::Processes => 148.0,
@@ -81,35 +87,44 @@ pub struct ListLayout {
     /// The badges are reduced to their icon and the number of processes to its digits (the words
     /// stay in the tooltips and for the screen reader).
     pub compact: bool,
+    /// The resource columns draw their last minutes as a curve above the value; without room
+    /// they keep the value alone.
+    pub curves: bool,
     cells: Vec<(ListColumn, Rangef)>,
 }
 
 impl ListLayout {
     /// The layout of a row of `width` points, with the text at `scale` (1.0 = 100 %).
     ///
-    /// What gives way when the row gets narrower: the description, then the words of the badges,
-    /// then the end of the name, and last whole columns. The buttons always keep their place.
+    /// What gives way when the row gets narrower: the description, then the words of the badges
+    /// and the curves, then the end of the name, and last whole columns. The buttons always keep
+    /// their place.
     pub fn new(width: f32, scale: f32) -> Self {
         let mut columns = ListColumn::ALL.to_vec();
         let mut compact = false;
+        let mut curves = true;
         // What the columns of fixed width leave to the others.
-        let left = |columns: &[ListColumn], compact: bool| {
-            let fixed: f32 = columns.iter().map(|c| c.width(compact) * scale).sum();
+        let left = |columns: &[ListColumn], compact: bool, curves: bool| {
+            let fixed: f32 = columns
+                .iter()
+                .map(|c| c.width(compact, curves) * scale)
+                .sum();
             width - fixed - GAP * (columns.len() - 1) as f32
         };
         let mut app = APP_FULL * scale;
-        let mut description = left(&columns, compact) - app;
+        let mut description = left(&columns, compact, curves) - app;
         if description < DESCRIPTION_MIN * scale {
             description = 0.0;
             columns.retain(|c| *c != ListColumn::Description);
-            compact = left(&columns, false) < app;
+            compact = left(&columns, false, true) < app;
+            curves = !compact || left(&columns, true, true) >= app;
             for dropped in ListColumn::DROPPED {
-                if left(&columns, compact) >= APP_MIN * scale {
+                if left(&columns, compact, curves) >= APP_MIN * scale {
                     break;
                 }
                 columns.retain(|c| *c != dropped);
             }
-            app = left(&columns, compact).max(0.0);
+            app = left(&columns, compact, curves).max(0.0);
         }
         let mut x = 0.0;
         let mut cells = Vec::with_capacity(columns.len());
@@ -118,14 +133,18 @@ impl ListLayout {
                 ListColumn::App => app,
                 ListColumn::Description => description,
                 // Even a row narrower than its buttons never lets them out of it.
-                _ => (column.width(compact) * scale).min((width - x).max(0.0)),
+                _ => (column.width(compact, curves) * scale).min((width - x).max(0.0)),
             };
             if w > 0.0 {
                 cells.push((column, Rangef::new(x, x + w)));
                 x += w + GAP;
             }
         }
-        Self { compact, cells }
+        Self {
+            compact,
+            curves,
+            cells,
+        }
     }
 
     /// The shown columns, from left to right.
