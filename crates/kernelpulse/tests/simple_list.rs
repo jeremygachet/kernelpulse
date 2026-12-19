@@ -209,6 +209,79 @@ fn the_buttons_of_a_row_stay_out_of_the_side_panel() {
 }
 
 #[test]
+fn the_cpu_and_the_memory_fit_beside_the_side_panel_at_900_px() {
+    for (lang, cpu, memory) in [(Lang::En, "CPU", "Memory"), (Lang::Fr, "CPU", "Mémoire")] {
+        for scale in [1.0, 1.25] {
+            let harness = narrow_app(lang, scale, 900.0, false);
+            for title in [cpu, memory] {
+                assert!(
+                    harness
+                        .query_all_by_role(Role::Button)
+                        .any(|n| starts_with(&n, title)),
+                    "{title} is a column at {scale}, {lang:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_narrow_row_keeps_values_and_drops_the_curves() {
+    let narrow = ListLayout::new(500.0, 1.0);
+    for column in [ListColumn::Cpu, ListColumn::Memory] {
+        let range = narrow.range(column).expect("the value stays");
+        assert!(range.span() <= 64.0, "{column:?} {range:?}");
+    }
+}
+
+#[test]
+fn the_values_of_the_folded_columns_are_in_the_name_of_the_row() {
+    let harness = narrow_app(Lang::En, 1.25, 900.0, false);
+    let kill = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| starts_with(n, "Kill cargo"))
+        .expect("the row of cargo")
+        .rect();
+    let name = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            starts_with(n, "cargo") && n.rect().y_range().intersection(kill.y_range()).span() > 0.0
+        })
+        .expect("the name of cargo");
+    let described = name.accesskit_node().description().unwrap_or_default();
+    for folded in ["Disk: ", "Network: "] {
+        assert!(described.contains(folded), "{folded:?} in {described:?}");
+    }
+    assert!(!described.contains("CPU: "), "{described:?}");
+}
+
+#[test]
+fn the_order_is_said_when_its_column_is_folded() {
+    for (lang, column, word) in [
+        (Lang::En, ListColumn::Disk, "Disk"),
+        (Lang::Fr, ListColumn::Disk, "Disque"),
+    ] {
+        let mut app = simple_app();
+        app.set_language(Some(lang));
+        app.simple.sort = ListSort { column, desc: true };
+        let mut harness = run(app);
+        harness.set_size(egui::vec2(900.0, 1000.0));
+        harness.run();
+        assert!(
+            harness
+                .query_all_by_role(Role::Button)
+                .all(|n| !starts_with(&n, word)),
+            "{word} is folded at 900 px"
+        );
+        let said = harness
+            .query_all_by_role(Role::Button)
+            .filter_map(|n| n.accesskit_node().label().map(|l| l.to_string()))
+            .any(|l| l.contains(word) && (l.contains("descending") || l.contains("décroissant")));
+        assert!(said, "no header says the list is sorted by {word}");
+    }
+}
+
+#[test]
 fn a_badge_without_its_word_still_says_it() {
     let mut harness = run(simple_app());
     harness.set_size(egui::vec2(900.0, 700.0));
