@@ -483,15 +483,18 @@ fn clip(text: &str, max: usize) -> String {
 
 /// A value copied from the computer with everything private replaced (see the module comment).
 pub fn private_text(text: &str, words: &[String]) -> String {
-    scrub_words(&hide_hosts(&redact_home(text)), words)
+    // The private words go first: `redact_home` would cut a name with a space in two.
+    hide_hosts(&redact_home(&scrub_words(text, words)))
 }
 
 /// Replaces every whole-word, letter-case-insensitive occurrence of each private word. A word
 /// of fewer than three characters is ignored: it would eat other words.
 fn scrub_words(text: &str, words: &[String]) -> String {
+    // A name made of several words ("Jane Doe") is also private word by word.
     let mut words: Vec<&str> = words
         .iter()
-        .map(|w| w.trim())
+        .flat_map(|w| std::iter::once(w.as_str()).chain(w.split_whitespace()))
+        .map(str::trim)
         .filter(|w| w.chars().count() >= 3)
         .collect();
     // The longest first, so that "Jane Doe" goes before "Jane".

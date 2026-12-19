@@ -217,6 +217,17 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     out
 }
 
+/// Whether `before` ends with a Windows drive written for a `/Users/` path: `C:` or `/mnt/c`.
+fn is_windows_drive_prefix(before: &str) -> bool {
+    let b = before.as_bytes();
+    let letter = |i: usize| b.get(i).is_some_and(u8::is_ascii_alphabetic);
+    match b.len() {
+        0 | 1 => false,
+        n if b[n - 1] == b':' => letter(n - 2),
+        n => letter(n - 1) && before[..n - 1].ends_with("/mnt/"),
+    }
+}
+
 /// Masks the user name in every personal path found in `text`: `/home/alice/...`,
 /// `/Users/alice/...` and `<drive>:\Users\alice\...` (any drive, any letter case on Windows),
 /// whether the path is the whole text or sits inside it (`--config=/home/alice/x`,
@@ -251,9 +262,12 @@ pub fn redact_home(text: &str) -> String {
         let (head, tail) = rest.split_at(at + marker_len);
         out.push_str(head);
         out.push_str("<user>");
-        // A Windows user name may contain spaces; a Unix one never does.
+        // A Windows user name may contain spaces; a Unix one never does. On a Windows drive
+        // written with forward slashes (`C:/Users/..`, `/mnt/c/Users/..`) the name still ends
+        // at the next slash.
+        let spaced = sep == '\\' || is_windows_drive_prefix(&rest[..at]);
         let end = tail
-            .find(|c: char| c == sep || c == '"' || c == '\'' || (sep == '/' && c.is_whitespace()))
+            .find(|c: char| c == sep || c == '"' || c == '\'' || (!spaced && c.is_whitespace()))
             .unwrap_or(tail.len());
         rest = &tail[end..];
     }
