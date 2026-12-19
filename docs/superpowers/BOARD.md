@@ -318,13 +318,13 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 0 |
+| En cours (agent) | 2 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 9 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 9 / 10**
+**Fusionné : 9 / 12**
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
@@ -338,6 +338,8 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 | P7 | Tâches : écrans, analyses IA différées | Sonnet medium | M | P0 | Fusionné | lot3-P7-jobs-ui | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (3 mineurs, dont envoi différé à corriger) |
 | P8 | Modèle et effort par type d'analyse | Sonnet medium | M | P0 | Fusionné | lot3-P8-model-effort | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (1 mineur) |
 | P9 | Documentation transverse, revue d'ensemble | Sonnet low | M | P1 à P8 | Backlog | — | — | 2026-12-19 | — |
+| P10 | Intégration : habituel, incidents et énergie reliés aux dossiers IA, à l'hôte de tâches et aux analyses différées | Sonnet high | M | P1 à P8 | En cours (agent) | lot3-P10-integration | a1ccc94.. | 2026-12-19 | Relecture high |
+| P11 | Correctifs mineurs des relectures de P1 à P8 | Sonnet medium | M | P1 à P8 | En cours (agent) | lot3-P11-minor-fixes | a1ccc94.. | 2026-12-19 | — |
 
 ## À planifier
 
@@ -448,7 +450,7 @@ Seul le contrôleur édite ce fichier, dans son extrait de `lot1`, jamais dans u
 
 Lot 1b : même procédure. La synthèse du lot 1b se recompte à part (« Fusionné : n / 16 ») ; contrôle des nombres avec `grep -c '^| [WUGZ][0-9].* | <Statut> |' BOARD.md` (les 7 statuts, total 16). Les lignes du lot 1b ne commencent jamais par « | T » : les contrôles du lot 1 (total 38) restent inchangés.
 
-Lot 3 : même procédure ; la synthèse du lot 3 se recompte à part (« Fusionné : n / 10 ») ; contrôle des nombres avec `grep -c '^| P[0-9] | .* | <Statut> |' BOARD.md`.
+Lot 3 : même procédure ; la synthèse du lot 3 se recompte à part (« Fusionné : n / 12 ») ; contrôle des nombres avec `grep -c '^| P[0-9] | .* | <Statut> |' BOARD.md`.
 
 Lot 1c : même procédure ; la synthèse du lot 1c se recompte à part (« Fusionné : n / 8 ») ; contrôle des nombres avec `grep -c '^| [NS][0-9] | .* | <Statut> |' BOARD.md` (les 7 statuts, total 8).
 
@@ -721,3 +723,4 @@ Le plus récent en dernier.
 - 2026-12-19 — P0 : Prêt → Fusionné (relecture high approuvée, fusion 8882116) ; P1 à P8 : Backlog → Prêt
 - 2026-12-19 — P1 à P8 : Prêt → En cours (agent) (lancées en parallèle, Sonnet, effort par tâche). À prévoir après leur fusion : tâche P10 d'intégration (valeurs habituelles et incidents dans les dossiers IA, BaselineRefresh dans l'hôte de tâches, énergie dans les analyses différées)
 - 2026-12-19 — P1 à P8 : En cours → Fusionné dans lot1 (a1ccc94 ; conflits de P2, P4, P5 résolus en gardant les deux côtés ; clippy strict propre ; un test du mode simple à mettre à jour). Reste : P10 (intégration) et correctifs mineurs, puis P9 (documentation)
+- 2026-12-19 — P10 (intégration) et P11 (correctifs mineurs) ajoutées et lancées (Sonnet) ; P9 (documentation) après leur fusion
