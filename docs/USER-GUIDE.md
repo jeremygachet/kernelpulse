@@ -172,7 +172,7 @@ The list comes from the same table as the status bar and the help sheet (`F1`).
 
 There is no installer package yet. Two scripts per system install the two programs **for your user, without administrator rights**, and remove them cleanly (the commands and the details are in the [build guide](BUILD.md#install-and-uninstall)): `scripts\windows\install.ps1` and `uninstall.ps1`, `scripts/linux/install.sh` and `uninstall.sh`. On Windows, KernelPulse also appears in **Settings > Apps > Installed apps**.
 
-- **Installing** again updates: the running programs from that folder are stopped, replaced (the previous version is put back if a step fails) and the collector is started again. The window is not reopened. An update never switches the automatic start on or off; `--autostart` / `-Autostart` switches it on.
+- **Installing** again updates: the running programs from that folder are stopped, replaced (the previous version is put back if a step fails) and the collector is started again if it was running. An update never switches the automatic start on or off; `--autostart` / `-Autostart` switches it on.
 - **Uninstalling** stops the programs started from the install folder, removes the automatic start, the files, the shortcut and the entry. **The history, the settings and the API keys are kept** unless you ask for them to be deleted (the script asks; `--purge-data` / `-PurgeData` does it without asking). Deleting them cannot be undone.
 - By hand: `kernelpulse-collector --uninstall` removes the automatic start; with `--purge-data` it also deletes the history, the settings and, through `kernelpulse --delete-api-keys`, the keys of the keyring. Do it **before** deleting the programs.
 
