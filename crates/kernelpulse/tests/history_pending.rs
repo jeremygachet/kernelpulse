@@ -306,6 +306,7 @@ fn no_pending_request_when_history_and_flush_section_are_hidden() {
                 ts: common::FIXTURE_TS - 600.0 + f64::from(i) * 10.0,
                 cpu: 10.0,
                 mem_used: 1 << 30,
+                gpu: None,
             })
             .collect();
     }
