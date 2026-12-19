@@ -8,6 +8,8 @@
 
 *Mis à jour le 14 décembre 2026 : le **lot 1c** (bruit des alertes et des notifications, lignes du mode simple ; [plan](superpowers/plans/2026-12-13-lot1c.md)) est implémenté et relu ([mesure et revue N7](perf/2026-lot1c-noise.fr.md)) : F11, F19, F20, F21 et M14 sont ✅ (Linux ; Windows compilé, non exécuté).*
 
+*Mis à jour le 19 décembre 2026 : le **lot 2** ([plan](superpowers/plans/2026-12-18-lot2.md)) est construit et fusionné. Il a été écrit sur un PC Windows 11 ARM64 : les lignes qu'il change sont ✅ pour l'interface et le code partagé (tests verts sur ce PC), et 🟡 quand la mesure elle-même a une partie Linux écrite mais **pas encore compilée ni exécutée** (A8, D3, M9). A8, B1, B6, B13, C10, D3, D13, E3, E15, E16, F10, G8, G17, H1, H5, H19, H20, I10, K6, K8, M9, M15 et M16 ont changé ou sont ajoutées.*
+
 Ce rapport recense les fonctionnalités visées pour le gestionnaire de processus, indique pour
 chacune son **état actuel**, l'outil qui l'a inspirée, la **prise en charge Linux / Windows** et une
 **priorité** proposée. Il sert de base pour décider de la suite avant d'écrire de nouveau code.
@@ -51,17 +53,17 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 
 | Domaine | ✅ | 🟡 | ⬜ | Commentaire |
 |---|---:|---:|---:|---|
-| A. Vue système temps réel | 5 | 0 | 4 | Socle htop complet ; manquent réseau, disques, GPU, capteurs |
-| B. Table des processus | 6 | 4 | 6 | Tri, filtre, arbre OK ; manquent colonnes configurables, regroupement, multi-sélection |
-| C. Actions sur les processus | 2 | 2 | 7 | Signaux et priorité OK ; manquent affinité, ionice, élévation de droits, arbre entier |
-| D. Détail d'un processus | 2 | 0 | 10 | Identité + graphes ; tout le volet « inspection » (fichiers, réseau, DLL, signature) reste à faire |
-| E. Historique | 7 | 0 | 7 | Base solide ; manque surtout la **collecte en arrière-plan** et la relecture temporelle |
-| F. Détection d'anomalies | 13 | 0 | 8 | 8 règles actives, épisodes, politique de notification et précision des règles (lot 1c : F11, F19–F21) ; manquent liste blanche et règles de sécurité |
-| G. Analyse IA | 5 | 1 | 12 | Claude API prêt (non testé en réel) ; manquent Gemini, Claude Code CLI, trousseau, streaming, dialogue |
-| H. Interface | 4 | 1 | 13 | Dont H15 (message « pas un antivirus ») au lot 1 ; H11 et H16–H18 (aide, visite guidée, guide d'utilisation) au lot 1b |
-| I. Plateformes & distribution | 2 | 0 | 9 | Compilation locale Windows jamais faite ; CI abandonnée |
+| A. Vue système temps réel | 5 | 1 | 3 | Socle htop complet et GPU par processus (lot 2) ; manquent réseau, disques, capteurs |
+| B. Table des processus | 7 | 4 | 5 | Tri, filtre, arbre, regroupement par programme OK ; manquent colonnes configurables, multi-sélection |
+| C. Actions sur les processus | 2 | 3 | 6 | Signaux et priorité OK ; manquent affinité, ionice, élévation de droits, arbre entier |
+| D. Détail d'un processus | 3 | 1 | 9 | Identité, graphes, fiche du fichier, nombre de connexions (lot 2) ; manquent fichiers ouverts, DLL, détail de signature, ports |
+| E. Historique | 9 | 0 | 7 | Base solide ; manque surtout la **collecte en arrière-plan** et la relecture temporelle |
+| F. Détection d'anomalies | 14 | 0 | 7 | 8 règles actives, épisodes, politique de notification et précision des règles (lot 1c : F11, F19–F21), exception liée au binaire (F10) ; manquent les règles de sécurité |
+| G. Analyse IA | 7 | 1 | 12 | API Claude, Gemini, Claude Code, trousseau, fiche et conversation (lot 2) ; non testé en réel ; manque le streaming |
+| H. Interface | 6 | 1 | 13 | Dont H15 (message « pas un antivirus ») au lot 1 ; H11 et H16–H18 (aide, visite guidée, guide d'utilisation) au lot 1b |
+| I. Plateformes & distribution | 3 | 0 | 9 | Compilation locale Windows jamais faite ; CI abandonnée |
 | J. Rétention et export | 0 | 1 | 8 | Une seule durée globale aujourd'hui ; écritures groupées (J9) au lot 1b ; export centralisé au lot 2 |
-| K. Diagnostic système | 0 | 4 | 4 | CPU par cœur, RAM, swap présents ; manquent inventaire, disque, réseau, auto-contrôle |
+| K. Diagnostic système | 2 | 4 | 2 | Onglet Diagnostic avec auto-contrôle et rapport (lot 2) ; ventilations et débits globaux disque / réseau en partie manquants |
 | L. Performance | 0 | 0 | 9 | ≈ 7 % CPU et ≈ 125 Mo aujourd'hui : loin de l'objectif ; mesures Linux du lot 1 : 4 budgets sur 5 dépassés, écritures ×12 |
 | N. Sécurité du produit (revue red team) | 0 | 0 | 11 | Injection de prompt, usurpation, secrets au repos, autostart, faux collecteur… (lots 1 à 3) |
 | O. Publication et chaîne d'approvisionnement | 1 | 0 | 6 | Réglages du dépôt faits par le propriétaire ; le reste au lot 1 (T32) |
@@ -90,26 +92,26 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | A5 | Pause / gel de l'affichage | htop `Z` | ✅ | ✓ | ✓ | — |
 | A6 | Débit réseau global (par interface) + graphe | btop, glances | ⬜ | | | **P1** (directive 7) |
 | A7 | Disques : occupation des partitions, débit lecture / écriture global | btop, glances | ⬜ | | | **P1** (directive 7) |
-| A8 | GPU : utilisation, mémoire vidéo (global puis par processus) | System Informer, nvtop | ⬜ | | | P3 |
+| A8 | **GPU : utilisation, total et par processus** (lot 2, E6). *Windows* : les compteurs de performance « GPU Engine », lus par Perflib ; un programme reçoit son type de moteur le plus occupé (les instances d'un type additionnées, 100 % au plus), l'ordinateur son moteur physique le plus occupé ; le rendu logiciel et les processeurs neuronaux (NPU) ne sont pas comptés. *Linux* : les temps de moteur de chaque client DRM dans `/proc/<pid>/fdinfo` (sans droits d'administrateur, seulement vos propres programmes ; l'onglet Diagnostic le dit), sinon `gpu_busy_percent` (un total, rien par programme), sinon non mesuré. Lu avec l'échantillonnage, espacé quand une lecture coûte plus de 5 ms ; **non enregistré dans l'historique**, en direct seulement. Affiché par la colonne GPU triable du tableau des processus (somme par programme), une jauge dans l'en-tête, une courbe pour la fenêtre gardée en mémoire et une tuile de la fiche d'application ; sans source = « — » / « non mesuré », jamais 0. La mémoire vidéo n'est pas faite | System Informer, nvtop | 🟡 | ⚠ vos programmes seuls sans root ; code pas encore compilé ni exécuté | ✓ | P3 (mémoire vidéo) |
 | A9 | Températures / capteurs, batterie | btop, glances | ⬜ | | | P3 |
 
 ## B. Table des processus
 
 | # | Fonctionnalité | Inspiration | État | L | W | Priorité |
 |---|---|---|---|---|---|---|
-| B1 | Colonnes : PID, utilisateur, nice, état, CPU %, mémoire, threads, lecture / écriture disque, durée, nom, commande | htop | ✅ | ✓ | ⚠ threads non fournis | — |
+| B1 | Colonnes : PID, utilisateur, nice, état, CPU %, **GPU %** (lot 2), mémoire, threads, lecture / écriture disque, durée, nom, commande | htop | ✅ | ✓ | ⚠ threads non fournis | — |
 | B2 | Tri par n'importe quelle colonne, inversion (`F6`) | htop | ✅ | ✓ | ✓ | — |
 | B3 | Filtre incrémental (nom, PID, commande, utilisateur) | htop `F4` | ✅ | ✓ | ✓ | — |
 | B4 | Vue arborescente parent / enfants (`F5`) | htop, Process Explorer | ✅ | ✓ | ✓ | — |
 | B5 | Couleur des processus en anomalie (gravité) | glances | ✅ | ✓ | ✓ | — |
-| B6 | Menu contextuel (clic droit) : signaux + analyse IA | Process Explorer | ✅ | ✓ | ✓ | — |
+| B6 | Menu contextuel (clic droit) : signaux + analyse IA ; toute la ligne réagit à un clic gauche ou droit, nom compris (lot 2, E5) | Process Explorer | ✅ | ✓ | ✓ | — |
 | B7 | Recherche « saut » sans filtrer (`F3` de htop) | htop `F3` | 🟡 `F3` filtre au lieu de chercher | | | P3 |
 | B8 | Suivi d'un processus : la table défile pour le garder visible | htop `F` | 🟡 seul le panneau détail suit le PID | | | P2 |
 | B9 | Filtrer par utilisateur (« mes processus ») | htop `u` | 🟡 via le filtre texte seulement | | | P2 |
 | B10 | CPU normalisé (% de la machine) vs % d'un cœur | htop (mode Irix) | 🟡 en infobulle seulement | | | P3 |
 | B11 | Colonnes configurables (afficher, masquer, réordonner) + mémorisation | htop `F2` | ⬜ | | | P1 |
 | B12 | Replier / déplier une branche de l'arbre | htop `+`/`-` | ⬜ | | | P2 |
-| B13 | Regroupement par programme (somme CPU / mémoire de toutes les instances, ex. navigateur) | bottom, Gestionnaire des tâches | ⬜ | | | P1 |
+| B13 | **Regroupement par programme** (somme CPU / mémoire / disque / GPU de toutes les instances, ex. navigateur). Les cellules PID, utilisateur, priorité et état listent les valeurs distinctes des instances : cinq au plus, puis « … », et une info-bulle avec toutes après une seconde sur la cellule ; la cellule commande reste vide (lot 2, E5) | bottom, Gestionnaire des tâches | ✅ | ✓ | ✓ | — |
 | B14 | Multi-sélection et action groupée | htop `Espace` | ⬜ | | | P2 |
 | B15 | Mise en évidence des processus nouveaux (vert) et terminés (rouge) quelques secondes | htop | ⬜ | | | P3 |
 | B16 | Affichage des threads d'un processus | htop `H` | ⬜ | | | P3 |
@@ -127,7 +129,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | C7 | Affinité CPU (choisir les cœurs autorisés) | htop `a` | ⬜ | | | P3 |
 | C8 | Priorité d'I/O (`ionice` / priorité I/O Windows) | htop `i`, System Informer | ⬜ | | | P3 |
 | C9 | Élévation de droits pour agir sur les processus d'autres utilisateurs (pkexec / UAC) | Gestionnaire des tâches | ⬜ | | | P2 |
-| C10 | Ouvrir l'emplacement de l'exécutable, copier la commande | Process Explorer | ⬜ | | | P3 |
+| C10 | Ouvrir l'emplacement de l'exécutable (menu de la liste simple et fiche d'application, hors du fil de l'interface ; « Propriétés du système » sous Windows : lot 2, E8, E9) ✅ ; copier la commande ⬜ | Process Explorer | 🟡 | ✓ | ✓ | P3 |
 | C11 | Lancer `strace` / `lsof` sur le processus | htop `s` / `l` | ⬜ | | | P3 |
 
 ## D. Détail d'un processus
@@ -136,7 +138,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 |---|---|---|---|---|---|---|
 | D1 | Identité : PID / PPID, utilisateur, état, exécutable, commande, démarrage, durée | Process Explorer | ✅ | ✓ | ✓ | — |
 | D2 | Graphes CPU, mémoire, disque du processus | bottom, Process Explorer | ✅ | ✓ | ✓ | — |
-| D3 | Connexions réseau (ports en écoute, connexions établies, débit) | System Informer, nethogs | ⬜ | | | P1 |
+| D3 | Connexions réseau : **le nombre de connexions par programme** (connexions TCP établies et points d'écoute UDP ouverts, IPv4 et IPv6, lus toutes les 5 s au plus), affiché dans la liste simple et la fiche (lot 2, E7). Aucun port, aucune adresse distante ni aucun nom d'hôte n'est conservé, et **aucun débit** : aucun système ne le donne par processus sans droits d'administrateur. *Linux* : sans droits d'administrateur, les programmes des autres utilisateurs ne peuvent pas être lus ; code pas encore compilé ni exécuté | System Informer, nethogs | 🟡 | ⚠ | ✓ | P1 (ports, débit) |
 | D4 | Fichiers / handles ouverts | lsof, Process Explorer | ⬜ | | | P2 |
 | D5 | Bibliothèques / DLL chargées | Process Explorer | ⬜ | | | P3 |
 | D6 | Répertoire courant, variables d'environnement (affichage local uniquement) | Process Explorer | ⬜ | | | P2 |
@@ -146,6 +148,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | D10 | Réputation (VirusTotal par empreinte, sur demande) | Process Explorer | ⬜ | | | P3 |
 | D11 | Liste des threads avec CPU par thread | System Informer | ⬜ | | | P3 |
 | D12 | Détail mémoire (privée / partagée, `smaps`) | System Informer | ⬜ | | | P3 |
+| D13 | **Fiche du fichier** dans la fiche d'application (lot 2, E9) : nom, version, taille, dates de création et de modification, première apparition vue par KernelPulse, éditeur, pays du certificat de signature quand il est lisible ; lue hors du fil de l'interface (une lecture de plus de 5 s est abandonnée : « le fichier ne peut pas être lu ») ; version Windows par `GetFileVersionInfoW` | Process Explorer | ✅ | ✓ | ✓ | — |
 
 ## E. Historique
 
@@ -153,7 +156,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 |---|---|---|---|---|---|---|
 | E1 | Tampon en mémoire (10 min par défaut) pour graphes et détection | btop | ✅ | ✓ | ✓ | — |
 | E2 | Base SQLite locale : système + top N processus (CPU ∪ mémoire), rétention et purge automatique | atop | ✅ | ✓ | ✓ | — |
-| E3 | Courbes système sur 1 h / 6 h / 24 h / 7 j | Gestionnaire des tâches | ✅ | ✓ | ✓ | — |
+| E3 | Courbes système sur la **période affichée : 5 min / 1 h / 3 h / 1 jour / 3 jours / 14 jours / 30 jours** (lot 2, E10 ; avant : 1 h / 6 h / 24 h / 7 j) | Gestionnaire des tâches | ✅ | ✓ | ✓ | — |
 | E4 | Plus gros consommateurs de la période (moyenne / max CPU et mémoire, nb d'instances) | Gestionnaire des tâches | ✅ | ✓ | ✓ | — |
 | E5 | Courbe historique d'un programme | — | ✅ | ✓ | ✓ | — |
 | E6 | Journal des démarrages / arrêts (avec durée de vie) | atop | ✅ | ✓ | ✓ | — |
@@ -165,6 +168,8 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | E12 | Export continu vers un outil centralisé → voir **J8** | glances | ⬜ | | | **Lot 2** |
 | E13 | Comparer deux périodes (« avant / après mise à jour ») | — | ⬜ | | | P3 |
 | E14 | Taille de la base et purge manuelle → voir **J5, J6** | — | ⬜ | | | P1 |
+| E15 | **Période affichée et bande d'aperçu** (lot 2, E10) : une liste de périodes et une bande avec une fenêtre qu'on déplace et redimensionne (souris et clavier : flèches, Page précédente / suivante, Début, Fin), communes à la ligne de temps du mode simple, à l'onglet Processus et à l'onglet Historique ; le choix est mémorisé (par défaut 1 h en mode simple, 5 min dans l'onglet Processus tant que l'utilisateur n'a pas choisi). La source est choisie par une fonction pure (mémoire, brut, par minute, par heure), 500 points au plus par courbe, lus dans la base hors du fil de l'interface, en lecture seule ; une période plus longue que l'historique conservé est grisée avec sa raison et un lien vers les réglages ; les étiquettes suivent le fuseau horaire de chaque instant (les changements d'heure sont justes) ; une ligne dit quand les courbes des programmes sont vides parce qu'ils sont conservés moins longtemps (14 jours avec le préréglage Léger) | Gestionnaire des tâches | ✅ | ✓ | ✓ | — |
+| E16 | **Trace des arrêts du collecteur et redémarrage** (lot 2, E2) : la raison d'un arrêt est journalisée (Ctrl+C, terminal fermé, fin de session, demande d'arrêt, erreur), une panique est journalisée avec son message et son emplacement, un marqueur d'exécution dans la table `meta` permet au démarrage suivant de journaliser que le collecteur précédent a été tué (avec l'heure de son dernier enregistrement dans l'historique, pas l'heure de l'arrêt) ; le bandeau d'un collecteur absent donne l'heure du dernier enregistrement et un bouton **Démarrer le collecteur** (seulement le `kernelpulse-collector` du dossier de l'interface, sans argument, sans shell, détaché ; l'échec est affiché), et ne conseille `--install-autostart` que si le démarrage automatique n'est pas installé | — | ✅ | ✓ | ✓ | — |
 
 ## F. Détection de processus problématiques
 
@@ -179,7 +184,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | F7 | Boucle de crash / redémarrage (N terminaisons rapides en X s) | ✅ | ✓ | ✓ | — |
 | F8 | Explosion d'enfants (fork bomb) | ✅ | ✓ | ✓ | — |
 | F9 | Seuils réglables + journalisation en base | ✅ | ✓ | ✓ | — |
-| F10 | **Liste blanche / ignorer** un programme ou une règle (ex. compilateur, encodeur vidéo) — **liée au binaire : chemin + éditeur signé, ou chemin + SHA-256, jamais le nom seul** (un binaire renommé ou remplacé n'hérite pas de l'exemption ; une mise à jour du même éditeur la conserve) ; voir **N3** | ⬜ | | | **P1** |
+| F10 | **Liste blanche / ignorer** un programme ou une règle (ex. compilateur, encodeur vidéo) — **liée au binaire : chemin + éditeur signé, ou chemin + SHA-256, jamais au nom seul** (un binaire renommé ou remplacé n'hérite pas de l'exemption ; une mise à jour du même éditeur la garde) ; voir **N3**. Lot 2 (E1) : « Ignorer » sur une alerte groupée ne retire que ce programme du groupe (message, gravité et PID sont recalculés sur les autres, et le groupe disparaît quand il est vide) ; l'alerte reste masquée 60 s le temps d'enregistrer la règle ; un programme ignoré le reste | ✅ | ✓ | ✓ | **P1** |
 | F11 | Notifications bureau sur anomalie critique — **avec une politique** (voir F20) : plafond global, récapitulatif, délai persistant par programme, période de grâce, préréglages, suspension | ✅ | ✓ | ✓ | P1 (lot 1c) |
 | F12 | Règles de sécurité : exécutable supprimé du disque, lancé depuis `/tmp` ou `%TEMP%`, parent inattendu, port en écoute inhabituel (**« nom imitant un binaire système » avancé au lot 1 : N2**) | ⬜ | | | P2 |
 | F13 | Comportement de référence appris sur l'historique (écart inhabituel pour **ce** programme) | ⬜ | | | P2 |
@@ -218,10 +223,11 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 | G3 | Dossier affiché avant envoi ; envoi uniquement sur clic | ✅ | — |
 | G4 | Masquage des secrets (arguments sensibles, identifiants d'URL, jetons, noms d'utilisateur dans les chemins) ; environnement jamais transmis — le module passe dans le cœur pour servir aussi à la base (N4) | ✅ | — |
 | G16 | Défense contre l'injection de prompt par les données de processus + avertissement fixe « l'IA peut se tromper — ne désactivez jamais une protection sur la seule foi de cette analyse » sous chaque rapport, aucun bouton d'action tiré d'un rapport (voir **N1**) | ⬜ | **P1** (lot 1) |
+| G17 | **Un clic, puis une conversation** (lot 2, E3) : un seul contrat de fournisseur, `AiProvider::converse(system, dossier, tours)` (le premier message est le dossier, puis les tours), remplace `analyze` ; la réponse est une **fiche** courte (en bref, ce que c'est, consommation, points d'attention, que faire, pour aller plus loin ; titres donnés dans la langue de l'interface) ; jusqu'à 3 questions suggérées par la fiche (texte brut, 120 caractères au plus) ne font que remplir le champ de question ; le dossier affiché avant l'envoi est mis en forme pour la lecture avec une vue **Texte exact**, de sorte que ce qui part reste consultable (G3) ; les deux règles de sécurité du prompt sont inchangées. **Nouvelle analyse** abandonne la demande en cours : sa réponse n'est pas affichée, Claude Code est arrêté (`AiProvider::set_cancel`), une requête d'API ne peut pas être interrompue, donc une seule demande est en vol à la fois et la prochaine analyse l'attend, 10 min au plus pour Claude et 2 min pour Gemini, ce que l'écran dit | ✅ | **P1** |
 | G5 | Question libre de l'utilisateur, choix du modèle et de l'effort | ✅ | — |
 | G6 | Repli automatique côté serveur si le modèle décline la requête | ✅ | — |
 | G7 | Affichage progressif de la réponse (streaming) | ⬜ | P2 |
-| G8 | Conversation de suivi (questions complémentaires sur le même processus) | ⬜ | P2 |
+| G8 | Conversation de suivi (lot 2, E3) : après la première fiche, des questions dans une conversation, **10 au plus** par analyse (chacune renvoie le dossier et toute la conversation ; l'écran affiche les jetons estimés, « ≈ caractères / 4 ») | ✅ | P2 |
 | G9 | Analyse globale : « pourquoi ma machine rame ? » (vue d'ensemble + top anomalies) | ⬜ | P1 |
 | G10 | Rapports IA sauvegardés et consultables dans l'historique | ⬜ | P2 |
 | G11 | Explication automatique des anomalies critiques (option désactivée par défaut) | ⬜ | P3 |
@@ -234,11 +240,11 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 
 | # | Fonctionnalité | État | Priorité |
 |---|---|---|---|
-| H1 | Interface graphique egui, onglets Processus / Problèmes / Historique / IA / Paramètres | ✅ | — |
+| H1 | Interface graphique egui, onglets Processus / Problèmes / Historique / **Diagnostic** / IA / Paramètres (l'onglet Diagnostic, lot 2, E13 ; les onglets passent sur une seconde ligne dans une fenêtre étroite) | ✅ | — |
 | H2 | Thème sombre | ✅ | — |
 | H3 | Raccourcis clavier (`F3`, `F5`, `F6`, `Suppr`, `F9`) | ✅ | — |
 | H4 | Paramètres persistés (JSON) | ✅ | — |
-| H5 | Rendu Markdown des rapports IA | 🟡 rendu simplifié (titres, listes, gras, code) | P3 |
+| H5 | Rendu Markdown des rapports IA | 🟡 rendu simplifié (titres, listes, gras, blocs de code à chasse fixe avec un bouton **Copier** : lot 2, E3) | P3 |
 | H6 | Mémoriser l'état de l'interface (onglet, tri, colonnes, taille du panneau) | ⬜ | P1 |
 | H7 | Thème clair / sombre, suivre le système (jetons de la [charte graphique](DESIGN-GUIDE.fr.md)) | ⬜ | **P1** (lot 1, sous-lot 1g, T00d) |
 | H8 | Icône dans la zone de notification + mini-jauges | ⬜ | P3 |
@@ -252,6 +258,8 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 | H16 | **Visite guidée au premier lancement** (lot 1b, G1–G3) : proposée, jamais imposée, et seulement **après** la fermeture de l'avis « pas un antivirus » (jamais deux fenêtres modales empilées) : « Faire la visite guidée (2 min) » / « Plus tard » / « Ne plus proposer ». Cartes ancrées sur les éléments réels de l'interface (contour accent de 2 px, titre, 2 à 3 phrases, compteur « 3/8 », Précédent / Suivant / Passer) : **8 étapes en mode avancé** (bienvenue avec choix de la langue et du mode, jauges en direct, tableau des processus, fermer un processus en sécurité, historique et courbes y compris les données encore en mémoire, problèmes et « Ignorer à l'avenir », analyse IA, réglages de rétention et d'écriture sur disque + où trouver l'aide), **6 en mode simple**. Clavier (`Entrée` / `→` suivant, `←` précédent, `Échap` quitte), focus rendu à la fermeture, noms accessibles, jetons de contraste de la charte, thèmes clair et sombre. **Inerte** : aucune action sur un processus, aucun appel IA, aucun réseau ; aucune image, police ni animation ajoutée ; coût nul tant qu'elle est inactive (aucune ancre enregistrée, aucun redessin demandé). Mémorisée dans les réglages (`tutorial` : Pending / Declined / Done + version de la visite : une visite « Nouveautés » ultérieure ne montre que les nouvelles étapes) ; une installation existante se voit proposer la visite une seule fois ; rejouable depuis Aide → « Revoir la visite guidée ». Les mesures de performance démarrent avec la visite terminée | ⬜ | **P1** (lot 1b : G1–G3) |
 | H17 | **Aides contextuelles, états vides et erreurs avec une issue** (lot 1b, U2–U4) : icônes `?` sur les 12 en-têtes de colonnes, sur les champs du panneau de détail, sur **chaque type d'anomalie** (règle, seuil réel lu dans les constantes de l'analyseur, que faire, sens de « Ignorer à l'avenir » = règle liée au chemin et à l'éditeur ou à l'empreinte) et sur chaque bloc de l'onglet Diagnostic (dont « limité sans droits d'administrateur ») ; texte d'aide **permanent** sous les réglages complexes (niveaux de rétention, écriture sur disque, fournisseurs IA — où est stockée la clé, rien n'est envoyé sans clic, ce qui est envoyé —, collecteur, apparence) ; aide en langage simple dans le mode simple (niveaux d'impact Faible / Moyen / Élevé et leurs seuils, badges Vérifié / Non signé, ligne de temps) ; **chaque état vide propose une action** (ex. pas encore d'historique car le collecteur n'est pas lancé → le démarrer / l'activer au démarrage ; « Aucun problème détecté » + rappel que ce n'est pas un antivirus) ; **chaque message d'erreur existant porte une phrase « que faire »** (base indisponible, collecteur injoignable, version du protocole, erreurs IA, clé absente, droits insuffisants). Jamais de verdict (« sûr », « malveillant ») ; le texte d'aide n'est jamais construit à partir de données de processus | ⬜ | **P1** (lot 1b : U2–U4) |
 | H18 | **Guide d'utilisation et aide en ligne de commande** (lot 1b, U5) : `docs/USER-GUIDE.md` et `.fr.md` (démarrage rapide, modes Simple / Avancé, lire le tableau, fermer un processus sans risque, historique / rétention / écriture sur disque, problèmes et « Ignorer », analyse IA et vie privée, raccourcis, FAQ, dépannage, « n'est pas un antivirus »), liés depuis les README ; `--help` et `--version` sur les deux binaires (collecteur et interface), **bilingues selon la langue du système**, produits à partir d'**une table d'options par binaire qui sert aussi à l'analyse des arguments** (impossible d'oublier une option dans l'aide) | ⬜ | **P1** (lot 1b : U5) |
+| H19 | **Réglages appliqués tout de suite** (lot 2, E4) : chaque changement s'applique et est enregistré en arrière-plan (curseurs au relâchement, champs à la validation, jamais une écriture disque par image) ; une écriture qui échoue affiche « Vos modifications ne sont pas encore enregistrées » avec Réessayer ; des cartes (Apparence, Collecte, Historique, Alertes, Notifications, IA) ayant chacune une partie simple et une partie avancée (ouverte par défaut en mode avancé) ; niveaux de **Réactivité** Économe (3000 ms / 30 s / 300 s), Équilibré (les défauts 1000 / 10 / 600), Réactif (500 / 5 / 1200) pour le rafraîchissement, l'intervalle d'enregistrement et la fenêtre des graphiques en direct, et niveaux de **Sensibilité** Faible (débits, CPU et comptes × 1,5, durées × 2, parts de mémoire + 0,10 jusqu'à 0,95), Normale (les défauts), Élevée (× 0,7, × 0,5, − 0,10), toujours dans les bornes des curseurs, « Personnalisé » quand c'est réglé à la main ; raccourcir une durée de rétention ou baisser le plafond demande une confirmation, Annuler défait tout le changement ; Échap dans un champ redonne la valeur précédente ; Tab dans la page ne change rien ; « Rétablir les valeurs par défaut » par carte (la langue et une pause restent) ; utilisable à 900 px | ✅ | **P1** (lot 2 : E4) |
+| H20 | **Liste des applications du mode simple** (lot 2, E8) : voir **M15** | ✅ | **P1** (lot 2 : E8) |
 
 ## I. Plateformes, distribution, qualité
 
@@ -268,6 +276,7 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 | I7 | Signature du binaire Windows (étude de la signature gratuite pour logiciel libre : voir **O4**) | ⬜ | P3 |
 | I8 | Tests d'intégration (collecte réelle, interface) | ⬜ | P2 |
 | I9 | macOS (sysinfo le permet, non visé) | ⬜ | Hors périmètre |
+| I10 | **Scripts d'installation et de désinstallation par utilisateur** (lot 2, E11), sans droits d'administrateur : `scripts\windows\install.ps1` / `uninstall.ps1` (copie dans `%LOCALAPPDATA%\Programs\KernelPulse`, vérification SHA-256, raccourci du menu Démarrer, entrée « Applications installées », démarrage automatique en option) et `scripts/linux/install.sh` / `uninstall.sh` (dans `~/.local`), compatibles Windows PowerShell 5.1. Installer à nouveau arrête les programmes lancés depuis le dossier, les remplace avec retour arrière en cas d'échec et relance le collecteur s'il tournait ; une mise à jour n'active ni ne désactive jamais le démarrage automatique (`kernelpulse-collector --refresh-autostart`). Désinstaller : `kernelpulse-collector --uninstall [--purge-data]` (l'historique, les réglages et, par `kernelpulse --delete-api-keys`, les clés du trousseau sont conservés sauf demande), ne suit jamais un lien ni une jonction, refuse un dossier qui n'est pas exactement le sien. Pas de MSI (il faut WiX et un certificat de signature) | ✅ (un MSI ou un `.deb` reste en I6) | P2 |
 
 ---
 
@@ -287,12 +296,14 @@ API du système et bibliothèques libres uniquement.
 | M6 | Priorité retenue entre deux lancements | ⬜ | 2 |
 | M7 | Pare-feu par application / éditeur | ⬜ | 3 |
 | M8 | Batterie, applications énergivores, alerte de température critique | ⬜ | 2 |
-| M9 | Confidentialité et démarrage : accès caméra / micro / localisation, connexions et première connexion, programmes au démarrage (alerte + gestion), modification du fichier `hosts` | ⬜ | 2 |
+| M9 | Confidentialité et démarrage. **Fait (lot 2, E7, E8, E9)** : accès caméra / micro / localisation par application (une icône dans la liste simple pour un usage vu depuis moins de 24 h, un point pendant l'usage ; un état par type dans la fiche ; rapproché par le chemin complet de l'exécutable, jamais par le nom seul ; sans source = pas d'icône et « non mesuré », pas « aucun accès ») et connexions par application (voir **D3**). *Windows* : les enregistrements `CapabilityAccessManager\ConsentStore` de l'utilisateur et de la machine, en lecture seule, toutes les 10 s au plus ; quelques applications Windows intégrées ou du Store ne peuvent pas être rapprochées, la mesure reste donc « Limitée ». *Linux* : vu tant que cela dure par les périphériques vidéo et audio ouverts (un périphérique vidéo n'est pas toujours une caméra ; derrière un serveur de son, c'est le serveur qui est montré) ; la fin est retenue 24 h ; localisation non mesurée ; code pas encore compilé ni exécuté. **Reste à faire** : première connexion, programmes au démarrage (alerte + gestion), modification du fichier `hosts` | 🟡 | 2 |
 | M10 | Épingler un instant de la ligne de temps avec une note | ⬜ | 3 |
 | M11 | Tableau de bord personnalisable | ⬜ | 3 |
 | M12 | Raccourci clavier global | ⬜ | 3 |
 | M13 | Serveur MCP local en lecture seule (interroger l'historique avec son assistant IA, dont Claude Code) — **durci : voir N11** (désactivé par défaut, jeton d'accès, journal des lectures, même masquage que l'IA) | ⬜ | 3 |
 | M14 | Lignes du mode simple : **nombre de sous-processus** par programme (descendants, tous noms) et **bouton « Tuer »** clair sur chaque ligne (confirmation, programmes protégés : nom saisi ; « Fermer » reste dans la fiche) | ✅ | 1 (lot 1c, S1) |
+| M15 | **Liste des applications du mode simple** (lot 2, E8) : en-têtes triables (clic, nouveau clic pour inverser ; mémorisé ; annoncé aux lecteurs d'écran ; la colonne triée est nommée dans l'en-tête Application quand elle est repliée) ; toute la ligne sélectionne au clic ; un menu de ligne (bouton « … » ou clic droit) : Tuer (confirmation qui s'ouvre sur Annuler et ignore une touche Entrée maintenue), Priorité (Plus haute / Normale / Plus basse), Événements…, Détails…, Ouvrir l'emplacement du fichier, avec la raison quand c'est grisé ; courbes d'aperçu du CPU, de la mémoire et du disque (60 points au plus, depuis la mémoire, un point par collecte, calculées une fois par collecte) avec la valeur actuelle mise en évidence quand elle est élevée ; connexions à la place d'un débit pour le réseau ; icônes d'accès ; la fenêtre **Événements** (démarrages, arrêts et alertes des 7 derniers jours, 200 lignes au plus) est la seule partie qui lit la base, une fois, hors du fil de l'interface ; dans une fenêtre étroite la description part d'abord, puis les mots des pastilles et les courbes, puis la fin du nom, puis des colonnes entières (Réseau, Disque, Signature, Processus, Mémoire, CPU, Impact), ce qu'elles contenaient restant dans l'info-bulle et le nom accessible | ✅ | 2 (lot 2 : E8) |
+| M16 | **Fiche d'application du mode simple** (lot 2, E9) : actions en tête, tuiles CPU / mémoire / disque / GPU / connexions (débit réseau « Non mesuré » avec la raison), À propos, état d'accès par type, bloc Fichier (**D13**), Ouvrir l'emplacement et Propriétés du système (Windows) exécutés hors du fil de l'interface, un échec affiche « Le système n'a pas pu le faire. » | ✅ | 2 (lot 2 : E9) |
 
 ## J. Rétention et export des données
 
@@ -358,9 +369,9 @@ Objectif : récupérer l'ensemble des processeurs, de la RAM et des activités d
 | K3 | **Activité mémoire** : utilisée ✅, disponible, cache / tampons, swap utilisé ✅ et activité d'échange (pages entrées / sorties) | 🟡 | ✓ | ✓ | **P1** |
 | K4 | **Activité disque et réseau** globale → A6, A7 | ⬜ | ✓ | ✓ | **P1** |
 | K5 | **Activité générale** : nb de processus / threads ✅, charge ✅, changements de contexte et interruptions (Linux) | 🟡 | ✓ | ⚠ | P2 |
-| K6 | **Auto-contrôle de la collecte** (onglet « Diagnostic ») : pour chaque métrique, disponible / indisponible / partielle et la raison (ex. « E/S des processus d'autres utilisateurs indisponibles sans droits administrateur ») ; nb de processus visibles ; état du collecteur (actif, dernier échantillon, retard) ; état de la base (taille, dernière purge) ; fournisseur IA configuré et joignable | ⬜ | | | **P1** |
+| K6 | **Auto-contrôle de la collecte** (onglet « Diagnostic », lot 2, E13) : pour chaque métrique, disponible / partielle (« Limitée ») / indisponible et la raison ; l'onglet lit l'ordinateur à son ouverture et sur « Relire », hors du fil de l'interface, et dit quand (matériel, capacités, base et notifications) ; l'activité et le collecteur sont en direct sauf affichage en pause ; une lecture est abandonnée après 20 s, et après deux lectures abandonnées il faut redémarrer KernelPulse ; l'usage normal n'exige aucun droit d'administrateur, et quand le collecteur tourne une ligne qui dépend des droits dit que le collecteur mesure avec ses propres droits ; Windows ne donne les températures qu'aux administrateurs ; blocs : matériel, activité, capacités (dont GPU, connexions, caméra, microphone, localisation, avec leur source ou la raison du manque), collecteur (état, dernier échantillon, consommation, avertissements), base (taille, dernière purge), notifications, fournisseur d'IA (configuré, joignable au clic) | ✅ | ✓ | ✓ | **P1** |
 | K7 | **Consommation de l'outil lui-même** (collecteur et interface : CPU, RAM, écritures disque) → section L | ⬜ | | | **P1** |
-| K8 | Rapport de diagnostic exportable (texte) pour support ou analyse IA | ⬜ | | | P2 |
+| K8 | Rapport de diagnostic (texte) copié depuis l'onglet Diagnostic ; il ne contient rien que l'onglet ne montre pas ; l'envoyer à l'IA reste soumis au clic et à l'aperçu de G3 | ✅ | | | P2 |
 
 ## L. Performance et légèreté (directive 1 — priorité permanente)
 
@@ -448,6 +459,7 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 - **Windows** : jamais compilé ; threads par processus non fournis, signaux limités à l'arrêt, charge
   moyenne émulée.
 - **Dépôt** : contient encore un workflow GitHub Actions, contraire à la directive 8 (→ I4).
+- **Mesures du lot 2** (voir A8, D3, M9) : le débit réseau par programme n'est pas mesurable sans droits d'administrateur (un nombre de connexions est affiché) ; le GPU est en direct seulement, pas dans l'historique ; sous Linux sans droits d'administrateur, le GPU et les connexions ne couvrent que vos propres programmes ; quelques applications Windows intégrées ou du Store ne peuvent pas être rapprochées de leurs enregistrements caméra, microphone et localisation ; sous Linux la localisation n'est pas mesurée et un périphérique vidéo n'est pas toujours une caméra. Le code Linux du lot 2 n'a été ni compilé ni exécuté sur le PC qui l'a construit.
 - **Pas un antivirus** (directive 9) : KernelPulse ne détecte, ne bloque et ne supprime aucun logiciel malveillant ; un programme « Vérifié » a seulement une signature valide ; le rapport IA peut se tromper (→ H15, N1).
 - **Sécurité du prototype** : lignes de commande enregistrées en clair dans la base, base lisible par défaut selon le `umask`, aucune authentification du collecteur (→ section N, lot 1).
 
@@ -465,9 +477,10 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 | **1i — Publication et chaîne d'approvisionnement** | O1–O3, O5–O7 (T32, T27, porte Windows de T26) | Publier des versions vérifiables, sans dépendance non revue |
 | **1e — Confort utilisateur avancé** | F10 (liste blanche), F11 (notifications), B11 + H6 (colonnes, état mémorisé), B13 (regroupement par programme) | Outil agréable au quotidien, sans fausses alertes |
 | **1b (de suite) — Écritures, aide, visite** | J9 (écritures groupées, délai paramétrable, « Écrire maintenant »), H11 + H17 (aide, états vides, erreurs avec issue), H16 (visite guidée), H18 (guide d'utilisation, `--help`) ; 15 tâches W1–W6, U1–U5, G1–G3, Z1 ([plan](superpowers/plans/2026-12-13-lot1b.md)). À ne pas confondre avec le sous-lot « 1b — Rétention » ci-dessus. Les autres budgets dépassés n'y sont pas inclus | Ramener les écritures disque sous le budget ; rendre l'outil compréhensible dès le premier lancement |
-| **2 — Export et inspection** | J8 (export centralisé), E11, D3, D4, D6–D9, F12, C9, **E10 / N8 (processus éphémères, hors par défaut), N9 (historique infalsifiable), N10 (limite d'événements + test de charge), O1 (`cargo vet`)** | Récupérer les données dans un outil central ; comprendre un processus suspect ; résister à la falsification et à l'inondation |
+| **2 (construit les 18–19 décembre 2026) — Usage et inspection** | E1–E13 du [plan](superpowers/plans/2026-12-18-lot2.md) : A8 (GPU), D3 et M9 (connexions, caméra, microphone, localisation), D13, E15–E16, F10 (ignorer dans un groupe), G8 + G17 (fiche et conversation IA), H1 + K6 + K8 (onglet Diagnostic), H19, I10, M15–M16. L'export centralisé (J8) et les éléments de la ligne suivante restent ouverts | Rendre ce qui existe facile à lire, à régler et à installer |
+| **2 (reste) — Export et inspection** | J8 (export centralisé), E11, D3, D4, D6–D9, F12, C9, **E10 / N8 (processus éphémères, hors par défaut), N9 (historique infalsifiable), N10 (limite d'événements + test de charge), O1 (`cargo vet`)** | Récupérer les données dans un outil central ; comprendre un processus suspect ; résister à la falsification et à l'inondation |
 | **3 — IA et historique avancés** | G7–G10, G9, E9, F13, **M13 durci (N11)** | Diagnostiquer sans être expert |
-| **4 — Élargissement** | Collecteur en service système, paquets d'installation (I6), A8, A9, H8–H10, H13, H14 | Couvrir plus d'usages |
+| **4 — Élargissement** | Collecteur en service système, paquets d'installation (I6), A9, H8–H10, H13, H14 | Couvrir plus d'usages |
 
 ## Points encore ouverts
 
