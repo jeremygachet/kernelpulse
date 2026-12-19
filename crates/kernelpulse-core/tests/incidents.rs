@@ -101,7 +101,7 @@ fn programs_with_the_same_parent_form_one_incident_with_a_cause() {
         warn(1_100.0, "b.exe", AnomalyKind::CrashLoop),
         warn(1_200.0, "a.exe", AnomalyKind::CrashLoop),
     ];
-    let parents = |n: &str| Some("launcher.exe".to_string()).filter(|_| n != "other.exe");
+    let parents = |n: &str| (n != "other.exe").then(|| "launcher.exe".to_string());
     let got = group(&a, &parents, GAP);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].programs, ["a.exe", "b.exe"]);

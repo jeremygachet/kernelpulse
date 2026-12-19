@@ -5,7 +5,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::InsightsSettings;
@@ -80,7 +80,9 @@ fn the_toggle_shows_the_counter_and_expandable_incidents() {
     // Accessible names: the row says severity, program, kind, count and cause in words.
     let row = h.get_by_label_contains("looping.exe");
     assert!(row.accesskit_node().label().is_some_and(|l| {
-        l.contains("Crash loop") && l.contains("3 alerts") && l.contains("restarted by launcher.exe")
+        l.contains("Crash / restart loop")
+            && l.contains("3 alerts")
+            && l.contains("restarted by launcher.exe")
     }));
     // The alerts of the incident appear once it is expanded.
     assert!(h.query_all_by_label_contains("looping.exe").count() == 1);
