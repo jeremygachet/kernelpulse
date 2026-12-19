@@ -13,7 +13,7 @@ use kernelpulse::ui::columns::{ColumnConfig, ColumnId};
 use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::process_table::{
     GroupCells, MAX_CELL_VALUES, PriorityCache, PriorityProvider, compare_gpu, concat_values,
-    group_programs, group_programs_cached,
+    group_programs, group_programs_cached, process_gpu,
 };
 use kernelpulse::ui::{App, SortKey, Tab};
 use kernelpulse_core::actions::{
