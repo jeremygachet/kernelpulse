@@ -893,9 +893,9 @@ mod tests {
             };
             merge(&mut found, old.clone());
             merge(&mut found, recent.clone());
-            assert_eq!(found, [recent.clone()]);
+            assert_eq!(found, std::slice::from_ref(&recent));
             merge(&mut found, old);
-            assert_eq!(found, [recent.clone()]);
+            assert_eq!(found, std::slice::from_ref(&recent));
             merge(&mut found, in_use.clone());
             merge(&mut found, recent);
             assert_eq!(found, [in_use]);

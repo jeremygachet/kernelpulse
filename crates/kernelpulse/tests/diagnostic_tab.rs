@@ -25,7 +25,7 @@ use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::access::{AccessSources, Source};
 use kernelpulse_core::config::{Os, UiMode};
 use kernelpulse_core::diag::capabilities::{CollectorState, PlatformEnv};
-use kernelpulse_core::diag::{CapStatus, CpuInfo, Inventory};
+use kernelpulse_core::diag::{CpuInfo, Inventory};
 use kernelpulse_core::gpu_usage::GpuSource;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::CollectorStatus;

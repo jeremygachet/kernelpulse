@@ -87,7 +87,7 @@ pub fn build_input(
             facts.inventory.clone(),
             capabilities(&PlatformEnv {
                 collector: collector_state(shared),
-                ..facts.platform.clone()
+                ..facts.platform
             }),
             facts.db.clone(),
             facts.notify.clone(),

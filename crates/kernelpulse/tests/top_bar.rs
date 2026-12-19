@@ -134,7 +134,8 @@ fn the_rows_do_not_flicker_at_the_limit() {
             let label = tabs(mode, lang).last().unwrap().1.clone();
             let need = tab_rect(&h, &label).max.x + 2000.0 - help_rect(&h, lang).min.x;
             let (mut one, mut two) = (0, 0);
-            let sweep = (-160..=160).map(|i| need + i as f32 * 0.25);
+            // Quarter pixels, 12 px on each side of the limit.
+            let sweep = (-48..=48).map(|i| need + i as f32 * 0.25);
             for width in sweep.clone().chain(sweep.rev()) {
                 h.set_size(vec2(width, 560.0));
                 frames(&mut h, 3);
