@@ -797,7 +797,7 @@ impl Env {
             system_every: s.persist_every_secs.max(cycle),
             process_every: (s.persist_process_secs as f64).max(cycle),
             flush_secs: f64::from(s.flush_interval_secs),
-            settle: if app.period.drag.is_some() {
+            settle: if app.period.holds_window() {
                 SETTLE
             } else {
                 Duration::ZERO
@@ -848,6 +848,9 @@ pub struct PeriodUi {
     chosen: Option<Period>,
     moved: Option<Moved>,
     drag: Option<Drag>,
+    /// The mouse button was down when the frame began. The band only sees the release later in
+    /// the frame, after the readings were asked for.
+    button_down: bool,
     /// `None` until the history was read once.
     overview: Option<Overview>,
     overview_load: Load<Overview>,
@@ -876,6 +879,7 @@ impl Default for PeriodUi {
             chosen: None,
             moved: None,
             drag: None,
+            button_down: false,
             overview: None,
             overview_load: Load::default(),
             overview_error: None,
@@ -891,6 +895,17 @@ impl Default for PeriodUi {
 }
 
 impl PeriodUi {
+    /// Tells whether the mouse button is down at the start of a frame.
+    pub fn note_button(&mut self, down: bool) {
+        self.button_down = down;
+    }
+
+    /// Whether the mouse holds the window: what it is changing is not worth reading yet. Not in
+    /// the frame of the release, so that the window is read at once.
+    fn holds_window(&self) -> bool {
+        self.drag.is_some() && self.button_down
+    }
+
     /// Writes the chosen period to `storage`.
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         match serde_json::to_string(&self.chosen) {

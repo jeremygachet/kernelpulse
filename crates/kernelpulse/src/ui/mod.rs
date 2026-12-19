@@ -1082,6 +1082,8 @@ impl eframe::App for App {
             .visible
             .set(ctx.input(|i| should_subscribe(i.viewport())));
         i18n::set_lang(self.current_lang());
+        self.period
+            .note_button(ctx.input(|i| i.pointer.primary_down()));
         self.sync_theme(&ctx);
         self.shortcuts(&ctx);
         // "Replay the guided tour" of the Help menu, and a mode switch during the real tour.
