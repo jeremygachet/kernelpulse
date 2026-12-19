@@ -684,12 +684,33 @@ mod tests {
         assert!(!AppKeys::exact("").matches(""));
     }
 
-    /// The record of `C:\Tools#A\x.exe` reads like the one of `C:\Tools\A\x.exe`.
+    /// A path is compared as it is, `#` included; a record whose files were not checked matches
+    /// every program it may be about.
     #[test]
-    fn a_path_with_a_hash_sign_matches_nothing() {
+    fn a_path_with_a_hash_sign_matches_its_own_record() {
         let app = on_windows(r"C:\Tools#A\x.exe");
+        assert!(app.matches(r"c:\tools#a\X.exe"));
         assert!(!app.matches(r"C:\Tools\A\x.exe"));
-        assert!(!app.matches(r"C:\Tools#A\x.exe"));
+        assert!(app.matches("C:#Tools#A#x.exe"));
+        let plain = on_windows(r"C:\Tools\A\x.exe");
+        assert!(!plain.matches(r"C:\Tools#A\x.exe"));
+        assert!(plain.matches("C:#Tools#A#x.exe"));
+        assert!(!plain.matches("C:#Tools#A#y.exe"));
+        // On Linux, `#` is a character like any other.
+        assert!(!AppKeys::exact("/a/b").matches("#a#b"));
+    }
+
+    #[test]
+    fn the_cost_of_the_first_reading_is_not_counted() {
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(40));
+            Some(())
+        };
+        let mut paced = Paced::default();
+        paced.get(0.0, 5.0, slow);
+        assert_eq!(paced.due, 5.0);
+        paced.get(5.0, 5.0, slow);
+        assert!(paced.due >= 5.0 + 16.0, "{}", paced.due);
     }
 
     const CAMERA: &str = "Microsoft.WindowsCamera_8wekyb3d8bbwe";
@@ -848,31 +869,75 @@ mod tests {
             assert_eq!(earliest(corrected, None), corrected);
         }
 
+        const TOOL: &str = "C:#Tools#A#x.exe";
+
+        /// The paths of `name` on a disk that holds `files` and their folders.
+        fn paths_on(files: &[&str], name: &str) -> Vec<String> {
+            record_paths(name, &|path| {
+                files
+                    .iter()
+                    .any(|f| *f == path || f.starts_with(&format!(r"{path}\")))
+            })
+        }
+
         #[test]
-        fn a_record_that_could_name_two_files_keeps_its_name() {
-            let disk = |paths: &'static [&'static str]| move |p: &str| paths.contains(&p);
-            let name = "C:#Tools#A#x.exe";
-            let plain = [r"C:\Tools", r"C:\Tools\A", r"C:\Tools\A\x.exe"];
-            let plain: &'static [&'static str] = Vec::leak(plain.to_vec());
-            assert_eq!(record_path(name, &disk(plain)), r"C:\Tools\A\x.exe");
-            // The program was removed since: still the only reading that was ever seen.
-            assert_eq!(record_path(name, &|_| false), r"C:\Tools\A\x.exe");
-            // A folder with a `#` that does not lead to the file does not count.
-            assert_eq!(
-                record_path(name, &disk(&[r"C:\Tools#A"])),
-                r"C:\Tools\A\x.exe"
-            );
-            for other in [
-                &[r"C:\Tools#A", r"C:\Tools#A\x.exe"][..],
-                &[r"C:\Tools", r"C:\Tools\A#x.exe"],
-                &[r"C:\Tools#A#x.exe"],
+        fn a_record_gives_the_path_that_exists() {
+            for path in [
+                r"C:\Tools\A\x.exe",
+                r"C:\Tools#A\x.exe",
+                r"C:\Tools\A#x.exe",
+                r"C:\Tools#A#x.exe",
             ] {
-                assert_eq!(record_path(name, &disk(other)), name, "{other:?}");
+                assert_eq!(paths_on(&[path], TOOL), [path]);
             }
-            let sharp = "C:#dev#C##app.exe";
-            let there = disk(&[r"C:\dev", r"C:\dev\C#", r"C:\dev\C#\app.exe"]);
-            assert_eq!(record_path(sharp, &there), sharp);
-            assert_eq!(record_path(CAMERA, &|_| true), CAMERA);
+            let sharp = r"C:\dev\C#\app.exe";
+            assert_eq!(paths_on(&[sharp], "C:#dev#C##app.exe"), [sharp]);
+            assert_eq!(paths_on(&[], CAMERA), [CAMERA]);
+        }
+
+        #[test]
+        fn a_record_of_a_removed_program_gives_the_usual_path() {
+            assert_eq!(paths_on(&[], TOOL), [r"C:\Tools\A\x.exe"]);
+            // A folder that does not lead to the file does not count.
+            let other = [r"C:\Tools#A\other.exe"];
+            assert_eq!(paths_on(&other, TOOL), [r"C:\Tools\A\x.exe"]);
+        }
+
+        /// An empty file next to a program must not hide what this program does.
+        #[test]
+        fn a_file_made_on_purpose_does_not_hide_a_use() {
+            let program = r"C:\Users\me\evil\x.exe";
+            let decoy = r"C:\Users\me\evil#x.exe";
+            let record = ConsentRecord {
+                app: "C:#Users#me#evil#x.exe".into(),
+                start: filetime(T),
+                stop: Some(0),
+            };
+            let found: Vec<AppAccess> = paths_on(&[decoy, program], &record.app)
+                .into_iter()
+                .map(|app| from_consent(AccessKind::Camera, &record, app, None))
+                .collect();
+            assert_eq!(found.len(), 2);
+            for exe in [program, decoy] {
+                let mut seen = access_of(&found, exe);
+                assert!(seen.next().is_some_and(|a| a.in_use), "{exe}");
+                assert!(seen.next().is_none(), "{exe}");
+            }
+        }
+
+        /// Every reading exists: the files looked at are bounded, and no program is left out.
+        #[test]
+        fn a_name_full_of_hash_signs_is_bounded_and_hides_nothing() {
+            let name = format!("C:#{}x.exe", "a#".repeat(100));
+            let checks = std::cell::Cell::new(0);
+            let paths = record_paths(&name, &|_| {
+                checks.set(checks.get() + 1);
+                true
+            });
+            assert_eq!(checks.get(), MAX_CHECKS);
+            assert_eq!(paths, [name.as_str()]);
+            let plain = on_windows(&name.replace('#', "\\"));
+            assert!(plain.matches(&paths[0]));
         }
 
         #[test]
@@ -953,7 +1018,7 @@ mod tests {
             let records = reader.read().expect("records");
             let names = records.iter().filter(|a| a.app.contains('#')).count();
             println!(
-                "first access reading: {:?}, {names} ambiguous",
+                "first access reading: {:?}, {names} with a `#`",
                 start.elapsed()
             );
             let reader = std::cell::RefCell::new(reader);
