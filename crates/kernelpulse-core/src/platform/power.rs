@@ -31,28 +31,95 @@ pub fn on_battery() -> Option<bool> {
 /// exist, none is online, and a battery exists); a battery that charges or is full means
 /// plugged in. No supply that counts: unknown.
 pub fn on_battery_from(supplies: &[Supply]) -> Option<bool> {
-    let _ = supplies;
-    todo!()
+    let ours = || supplies.iter().filter(|s| !s.device_scope);
+    let is_battery = |s: &Supply| s.kind.eq_ignore_ascii_case("battery");
+    let external = || ours().filter(|s| !is_battery(s));
+    let batteries = || ours().filter(|s| is_battery(s));
+    let status_is = |s: &Supply, wanted: &[&str]| {
+        s.status
+            .as_deref()
+            .is_some_and(|status| wanted.iter().any(|w| status.eq_ignore_ascii_case(w)))
+    };
+
+    if external().any(|s| s.online == Some(true)) {
+        return Some(false);
+    }
+    if batteries().any(|s| status_is(s, &["Discharging"])) {
+        return Some(true);
+    }
+    if batteries().any(|s| status_is(s, &["Charging", "Full", "Not charging"])) {
+        return Some(false);
+    }
+    // Every external supply is offline and a battery exists, whatever it says about itself.
+    if external().any(|s| s.online == Some(false)) && batteries().next().is_some() {
+        return Some(true);
+    }
+    None
 }
 
 /// Reads the entries of a power supply folder (`/sys/class/power_supply` on Linux). An entry
 /// that cannot be read is skipped, a missing folder gives no entry.
 pub fn read_supplies(dir: &Path) -> Vec<Supply> {
-    let _ = dir;
-    todo!()
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.path();
+            let read = |name: &str| {
+                std::fs::read_to_string(folder.join(name))
+                    .ok()
+                    .map(|text| text.trim().to_string())
+            };
+            Some(Supply {
+                kind: read("type")?,
+                online: read("online").and_then(|v| match v.as_str() {
+                    "1" => Some(true),
+                    "0" => Some(false),
+                    _ => None,
+                }),
+                status: read("status"),
+                device_scope: read("scope").is_some_and(|s| s.eq_ignore_ascii_case("device")),
+            })
+        })
+        .collect()
 }
 
 #[cfg(windows)]
 mod imp {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+
+    /// `ACLineStatus`: 0 offline, 1 online, 255 unknown.
     pub fn on_battery() -> Option<bool> {
-        None
+        let mut status = SYSTEM_POWER_STATUS {
+            ACLineStatus: 255,
+            BatteryFlag: 0,
+            BatteryLifePercent: 0,
+            SystemStatusFlag: 0,
+            BatteryLifeTime: 0,
+            BatteryFullLifeTime: 0,
+        };
+        // SAFETY: `status` is a valid SYSTEM_POWER_STATUS that the call fills in; it keeps no
+        // pointer to it.
+        let ok = unsafe { GetSystemPowerStatus(&mut status) };
+        if ok == 0 {
+            return None;
+        }
+        match status.ACLineStatus {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
+    use std::path::Path;
+
     pub fn on_battery() -> Option<bool> {
-        None
+        super::on_battery_from(&super::read_supplies(Path::new("/sys/class/power_supply")))
     }
 }
 
@@ -139,7 +206,7 @@ mod tests {
             device_scope: true,
             ..Supply::default()
         };
-        assert_eq!(on_battery_from(&[mouse.clone()]), None);
+        assert_eq!(on_battery_from(std::slice::from_ref(&mouse)), None);
         assert_eq!(on_battery_from(&[mouse, mains(true)]), Some(false));
     }
 
@@ -181,7 +248,11 @@ mod tests {
             ],
         );
         let mut supplies = read_supplies(dir.path());
-        supplies.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.device_scope.cmp(&b.device_scope)));
+        supplies.sort_by(|a, b| {
+            a.kind
+                .cmp(&b.kind)
+                .then(a.device_scope.cmp(&b.device_scope))
+        });
         assert_eq!(supplies.len(), 3);
         assert_eq!(supplies[0].kind, "Battery");
         assert!(!supplies[0].device_scope);

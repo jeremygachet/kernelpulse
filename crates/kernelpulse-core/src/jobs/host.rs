@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::ipc::server::JobsAccess;
-use crate::jobs::machine::{Environment, Event, Rules, next, unknown_sources};
-use crate::jobs::store::{self, JobRecord, JobStore};
+use crate::jobs::machine::{Environment, Event, Rules, is_over, next, unknown_sources};
+use crate::jobs::store::{self, JobStore};
 use crate::jobs::work::{JobWork, StepOutcome, WorkRegistry};
 use crate::jobs::{Conditions, JobAction, JobInfo, JobKind, JobState, Trigger};
 use crate::model::now_ts;
@@ -46,6 +46,8 @@ struct Inner {
     writable: bool,
     dirty: Dirty,
     last_write: Option<Instant>,
+    /// The last write failed (said once in the log until one works).
+    failing: bool,
 }
 
 /// The tasks of the collector, shared with the IPC threads.
@@ -70,15 +72,49 @@ impl Default for JobHost {
 impl JobHost {
     /// A host that keeps its tasks in memory only, until [`JobHost::attach`].
     pub fn new() -> Self {
-        todo!()
+        Self {
+            inner: Mutex::new(Inner {
+                store: JobStore::default(),
+                path: None,
+                writable: true,
+                dirty: Dirty::Clean,
+                last_write: None,
+                failing: false,
+            }),
+        }
     }
 
     /// Keeps the tasks in the file at `path`: reads them, puts the ones that were running at
     /// the last stop back in the plan (they go on from their resume point), and writes from
     /// now on. Only the collector that stays calls it, never a `--once` run next to it.
     pub fn attach(&self, path: PathBuf, now: f64) {
-        let _ = (path, now);
-        todo!()
+        let opened = store::open(&path);
+        for note in &opened.notes {
+            log::warn!("{note}");
+        }
+        let mut inner = self.lock();
+        inner.store = opened.store;
+        inner.writable = opened.writable;
+        inner.path = Some(path);
+        let env = Environment {
+            idle_secs: None,
+            on_battery: None,
+            now,
+        };
+        for record in &mut inner.store.records {
+            let info = &mut record.info;
+            let rules = Rules::of(info);
+            let mut state = next(&info.state, &rules, &Event::Reset, &env);
+            if info.kind == JobKind::ScheduledAnalysis && !is_over(&state) {
+                state = JobState::Failed(GUI_ONLY.to_string());
+            }
+            if state != info.state {
+                info.state = state;
+                info.updated = now;
+            }
+        }
+        inner.store.prune(now);
+        inner.dirty = Dirty::Hard;
     }
 
     /// Adds a task. A scheduled analysis is refused: it runs in the interface.
@@ -89,21 +125,63 @@ impl JobHost {
         conditions: Conditions,
         now: f64,
     ) -> Result<u64, String> {
-        let _ = (kind, trigger, conditions, now);
-        todo!()
+        if kind == JobKind::ScheduledAnalysis {
+            return Err(GUI_ONLY.to_string());
+        }
+        let mut inner = self.lock();
+        let id = inner.store.add(kind, trigger, conditions, now);
+        inner.dirty = Dirty::Hard;
+        Ok(id)
     }
 
     /// True while a task is not over: the runner has something to look at.
     pub fn has_live_jobs(&self) -> bool {
-        todo!()
+        self.lock()
+            .store
+            .records
+            .iter()
+            .any(|r| !is_over(&r.info.state))
     }
 
     /// Writes the list when it changed: at once for a state, at most every few seconds for
     /// progress; `force` writes whatever is waiting. A failure keeps the change for the next
     /// call.
     pub fn persist(&self, force: bool) {
-        let _ = force;
-        todo!()
+        let (path, text, was) = {
+            let mut inner = self.lock();
+            let due = match inner.dirty {
+                Dirty::Clean => false,
+                Dirty::Hard => true,
+                Dirty::Soft => {
+                    force
+                        || inner
+                            .last_write
+                            .is_none_or(|at| at.elapsed() >= SOFT_WRITE_EVERY)
+                }
+            };
+            let Some(path) = inner.path.clone().filter(|_| due && inner.writable) else {
+                return;
+            };
+            let was = std::mem::replace(&mut inner.dirty, Dirty::Clean);
+            (path, inner.store.to_text(), was)
+        };
+        // The file is written without the list: the interface is never made to wait for the disk.
+        let outcome = store::write(&path, &text);
+        let mut inner = self.lock();
+        match outcome {
+            Ok(()) => {
+                inner.last_write = Some(Instant::now());
+                if std::mem::replace(&mut inner.failing, false) {
+                    log::info!("{} is written again", path.display());
+                }
+            }
+            Err(e) => {
+                inner.dirty = inner.dirty.max(was);
+                if !std::mem::replace(&mut inner.failing, true) {
+                    log::warn!("cannot write {}: {e}", path.display());
+                }
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -112,8 +190,59 @@ impl JobHost {
 
     /// Looks at every task against `env`, lets at most one of them run, and says which.
     fn plan(&self, env: &Environment) -> Option<Plan> {
-        let _ = env;
-        todo!()
+        let mut inner = self.lock();
+        let mut running = None;
+        // The task that runs is looked at first: when it must stop, its place is free for the
+        // next one in the same turn.
+        let current = inner
+            .store
+            .records
+            .iter()
+            .position(|r| r.info.state == JobState::Running);
+        let order = current
+            .into_iter()
+            .chain((0..inner.store.records.len()).filter(|i| Some(*i) != current));
+        let order: Vec<usize> = order.collect();
+        for i in order {
+            let inner = &mut *inner;
+            let record = &mut inner.store.records[i];
+            if is_over(&record.info.state) {
+                continue;
+            }
+            let rules = Rules::of(&record.info);
+            let was_running = record.info.state == JobState::Running;
+            let mut state = next(&record.info.state, &rules, &Event::Tick, env);
+            if state == JobState::Running {
+                if running.is_some() {
+                    // Another task has the turn: this one is in the queue.
+                    state = JobState::Scheduled;
+                } else {
+                    running = Some(Plan {
+                        id: record.info.id,
+                        kind: record.info.kind,
+                        checkpoint: record.checkpoint.clone(),
+                    });
+                    let unknown = unknown_sources(&rules, env);
+                    if !was_running && (unknown.idle || unknown.power) {
+                        log::info!(
+                            "task {} runs although the {} cannot be read on this machine",
+                            record.info.id,
+                            match (unknown.idle, unknown.power) {
+                                (true, true) => "idle time and the power source",
+                                (true, false) => "idle time",
+                                _ => "power source",
+                            }
+                        );
+                    }
+                }
+            }
+            if state != record.info.state {
+                record.info.state = state;
+                record.info.updated = env.now;
+                inner.dirty = Dirty::Hard;
+            }
+        }
+        running
     }
 
     /// Records what a step did. False when the task is not running any more (the user
@@ -125,30 +254,132 @@ impl JobHost {
         checkpoint: String,
         now: f64,
     ) -> bool {
-        let _ = (id, outcome, checkpoint, now);
-        todo!()
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let Some(record) = inner.store.find_mut(id) else {
+            return false;
+        };
+        if is_over(&record.info.state) {
+            return false;
+        }
+        let was_running = record.info.state == JobState::Running;
+        // The resume point is kept whatever became of the state meanwhile: a task suspended
+        // during its step goes on from where this step ended.
+        record.checkpoint = checkpoint;
+        record.info.updated = now;
+        inner.dirty = inner.dirty.max(Dirty::Soft);
+        let rules = Rules::of(&record.info);
+        let env = Environment {
+            idle_secs: None,
+            on_battery: None,
+            now,
+        };
+        let mut goes_on = false;
+        let event = match outcome {
+            Ok(StepOutcome::More { progress }) => {
+                if progress.is_some() {
+                    record.info.progress = progress;
+                }
+                goes_on = was_running;
+                None
+            }
+            Ok(StepOutcome::Done) => {
+                if let Some((_, total)) = record.info.progress {
+                    record.info.progress = Some((total, total));
+                }
+                Some(Event::Finished)
+            }
+            Err(reason) => Some(Event::Failed(reason)),
+        };
+        if let Some(event) = event {
+            record.info.state = next(&record.info.state, &rules, &event, &env);
+            inner.dirty = Dirty::Hard;
+            inner.store.prune(now);
+        }
+        goes_on
     }
 
     fn fail(&self, id: u64, reason: &str, now: f64) {
-        let _ = (id, reason, now);
-        todo!()
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let Some(record) = inner.store.find_mut(id) else {
+            return;
+        };
+        let rules = Rules::of(&record.info);
+        let env = Environment {
+            idle_secs: None,
+            on_battery: None,
+            now,
+        };
+        let state = next(
+            &record.info.state,
+            &rules,
+            &Event::Failed(reason.to_string()),
+            &env,
+        );
+        if state != record.info.state {
+            record.info.state = state;
+            record.info.updated = now;
+            inner.dirty = Dirty::Hard;
+            inner.store.prune(now);
+        }
     }
 
     /// Puts the running task back in the plan (the tasks are switched off).
     fn reset_running(&self, now: f64) {
-        let _ = now;
-        todo!()
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let env = Environment {
+            idle_secs: None,
+            on_battery: None,
+            now,
+        };
+        for record in &mut inner.store.records {
+            if record.info.state == JobState::Running {
+                let rules = Rules::of(&record.info);
+                record.info.state = next(&record.info.state, &rules, &Event::Reset, &env);
+                record.info.updated = now;
+                inner.dirty = Dirty::Hard;
+            }
+        }
     }
 }
 
 impl JobsAccess for JobHost {
     fn list(&self) -> Vec<JobInfo> {
-        todo!()
+        self.lock()
+            .store
+            .records
+            .iter()
+            .map(|r| r.info.clone())
+            .collect()
     }
 
     fn control(&self, id: u64, action: JobAction) -> Result<(), String> {
-        let _ = (id, action);
-        todo!()
+        let now = now_ts();
+        let mut inner = self.lock();
+        let inner = &mut *inner;
+        let record = inner
+            .store
+            .find_mut(id)
+            .ok_or_else(|| format!("there is no task {id}"))?;
+        if is_over(&record.info.state) {
+            return Err("the task is over".to_string());
+        }
+        let rules = Rules::of(&record.info);
+        let env = Environment {
+            idle_secs: None,
+            on_battery: None,
+            now,
+        };
+        let state = next(&record.info.state, &rules, &Event::Action(action), &env);
+        if state != record.info.state {
+            record.info.state = state;
+            record.info.updated = now;
+            inner.dirty = Dirty::Hard;
+            inner.store.prune(now);
+        }
+        Ok(())
     }
 }
 
@@ -187,13 +418,84 @@ impl JobRunner {
         env: &dyn Fn() -> Environment,
         budget: Duration,
     ) -> bool {
-        let _ = (enabled, env, budget);
-        todo!()
+        if !enabled {
+            self.active = None;
+            self.host.reset_running(now_ts());
+            self.host.persist(false);
+            return false;
+        }
+        if !self.host.has_live_jobs() {
+            self.active = None;
+            self.host.persist(false);
+            return false;
+        }
+        let env = env();
+        let ran = self.run_one_step(&env, budget);
+        self.host.persist(false);
+        ran
+    }
+
+    fn run_one_step(&mut self, env: &Environment, budget: Duration) -> bool {
+        let Some(plan) = self.host.plan(env) else {
+            // Nothing runs: a task that stopped keeps its resume point in the list.
+            self.active = None;
+            return false;
+        };
+        if self.active.as_ref().is_none_or(|a| a.id != plan.id) {
+            self.active = None;
+            match self.registry.create(plan.kind, &plan.checkpoint) {
+                None => self.host.fail(plan.id, NO_WORKER, env.now),
+                Some(Err(e)) => self.host.fail(plan.id, &format!("{e:#}"), env.now),
+                Some(Ok(work)) => {
+                    self.active = Some(Active { id: plan.id, work });
+                }
+            }
+        }
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        let started = Instant::now();
+        // The list is not held here: the interface can suspend or cancel while the step runs.
+        let stepped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let outcome = active.work.step(budget);
+            (outcome, active.work.checkpoint())
+        }));
+        let elapsed = started.elapsed();
+        if elapsed > budget * 2 {
+            log::warn!(
+                "a step of task {} took {} ms for a budget of {} ms",
+                plan.id,
+                elapsed.as_millis(),
+                budget.as_millis()
+            );
+        }
+        let (outcome, checkpoint) = match stepped {
+            Ok((outcome, checkpoint)) => (outcome.map_err(|e| format!("{e:#}")), checkpoint),
+            Err(panic) => {
+                let what = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                (
+                    Err(format!("the task panicked: {what}")),
+                    plan.checkpoint.clone(),
+                )
+            }
+        };
+        if !self
+            .host
+            .finish_step(plan.id, outcome, checkpoint, now_ts().max(env.now))
+        {
+            self.active = None;
+        }
+        true
     }
 
     /// Lets go of the work and writes everything (the collector stops).
     pub fn stop(&mut self) {
-        todo!()
+        self.active = None;
+        self.host.persist(true);
     }
 }
 
@@ -268,11 +570,7 @@ mod tests {
     }
 
     fn state(host: &JobHost, id: u64) -> JobState {
-        host.list()
-            .into_iter()
-            .find(|j| j.id == id)
-            .unwrap()
-            .state
+        host.list().into_iter().find(|j| j.id == id).unwrap().state
     }
 
     fn checkpoint(host: &JobHost, id: u64) -> String {
@@ -294,7 +592,10 @@ mod tests {
     fn setup(total: u64, per_step: u64) -> (Arc<JobHost>, JobRunner, Arc<Mutex<Vec<u64>>>) {
         let host = Arc::new(JobHost::new());
         let starts = Arc::new(Mutex::new(Vec::new()));
-        let runner = JobRunner::new(host.clone(), counter_registry(total, per_step, starts.clone()));
+        let runner = JobRunner::new(
+            host.clone(),
+            counter_registry(total, per_step, starts.clone()),
+        );
         (host, runner, starts)
     }
 
@@ -346,7 +647,12 @@ mod tests {
     fn a_kind_without_work_fails_with_its_reason() {
         let (host, mut runner, _) = setup(5, 1);
         let id = host
-            .submit(JobKind::BaselineRefresh, Trigger::Now, Conditions::default(), NOW)
+            .submit(
+                JobKind::BaselineRefresh,
+                Trigger::Now,
+                Conditions::default(),
+                NOW,
+            )
             .unwrap();
         assert!(!turn(&mut runner, quiet()));
         assert_eq!(state(&host, id), JobState::Failed(NO_WORKER.to_string()));
@@ -368,12 +674,23 @@ mod tests {
         }
         let host = Arc::new(JobHost::new());
         let mut registry = WorkRegistry::default();
-        registry.register(JobKind::HistoryScan, Box::new(|_| Ok(Box::new(Broken(false)))));
-        registry.register(JobKind::BaselineRefresh, Box::new(|_| Ok(Box::new(Broken(true)))));
+        registry.register(
+            JobKind::HistoryScan,
+            Box::new(|_| Ok(Box::new(Broken(false)))),
+        );
+        registry.register(
+            JobKind::BaselineRefresh,
+            Box::new(|_| Ok(Box::new(Broken(true)))),
+        );
         let mut runner = JobRunner::new(host.clone(), registry);
         let a = submit(&host, Trigger::Now, Conditions::default());
         let b = host
-            .submit(JobKind::BaselineRefresh, Trigger::Now, Conditions::default(), NOW)
+            .submit(
+                JobKind::BaselineRefresh,
+                Trigger::Now,
+                Conditions::default(),
+                NOW,
+            )
             .unwrap();
         turn(&mut runner, quiet());
         assert_eq!(state(&host, a), JobState::Failed("disk is full".into()));
@@ -388,7 +705,10 @@ mod tests {
     fn a_factory_that_fails_fails_the_task() {
         let host = Arc::new(JobHost::new());
         let mut registry = WorkRegistry::default();
-        registry.register(JobKind::HistoryScan, Box::new(|_| anyhow::bail!("bad checkpoint")));
+        registry.register(
+            JobKind::HistoryScan,
+            Box::new(|_| anyhow::bail!("bad checkpoint")),
+        );
         let mut runner = JobRunner::new(host.clone(), registry);
         let id = submit(&host, Trigger::Now, Conditions::default());
         turn(&mut runner, quiet());
@@ -616,7 +936,10 @@ mod tests {
         );
         let free = submit(&host, Trigger::Now, Conditions::default());
         turn(&mut runner, at(NOW, Some(0.0), Some(true)));
-        assert_eq!(state(&host, waits), JobState::Waiting(WaitReason::OnBattery));
+        assert_eq!(
+            state(&host, waits),
+            JobState::Waiting(WaitReason::OnBattery)
+        );
         assert_eq!(state(&host, free), JobState::Done);
     }
 

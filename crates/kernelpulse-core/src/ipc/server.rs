@@ -25,12 +25,12 @@ use std::time::{Duration, Instant};
 
 use crate::config::Settings;
 use crate::history::buffer::PendingRow;
-use crate::jobs::{JobAction, JobInfo};
 use crate::ipc::transport::{self, Endpoint, FrameReader, IpcError, Stream, write_frame};
 use crate::ipc::{
     LiveState, MAX_PENDING_BYTES, MAX_PENDING_ROWS, MaintenanceReport, PROTO_VERSION, Request,
     Response, WriteControl,
 };
+use crate::jobs::{JobAction, JobInfo};
 use crate::model::ProcEvent;
 use crate::redact::redact_for_storage;
 

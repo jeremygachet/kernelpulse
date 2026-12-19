@@ -90,6 +90,11 @@ mod tests {
                 Ok(Box::new(Nothing))
             }),
         );
-        assert!(registry.create(JobKind::HistoryScan, "day=3").unwrap().is_ok());
+        assert!(
+            registry
+                .create(JobKind::HistoryScan, "day=3")
+                .unwrap()
+                .is_ok()
+        );
     }
 }

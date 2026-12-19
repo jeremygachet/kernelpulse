@@ -73,22 +73,63 @@ pub struct UnknownSources {
 
 /// The state after `event`. A finished task (done, failed, cancelled) never changes.
 pub fn next(state: &JobState, rules: &Rules, event: &Event, env: &Environment) -> JobState {
-    let _ = (state, rules, event, env);
-    todo!()
+    if is_over(state) {
+        return state.clone();
+    }
+    match event {
+        Event::Action(JobAction::Cancel) => JobState::Cancelled,
+        Event::Action(JobAction::Suspend) => JobState::Suspended,
+        Event::Action(JobAction::Resume) if *state == JobState::Suspended => JobState::Scheduled,
+        Event::Action(JobAction::Resume) => state.clone(),
+        // A suspended task waits for the user, whatever the conditions say.
+        Event::Tick if *state == JobState::Suspended => JobState::Suspended,
+        Event::Tick => match blocked_by(rules, env, *state != JobState::Running) {
+            Some(reason) => JobState::Waiting(reason),
+            None => JobState::Running,
+        },
+        Event::Finished => JobState::Done,
+        Event::Failed(reason) => JobState::Failed(reason.clone()),
+        Event::Reset if *state == JobState::Running => JobState::Scheduled,
+        Event::Reset => state.clone(),
+    }
+}
+
+/// True for a task that will not change any more: done, failed or cancelled.
+pub fn is_over(state: &JobState) -> bool {
+    matches!(
+        state,
+        JobState::Done | JobState::Failed(_) | JobState::Cancelled
+    )
 }
 
 /// What keeps a task from running at `env`. The trigger only gates the start (`starting`): a
 /// task that began on an idle PC goes on when the user comes back, unless it also has the
 /// condition "only if idle".
 pub fn blocked_by(rules: &Rules, env: &Environment, starting: bool) -> Option<WaitReason> {
-    let _ = (rules, env, starting);
-    todo!()
+    if starting
+        && let Trigger::At(at) = rules.trigger
+        && env.now < at
+    {
+        return Some(WaitReason::NotYet);
+    }
+    if rules.conditions.only_on_ac && env.on_battery == Some(true) {
+        return Some(WaitReason::OnBattery);
+    }
+    let needs_idle =
+        rules.conditions.only_if_idle || (starting && rules.trigger == Trigger::WhenIdle);
+    if needs_idle && env.idle_secs.is_some_and(|secs| secs < IDLE_AFTER_SECS) {
+        return Some(WaitReason::NotIdle);
+    }
+    None
 }
 
 /// The sources the rules depend on that `env` does not know.
 pub fn unknown_sources(rules: &Rules, env: &Environment) -> UnknownSources {
-    let _ = (rules, env);
-    todo!()
+    let needs_idle = rules.conditions.only_if_idle || rules.trigger == Trigger::WhenIdle;
+    UnknownSources {
+        idle: needs_idle && env.idle_secs.is_none(),
+        power: rules.conditions.only_on_ac && env.on_battery.is_none(),
+    }
 }
 
 #[cfg(test)]
@@ -143,7 +184,12 @@ mod tests {
             ..quiet()
         };
         assert_eq!(
-            step(&JobState::Waiting(WaitReason::NotYet), &r, Event::Tick, &later),
+            step(
+                &JobState::Waiting(WaitReason::NotYet),
+                &r,
+                Event::Tick,
+                &later
+            ),
             JobState::Running
         );
     }
@@ -266,7 +312,12 @@ mod tests {
             JobState::Running,
             JobState::Suspended,
         ] {
-            let s = step(&from, &now_rules(), Event::Action(JobAction::Cancel), &quiet());
+            let s = step(
+                &from,
+                &now_rules(),
+                Event::Action(JobAction::Cancel),
+                &quiet(),
+            );
             assert_eq!(s, JobState::Cancelled, "from {from:?}");
         }
     }
@@ -305,7 +356,12 @@ mod tests {
             JobState::Done
         );
         assert_eq!(
-            step(&JobState::Running, &r, Event::Failed("disk".into()), &quiet()),
+            step(
+                &JobState::Running,
+                &r,
+                Event::Failed("disk".into()),
+                &quiet()
+            ),
             JobState::Failed("disk".into())
         );
         // The work ended while the user suspended it: it is done all the same.
@@ -327,7 +383,12 @@ mod tests {
             JobState::Suspended
         );
         assert_eq!(
-            step(&JobState::Waiting(WaitReason::NotIdle), &r, Event::Reset, &quiet()),
+            step(
+                &JobState::Waiting(WaitReason::NotIdle),
+                &r,
+                Event::Reset,
+                &quiet()
+            ),
             JobState::Waiting(WaitReason::NotIdle)
         );
     }
