@@ -111,8 +111,8 @@ or subscription. History is limited only by the user's retention settings (AppCo
 **Simple / Advanced** toggle in the top bar (remembered). Simple mode is the default home screen;
 advanced mode is the current interface (per-core gauges, htop table, tree, signals).
 
-1. **Timeline** at the top (M3): CPU / memory / disk / network curves over the chosen period
-   (5 min, 1 h, 3 h, 1 day, 3 days, 14 days or 30 days: the displayed period, built in lot 2), idle periods greyed out; hover over a spike → "caused by Firefox (62 %)";
+1. **Timeline** at the top (M3): CPU / memory / disk curves over the chosen period
+   (5 min, 1 h, 3 h, 1 day, 3 days, 14 days or 30 days: the displayed period, built in lot 2), (the network panel stays empty and the idle bands are not drawn yet); hover over a spike → "caused by Firefox (62 %)";
    click → the list below shows the applications at that moment; drag to zoom.
 2. **Application list** (M1): one row per application (not per process), with icon, friendly name,
    publisher and "Verified / Unsigned" badge, impact (Low / Medium / High) instead of raw percentages,

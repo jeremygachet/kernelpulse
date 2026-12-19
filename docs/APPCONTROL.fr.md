@@ -112,8 +112,8 @@ de l'utilisateur (AppControl : 72 h en gratuit, 14 j à 49 $, 30 j à 89 $/an).
 Bascule **Simple / Avancé** dans la barre du haut (mémorisée). Le mode simple est l'écran d'accueil par
 défaut ; le mode avancé est l'interface actuelle (jauges par cœur, table htop, arbre, signaux).
 
-1. **Ligne de temps** en haut (M3) : courbes CPU / mémoire / disque / réseau sur la période choisie
-   (5 min, 1 h, 3 h, 1 jour, 3 jours, 14 jours ou 30 jours : la période affichée, construite au lot 2), zones d'inactivité grisées ; survol d'un pic → « causé par Firefox (62 %) » ;
+1. **Ligne de temps** en haut (M3) : courbes CPU / mémoire / disque sur la période choisie
+   (5 min, 1 h, 3 h, 1 jour, 3 jours, 14 jours ou 30 jours : la période affichée, construite au lot 2), (le panneau réseau reste vide et les bandes d'inactivité ne sont pas encore tracées) ; survol d'un pic → « causé par Firefox (62 %) » ;
    clic → la liste dessous montre les applications de cet instant ; glisser pour zoomer.
 2. **Liste des applications** (M1) : une ligne par application (pas par processus), avec icône, nom
    convivial, éditeur et badge « Vérifié / Non signé », impact (Faible / Moyen / Élevé) au lieu de

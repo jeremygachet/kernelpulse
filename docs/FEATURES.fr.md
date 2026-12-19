@@ -61,7 +61,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | F. Détection d'anomalies | 14 | 0 | 7 | 8 règles actives, épisodes, politique de notification et précision des règles (lot 1c : F11, F19–F21), exception liée au binaire (F10) ; manquent les règles de sécurité |
 | G. Analyse IA | 7 | 1 | 12 | API Claude, Gemini, Claude Code, trousseau, fiche et conversation (lot 2) ; non testé en réel ; manque le streaming |
 | H. Interface | 6 | 1 | 13 | Dont H15 (message « pas un antivirus ») au lot 1 ; H11 et H16–H18 (aide, visite guidée, guide d'utilisation) au lot 1b |
-| I. Plateformes & distribution | 3 | 0 | 9 | Compilation locale Windows jamais faite ; CI abandonnée |
+| I. Plateformes & distribution | 4 | 0 | 8 | Windows compile en local (Windows 11 ARM64, lots 1c et 2), validation manuelle sur une vraie machine en attente ; CI abandonnée |
 | J. Rétention et export | 0 | 1 | 8 | Une seule durée globale aujourd'hui ; écritures groupées (J9) au lot 1b ; export centralisé au lot 2 |
 | K. Diagnostic système | 2 | 4 | 2 | Onglet Diagnostic avec auto-contrôle et rapport (lot 2) ; ventilations et débits globaux disque / réseau en partie manquants |
 | L. Performance | 0 | 0 | 9 | ≈ 7 % CPU et ≈ 125 Mo aujourd'hui : loin de l'objectif ; mesures Linux du lot 1 : 4 budgets sur 5 dépassés, écritures ×12 |
@@ -74,7 +74,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
    principalement en séparant un petit collecteur sans interface de l'interface graphique (section L).
 3. **L'historique n'est enregistré que pendant que l'application est ouverte.** Le collecteur démarré avec
    la session règle ce point, et la rétention doit devenir réglable par type de donnée (sections E8, J).
-4. **Windows n'a jamais été compilé** : à faire en local sur le PC Windows, sans CI (section I).
+4. **Windows est compilé en local** (Windows 11 ARM64, lots 1c et 2) et passe les contrôles locaux, mais la validation manuelle sur une vraie machine reste en attente, et aucune CI n'est utilisée (section I).
 5. La détection va produire des faux positifs (compilateurs, scripts) tant qu'il n'y a pas de **liste blanche** — liée au binaire (chemin + éditeur ou empreinte), jamais au nom seul.
 6. **KernelPulse n'est pas un antivirus** (directive 9) : il aide à comprendre l'activité de l'ordinateur, il ne remplace pas la protection installée. Une revue « red team » (section N) a ajouté au lot 1 des défenses contre l'injection de prompt, l'usurpation de noms système, les fuites de secrets dans la base, le détournement du démarrage automatique et le faux collecteur.
 7. **Lot 1b (de suite)** : les mesures Linux du lot 1 dépassent 4 budgets sur 5, le pire étant les écritures disque (587 Mo/jour pour un budget de 50, révisé à 520 après W6). Le lot 1b groupe les écritures en mémoire (J9), ajoute des aides d'utilisation (H11, H17), une visite guidée (H16) et un guide d'utilisation avec `--help` (H18). Les trois autres budgets dépassés (CPU du collecteur, CPU et mémoire de l'interface) n'en font **pas** partie : décision en attente (point ouvert 11).
@@ -129,7 +129,7 @@ Plateformes : **L** = Linux (Ubuntu), **W** = Windows. ⚠ = limite ou comportem
 | C7 | Affinité CPU (choisir les cœurs autorisés) | htop `a` | ⬜ | | | P3 |
 | C8 | Priorité d'I/O (`ionice` / priorité I/O Windows) | htop `i`, System Informer | ⬜ | | | P3 |
 | C9 | Élévation de droits pour agir sur les processus d'autres utilisateurs (pkexec / UAC) | Gestionnaire des tâches | ⬜ | | | P2 |
-| C10 | Ouvrir l'emplacement de l'exécutable (menu de la liste simple et fiche d'application, hors du fil de l'interface ; « Propriétés du système » sous Windows : lot 2, E8, E9) ✅ ; copier la commande ⬜ | Process Explorer | 🟡 | ✓ | ✓ | P3 |
+| C10 | Ouvrir l'emplacement de l'exécutable (menu de la liste simple et fiche d'application, hors du fil de l'interface ; « Propriétés du fichier » sous Windows : lot 2, E8, E9) ✅ ; copier la commande ⬜ | Process Explorer | 🟡 | ✓ | ✓ | P3 |
 | C11 | Lancer `strace` / `lsof` sur le processus | htop `s` / `l` | ⬜ | | | P3 |
 
 ## D. Détail d'un processus
@@ -267,7 +267,7 @@ sous Windows), jamais en clair dans le fichier de paramètres. Aucun appel IA n'
 |---|---|---|---|
 | I1 | Build et exécution Ubuntu | ✅ | — |
 | I2 | Tests unitaires (20) : analyse, historique, stockage, masquage, client IA | ✅ | — |
-| I3 | Compilation **locale** sur un PC Windows (jamais faite à ce jour) ; en attendant, vérification croisée `cargo check --target x86_64-pc-windows-gnu` dans `cargo xtask check` dès le lot 1 (T02) | ⬜ | **P1** |
+| I3 | Compilation **locale** sur un PC Windows : faite sur Windows 11 ARM64 (lots 1c et 2) ; la vérification croisée `cargo check --target x86_64-pc-windows-gnu` reste dans `cargo xtask check` dès le lot 1 (T02) | ✅ | — |
 | I4 | ~~CI GitHub Actions~~ — **abandonnée** (directive 8) : supprimer `.github/workflows/ci.yml` avant le premier push | ⬜ | **P1** |
 | I4b | Guide de compilation locale Windows et Linux (prérequis, commandes, vérifications : tests, clippy, fmt) | ⬜ | **P1** |
 | I4c | Création du dépôt GitHub et premier push (sans CI) | ⬜ | **P1** |
@@ -296,14 +296,14 @@ API du système et bibliothèques libres uniquement.
 | M6 | Priorité retenue entre deux lancements | ⬜ | 2 |
 | M7 | Pare-feu par application / éditeur | ⬜ | 3 |
 | M8 | Batterie, applications énergivores, alerte de température critique | ⬜ | 2 |
-| M9 | Confidentialité et démarrage. **Fait (lot 2, E7, E8, E9)** : accès caméra / micro / localisation par application (une icône dans la liste simple pour un usage vu depuis moins de 24 h, un point pendant l'usage ; un état par type dans la fiche ; rapproché par le chemin complet de l'exécutable, jamais par le nom seul ; sans source = pas d'icône et « non mesuré », pas « aucun accès ») et connexions par application (voir **D3**). *Windows* : les enregistrements `CapabilityAccessManager\ConsentStore` de l'utilisateur et de la machine, en lecture seule, toutes les 10 s au plus ; quelques applications Windows intégrées ou du Store ne peuvent pas être rapprochées, la mesure reste donc « Limitée ». *Linux* : vu tant que cela dure par les périphériques vidéo et audio ouverts (un périphérique vidéo n'est pas toujours une caméra ; derrière un serveur de son, c'est le serveur qui est montré) ; la fin est retenue 24 h ; localisation non mesurée ; code pas encore compilé ni exécuté. **Reste à faire** : première connexion, programmes au démarrage (alerte + gestion), modification du fichier `hosts` | 🟡 | 2 |
+| M9 | Confidentialité et démarrage. **Fait (lot 2, E7, E8, E9)** : accès caméra / micro / localisation par application (une icône dans la liste simple pour un usage vu depuis moins de 24 h, une icône pleine sur une pastille teintée pendant l'usage ; un état par type dans la fiche ; rapproché par le chemin complet de l'exécutable, jamais par le nom seul ; sans source = pas d'icône et « non mesuré », pas « aucun accès ») et connexions par application (voir **D3**). *Windows* : les enregistrements `CapabilityAccessManager\ConsentStore` de l'utilisateur et de la machine, en lecture seule, toutes les 10 s au plus ; quelques applications Windows intégrées ou du Store ne peuvent pas être rapprochées, la mesure reste donc « Limitée ». *Linux* : vu tant que cela dure par les périphériques vidéo et audio ouverts (un périphérique vidéo n'est pas toujours une caméra ; derrière un serveur de son, c'est le serveur qui est montré) ; la fin est retenue 24 h ; localisation non mesurée ; code pas encore compilé ni exécuté. **Reste à faire** : première connexion, programmes au démarrage (alerte + gestion), modification du fichier `hosts` | 🟡 | 2 |
 | M10 | Épingler un instant de la ligne de temps avec une note | ⬜ | 3 |
 | M11 | Tableau de bord personnalisable | ⬜ | 3 |
 | M12 | Raccourci clavier global | ⬜ | 3 |
 | M13 | Serveur MCP local en lecture seule (interroger l'historique avec son assistant IA, dont Claude Code) — **durci : voir N11** (désactivé par défaut, jeton d'accès, journal des lectures, même masquage que l'IA) | ⬜ | 3 |
 | M14 | Lignes du mode simple : **nombre de sous-processus** par programme (descendants, tous noms) et **bouton « Tuer »** clair sur chaque ligne (confirmation, programmes protégés : nom saisi ; « Fermer » reste dans la fiche) | ✅ | 1 (lot 1c, S1) |
 | M15 | **Liste des applications du mode simple** (lot 2, E8) : en-têtes triables (clic, nouveau clic pour inverser ; mémorisé ; annoncé aux lecteurs d'écran ; la colonne triée est nommée dans l'en-tête Application quand elle est repliée) ; toute la ligne sélectionne au clic ; un menu de ligne (bouton « … » ou clic droit) : Tuer (confirmation qui s'ouvre sur Annuler et ignore une touche Entrée maintenue), Priorité (Plus haute / Normale / Plus basse), Événements…, Détails…, Ouvrir l'emplacement du fichier, avec la raison quand c'est grisé ; courbes d'aperçu du CPU, de la mémoire et du disque (60 points au plus, depuis la mémoire, un point par collecte, calculées une fois par collecte) avec la valeur actuelle mise en évidence quand elle est élevée ; connexions à la place d'un débit pour le réseau ; icônes d'accès ; la fenêtre **Événements** (démarrages, arrêts et alertes des 7 derniers jours, 200 lignes au plus) est la seule partie qui lit la base, une fois, hors du fil de l'interface ; dans une fenêtre étroite la description part d'abord, puis les mots des pastilles et les courbes, puis la fin du nom, puis des colonnes entières (Réseau, Disque, Signature, Processus, Mémoire, CPU, Impact), ce qu'elles contenaient restant dans l'info-bulle et le nom accessible | ✅ | 2 (lot 2 : E8) |
-| M16 | **Fiche d'application du mode simple** (lot 2, E9) : actions en tête, tuiles CPU / mémoire / disque / GPU / connexions (débit réseau « Non mesuré » avec la raison), À propos, état d'accès par type, bloc Fichier (**D13**), Ouvrir l'emplacement et Propriétés du système (Windows) exécutés hors du fil de l'interface, un échec affiche « Le système n'a pas pu le faire. » | ✅ | 2 (lot 2 : E9) |
+| M16 | **Fiche d'application du mode simple** (lot 2, E9) : actions en tête, tuiles CPU / mémoire / disque / GPU / connexions (débit réseau « Non mesuré » avec la raison), À propos, état d'accès par type, bloc Fichier (**D13**), Ouvrir l'emplacement et Propriétés du fichier (Windows) exécutés hors du fil de l'interface, un échec affiche « Le système n'a pas pu le faire. » | ✅ | 2 (lot 2 : E9) |
 
 ## J. Rétention et export des données
 
@@ -456,7 +456,7 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
   qui lance beaucoup de commandes courtes peut déclencher « boucle de crash » (→ F10).
 - **Droits** : sans droits administrateur, Linux ne donne pas les E/S disque des processus des autres
   utilisateurs, et augmenter la priorité d'un processus est refusé.
-- **Windows** : jamais compilé ; threads par processus non fournis, signaux limités à l'arrêt, charge
+- **Windows** : compilé en local, validation manuelle sur une vraie machine en attente ; threads par processus non fournis, signaux limités à l'arrêt, charge
   moyenne émulée.
 - **Dépôt** : contient encore un workflow GitHub Actions, contraire à la directive 8 (→ I4).
 - **Mesures du lot 2** (voir A8, D3, M9) : le débit réseau par programme n'est pas mesurable sans droits d'administrateur (un nombre de connexions est affiché) ; le GPU est en direct seulement, pas dans l'historique ; sous Linux sans droits d'administrateur, le GPU et les connexions ne couvrent que vos propres programmes ; quelques applications Windows intégrées ou du Store ne peuvent pas être rapprochées de leurs enregistrements caméra, microphone et localisation ; sous Linux la localisation n'est pas mesurée et un périphérique vidéo n'est pas toujours une caméra. Le code Linux du lot 2 n'a été ni compilé ni exécuté sur le PC qui l'a construit.

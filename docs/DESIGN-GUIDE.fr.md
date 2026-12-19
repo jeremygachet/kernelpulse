@@ -74,7 +74,7 @@ Les jauges CPU / mémoire du mode avancé suivent la même échelle : < 50 % `ok
 | Disque | `#F472B6` | `#BE185D` | tirets longs |
 | Réseau | `#38BDF8` | `#0369A1` | tirets courts |
 | GPU | `#A3E635` | `#4D7C0F` | pointillés |
-| Inactivité utilisateur | bandes `text_muted` à 8 % | idem | zone hachurée |
+| Inactivité utilisateur | bandes `text_muted` à 8 % (réservé : la ligne de temps ne les trace pas encore) | idem | zone hachurée |
 
 Les styles de trait différents garantissent la lecture sans la couleur (daltonisme, impression).
 
@@ -101,7 +101,7 @@ Les styles de trait différents garantissent la lecture sans la couleur (daltoni
 - **Grille de 4 px :** 4, 8, 12, 16, 24, 32.
 - **Rayons :** 6 px (boutons, champs, badges), 10 px (cartes), 22 % (icône d'application).
 - **Hauteur de ligne :** mode simple 44 px (zone cliquable confortable), mode avancé 20 px (densité htop).
-- **Cibles cliquables :** ≥ 32 × 32 px en mode simple, ≥ 24 × 24 px en mode avancé ; 8 px entre deux cibles.
+- **Cibles cliquables :** deux tailles, selon le contrôle. Les boutons d'une ligne de la liste du mode simple (Tuer, le menu « ... ») et sa ligne d'en-têtes font 32 px (`TARGET` dans `ui/simple/app_list.rs`), et la ligne entière (44 px) est aussi une cible. Tous les autres contrôles, dans les deux modes, font au moins 24 × 24 px : les boutons réduits à une icône (`theme::icon_button`) et la hauteur minimale des contrôles standard (`theme::TARGET_SIZE`). 8 px entre deux cibles.
 - **Élévation :** pas d'ombres portées (coût de rendu, style sobre) ; hiérarchie par `surface` / `surface_alt` / `border`.
 
 ## 6. Iconographie
@@ -129,6 +129,9 @@ Les styles de trait différents garantissent la lecture sans la couleur (daltoni
 | Notification système | titre ≤ 40 caractères, une phrase, aucune donnée sensible |
 | Sélecteur de langue | « FR | EN » dans la barre du haut, segment actif en `accent` |
 | Bascule de mode | « Simple | Avancé » dans la barre du haut, à côté de la langue |
+| Bande d'aperçu de la période (toutes les vues) | à côté de la liste des périodes ; 26 px de haut, `surface_alt`, rayon 6 ; la courbe CPU système de tout l'historique en 1 px avec le style de la série CPU ; les heures de début et de fin en `text_muted` aux deux bouts ; la fenêtre affichée est un cadre rempli d'`accent` à 18 % et cerné de 2 px d'`accent`, déplacé en glissant son corps et redimensionné par ses bords (le curseur change en conséquence) ; un seul curseur pour les lecteurs d'écran, avec les touches du clavier dans son indication |
+| Menu de ligne (liste simple) | le bouton « ... » (32 px) d'une ligne, ou un clic droit ; les mêmes entrées dans les deux : Tuer (destructeur), Priorité (Plus haute, Normale, Plus basse), Événements..., Détails..., Ouvrir l'emplacement du fichier ; une entrée inutilisable est grisée et dit pourquoi dans son info-bulle |
+| Courbe d'aperçu (liste simple) | dans les colonnes CPU, Mémoire et Disque : une courbe de 14 px de haut, les dernières minutes (60 points au plus), tracée avec le style de trait et la couleur de la série (section 3) et une aire à 12 % ; la valeur actuelle est écrite dessous et mise en évidence (pastille `warn`) quand elle est élevée ; l'échelle a un plancher pour que le bruit près de zéro ne ressemble pas à une charge |
 
 ## 8. Graphiques
 
@@ -136,8 +139,10 @@ Les styles de trait différents garantissent la lecture sans la couleur (daltoni
 - Grille horizontale discrète (`border` à 50 %), pas de grille verticale en mode simple.
 - Axe horizontal en heures réelles (« 14:30 ») en mode simple, relatif (« -5 min ») en mode avancé.
 - Légende toujours visible ; infobulle au survol avec valeur, heure et application responsable du pic.
-- Ligne de temps (mode simple) : quatre courbes empilées en petits multiples plutôt qu'un seul graphe
-  surchargé ; zones d'inactivité hachurées ; plage sélectionnée en `accent` à 12 %.
+- Ligne de temps (mode simple) : quatre panneaux empilés en petits multiples plutôt qu'un seul graphe
+  surchargé (CPU, mémoire, disque ; le panneau réseau reste vide, « Aucune donnée enregistrée », tant
+  qu'il n'y a pas d'historique réseau) ; les zones d'inactivité sont prévues hachurées mais pas encore
+  tracées ; plage sélectionnée en `accent` à 12 %.
 - Aucun graphe ne s'anime en continu : il se redessine seulement à l'arrivée d'un nouvel échantillon.
 
 ## 9. Mouvement
