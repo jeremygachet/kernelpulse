@@ -283,13 +283,13 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 3 |
-| En revue (agent neuf) | 1 |
-| Fusionné | 9 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 13 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 9 / 14**
+**Fusionné : 13 / 14**
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
@@ -297,16 +297,16 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 | E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | Fusionné | lot2-E1-ignore | c86fdfd..050fad6 | 2026-12-18 23:04 | 3 relectures. Deux détails mineurs à venir sur la même branche |
 | E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | Fusionné | lot2-E2-collector-stop | 4bcd3a9..3a20544 | 2026-12-19 03:36 | Relecture 2 : approuvée. Mineurs restants : phrase de la bannière sans conseil d'action, drapeau jamais effacé après un refus de version |
 | E3 | Analyse IA : un clic, fiche courte, conversation, rendu | Opus | L | E0 | Fusionné | lot2-E3-ai-chat | ..bda5025 | 2026-12-19 03:36 | Relecture 2 : approuvée. Retouches de texte faites. Attente max 10 min avec l'API Claude, dite à l'écran |
-| E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | En cours (agent) | lot2-E4-settings | — | 2026-12-18 23:04 | Relecture 1 : 4 importants, 5 mineurs ; correction en cours |
+| E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | Fusionné | lot2-E4-settings | ..53e8d1a | 2026-12-19 | Relecture 3 : approuvée. Mineur : un plantage de l'appel au collecteur le rend sourd pour la session |
 | E5 | Vue avancée : clics, valeurs des groupes, affichage du GPU | Sonnet | M | E0 | Fusionné | lot2-E5-advanced-table | ..61150fe | 2026-12-19 03:36 | Relecture 2 : approuvée. Lit l'usage GPU par GpuUsage::of |
 | E6 | Mesure du GPU | Opus | M | E0 | Fusionné | lot2-E6-gpu | ..e32ad58 | 2026-12-19 03:36 | Relecture 2 : approuvée. partial + GpuUsage::of ajoutés |
 | E7 | Mesure des accès et des connexions (M9, D3) | Opus | M | E0 | Fusionné | lot2-E7-access | ..a7c07e2 | 2026-12-19 03:36 | Relecture 2 : approuvée. Reste : un programme qui se renomme avant l'usage peut masquer son accès (risque accepté) |
-| E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Opus | L | E0 | En cours (agent) | lot2-E8-simple-list | — | 2026-12-19 03:36 | Relecture 1 : 1 critique (Entrée maintenue sur Tuer sans confirmation), 6 importants ; correction par un agent Sonnet |
+| E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Sonnet | L | E0 | Fusionné | lot2-E8-simple-list | ..de2ef71 | 2026-12-19 | Relecture 2 : approuvée (1 critique corrigée : Entrée maintenue). Fusionnée avec la fiche détail (E9) |
 | E9 | Fiche détail du mode simple | Sonnet | M | E0 | Fusionné | lot2-E9-detail-sheet | ..446f8ae | 2026-12-19 03:36 | Relecture 2 : approuvée. Mineur : pas de délai avant de relancer la lecture des sources |
-| E10 | Période affichée, commune aux deux modes | Opus | M | E0 | En revue (agent neuf) | lot2-E10-period | — | 2026-12-19 03:36 | Écrite ; relecture en cours (lecture de l'historique par l'onglet Processus) |
+| E10 | Période affichée, commune aux deux modes | Opus | M | E0 | Fusionné | lot2-E10-period | ..10a4a08 | 2026-12-19 | Relecture 2 : approuvée (heure d'été, chevauchement, lectures pendant le glissement corrigés) |
 | E11 | Installation et désinstallation propres | Opus | M | E0 | Fusionné | lot2-E11-uninstall | 84c7ed5..e93349a | 2026-12-18 23:04 | 2 relectures. Deux détails mineurs à venir sur la même branche |
 | E12 | Documentation transverse, revue d'ensemble, build et installation | Opus | M | E1 à E11, E13 | Backlog | lot2-E12-docs | — | 2026-12-18 17:45 | — |
-| E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | En cours (agent) | lot2-E13-diagnostic-tab | — | 2026-12-18 23:04 | Relecture 1 : 6 importants, 4 mineurs, dont la barre du haut sur deux lignes ; correction en cours |
+| E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | Fusionné | lot2-E13-diagnostic-tab | ..57415ee | 2026-12-19 | Relecture 2 : approuvée. Barre du haut sur deux lignes |
 
 ## À planifier
 
@@ -677,3 +677,4 @@ Le plus récent en dernier.
 - 2026-12-18 22:55 — Lot 2 : E3, E4, E13 écrites, en revue ; E11 corrigée, seconde relecture ; clippy strict passe sous Windows sur `lot1` (9b85d7c)
 - 2026-12-18 23:04 — Lot 2 : E1 (4f8b811) et E11 (24a808c) fusionnées ; premières relectures rendues pour toutes les tâches écrites sauf E8
 - 2026-12-19 03:36 — Lot 2 : E2, E3, E5, E6, E7, E9 fusionnées dans lot1 (clippy strict du projet entier propre). E8 en correction, E10 en relecture, E4 et E13 en correction. Les agents de code passent sur Sonnet à la demande de l'utilisateur
+- 2026-12-19 — Lot 2 : E4, E8, E10, E13 fusionnées dans lot1 (10a4a08), clippy strict du projet entier propre. Restent : retouches mineures, E12 (documentation), revue d'ensemble, push, build, installation. Rien n'est poussé ni installé
