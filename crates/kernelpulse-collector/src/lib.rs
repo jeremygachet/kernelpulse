@@ -12,6 +12,7 @@ pub mod lock;
 pub mod notify;
 pub mod panic_log;
 pub mod run;
+pub mod uninstall;
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};

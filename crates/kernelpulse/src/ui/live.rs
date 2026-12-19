@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
-use kernelpulse_core::config::{MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
+use kernelpulse_core::config::{IgnoreRule, MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
 use kernelpulse_core::ipc::client::{
     IpcClient, PeerPolicy, is_replaced_collector, is_version_mismatch,
@@ -91,6 +91,8 @@ pub struct LiveView {
     pub status: Option<CollectorStatus>,
 }
 
+// One instance per window, never moved around in bulk: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum LiveSource {
     /// Not connected yet: the thread that owns the source looks for the collector on its first
     /// call of [`LiveSource::latest`], so that creating the source never waits for a collector
@@ -400,6 +402,10 @@ fn finish_view(
     })
 }
 
+/// How long, after the user ignores a program, the alerts it covers stay hidden from what the
+/// collector publishes: its identity lookup (hashing a file) may answer late.
+const IGNORE_GRACE: Duration = Duration::from_secs(60);
+
 /// State shared between the thread that reads the source and the screens.
 pub struct Shared {
     pub snapshot: Snapshot,
@@ -412,6 +418,9 @@ pub struct Shared {
     pub status: Option<CollectorStatus>,
     /// How the collector is reached, when one is connected.
     pub link: Option<LiveLink>,
+    /// Rules just added by the user, with the time until which the collector's alerts they cover
+    /// are hidden.
+    recent_ignores: Vec<(IgnoreRule, Instant)>,
 }
 
 impl Shared {
@@ -424,12 +433,29 @@ impl Shared {
             mode: SourceMode::Fixed,
             status: None,
             link: None,
+            recent_ignores: Vec::new(),
         }
+    }
+
+    /// Stops hiding for the rule the user just removed.
+    pub fn remove_ignore_rule(&mut self, rule: &IgnoreRule) {
+        self.recent_ignores.retain(|(r, _)| r != rule);
+    }
+
+    /// Hides at once what the new ignore rule `rule` covers, and keeps hiding it for
+    /// [`IGNORE_GRACE`] from `now` when the collector's alerts are applied.
+    pub fn hide_program(&mut self, rule: &IgnoreRule, now: Instant) {
+        self.analyzer.hide_program(&self.history, rule);
+        self.recent_ignores.push((rule.clone(), now + IGNORE_GRACE));
     }
 
     /// Takes one sample into the shared state: feeds the in-memory history, and the anomalies
     /// either come from the collector or are computed here.
     fn apply(&mut self, view: LiveView, cfg: &Settings) {
+        self.apply_at(view, cfg, Instant::now());
+    }
+
+    fn apply_at(&mut self, view: LiveView, cfg: &Settings, now: Instant) {
         self.history.window_secs = cfg.memory_window_secs;
         let interval_secs = match &view.status {
             Some(status) => f64::from(status.interval_ms) / 1000.0,
@@ -438,7 +464,14 @@ impl Shared {
         self.history.set_expected_interval(interval_secs);
         let events = self.history.push(&view.snapshot);
         match view.anomalies {
-            Some(active) => self.analyzer.active = active,
+            Some(active) => {
+                self.analyzer.active = active;
+                // `cfg` may predate the click: a rule is forgotten by its removal or its delay.
+                self.recent_ignores.retain(|(_, until)| *until > now);
+                for (rule, _) in &self.recent_ignores {
+                    self.analyzer.hide_program(&self.history, rule);
+                }
+            }
             None => {
                 self.analyzer
                     .run(&self.history, &events, view.snapshot.system.mem_total, cfg);
@@ -619,5 +652,105 @@ fn run(
             drop(state);
             visible.request_repaint(ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernelpulse_core::analyzer::{AnomalyKind, Severity};
+    use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
+    use kernelpulse_core::model::{ProcInfo, ProcState};
+
+    const EXE: &str = "/opt/tool/tool";
+
+    fn view(alerts: Vec<Anomaly>) -> LiveView {
+        let process = ProcInfo {
+            pid: 7,
+            ppid: Some(1),
+            name: "tool".into(),
+            exe: Some(EXE.into()),
+            cmd: vec![],
+            user: None,
+            state: ProcState::Sleeping,
+            cpu: 0.0,
+            mem: 0,
+            vmem: 0,
+            threads: None,
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: 1,
+            run_time: 0,
+            nice: None,
+        };
+        LiveView {
+            snapshot: Snapshot {
+                processes: vec![process],
+                ..Snapshot::default()
+            },
+            anomalies: Some(alerts),
+            events: vec![],
+            status: None,
+        }
+    }
+
+    fn alert(kind: AnomalyKind) -> Anomaly {
+        Anomaly {
+            pid: 7,
+            name: "tool".into(),
+            kind,
+            severity: Severity::Warning,
+            message: String::new(),
+            since: 1.0,
+        }
+    }
+
+    fn rule() -> IgnoreRule {
+        IgnoreRule {
+            display_name: "tool".into(),
+            exe_path: EXE.into(),
+            binding: IgnoreBinding::Sha256("ab".repeat(32)),
+            kind: None,
+        }
+    }
+
+    fn kinds(shared: &Shared) -> Vec<AnomalyKind> {
+        shared.analyzer.active.iter().map(|a| a.kind).collect()
+    }
+
+    #[test]
+    fn a_late_collector_message_does_not_bring_back_an_ignored_alert() {
+        let both = || {
+            view(vec![
+                alert(AnomalyKind::MemoryHog),
+                alert(AnomalyKind::Impersonation),
+            ])
+        };
+        let mut shared = Shared::new(600.0);
+        let cfg = Settings {
+            ignore: vec![rule()],
+            ..Settings::default()
+        };
+        let now = Instant::now();
+        shared.apply_at(both(), &cfg, now);
+        shared.hide_program(&rule(), now);
+        // The collector, still hashing the file, publishes the alert again.
+        shared.apply_at(both(), &cfg, now + Duration::from_secs(5));
+        assert_eq!(kinds(&shared), vec![AnomalyKind::Impersonation]);
+        // Long after, the collector is the authority again.
+        shared.apply_at(both(), &cfg, now + IGNORE_GRACE + Duration::from_secs(1));
+        assert_eq!(kinds(&shared).len(), 2);
+        // The message was read with the settings from before the click: still hidden.
+        let mut shared = Shared::new(600.0);
+        shared.apply_at(both(), &cfg, now);
+        shared.hide_program(&rule(), now);
+        shared.apply_at(both(), &Settings::default(), now + Duration::from_secs(5));
+        assert_eq!(kinds(&shared), vec![AnomalyKind::Impersonation]);
+        shared.apply_at(both(), &cfg, now + Duration::from_secs(6));
+        assert_eq!(kinds(&shared), vec![AnomalyKind::Impersonation]);
+        // A rule the user removes hides nothing at the next message.
+        shared.remove_ignore_rule(&rule());
+        shared.apply_at(both(), &Settings::default(), now + Duration::from_secs(7));
+        assert_eq!(kinds(&shared).len(), 2);
     }
 }

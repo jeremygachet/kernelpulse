@@ -9,11 +9,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kernelpulse_collector::cli::{Parsed, parse};
 use kernelpulse_collector::lock::{InstanceLock, LockError};
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_collector::{CappedLog, Cli, data_dir_warnings, data_dir_with_env};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::client::{IpcClient, PeerPolicy};
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::transport::Endpoint;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use kernelpulse_core::ipc::{Request, Response};
 use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
 use kernelpulse_core::sampler::Clock;

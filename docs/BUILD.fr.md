@@ -38,6 +38,17 @@ La version de Rust est épinglée par `rust-toolchain.toml` et installée automa
 Installez **Visual Studio Build Tools** avec la charge de travail « Développement Desktop en C++ »,
 puis [rustup](https://rustup.rs). La version de Rust reste épinglée par `rust-toolchain.toml`.
 
+Sous **Windows ARM64** (PC Snapdragon), la bibliothèque de cryptographie (`aws-lc-sys`) a aussi besoin de
+`clang` : ajoutez le composant « Compilateur C++ Clang pour Windows » aux Build Tools, ou installez
+[LLVM](https://llvm.org), puis compilez depuis un PowerShell où `clang-cl` est trouvé :
+
+```powershell
+$env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+$env:CC_aarch64_pc_windows_msvc = 'clang-cl'
+$env:CXX_aarch64_pc_windows_msvc = 'clang-cl'
+cargo build --release -p kernelpulse -p kernelpulse-collector
+```
+
 ## Commandes
 
 Lancez tout depuis la racine du dépôt.
@@ -68,6 +79,69 @@ Sous Linux sans écran, préfixez les tests d'interface et les benchs par `xvfb-
 ```bash
 xvfb-run -a cargo xtask bench --target gui --secs 600
 ```
+
+## Installer et désinstaller
+
+Il n'y a pas encore de paquet (MSI, `.deb`). Des scripts installent les deux programmes de production pour
+l'utilisateur courant, sans droits administrateur, et les retirent proprement. Compilez d'abord
+(`cargo build --release ...` ci-dessus).
+
+```powershell
+# Windows (Windows PowerShell 5.1 ou plus récent), depuis la racine du dépôt
+powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1              # -Autostart en plus : lancer le collecteur avec la session
+powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall.ps1            # pose la question des données
+powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall.ps1 -PurgeData # supprime aussi les données, sans question
+```
+
+```bash
+# Linux, depuis la racine du dépôt
+sh scripts/linux/install.sh                  # --autostart en plus : lancer le collecteur avec la session
+sh scripts/linux/uninstall.sh                # pose la question des données
+sh scripts/linux/uninstall.sh --purge-data   # supprime aussi les données, sans question
+```
+
+| | Windows | Linux |
+|---|---|---|
+| Programmes | `%LOCALAPPDATA%\Programs\KernelPulse` | `~/.local/bin` |
+| Menu | raccourci « KernelPulse » du menu Démarrer | `~/.local/share/applications/kernelpulse.desktop` |
+| Désinstaller depuis | Paramètres > Applications > Applications installées, ou le script | `sh ~/.local/lib/kernelpulse/uninstall.sh` |
+
+- **L'installation** copie les programmes et vérifie chaque copie (SHA-256 sous Windows, octet par octet sous
+  Linux). Réinstallez pour mettre à jour : les programmes lancés depuis ce dossier sont arrêtés, et le
+  collecteur est relancé s'il tournait.
+- **Une installation est complète ou ne change rien.** Les nouveaux fichiers sont copiés et vérifiés à côté des
+  anciens avant tout arrêt. Si une étape suivante échoue, la version précédente est remise en place, son
+  collecteur est relancé, et les dernières lignes disent quelle version est en place. Après une coupure de
+  courant, réinstallez.
+- **Une mise à jour n'active ni ne désactive jamais le démarrage automatique** (sauf avec `-Autostart` ou
+  `--autostart`) : elle enregistre seulement la nouvelle empreinte (`kernelpulse-collector --refresh-autostart`).
+  Désactivé dans le Gestionnaire des tâches, il le reste.
+- Sous Windows, un KernelPulse lancé en administrateur ne peut pas être vérifié : les scripts s'arrêtent avant
+  tout changement et vous demandent de le fermer.
+- **La désinstallation** n'arrête que les programmes lancés depuis ce dossier, retire le démarrage automatique,
+  puis les fichiers copiés par l'installation, le raccourci et l'entrée Windows. Tout autre fichier est laissé.
+- **L'historique, les réglages et les clés d'API sont conservés par défaut.** Leur suppression est définitive.
+- Si le collecteur signale un échec, les programmes restent en place pour que vous puissiez recommencer.
+- Un chemin qui passe par une jonction ou un lien symbolique est refusé, de même que, sous Windows, un dossier qui ne
+  s'appelle pas `KernelPulse`.
+
+### À la main
+
+L'ordre compte : une fois les programmes supprimés, plus rien ne peut retirer le démarrage automatique pour vous.
+
+1. Fermez la fenêtre de KernelPulse et arrêtez le collecteur (Gestionnaire des tâches sous Windows,
+   `pkill -x kernelpulse-col` sous Linux, qui raccourcit le nom à 15 caractères).
+2. Lancez `kernelpulse-collector --uninstall`. Ajoutez `--purge-data` pour supprimer aussi l'historique, les
+   réglages et les clés d'API. Il affiche une ligne par étape (`removed`, `kept`, `nothing to remove` ou `FAILED`)
+   et sort avec le code 1 si une étape a échoué. Sous Windows, ajoutez `2>&1 | more` pour voir la sortie.
+3. Supprimez les fichiers des programmes et le raccourci.
+
+`--purge-data` a besoin du programme `kernelpulse` à côté du collecteur : c'est lui qui a accès au trousseau
+(`kernelpulse --delete-api-keys`). La suppression est refusée tant qu'un collecteur tourne, et pour des dossiers
+déplacés par `KERNELPULSE_DATA_DIR` ou `KERNELPULSE_CONFIG_DIR`.
+
+Quand le démarrage automatique appartient à une autre copie de KernelPulse qui existe encore, `--uninstall` le
+conserve, et `--purge-data` est refusé : cette copie utilise les mêmes données.
 
 ## Démarrage automatique
 
@@ -182,6 +256,17 @@ une vraie machine Windows (validation T26), depuis PowerShell à la racine du d�
 - [ ] `--uninstall-autostart` supprime la valeur `Run`.
 - [ ] **CR19** : désactivez l'entrée `kernelpulse-collector` dans le Gestionnaire des tâches (Applications de démarrage), puis lancez `--uninstall-autostart` : la valeur `Run` est supprimée malgré tout et `--autostart-status` indique « non installé ».
 - [ ] **CR21** : depuis une console PowerShell, `--autostart-status` et `--install-autostart` affichent leur message dans cette console, sans rediriger la sortie (`2>&1 | more`) ; sans console (double-clic, ou démarrage automatique à l'ouverture de session) aucune fenêtre n'apparaît.
+
+### Installation (E11)
+
+Les scripts ont des tests automatiques (`cargo test -p kernelpulse-collector --test setup_scripts`), avec de
+faux programmes. À vérifier avec les vrais :
+
+- [ ] `install.ps1 -Autostart` : le raccourci ouvre la fenêtre, « Applications installées » montre KernelPulse avec sa version, et le collecteur tourne après une déconnexion puis une reconnexion.
+- [ ] `install.ps1` à nouveau pendant que les deux programmes tournent : ils sont arrêtés, le collecteur est relancé, aucun avertissement `autostart_hash_changed` n'apparaît et les dernières minutes d'historique sont là.
+- [ ] Désactivez `kernelpulse-collector` dans le Gestionnaire des tâches (Applications de démarrage), puis `install.ps1` : l'entrée est toujours désactivée, et `--autostart-status` ne montre pas d'empreinte modifiée.
+- [ ] Désinstallation depuis « Applications installées », réponse non : les programmes, le raccourci, l'entrée et la valeur `Run` ont disparu ; `%APPDATA%\kernelpulse` et les clés d'API (Gestionnaire d'identification) sont toujours là.
+- [ ] Installation, puis `uninstall.ps1 -PurgeData`, sur un compte de test : `%APPDATA%\kernelpulse` et les clés d'API ont disparu aussi.
 
 ### Identité et signatures
 
