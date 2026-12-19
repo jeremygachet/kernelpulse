@@ -232,7 +232,7 @@ fn a_narrow_row_keeps_values_and_drops_the_curves() {
     assert!(!narrow.curves, "{narrow:?}");
     for column in [ListColumn::Cpu, ListColumn::Memory] {
         let range = narrow.range(column).expect("the value stays");
-        assert!(range.span() <= 64.0, "{column:?} {range:?}");
+        assert!(range.span() <= 80.0, "{column:?} {range:?}");
     }
 }
 

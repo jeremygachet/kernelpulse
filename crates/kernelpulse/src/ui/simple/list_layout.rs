@@ -10,7 +10,7 @@ const GAP: f32 = 8.0;
 /// in full most of the time. Below it, the rest of the row gives way first.
 const APP_FULL: f32 = 206.0;
 /// The name is cut with an ellipsis down to this width; then whole columns are left out.
-const APP_MIN: f32 = 108.0;
+const APP_MIN: f32 = 104.0;
 /// A description narrower than this says nothing.
 const DESCRIPTION_MIN: f32 = 120.0;
 
@@ -59,12 +59,13 @@ impl ListColumn {
     ];
 
     /// Width at a text size of 100 %, for the columns whose width is fixed. Without `curves` the
-    /// resource columns only hold their value.
+    /// resource columns only hold their value: the memory and the disk are wide enough for their
+    /// longest highlighted figure ("1,020.4 MiB", "123.4 MiB/s").
     fn width(self, compact: bool, curves: bool) -> f32 {
         match self {
             ListColumn::Cpu if !curves => 56.0,
-            ListColumn::Memory if !curves => 60.0,
-            ListColumn::Disk if !curves => 64.0,
+            ListColumn::Memory if !curves => 76.0,
+            ListColumn::Disk if !curves => 80.0,
             ListColumn::Network if !curves => 48.0,
             ListColumn::App | ListColumn::Description => 0.0,
             ListColumn::Processes if compact => 36.0,
