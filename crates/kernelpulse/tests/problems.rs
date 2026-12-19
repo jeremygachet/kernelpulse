@@ -491,3 +491,49 @@ fn a_rule_is_not_written_over_a_settings_file_that_still_cannot_be_read() {
     assert!(harness.state().settings_fault().is_some());
     harness.get_by_label_contains("not saved yet");
 }
+
+#[test]
+fn take_stock_opens_the_machine_report_for_the_shared_period() {
+    use kernelpulse_ai::subject::AiSubject;
+    for (lang, label) in [(Lang::En, "Take stock"), (Lang::Fr, "Faire le point")] {
+        let mut harness = problems_harness(app_with(lang, vec![]));
+        harness.get_by_label_contains(label).click();
+        harness.run();
+        let app = harness.state();
+        assert_eq!(app.tab, Tab::Ai, "{lang:?}");
+        // The period the other tabs show, ending at the present of the fixture: a day by default.
+        assert_eq!(
+            app.ai.target,
+            Some(AiSubject::Machine {
+                from: common::FIXTURE_TS - 86_400.0,
+                to: common::FIXTURE_TS
+            }),
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn take_stock_follows_the_period_chosen_in_another_tab() {
+    use kernelpulse::ui::period::Period;
+    use kernelpulse_ai::subject::AiSubject;
+    let mut app = app_with(Lang::En, vec![anomaly(801, "firefox", AnomalyKind::MemoryHog)]);
+    app.period.choose(Period::ThreeHours);
+    let mut harness = problems_harness(app);
+    harness.get_by_label_contains("Take stock").click();
+    harness.run();
+    assert_eq!(
+        harness.state().ai.target,
+        Some(AiSubject::Machine {
+            from: common::FIXTURE_TS - 3.0 * 3600.0,
+            to: common::FIXTURE_TS
+        })
+    );
+}
+
+#[test]
+fn take_stock_is_there_without_any_alert_too() {
+    let harness = problems_harness(app_with(Lang::En, vec![]));
+    harness.get_by_label_contains("Take stock");
+    harness.get_by_label_contains("No problem");
+}
