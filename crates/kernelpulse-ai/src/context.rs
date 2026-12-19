@@ -11,6 +11,7 @@
 
 use std::fmt::Write as _;
 
+use jiff::tz::TimeZone;
 use kernelpulse_core::analyzer::Anomaly;
 use kernelpulse_core::analyzer::{AnomalyKind, Severity};
 use kernelpulse_core::history::ProcSeries;
@@ -156,7 +157,7 @@ pub fn segments(line: &str) -> Vec<Segment<'_>> {
     split(line).unwrap_or_else(|| vec![Segment::Template(line)])
 }
 
-fn fmt_bytes_en(b: u64) -> String {
+pub(crate) fn fmt_bytes_en(b: u64) -> String {
     fmt_bytes(b, Lang::En)
 }
 
@@ -205,7 +206,7 @@ fn kind_label_en(kind: AnomalyKind) -> &'static str {
 
 /// Stored anomalies hold label keys; legacy rows may hold plain text, which comes from the
 /// database and is therefore fenced as data.
-fn stored_severity_en(stored: &str) -> String {
+pub(crate) fn stored_severity_en(stored: &str) -> String {
     [Severity::Info, Severity::Warning, Severity::Critical]
         .into_iter()
         .find(|s| s.label_key() == stored)
@@ -226,6 +227,8 @@ pub(crate) fn stored_kind_en(stored: &str) -> String {
 }
 
 pub struct ContextInput<'a> {
+    /// Zone the dates of the dossier are written in.
+    pub tz: &'a TimeZone,
     pub proc_: &'a ProcInfo,
     pub parent: Option<&'a ProcInfo>,
     pub children: Vec<&'a ProcInfo>,
@@ -251,7 +254,7 @@ fn command_line(p: &ProcInfo) -> String {
 }
 
 /// The command line as a data block, or a fixed word when there is none.
-fn command_line_block(p: &ProcInfo) -> String {
+pub(crate) fn command_line_block(p: &ProcInfo) -> String {
     let cmd = command_line(p);
     if cmd.is_empty() {
         "unknown".into()
@@ -304,6 +307,16 @@ pub(crate) fn write_system(o: &mut String, s: &SystemStats) {
 
 /// A moment as it is written in a dossier: UTC, to the minute; empty for a timestamp no calendar
 /// can hold.
+pub fn system_zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// A moment as it is written in a dossier: local time of `tz`, to the minute, with its offset
+/// from UTC (`2026-12-18 14:03 (UTC+01:00)`); empty for a timestamp no calendar can hold.
+pub(crate) fn when_local(_ts: f64, _tz: &TimeZone) -> String {
+    String::new()
+}
+
 pub(crate) fn when_utc(ts: f64) -> String {
     jiff::Timestamp::from_second(ts as i64)
         .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
@@ -492,8 +505,10 @@ mod tests {
         p: &'a ProcInfo,
         sys: &'a SystemStats,
         past: Vec<StoredAnomaly>,
+        tz: &'a TimeZone,
     ) -> ContextInput<'a> {
         ContextInput {
+            tz,
             proc_: p,
             parent: None,
             children: vec![],
@@ -505,19 +520,42 @@ mod tests {
         }
     }
 
+    fn fixed_zone(hours: i8) -> TimeZone {
+        TimeZone::fixed(jiff::tz::offset(hours))
+    }
+
+    #[test]
+    fn local_dates_carry_the_offset_in_winter_and_in_summer() {
+        // 2026-12-18 13:03 UTC and 2026-07-18 12:03 UTC, as a zone of Paris would see them.
+        assert_eq!(
+            when_local(1_797_599_000.0, &fixed_zone(1)),
+            "2026-12-18 14:03 (UTC+01:00)"
+        );
+        assert_eq!(
+            when_local(1_784_376_180.0, &fixed_zone(2)),
+            "2026-07-18 14:03 (UTC+02:00)"
+        );
+        assert_eq!(
+            when_local(1_784_376_180.0, &TimeZone::UTC),
+            "2026-07-18 12:03 (UTC+00:00)"
+        );
+        assert_eq!(when_local(f64::MAX, &fixed_zone(1)), "");
+    }
+
     #[test]
     fn context_contains_no_secret() {
         let p = worker();
         let sys = SystemStats::default();
-        let ctx = build(&input(&p, &sys, vec![]));
+        let ctx = build(&input(&p, &sys, vec![], &TimeZone::UTC));
         assert!(!ctx.contains("s3cr3t"));
         assert!(!ctx.contains("alice"));
         assert!(ctx.contains("worker"));
     }
 
     #[test]
-    fn past_anomaly_date_is_utc_with_minute_resolution() {
-        // Pins the exact text (it is part of the dossier sent to the provider): 22:13 UTC, and an
+    fn past_anomaly_date_is_local_with_offset_and_minute_resolution() {
+        // Pins the exact text (it is part of the dossier sent to the provider): 22:13 UTC is 23:13 at
+        // +01:00, and an
         // empty date for a timestamp no calendar can hold.
         let p = worker();
         let sys = SystemStats::default();
@@ -533,9 +571,16 @@ mod tests {
             &p,
             &sys,
             vec![past(1_700_000_000.0), past(-1.0), past(f64::MAX)],
+            &fixed_zone(1),
         ));
-        assert!(ctx.contains("- [past 2023-11-14 22:13] "), "{ctx}");
-        assert!(ctx.contains("- [past 1969-12-31 23:59] "), "{ctx}");
+        assert!(
+            ctx.contains("- [past 2023-11-14 23:13 (UTC+01:00)] "),
+            "{ctx}"
+        );
+        assert!(
+            ctx.contains("- [past 1970-01-01 00:59 (UTC+01:00)] "),
+            "{ctx}"
+        );
         assert!(ctx.contains("- [past ] "), "{ctx}");
     }
 
@@ -566,6 +611,7 @@ mod tests {
                 ),
                 past("Legacy kind", "Legacy severity"),
             ],
+            &TimeZone::UTC,
         ));
         assert!(!ctx.contains("problems."), "{ctx}");
         let message = untrusted_block("anomaly_message", "m");

@@ -32,7 +32,10 @@ use super::widgets::{fmt_num, markdown};
 use super::{App, ai_schedule, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
-use kernelpulse_ai::context::{self, ContextInput, Segment, build, segments, transcript};
+use kernelpulse_ai::context::{
+    self, ContextInput, Segment, build, segments, system_zone, transcript,
+};
+use jiff::tz::TimeZone;
 use kernelpulse_ai::context_alert::{self, AlertInput};
 use kernelpulse_ai::context_machine::{self, MachineInput};
 use kernelpulse_ai::context_program::{self, ProgramInput};
@@ -797,7 +800,19 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
     match subject {
         AiSubject::Process(pid) => process_dossier(shared, db_path, *pid),
         AiSubject::Program(name) => system_dossier(name.clone(), &|system| {
-            context_program::build(&ProgramInput { name, system })
+            context_program::build(&ProgramInput {
+                name,
+                system,
+                instances: vec![],
+                extras: &Default::default(),
+                identity: None,
+                parents: vec![],
+                starts_24h: None,
+                past_anomalies: vec![],
+                usual: None,
+                trend: None,
+                tz: &TimeZone::UTC,
+            })
         }),
         AiSubject::Alert(alert) => system_dossier(alert.name.clone(), &|system| {
             context_alert::build(&AlertInput { alert, system })
@@ -840,6 +855,7 @@ fn process_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<D
     let procs = &g.snapshot.processes;
     let p = procs.iter().find(|p| p.pid == pid)?;
     let text = build(&ContextInput {
+        tz: &system_zone(),
         proc_: p,
         parent: p.ppid.and_then(|pp| procs.iter().find(|x| x.pid == pp)),
         children: procs.iter().filter(|c| c.ppid == Some(pid)).collect(),
