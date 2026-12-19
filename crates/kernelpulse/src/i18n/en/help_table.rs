@@ -77,6 +77,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("help_table.column.cpu.title", "CPU column"),
     (
+        "help_table.column.gpu.body",
+        "The share of the graphics processor (GPU) the process uses right now, for its busiest engine. 100 % means that engine is fully used.\n\nA dash means the computer gives no measure for the GPU, which is not the same as 0 %. For a program with several instances, the figure is their sum.",
+    ),
+    ("help_table.column.gpu.title", "GPU column"),
+    (
         "help_table.column.mem.body",
         "The memory (RAM) the process holds right now: its resident size.\n\nIt is not the same as the virtual size shown in the details panel, which counts address space that may never be used.",
     ),

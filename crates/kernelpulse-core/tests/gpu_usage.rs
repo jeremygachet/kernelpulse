@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use kernelpulse_core::gpu_usage::{
-    DrmClient, DrmClients, DrmReader, EngineTime, EngineTimes, GpuReader, GpuSampler, Pace,
-    adapter_luid, busy_percent, drm_usage, engine_shares, engine_usage, parse_engine_instance,
-    parse_engine_times, parse_fdinfo,
+    DrmClient, DrmClients, DrmReader, DrmReading, EngineTime, EngineTimes, GpuReader, GpuSampler,
+    Pace, adapter_luid, busy_percent, drm_usage, engine_shares, engine_usage,
+    parse_engine_instance, parse_engine_times, parse_fdinfo,
 };
 use kernelpulse_core::model::GpuUsage;
 
@@ -22,7 +22,7 @@ fn close(a: f32, b: f32) -> bool {
 
 /// The figure of one process, from a source that gives one per process.
 fn pct_of(usage: &GpuUsage, pid: u32) -> f32 {
-    usage.per_process.as_ref().unwrap()[&pid]
+    usage.of(pid).unwrap()
 }
 
 /// Measured, and nobody uses the GPU.
@@ -30,6 +30,7 @@ fn idle() -> GpuUsage {
     GpuUsage {
         total_pct: 0.0,
         per_process: Some(BTreeMap::new()),
+        partial: false,
     }
 }
 
@@ -380,6 +381,8 @@ fn drm_client_new_or_reset_or_reused_counts_from_the_next_reading() {
 #[derive(Default)]
 struct Drivers {
     clients: DrmClients,
+    /// Some processes refuse to be read.
+    refused: bool,
     busy: Option<f32>,
     walks: usize,
 }
@@ -390,7 +393,10 @@ fn drm_reader(drivers: &Arc<Mutex<Drivers>>) -> DrmReader {
         move || {
             let mut d = clients.lock().unwrap();
             d.walks += 1;
-            d.clients.clone()
+            DrmReading {
+                clients: d.clients.clone(),
+                partial: d.refused,
+            }
         },
         move || busy.lock().unwrap().busy,
     )
@@ -414,6 +420,25 @@ fn no_linux_source_is_looked_for_once_a_minute_only() {
 }
 
 #[test]
+fn process_that_refuses_to_be_read_is_unknown_not_idle() {
+    let one = |ns| DrmClients::from([(key("1"), client(10, &[("render", ns, 1)]))]);
+    let drivers = Arc::new(Mutex::new(Drivers {
+        clients: one(0),
+        refused: true,
+        ..Drivers::default()
+    }));
+    let mut reader = drm_reader(&drivers);
+    assert_eq!(reader.read(0.0), None, "only a base");
+    drivers.lock().unwrap().clients = one(500_000_000);
+    let usage = reader.read(1.0).unwrap();
+    assert!(close(pct_of(&usage, 10), 50.0), "{usage:?}");
+    assert_eq!(usage.of(20), None);
+    // Every process can be read, as with administrator rights: the missing one is idle.
+    drivers.lock().unwrap().refused = false;
+    assert_eq!(reader.read(2.0).unwrap().of(20), Some(0.0));
+}
+
+#[test]
 fn busy_percentage_of_the_card_says_nothing_about_the_processes() {
     let drivers = Arc::new(Mutex::new(Drivers {
         busy: Some(63.0),
@@ -426,6 +451,7 @@ fn busy_percentage_of_the_card_says_nothing_about_the_processes() {
             Some(GpuUsage {
                 total_pct: 63.0,
                 per_process: None,
+                partial: false,
             })
         );
     }
@@ -469,16 +495,36 @@ fn costly_readings_are_spaced_out_then_come_back() {
     pace.record(100.0, 0.020);
     assert!(!pace.due(109.0), "20 ms: one reading every 10 s");
     assert!(pace.due(110.5));
-    // Never further apart than 30 s, whatever the cost.
-    let mut slow = Pace::default();
-    slow.record(0.0, 2.0);
-    assert!(!slow.due(29.0));
-    assert!(slow.due(30.0));
-    // Cheap again: the average follows.
-    for i in 1..20 {
-        pace.record(100.0 + f64::from(i) * 30.0, 0.001);
+    // A cost that lasts is paid at its price, up to 30 s between two readings.
+    pace.record(110.5, 0.040);
+    pace.record(121.0, 0.050);
+    assert!(!pace.due(140.0), "40 ms: one reading every 20 s");
+    assert!(pace.due(141.5));
+    pace.record(141.5, 2.0);
+    pace.record(170.0, 2.0);
+    assert!(!pace.due(199.0));
+    assert!(pace.due(200.0));
+    // Cheap again: the next cycle is read.
+    pace.record(200.0, 0.001);
+    assert!(pace.due(200.0));
+}
+
+/// The cost is an elapsed time: on a busy machine, one reading can wait for the processor. The
+/// figure must not be old at the very moment the user looks at what is going on.
+#[test]
+fn one_slow_reading_leaves_no_gap() {
+    let mut pace = Pace::default();
+    pace.record(0.0, 0.001);
+    for (now, cost) in [(1.0, 0.150), (2.0, 0.001), (3.0, 2.0), (4.0, 0.002)] {
+        assert!(pace.due(now), "reading at {now} s");
+        pace.record(now, cost);
     }
-    assert!(pace.due(100.0 + 19.0 * 30.0));
+    assert!(pace.due(5.0));
+    // The very first one has nothing to be compared with: 10 s at most.
+    let mut first = Pace::default();
+    first.record(0.0, 2.0);
+    assert!(!first.due(9.0));
+    assert!(first.due(10.0));
 }
 
 /// Answers one prepared reading per call, and counts the calls.
@@ -500,6 +546,7 @@ fn use_of(pct: f32) -> Option<GpuUsage> {
     Some(GpuUsage {
         total_pct: pct,
         per_process: Some(BTreeMap::from([(10, pct)])),
+        partial: false,
     })
 }
 

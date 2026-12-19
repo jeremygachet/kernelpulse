@@ -50,8 +50,8 @@ fn meters_panel_height_is_bounded() {
     let height = kernelpulse::ui::meters_panel_height(&harness.ctx)
         .expect("the meters panel was not laid out");
     assert!(
-        height < 260.0,
-        "meters panel is {height} px tall for 8 cores, expected less than 260"
+        height < 280.0,
+        "meters panel is {height} px tall for 8 cores, expected less than 280 (the GPU gauge made the right column one row taller)"
     );
 }
 
@@ -108,5 +108,28 @@ fn processes_tab_survives_a_very_narrow_window() {
         let mut harness = common::harness(common::test_app(None));
         harness.set_size(egui::vec2(width, 700.0));
         harness.run();
+    }
+}
+
+/// The header with its GPU gauge keeps the table usable: 900 px wide, and with the largest text.
+#[test]
+fn meters_panel_leaves_the_table_usable_when_narrow_or_with_large_text() {
+    for (width, scale) in [(900.0, 1.0), (1440.0, kernelpulse::ui::theme::SCALE_MAX)] {
+        let app = common::test_app(None);
+        app.settings.write().expect("settings lock").text_scale = scale;
+        let mut harness = common::harness(app);
+        harness.set_size(egui::vec2(width, 900.0));
+        harness.run();
+        let height = kernelpulse::ui::meters_panel_height(&harness.ctx).expect("laid out");
+        assert!(
+            height < 900.0 * 0.45,
+            "{width} px, scale {scale}: the header takes {height} px"
+        );
+        assert!(
+            harness.query_all_by_label_contains("--fixture").count() >= 5,
+            "{width} px, scale {scale}: fewer than 5 rows are visible"
+        );
+        let header = harness.get_by_label_contains("CPU%");
+        assert!(header.rect().max.y <= 900.0, "the table header is cut");
     }
 }

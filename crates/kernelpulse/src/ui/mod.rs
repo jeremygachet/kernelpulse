@@ -130,6 +130,7 @@ pub enum SortKey {
     Priority,
     State,
     Cpu,
+    Gpu,
     Mem,
     Threads,
     Read,

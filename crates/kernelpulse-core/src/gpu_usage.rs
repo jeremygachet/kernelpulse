@@ -89,20 +89,23 @@ impl GpuSampler {
 /// update or the first program that uses the GPU.
 const RETRY_SECS: f64 = 60.0;
 
-/// Average cost of a reading (seconds) up to which one is taken at every cycle.
+/// Cost of a reading (seconds) up to which one is taken at every cycle.
 const CHEAP_SECS: f64 = 0.005;
 /// Above it, time left between two readings for each second spent reading: 0.2 % of one core.
 const SPACING: f64 = 500.0;
 /// Readings are never further apart than this (seconds).
 const MAX_SPACING_SECS: f64 = 30.0;
-/// Weight of the latest reading in the average cost.
-const COST_WEIGHT: f64 = 0.3;
+/// Most the first reading counts for (seconds): it has no other to be compared with.
+const MAX_FIRST_COST_SECS: f64 = 0.020;
 
 /// Spaces the readings out when they are costly, to stay within the budget of the collector.
+///
+/// The cost is an elapsed time, which a busy machine stretches now and then: the smaller of the
+/// last two counts, so that one slow reading leaves no gap while a lasting cost is respected.
 #[derive(Debug, Default)]
 pub struct Pace {
-    /// Moving average (seconds); `None` before the first reading.
-    cost: Option<f64>,
+    /// Cost of the previous reading (seconds); `None` before the first one.
+    previous: Option<f64>,
     next_due: f64,
 }
 
@@ -113,11 +116,8 @@ impl Pace {
 
     /// Notes a reading taken at `now_mono` that lasted `cost_secs`.
     pub fn record(&mut self, now_mono: f64, cost_secs: f64) {
-        let cost = match self.cost {
-            Some(avg) => avg + (cost_secs - avg) * COST_WEIGHT,
-            None => cost_secs,
-        };
-        self.cost = Some(cost);
+        let cost = cost_secs.min(self.previous.unwrap_or(MAX_FIRST_COST_SECS));
+        self.previous = Some(cost_secs);
         self.next_due = if cost > CHEAP_SECS {
             now_mono + (cost * SPACING).min(MAX_SPACING_SECS)
         } else {
@@ -155,6 +155,7 @@ fn combine<'a>(uses: impl IntoIterator<Item = EngineUse<'a>>) -> GpuUsage {
     GpuUsage {
         total_pct: engines.into_values().fold(0.0, f64::max).min(100.0) as f32,
         per_process: Some(per_process),
+        partial: false,
     }
 }
 
@@ -329,8 +330,15 @@ pub struct EngineTime {
 /// Device and client number: what names one DRM client, however many descriptors it has.
 pub type DrmClientId = (String, String);
 
-/// The DRM clients of one reading.
 pub type DrmClients = BTreeMap<DrmClientId, DrmClient>;
+
+/// The DRM clients at one moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DrmReading {
+    pub clients: DrmClients,
+    /// Some processes refused to be read: theirs are missing.
+    pub partial: bool,
+}
 
 /// One client of a graphics driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,7 +443,7 @@ pub fn busy_percent(drm_dir: &Path) -> Option<f32> {
 
 /// The Linux reader. Its two sources are given to it, so that it is tested on every system.
 pub struct DrmReader {
-    clients: Box<dyn FnMut() -> DrmClients + Send>,
+    clients: Box<dyn FnMut() -> DrmReading + Send>,
     busy_percent: Box<dyn FnMut() -> Option<f32> + Send>,
     prev: Option<(f64, DrmClients)>,
     retry_at: f64,
@@ -444,7 +452,7 @@ pub struct DrmReader {
 impl DrmReader {
     /// `clients` lists the DRM clients, `busy_percent` gives the total to use when there is none.
     pub fn new(
-        clients: impl FnMut() -> DrmClients + Send + 'static,
+        clients: impl FnMut() -> DrmReading + Send + 'static,
         busy_percent: impl FnMut() -> Option<f32> + Send + 'static,
     ) -> Self {
         Self {
@@ -461,7 +469,10 @@ impl GpuReader for DrmReader {
         if now_mono < self.retry_at {
             return None;
         }
-        let cur = (self.clients)();
+        let DrmReading {
+            clients: cur,
+            partial,
+        } = (self.clients)();
         if cur.is_empty() {
             self.prev = None;
             let total_pct = (self.busy_percent)();
@@ -471,12 +482,14 @@ impl GpuReader for DrmReader {
             return total_pct.map(|total_pct| GpuUsage {
                 total_pct,
                 per_process: None,
+                partial: false,
             });
         }
         let usage = self
             .prev
             .as_ref()
-            .and_then(|(then, prev)| drm_usage(prev, &cur, now_mono - then));
+            .and_then(|(then, prev)| drm_usage(prev, &cur, now_mono - then))
+            .map(|usage| GpuUsage { partial, ..usage });
         self.prev = Some((now_mono, cur));
         usage
     }
@@ -560,22 +573,28 @@ mod imp {
 
 #[cfg(target_os = "linux")]
 mod imp {
+    use std::io::ErrorKind;
     use std::path::Path;
 
     use super::{
-        DrmClient, DrmClients, DrmReader, GpuReader, GpuSource, busy_percent, parse_fdinfo,
+        DrmClient, DrmReader, DrmReading, GpuReader, GpuSource, busy_percent, parse_fdinfo,
     };
     use crate::model::Pid;
 
     const DRM_DIR: &str = "/sys/class/drm";
 
     /// The DRM clients of the processes this user may look into.
-    fn read_clients() -> DrmClients {
-        let mut clients = DrmClients::new();
+    fn read_clients() -> DrmReading {
+        let mut reading = DrmReading::default();
         let pids = std::fs::read_dir("/proc").into_iter().flatten().flatten();
         for pid in pids.filter_map(|e| e.file_name().to_str()?.parse::<Pid>().ok()) {
-            let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-                continue;
+            let fds = match std::fs::read_dir(format!("/proc/{pid}/fd")) {
+                Ok(fds) => fds,
+                Err(e) => {
+                    // Any other error is a process that has just stopped.
+                    reading.partial |= e.kind() == ErrorKind::PermissionDenied;
+                    continue;
+                }
             };
             for fd in fds.flatten() {
                 // Most descriptors are not graphics ones: the link tells without opening a file.
@@ -594,11 +613,14 @@ mod imp {
                 };
                 // A client shared by several processes counts once, for the lowest PID: the order
                 // of the directory must not move it from one process to another.
-                let client = clients.entry(id).or_insert(DrmClient { pid, engines });
+                let client = reading
+                    .clients
+                    .entry(id)
+                    .or_insert(DrmClient { pid, engines });
                 client.pid = client.pid.min(pid);
             }
         }
-        clients
+        reading
     }
 
     pub fn reader() -> Box<dyn GpuReader> {
@@ -608,7 +630,7 @@ mod imp {
     }
 
     pub fn detect_source() -> Option<GpuSource> {
-        if !read_clients().is_empty() {
+        if !read_clients().clients.is_empty() {
             return Some(GpuSource::DrmClients);
         }
         busy_percent(Path::new(DRM_DIR)).map(|_| GpuSource::BusyPercent)
