@@ -32,7 +32,9 @@ use super::widgets::{fmt_num, markdown};
 use super::{App, ai_schedule, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
-use kernelpulse_ai::context::{self, ContextInput, Segment, build, segments, transcript};
+use kernelpulse_ai::context::{
+    self, ContextInput, Segment, build, segments, system_zone, transcript,
+};
 use kernelpulse_ai::context_alert::{self, AlertInput};
 use kernelpulse_ai::context_machine::{self, MachineInput};
 use kernelpulse_ai::context_program::{self, ProgramInput};
@@ -44,8 +46,9 @@ use kernelpulse_ai::{
 };
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
 use kernelpulse_core::history::store::Store;
+use kernelpulse_core::identity::{AppIdentity, Identifier};
 use kernelpulse_core::lang::Lang;
-use kernelpulse_core::model::{Pid, SystemStats, now_ts};
+use kernelpulse_core::model::{Pid, ProcInfo, SystemStats, now_ts};
 
 /// Builds the provider for the given settings (tests inject fakes).
 pub type ProviderBuilder =
@@ -796,9 +799,7 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
     };
     match subject {
         AiSubject::Process(pid) => process_dossier(shared, db_path, *pid),
-        AiSubject::Program(name) => system_dossier(name.clone(), &|system| {
-            context_program::build(&ProgramInput { name, system })
-        }),
+        AiSubject::Program(name) => program_dossier(shared, db_path, name),
         AiSubject::Alert(alert) => system_dossier(alert.name.clone(), &|system| {
             context_alert::build(&AlertInput { alert, system })
         }),
@@ -810,6 +811,66 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
             })
         }),
     }
+}
+
+/// Files of a program whose identity is looked up for its dossier (each is a signature check).
+const IDENTIFIED_FILES: usize = 3;
+
+/// Makes the dossier of the program `name`: every instance that runs now, what the history knows
+/// of it, and who publishes it. The history is read without the collector lock and the identity
+/// (a signature check, which can be slow) is looked up after the lock is released: the lock is
+/// taken once, to copy the live data.
+fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option<Dossier> {
+    let (past, starts) = if db_path.exists() {
+        match Store::open_read_only(db_path) {
+            Ok(s) => (
+                s.anomalies_for(name, 10).unwrap_or_default(),
+                s.start_count(name, now_ts() - 86_400.0).ok(),
+            ),
+            Err(_) => (Vec::new(), None),
+        }
+    } else {
+        (Vec::new(), None)
+    };
+    let (system, extras, instances, parents) = {
+        let g = shared.lock().ok()?;
+        let all = &g.snapshot.processes;
+        let instances: Vec<ProcInfo> = all.iter().filter(|p| p.name == name).cloned().collect();
+        let refs: Vec<&ProcInfo> = instances.iter().collect();
+        let parents = context_program::parent_roles(&refs, all);
+        (
+            g.snapshot.system.clone(),
+            g.snapshot.extras.clone(),
+            instances,
+            parents,
+        )
+    };
+    // One identity per distinct file, at most `IDENTIFIED_FILES`: a look-alike that runs next to
+    // the genuine program must not borrow its signature.
+    let refs: Vec<&ProcInfo> = instances.iter().collect();
+    let identities: Vec<AppIdentity> = context_program::distinct_exes(&refs)
+        .into_iter()
+        .take(IDENTIFIED_FILES)
+        .map(|exe| Identifier::system().identify(Path::new(exe), Lang::En))
+        .collect();
+    let text = context_program::build(&ProgramInput {
+        name,
+        system: &system,
+        instances: instances.iter().collect(),
+        extras: &extras,
+        identities: identities.iter().collect(),
+        parents,
+        starts_24h: starts,
+        past_anomalies: past,
+        // The local analysis of the history fills these once it is merged.
+        usual: None,
+        trend: None,
+        tz: &system_zone(),
+    });
+    Some(Dossier {
+        name: name.to_string(),
+        text,
+    })
 }
 
 /// Makes the dossier of `pid`, or `None` when the process is gone. The history is read read-only
@@ -840,6 +901,7 @@ fn process_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<D
     let procs = &g.snapshot.processes;
     let p = procs.iter().find(|p| p.pid == pid)?;
     let text = build(&ContextInput {
+        tz: &system_zone(),
         proc_: p,
         parent: p.ppid.and_then(|pp| procs.iter().find(|x| x.pid == pp)),
         children: procs.iter().filter(|c| c.ppid == Some(pid)).collect(),
