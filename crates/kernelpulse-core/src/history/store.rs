@@ -745,6 +745,23 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The newest starts and stops of one program since `since`, newest first.
+    pub fn events_for(&self, name: &str, since: f64, limit: usize) -> Result<Vec<StoredEvent>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ts, pid, name, kind, lifetime FROM process_events WHERE name = ?1 AND ts >= ?2 ORDER BY ts DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![name, since, limit as i64], |r| {
+            Ok(StoredEvent {
+                ts: r.get(0)?,
+                pid: r.get(1)?,
+                name: r.get(2)?,
+                kind: r.get(3)?,
+                lifetime: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn recent_anomalies(&self, since: f64, limit: usize) -> Result<Vec<StoredAnomaly>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts, pid, name, kind, severity, message FROM anomalies WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
@@ -875,6 +892,32 @@ mod tests {
             run_time: 0,
             nice: None,
         }
+    }
+
+    #[test]
+    fn events_for_one_program_are_the_newest_of_that_name() {
+        let mut store = Store::open_in_memory().unwrap();
+        let event = |ts: f64, name: &str| ProcEvent {
+            ts,
+            pid: 1,
+            name: name.into(),
+            kind: crate::model::ProcEventKind::Started,
+            lifetime: 0.0,
+            cmd: String::new(),
+        };
+        store
+            .record_events(&[
+                event(1.0, "a"),
+                event(2.0, "a"),
+                event(3.0, "b"),
+                event(4.0, "a"),
+                event(5.0, "a"),
+            ])
+            .unwrap();
+        let found = store.events_for("a", 2.0, 2).unwrap();
+        let ts: Vec<f64> = found.iter().map(|e| e.ts).collect();
+        assert_eq!(ts, [5.0, 4.0]);
+        assert_eq!(store.events_for("a", 2.0, 10).unwrap().len(), 3);
     }
 
     #[test]

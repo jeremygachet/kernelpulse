@@ -4,17 +4,20 @@
 //! The interface never calls the core directly: it goes through an [`ActionRunner`], so that
 //! tests can simulate the actions and count the calls.
 
-use eframe::egui::{self, Key, RichText};
+use std::path::Path;
+
+use eframe::egui::{self, Event, Key, RichText};
 
 use super::help::next_step::{ErrorKind, with_next_step};
 use super::{App, theme};
 use crate::tr;
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Protection, Scope, TreeReport, plan,
-    send_checked, send_group_checked, send_group_tree_checked, send_tree_checked,
+    send_checked, send_group_checked, send_group_tree_checked, send_tree_checked, set_priority,
 };
 use kernelpulse_core::config::Os;
 use kernelpulse_core::model::ProcInfo;
+use kernelpulse_core::platform::shell;
 
 /// A confirmed action, ready to be sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,16 @@ pub trait ActionRunner {
     fn plan(&self, scope: Scope, target: &ProcTarget, procs: &[ProcInfo]) -> Plan;
     /// Sends the action.
     fn run(&self, request: &ActionRequest, procs: &[ProcInfo]) -> Result<TreeReport, ActionError>;
+    /// Changes the priority of one process (a Unix `nice` value). Nothing is lost by it: it
+    /// needs no confirmation.
+    fn set_priority(&self, _target: &ProcTarget, _nice: i32) -> Result<(), ActionError> {
+        Err(ActionError::Unsupported)
+    }
+    /// Opens the folder that holds `exe`, in the file manager. `false` when the launch did not
+    /// start (it is not awaited).
+    fn open_location(&self, _exe: &Path) -> bool {
+        false
+    }
 }
 
 /// The PID of the interface itself (left out of every count and every stop).
@@ -106,6 +119,16 @@ impl ActionRunner for SystemActions {
             ),
         }
     }
+
+    fn set_priority(&self, target: &ProcTarget, nice: i32) -> Result<(), ActionError> {
+        set_priority(target, nice)
+    }
+
+    fn open_location(&self, exe: &Path) -> bool {
+        // The launch runs off the UI thread and is not awaited: `false` only when it did not
+        // start (another one is under way, or no thread could be created).
+        shell::open_location(exe).is_some()
+    }
 }
 
 /// The runner of an app that was not given another one (tests): it plans like the system does
@@ -169,6 +192,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     };
     let target = p.target();
     let (action, scope) = (p.action, p.scope);
+    // The window opens under the Enter that chose its action (a held key keeps repeating): the
+    // keys of that frame are not an answer, and the safe button is the one under the keyboard.
+    let frame = ctx.cumulative_frame_nr();
+    let opening = *p.opened_in.get_or_insert(frame) == frame;
     let planned = match app.collector.shared.lock() {
         Ok(g) => app
             .action_runner
@@ -254,7 +281,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     .add(egui::TextEdit::singleline(&mut p.typed).desired_width(260.0))
                     .labelled_by(prompt.id);
                 field_id = Some(field.id);
-                if ctx.memory(|m| m.focused()).is_none() {
+                if opening || ctx.memory(|m| m.focused()).is_none() {
                     field.request_focus();
                 }
             }
@@ -270,10 +297,28 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong()))
                 };
                 let cancel = ui.button(tr!("common.confirm.cancel"));
+                if opening && field_id.is_none() {
+                    cancel.request_focus();
+                }
                 // Enter confirms only when nothing but the confirmation controls could own it:
                 // no focus at all, the confirm button, or the typed-name field. With Cancel (or
-                // any other widget) focused, Enter must never run the action.
-                let enter_confirms = ui.input(|i| i.key_pressed(Key::Enter))
+                // any other widget) focused, Enter must never run the action. A key that is
+                // held down (repeat) or that opened the window never confirms.
+                let enter_pressed = ui.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            Event::Key {
+                                key: Key::Enter,
+                                pressed: true,
+                                repeat: false,
+                                ..
+                            }
+                        )
+                    })
+                });
+                let enter_confirms = !opening
+                    && enter_pressed
                     && match ctx.memory(|m| m.focused()) {
                         None => true,
                         Some(id) => id == confirm.id || Some(id) == field_id,
@@ -309,6 +354,53 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     if close {
         app.pending = None;
+    }
+}
+
+/// Gives every process of `targets` the priority `nice`, shown to the user as `level`, and says
+/// in the status bar what it did for the program `name`.
+pub fn change_priority(app: &mut App, name: &str, targets: &[ProcTarget], nice: i32, level: &str) {
+    let errors: Vec<ActionError> = targets
+        .iter()
+        .filter_map(|target| app.action_runner.set_priority(target, nice).err())
+        .collect();
+    // A process that ended in the meantime is not a failure, unless none is left to change.
+    let gone = errors
+        .iter()
+        .filter(|e| **e == ActionError::ProcessGone)
+        .count();
+    if gone == targets.len() {
+        app.notify(tr!("simple.menu.priority_gone", name = name), true);
+        return;
+    }
+    let errors: Vec<ActionError> = errors
+        .into_iter()
+        .filter(|e| *e != ActionError::ProcessGone)
+        .collect();
+    match errors.first() {
+        None => app.notify(
+            tr!("simple.menu.priority_set", name = name, level = level),
+            false,
+        ),
+        Some(e) if errors.len() == targets.len() => {
+            app.notify(format!("{name}: {}", error_text(e)), true);
+        }
+        Some(e) => app.notify(
+            tr!(
+                "common.result.partial",
+                failed = errors.len(),
+                total = targets.len(),
+                error = error_text(e)
+            ),
+            true,
+        ),
+    }
+}
+
+/// Opens the folder that holds `exe`, and says so when the file manager could not start.
+pub fn open_location(app: &mut App, exe: &str) {
+    if !app.action_runner.open_location(Path::new(exe)) {
+        app.notify(tr!("simple.menu.open_location_failed"), true);
     }
 }
 

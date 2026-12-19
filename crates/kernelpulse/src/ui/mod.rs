@@ -152,6 +152,9 @@ pub struct PendingAction {
     pub scope: Scope,
     /// What the user typed to confirm a protected process.
     pub typed: String,
+    /// The frame the confirmation window was first drawn in: the keys of that frame belong to
+    /// whatever opened it.
+    pub opened_in: Option<u64>,
 }
 
 impl PendingAction {
@@ -169,6 +172,7 @@ impl PendingAction {
             action,
             scope,
             typed: String::new(),
+            opened_in: None,
         }
     }
 
@@ -462,6 +466,7 @@ impl App {
     pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
         self.table_state().save(storage);
         self.settings_ui.save(storage);
+        self.simple.sort.save(storage);
     }
 
     /// Restores the remembered table state from `storage` (defaults when missing or damaged).
@@ -473,6 +478,7 @@ impl App {
         self.tab = state.tab;
         self.panel_width = state.panel_width;
         self.group_by_program = state.group_by_program;
+        self.simple.sort = simple::app_list::ListSort::load(storage);
     }
 
     /// Replaces where the priority of the displayed processes is read (tests count the calls).
