@@ -1,0 +1,146 @@
+//! The collector builds the usual ranges of the programs from its history and lowers the
+//! alerts that stay within them: wiring of the local analysis, over a leak that grows steadily.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
+use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
+use kernelpulse_core::config::Settings;
+use kernelpulse_core::history::store::Store;
+use kernelpulse_core::model::{ProcInfo, ProcState, Snapshot, SystemStats};
+
+const BASE_WALL: f64 = 1_700_000_000.0;
+const MIB: u64 = 1 << 20;
+/// One cycle every five seconds of the test clock.
+const CYCLE_SECS: f64 = 5.0;
+/// Cycles of ten minutes: a first build after a minute, a leak seen after four.
+const CYCLES: u32 = 120;
+
+/// A program whose memory grows by 10 MiB a minute, from 200 MiB.
+struct Leaker {
+    cycle: Arc<AtomicU64>,
+}
+
+impl SnapshotSource for Leaker {
+    fn sample(&mut self) -> Snapshot {
+        let i = self.cycle.fetch_add(1, Ordering::SeqCst);
+        let process = |pid: u32, name: &str, mem: u64| ProcInfo {
+            pid,
+            ppid: Some(1),
+            name: name.into(),
+            exe: None,
+            cmd: vec![name.into()],
+            user: Some("fixture".into()),
+            state: ProcState::Sleeping,
+            cpu: 0.1,
+            mem,
+            vmem: mem,
+            threads: Some(1),
+            read_bps: 0.0,
+            write_bps: 0.0,
+            start_time: BASE_WALL as u64 - 3600,
+            run_time: 3600,
+            nice: None,
+        };
+        let processes = vec![
+            process(std::process::id(), "collector-fixture", 4 * MIB),
+            process(900_001, "leaker", (200 + i * 10 / 12) * MIB),
+        ];
+        Snapshot {
+            system: SystemStats {
+                ts: BASE_WALL + i as f64 * CYCLE_SECS,
+                mem_total: 64 << 30,
+                mem_used: 1 << 30,
+                mem_available: 63 << 30,
+                proc_count: processes.len(),
+                thread_count: processes.len(),
+                ..SystemStats::default()
+            },
+            processes,
+            extras: Default::default(),
+        }
+    }
+}
+
+/// `minutes` minute rows of "leaker" in the history, weighing `mem_mib` MiB each.
+fn seed_history(db: &Path, minutes: i64, mem_mib: u64) {
+    drop(Store::open(db).expect("creates the schema"));
+    let mut conn = rusqlite::Connection::open(db).expect("open");
+    let tx = conn.transaction().expect("tx");
+    for i in 0..minutes {
+        tx.execute(
+            "INSERT INTO process_minute (ts, name, n, avg_cpu, max_cpu, avg_mem, max_mem, \
+             avg_read_bps, max_read_bps, avg_write_bps, max_write_bps, instances) \
+             VALUES (?1, 'leaker', 2, 1.0, 1.0, ?2, ?2, 0, 0, 0, 0, 1)",
+            rusqlite::params![BASE_WALL as i64 - 86_400 + i * 60, (mem_mib * MIB) as f64],
+        )
+        .expect("insert");
+    }
+    tx.commit().expect("commit");
+}
+
+/// The leak alert the collector shows after ten minutes, if it raised one.
+fn leak_after_ten_minutes(db: &Path, settings: Settings) -> Option<Anomaly> {
+    let ctx = RunContext::new(settings, vec![]);
+    let live = ctx.live.clone();
+    let cycle = Arc::new(AtomicU64::new(0));
+    let mut collector = Collector::new(ctx, db.to_path_buf(), Leaker { cycle });
+    collector.disable_executable_watch();
+    for _ in 0..CYCLES {
+        collector.cycle();
+    }
+    let state = live.read().unwrap();
+    state
+        .anomalies
+        .iter()
+        .find(|a| a.kind == AnomalyKind::MemoryLeak)
+        .cloned()
+}
+
+#[test]
+fn a_leak_within_the_usual_memory_is_lowered_by_the_collector() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 1_500);
+    let leak = leak_after_ten_minutes(&db, Settings::default()).expect("a leak alert");
+    assert_eq!(leak.severity, Severity::Info);
+    assert!(leak.is_lowered_by_triage());
+}
+
+#[test]
+fn without_enough_history_the_leak_stays_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 100, 1_500);
+    let leak = leak_after_ten_minutes(&db, Settings::default()).expect("a leak alert");
+    assert_eq!(leak.severity, Severity::Warning);
+}
+
+#[test]
+fn a_leak_above_the_usual_memory_stays_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 100);
+    let leak = leak_after_ten_minutes(&db, Settings::default()).expect("a leak alert");
+    assert_eq!(leak.severity, Severity::Warning);
+}
+
+#[test]
+fn nothing_is_built_or_lowered_while_the_analysis_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 1_500);
+    for (enabled, triage) in [(false, true), (true, false)] {
+        let mut settings = Settings::default();
+        settings.insights.enabled = enabled;
+        settings.insights.triage = triage;
+        let leak = leak_after_ten_minutes(&db, settings).expect("a leak alert");
+        assert_eq!(
+            leak.severity,
+            Severity::Warning,
+            "enabled {enabled}, triage {triage}"
+        );
+    }
+}

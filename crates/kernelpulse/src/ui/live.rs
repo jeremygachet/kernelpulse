@@ -9,6 +9,7 @@
 //! A thread owns the [`LiveSource`] and feeds the shared state the screens read: the in-memory
 //! [`History`] (graphs), the active anomalies and the collector status.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::analyzer::{Analyzer, Anomaly};
 use kernelpulse_core::config::{IgnoreRule, MAX_REFRESH_MS, MIN_REFRESH_MS, Settings};
 use kernelpulse_core::history::History;
+use kernelpulse_core::history::store::Store;
+use kernelpulse_core::insights::{BaselineBuilder, BaselineSet, SharedBaseline, StepOutcome};
 use kernelpulse_core::ipc::client::{
     IpcClient, PeerPolicy, is_replaced_collector, is_version_mismatch,
 };
@@ -35,6 +38,14 @@ const RETRY_ABSENT: Duration = Duration::from_secs(10);
 const RETRY_REJECTED: Duration = Duration::from_secs(60);
 /// Pause of the loop of an own sampling while the window is hidden.
 const HIDDEN_NAP: Duration = Duration::from_secs(1);
+/// The usual ranges are built again this often.
+const USUAL_EVERY: Duration = Duration::from_secs(3_600);
+/// A build that failed (no history yet, a busy file) or was skipped (analysis off) is looked at
+/// again this often.
+const USUAL_RETRY: Duration = Duration::from_secs(60);
+/// Work of one step of the build, and the rest taken after it: the thread never holds a core.
+const USUAL_STEP: Duration = Duration::from_millis(25);
+const USUAL_YIELD: Duration = Duration::from_millis(10);
 
 /// Why the interface runs on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,25 +549,36 @@ pub struct Collector {
     pub paused: Arc<AtomicBool>,
     /// Set from the state of the window; read by the thread of the source.
     pub visible: Visibility,
+    /// What is usual for each program, built on a thread of its own from the history at
+    /// `db_path` and again every hour; empty until the first build is done.
+    pub baseline: SharedBaseline,
 }
 
 impl Collector {
-    /// Starts the thread that reads `source`.
+    /// Starts the thread that reads `source`, and the one that builds the usual ranges from the
+    /// history at `db_path`.
     pub fn spawn(
         settings: Arc<RwLock<Settings>>,
         ctx: eframe::egui::Context,
         source: LiveSource,
+        db_path: PathBuf,
     ) -> Self {
         let collector =
             Self::without_thread(source_window(&settings), &source, Snapshot::default());
-        let (shared, paused, visible) = (
+        let (shared, paused, visible, baseline) = (
             collector.shared.clone(),
             collector.paused.clone(),
             collector.visible.clone(),
+            collector.baseline.clone(),
         );
+        spawn_baseline_worker(db_path, settings.clone(), baseline.clone());
         std::thread::Builder::new()
             .name("live-source".into())
-            .spawn(move || run(source, &shared, &paused, &visible, &settings, &ctx))
+            .spawn(move || {
+                run(
+                    source, &shared, &paused, &visible, &settings, &baseline, &ctx,
+                )
+            })
             .expect("failed to start the live source thread");
         collector
     }
@@ -585,7 +607,57 @@ impl Collector {
             shared: Arc::new(Mutex::new(shared)),
             paused: Arc::new(AtomicBool::new(false)),
             visible: Visibility::new(),
+            baseline: SharedBaseline::default(),
         }
+    }
+}
+
+/// The usual ranges of the history at `db_path`, opened for reading, a bounded step at a time
+/// with a pause after each: the thread that calls it never holds a core. An error (no history
+/// yet, a busy file) leaves the caller with the set it has.
+pub fn build_usual(db_path: &Path) -> anyhow::Result<BaselineSet> {
+    let store = Store::open_read_only(db_path)?;
+    let mut builder = BaselineBuilder::new();
+    while builder.step(&store, USUAL_STEP)? == StepOutcome::More {
+        std::thread::sleep(USUAL_YIELD);
+    }
+    Ok(builder.finish())
+}
+
+/// Starts the thread that builds the usual ranges once at launch and again every hour, never
+/// on the thread of the interface and only while the local analysis is on. The finished set
+/// replaces the one in `shared`. The thread keeps its normal I/O priority: it reads a few
+/// megabytes, paced (see [`USUAL_STEP`]), and an idle I/O class starves it for minutes on a
+/// busy disk, which leaves the screens without a range.
+pub fn spawn_baseline_worker(
+    db_path: PathBuf,
+    settings: Arc<RwLock<Settings>>,
+    shared: SharedBaseline,
+) {
+    let worker = std::thread::Builder::new()
+        .name("usual-ranges".into())
+        .spawn(move || {
+            loop {
+                let enabled = settings.read().map(|s| s.insights.enabled).unwrap_or(true);
+                let wait = if !enabled {
+                    USUAL_RETRY
+                } else {
+                    match build_usual(&db_path) {
+                        Ok(set) => {
+                            shared.set(Arc::new(set));
+                            USUAL_EVERY
+                        }
+                        Err(e) => {
+                            log::debug!("the usual ranges could not be built: {e:#}");
+                            USUAL_RETRY
+                        }
+                    }
+                };
+                std::thread::sleep(wait);
+            }
+        });
+    if let Err(e) = worker {
+        log::warn!("the thread of the usual ranges did not start: {e}");
     }
 }
 
@@ -602,6 +674,7 @@ fn run(
     paused: &AtomicBool,
     visible: &Visibility,
     settings: &RwLock<Settings>,
+    baseline: &SharedBaseline,
     ctx: &eframe::egui::Context,
 ) {
     let mut mode = source.mode();
@@ -647,6 +720,8 @@ fn run(
                 state.set_source(&source);
             }
             if let Some(view) = view {
+                // The analyzer of an own sampling judges the alerts with the latest ranges.
+                state.analyzer.set_usual(baseline.get());
                 state.apply(view, &cfg);
             }
             drop(state);

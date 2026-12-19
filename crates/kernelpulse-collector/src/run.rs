@@ -22,6 +22,7 @@ use kernelpulse_core::history::known_exe::ExeWatcher;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
+use kernelpulse_core::insights::BaselineRefresh;
 use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
 use kernelpulse_core::model::{Pid, ProcEvent, Snapshot, now_ts};
@@ -174,6 +175,9 @@ const FIRST_MAINTENANCE_DELAY_SECS: f64 = 60.0;
 /// The roll-ups and the purge work by the minute and the hour, and the views read every tier,
 /// so running them more often only spreads the same writes over more transactions.
 const MAINTENANCE_EVERY_SECS: f64 = 3_600.0;
+/// Work given to the build of the usual ranges in one cycle: a few of these a build, each well
+/// under the 50 ms the collector may keep the thread for.
+const BASELINE_STEP: Duration = Duration::from_millis(25);
 /// A database that could not be opened is tried again this often.
 const STORE_RETRY_SECS: f64 = 60.0;
 /// A maintenance held back because the settings file cannot be read is tried again this often.
@@ -312,6 +316,8 @@ pub struct Collector {
     source: Box<dyn SnapshotSource>,
     history: History,
     analyzer: Analyzer,
+    /// The build of the usual ranges the analyzer compares the alerts with.
+    baseline: BaselineRefresh,
     exe_watcher: ExeWatcher,
     watch_executables_enabled: bool,
     notifications: Notifications,
@@ -353,6 +359,7 @@ impl Collector {
             source: Box::new(source),
             history: History::new(window),
             analyzer: Analyzer::new(),
+            baseline: BaselineRefresh::new(),
             exe_watcher: ExeWatcher::system(),
             watch_executables_enabled: true,
             notifications: Notifications::system(),
@@ -494,6 +501,7 @@ impl Collector {
         let maintenance_requested = self.ctx.maintenance_now.swap(false, Ordering::SeqCst);
         let write_point = self.flush_if_due(ts, interval, maintenance_requested);
         self.maintain(ts, interval, maintenance_requested, write_point);
+        self.refresh_usual(ts);
         self.flusher.publish(ts);
         self.refresh_store_error();
         self.publish(snap, events, interval_ms);
@@ -637,6 +645,18 @@ impl Collector {
             self.store_bytes = bytes;
         }
         step
+    }
+
+    /// Gives the usual ranges a step of their build (at most once an hour, a step a cycle) and
+    /// hands the finished set to the analyzer. Nothing runs while the local analysis is off.
+    fn refresh_usual(&mut self, ts: f64) {
+        let enabled = read_lock(&self.ctx.settings).insights.enabled;
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        if let Some(set) = self.baseline.tick(store, ts, enabled, BASELINE_STEP) {
+            self.analyzer.set_usual(Arc::new(set));
+        }
     }
 
     /// Applies the write triggers of the end of a cycle ("Write now", maintenance about to

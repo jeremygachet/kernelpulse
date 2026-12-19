@@ -203,6 +203,20 @@ pub(super) fn info_chip(ui: &mut egui::Ui, id: &'static str, count: usize) -> bo
     shown
 }
 
+/// The line that counts the alerts the triage lowered to information, and says why they are
+/// information. Drawn when there is one.
+fn lowered_note(ui: &mut egui::Ui, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let text = if count == 1 {
+        tr!("insights.triage.header.one").to_string()
+    } else {
+        tr!("insights.triage.header.many", n = count)
+    };
+    ui.label(RichText::new(text).weak());
+}
+
 /// What the tab counter counts: the active warning and critical episodes (information alerts
 /// are hidden by default and never counted), and whether one of them is critical.
 pub fn counted_problems(active: &[Anomaly]) -> (usize, bool) {
@@ -412,6 +426,12 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
             .filter(|r| r.anomaly.severity == Severity::Info)
             .count();
         let show_info = info_chip(ui, "problems_show_info", info_count);
+        lowered_note(
+            ui,
+            rows.iter()
+                .filter(|r| r.anomaly.is_lowered_by_triage())
+                .count(),
+        );
         let groups = group_by_program_and_kind(
             rows.iter()
                 .filter(|r| show_info || r.anomaly.severity != Severity::Info),
@@ -480,7 +500,11 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                             .is_none_or(|e| !checks.is_verified(ui_ctx, &provider, e, lang)),
                         _ => false,
                     };
-                    let lines = 1 + usize::from(scan_hint) + usize::from(span.count > 1);
+                    let lowered = a.is_lowered_by_triage();
+                    let lines = 1
+                        + usize::from(scan_hint)
+                        + usize::from(span.count > 1)
+                        + usize::from(lowered);
                     let height = if lines > 1 { 20.0 * lines as f32 } else { 22.0 };
                     body.row(height, |mut row| {
                         row.col(|ui| {
@@ -513,6 +537,9 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                 ));
                                 if span.count > 1 {
                                     ui.label(RichText::new(span_text(&span)).weak());
+                                }
+                                if lowered {
+                                    ui.label(RichText::new(tr!("insights.within_usual")).weak());
                                 }
                                 if scan_hint {
                                     ui.label(RichText::new(tr!("safety.scan_hint")).weak());

@@ -9,6 +9,7 @@ pub mod purge;
 pub mod rollup;
 pub mod schema;
 pub mod store;
+pub mod usage;
 
 use std::collections::{HashMap, VecDeque};
 
