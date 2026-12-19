@@ -93,10 +93,10 @@ fn history_tab_recovers_after_a_failed_opening() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// CR34: Reset then Save keeps what the settings tab does not edit
+// CR34: restoring the defaults keeps what the settings tab does not edit
 
 #[test]
-fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
+fn restoring_every_part_keeps_ignore_rules_ui_mode_and_notice_flag() {
     use kernelpulse_core::config::{IgnoreBinding, IgnoreRule, Offer, TutorialState, UiMode};
 
     let mut app = common::test_app(None);
@@ -107,34 +107,54 @@ fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
         binding: IgnoreBinding::Publisher("Example Corp".into()),
         kind: None,
     };
-    app.settings_draft.ignore = vec![rule.clone()];
-    app.settings_draft.ui_mode = Some(UiMode::Advanced);
-    app.settings_draft.not_antivirus_notice_seen = true;
-    app.settings_draft.notifications = false;
-    app.settings_draft.background_interval_ms = 12_345;
-    app.settings_draft.tutorial = TutorialState {
-        version_seen: 1,
-        offer: Offer::Declined,
-    };
-    app.settings_draft.refresh_ms = 4_000;
-    // The live settings differ from the defaults, so that a save that did not happen shows.
-    app.settings.write().unwrap().refresh_ms = 2_000;
+    {
+        let mut live = app.settings.write().unwrap();
+        live.ignore = vec![rule.clone()];
+        live.ui_mode = Some(UiMode::Advanced);
+        live.not_antivirus_notice_seen = true;
+        live.background_interval_ms = 12_345;
+        live.tutorial = TutorialState {
+            version_seen: 1,
+            offer: Offer::Declined,
+        };
+        // Edited by the tab, one per card.
+        live.text_scale = 1.1;
+        live.refresh_ms = 4_000;
+        live.flush_interval_secs = 900;
+        live.thresholds.stuck_secs = 99.0;
+        live.notifications = false;
+        live.ai_effort = "low".into();
+    }
+    let language = app.settings.read().unwrap().language;
     let mut harness = common::harness(app);
     common::wait_for_settings(&mut harness);
 
-    harness
-        .get_by_label_contains("Default values")
-        .scroll_to_me();
-    harness.run();
-    harness.get_by_label_contains("Default values").click();
-    harness.run();
-    harness.get_by_label_contains("Apply and save").click();
-    harness.run();
+    for part in [
+        "Appearance",
+        "Collection",
+        "History",
+        "Alerts",
+        "Desktop notifications",
+        "AI analysis",
+    ] {
+        let reset = format!("Restore the default values: {part}");
+        harness.get_by_label(&reset).scroll_to_me();
+        harness.run();
+        harness.get_by_label(&reset).click();
+        harness.run();
+    }
 
     let app = harness.state();
     let live = app.settings.read().unwrap().clone();
     // What the tab edits is back to its default...
-    assert_eq!(live.refresh_ms, 1000, "the edited fields were not reset");
+    let d = kernelpulse_core::config::Settings::default();
+    assert_eq!(live.theme, d.theme);
+    assert_eq!(live.text_scale, d.text_scale);
+    assert_eq!(live.refresh_ms, d.refresh_ms);
+    assert_eq!(live.flush_interval_secs, d.flush_interval_secs);
+    assert_eq!(live.thresholds, d.thresholds);
+    assert!(live.notifications);
+    assert_eq!(live.ai_effort, d.ai_effort);
     // ...what it does not edit is untouched.
     assert_eq!(live.ignore, vec![rule], "the ignore rules were wiped");
     assert_eq!(live.ui_mode, Some(UiMode::Advanced), "the mode was wiped");
@@ -142,7 +162,7 @@ fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
         live.not_antivirus_notice_seen,
         "the first-launch notice would be shown again"
     );
-    assert!(!live.notifications, "the notifications choice was wiped");
+    assert_eq!(live.language, language, "the language was wiped");
     assert_eq!(live.background_interval_ms, 12_345);
     assert_eq!(
         live.tutorial,

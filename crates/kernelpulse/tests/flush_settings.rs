@@ -159,7 +159,7 @@ fn app_for(control: Option<Arc<MockControl>>, lang: Lang, mode: UiMode) -> App {
 
 /// The Settings tab scrolled to the "Disk writes" section.
 fn open(app: App, title: &str) -> Harness<'static, App> {
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness.get_by_label(title).scroll_to_me();
     harness.run();
@@ -178,7 +178,7 @@ fn open_with(info: Option<PendingInfo>) -> (Harness<'static, App>, Arc<MockContr
 /// Runs frames until `done` holds (the worker threads answer a moment after they start).
 fn settle(harness: &mut Harness<'static, App>, done: impl Fn(&Harness<'static, App>) -> bool) {
     for _ in 0..300 {
-        harness.run();
+        harness.run_ok();
         if done(harness) {
             return;
         }
@@ -201,12 +201,26 @@ fn minutes_field<'a>(h: &'a Harness<'static, App>) -> egui_kittest::Node<'a> {
 }
 
 fn custom_pill<'a>(h: &'a Harness<'static, App>) -> egui_kittest::Node<'a> {
-    // The retention presets above have a "Custom" pill too: the one of this section is last.
-    h.get_all_by_label("Custom").last().expect("Custom pill")
+    // Other cards have a "Custom" pill too: the one of this section is under its title.
+    let title = h.get_by_label("Disk writes").rect();
+    h.get_all_by_label("Custom")
+        .find(|pill| pill.rect().min.y > title.max.y)
+        .expect("Custom pill")
+}
+
+fn balanced_pill<'a>(h: &'a Harness<'static, App>) -> egui_kittest::Node<'a> {
+    // So does the collection card, above.
+    h.get_all_by_label("Balanced")
+        .last()
+        .expect("Balanced pill")
 }
 
 fn draft_secs(h: &Harness<'static, App>) -> u32 {
     h.state().settings_draft.flush_interval_secs
+}
+
+fn live_secs(h: &Harness<'static, App>) -> u32 {
+    h.state().settings.read().unwrap().flush_interval_secs
 }
 
 fn text_value(node: &egui_kittest::Node<'_>) -> String {
@@ -347,7 +361,7 @@ fn preset_sets_interval() {
         FlushPreset::DiskSaver
     );
 
-    harness.get_by_label("Balanced").click();
+    balanced_pill(&harness).click();
     harness.run();
     assert_eq!(draft_secs(&harness), 300);
 }
@@ -367,6 +381,10 @@ fn editing_minutes_switches_to_custom() {
     harness.run();
 
     assert_ne!(draft_secs(&harness), 300, "the field did not change");
+    assert_eq!(live_secs(&harness), 300, "applied while still being edited");
+    harness.key_press(eframe::egui::Key::Enter);
+    harness.run();
+    assert_eq!(live_secs(&harness), draft_secs(&harness));
     assert_eq!(
         harness.state().retention_ui.flush_preset(),
         FlushPreset::Custom
@@ -395,12 +413,15 @@ fn help_text_states_the_data_loss_window() {
     harness.get_by_label_contains("written to disk all at once every 5 min");
     harness.get_by_label_contains("up to 5 min of history can be lost");
 
-    harness.state_mut().settings_draft.flush_interval_secs = 600;
+    let set_live = |h: &Harness<'static, App>, secs| {
+        h.state().settings.write().unwrap().flush_interval_secs = secs;
+    };
+    set_live(&harness, 600);
     harness.run();
     harness.get_by_label_contains("every 10 min");
     harness.get_by_label_contains("up to 10 min of history can be lost");
 
-    harness.state_mut().settings_draft.flush_interval_secs = 30;
+    set_live(&harness, 30);
     harness.run();
     harness.get_by_label_contains("every 30 s");
 }
@@ -558,7 +579,7 @@ fn no_collector_state_is_explained() {
 fn simple_mode_hides_the_flush_section() {
     let control = MockControl::new(Some(pending_info(10)));
     let app = app_for(Some(control.clone()), Lang::En, UiMode::Simple);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     assert!(harness.query_by_label("Disk writes").is_none());
     assert!(harness.query_by_label("Real time").is_none());
@@ -567,13 +588,18 @@ fn simple_mode_hides_the_flush_section() {
         0,
         "nothing is asked in simple mode"
     );
+    // It is folded, not missing: the advanced settings of the history show it.
+    harness.get_by_label("Advanced settings: History").click();
+    // The section asks the collector as soon as it shows: its answer may repaint at any time.
+    harness.run_ok();
+    harness.get_by_label("Disk writes");
 }
 
 #[test]
 fn settings_link_leads_to_the_section() {
     let control = MockControl::new(Some(pending_info(10)));
     let app = app_for(Some(control), Lang::En, UiMode::Advanced);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     harness.run();
     harness.get_by_label_contains("Adjust how often").click();
     harness.run();
@@ -678,10 +704,10 @@ fn status_refreshes_on_new_sample_not_every_frame() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Settings save
+// Applying the delay
 
 #[test]
-fn saving_settings_calls_reload() {
+fn a_new_delay_is_applied_and_tells_the_collector_once() {
     let control = MockControl::new(Some(pending_info(10)));
     let mut app = app_for(Some(control), Lang::En, UiMode::Advanced);
     let runner = Arc::new(MockRunner::default());
@@ -690,16 +716,10 @@ fn saving_settings_calls_reload() {
 
     harness.get_by_label("Disk saver").click();
     harness.run();
-    harness
-        .get_by_label_contains("Apply and save")
-        .scroll_to_me();
+    assert_eq!(live_secs(&harness), 900, "the delay was not applied");
+    settle(&mut harness, |_| runner.reloads.load(Ordering::SeqCst) >= 1);
     harness.run();
-    harness.get_by_label_contains("Apply and save").click();
-    harness.run();
-
     assert_eq!(runner.reloads.load(Ordering::SeqCst), 1);
-    let saved = harness.state().settings.read().unwrap().flush_interval_secs;
-    assert_eq!(saved, 900, "the delay was not applied");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -708,9 +728,10 @@ fn saving_settings_calls_reload() {
 #[test]
 fn flush_controls_have_accessible_names_and_visual_tab_order() {
     let (mut harness, _) = open_with(Some(pending_info(312)));
-    for name in ["Real time", "Balanced", "Disk saver"] {
+    for name in ["Real time", "Disk saver"] {
         harness.get_by_label(name);
     }
+    balanced_pill(&harness);
     custom_pill(&harness);
     minutes_field(&harness);
     harness.get_by_label("Write now");
@@ -719,7 +740,7 @@ fn flush_controls_have_accessible_names_and_visual_tab_order() {
     let rect = |n: egui_kittest::Node<'_>| n.rect();
     let rects = [
         rect(harness.get_by_label("Real time")),
-        rect(harness.get_by_label("Balanced")),
+        rect(balanced_pill(&harness)),
         rect(harness.get_by_label("Disk saver")),
         rect(custom_pill(&harness)),
         rect(minutes_field(&harness)),
@@ -739,9 +760,9 @@ fn flush_controls_have_accessible_names_and_visual_tab_order() {
     let focused = |h: &Harness<'static, App>| -> Option<&'static str> {
         [
             ("Real time", h.query_by_label("Real time")),
-            ("Balanced", h.query_by_label("Balanced")),
+            ("Balanced", h.get_all_by_label("Balanced").last()),
             ("Disk saver", h.query_by_label("Disk saver")),
-            ("Custom", h.get_all_by_label("Custom").last()),
+            ("Custom", Some(custom_pill(h))),
             ("Write delay", h.query_by_label_contains("Write delay")),
             ("Write now", h.query_by_label("Write now")),
         ]
@@ -767,7 +788,7 @@ fn flush_controls_have_accessible_names_and_visual_tab_order() {
 fn french_flush_section_fits_without_clipping() {
     let control = MockControl::new(Some(pending_info(312)));
     let app = app_for(Some(control.clone()), Lang::Fr, UiMode::Advanced);
-    let mut harness = common::harness(app);
+    let mut harness = common::settings_harness(app);
     // A narrow window: the longer French texts must wrap, not overflow.
     let width = 640.0;
     harness.set_size(Vec2::new(width, 900.0));

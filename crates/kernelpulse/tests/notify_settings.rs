@@ -111,6 +111,8 @@ fn per_kind_toggles_are_advanced_only() {
     let h = open(app_with(settings(Lang::En, UiMode::Simple)), Lang::En);
     let label = text(Lang::En, AnomalyKind::MemoryLeak.label_key());
     assert!(h.query_by_role_and_label(Role::CheckBox, label).is_none());
+    // They are folded, not missing.
+    h.get_by_label("Advanced settings: Desktop notifications");
 }
 
 #[test]
@@ -127,7 +129,7 @@ fn snooze_one_hour_sets_a_deadline() {
         (before + 3600.0..=after + 3600.0).contains(&until),
         "{until} is not one hour from now"
     );
-    // A snooze takes effect at once, not at the next "Apply and save": the live settings carry it.
+    // A snooze takes effect at once: the live settings carry it.
     let live = h.state().settings.read().unwrap().clone();
     assert_eq!(live.notifications_snoozed_until, Some(until));
     // The screen says until when, and offers to resume.
@@ -269,7 +271,7 @@ fn notification_section_has_help_topics() {
 }
 
 #[test]
-fn defaults_button_keeps_the_notification_settings() {
+fn restoring_another_part_keeps_the_notification_settings() {
     let mut s = settings(Lang::En, UiMode::Simple);
     s.notification_policy = NotificationPolicy {
         preset: NotifyPreset::Silent,
@@ -277,19 +279,41 @@ fn defaults_button_keeps_the_notification_settings() {
     };
     s.notifications_snoozed_until = Some(now_ts() + 600.0);
     let expected = (s.notification_policy.clone(), s.notifications_snoozed_until);
-    let mut app = app_with(s);
-    app.settings_draft = app.settings.read().unwrap().clone();
-    let mut h = common::harness(app);
+    s.refresh_ms = 4_000;
+    let mut h = common::harness(app_with(s));
     h.run();
-    h.get_by_label("Default values").scroll_to_me();
+    h.get_by_label("Restore the default values: Collection")
+        .click();
     h.run();
-    h.get_by_label("Default values").click();
-    h.run();
-    let d = draft(&h);
+    let live = h.state().settings.read().unwrap().clone();
+    assert_eq!(live.refresh_ms, 1_000, "nothing was reset");
     assert_eq!(
-        (d.notification_policy, d.notifications_snoozed_until),
+        (live.notification_policy, live.notifications_snoozed_until),
         expected
     );
+}
+
+/// The level and the kinds go back to their defaults; a pause in progress is not a preference.
+#[test]
+fn restoring_the_notifications_keeps_the_pause() {
+    let mut s = settings(Lang::En, UiMode::Simple);
+    s.notifications = false;
+    s.notification_policy = NotificationPolicy {
+        preset: NotifyPreset::Silent,
+        muted_kinds: vec![AnomalyKind::Zombie],
+    };
+    let until = Some(now_ts() + 600.0);
+    s.notifications_snoozed_until = until;
+    let mut h = open(app_with(s), Lang::En);
+    let reset = "Restore the default values: Desktop notifications";
+    h.get_by_label(reset).scroll_to_me();
+    h.run();
+    h.get_by_label(reset).click();
+    h.run();
+    let live = h.state().settings.read().unwrap().clone();
+    assert!(live.notifications);
+    assert_eq!(live.notification_policy, NotificationPolicy::default());
+    assert_eq!(live.notifications_snoozed_until, until);
 }
 
 // ---------------------------------------------------------------------------------------------

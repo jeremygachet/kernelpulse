@@ -275,15 +275,8 @@ impl App {
             }
             Err(_) => return,
         };
-        let saved = if self.persist_settings {
-            snapshot.save()
-        } else {
-            Ok(())
-        };
-        match saved.and_then(|()| self.maintenance.reload_settings()) {
-            Ok(()) => {}
-            Err(e) => self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true),
-        }
+        self.settings_saver
+            .save(snapshot, Some(self.maintenance.clone()), false);
     }
 }
 

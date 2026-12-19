@@ -12,7 +12,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help_settings.ai.title", "Fournisseur d'IA et clé"),
     (
         "help_settings.appearance.body",
-        "Langue : Automatique suit votre système ; l'anglais et le français s'appliquent tout de suite, sans redémarrage.\n\nThème : Système suit le réglage clair ou sombre de votre ordinateur ; Clair et Sombre en imposent un.\n\nTaille du texte : agrandit ou réduit tous les textes de l'application. Augmentez-la si l'interface est difficile à lire, puis enregistrez.",
+        "Langue : Automatique suit votre système ; l'anglais et le français s'appliquent tout de suite, sans redémarrage.\n\nThème : Système suit le réglage clair ou sombre de votre ordinateur ; Clair et Sombre en imposent un.\n\nTaille du texte : agrandit ou réduit tous les textes de l'application. Augmentez-la si l'interface est difficile à lire ; elle change quand vous relâchez le curseur.",
     ),
     (
         "help_settings.appearance.helper",
@@ -21,7 +21,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help_settings.appearance.title", "Aspect et langue"),
     (
         "help_settings.collector.body",
-        "Le collecteur est le petit programme d'arrière-plan qui mesure votre ordinateur. Il démarre avec votre session : l'historique continue donc de s'enrichir même quand la fenêtre est fermée.\n\nRafraîchissement : la fréquence de mise à jour de la vue en direct. Fenêtre en mémoire : le nombre de secondes de graphes en direct conservées. Écriture de l'historique : la fréquence à laquelle une mesure est enregistrée pour l'onglet Historique. Processus enregistrés par échantillon : le nombre de processus les plus actifs enregistrés à chaque fois.\n\nDes intervalles plus courts et davantage de processus donnent plus de détail mais consomment plus de processeur et d'espace disque. Les valeurs par défaut sont choisies pour rester léger.",
+        "Le collecteur est le petit programme d'arrière-plan qui mesure votre ordinateur. Il démarre avec votre session : l'historique continue donc de s'enrichir même quand la fenêtre est fermée.\n\nLa réactivité règle trois valeurs d'un coup : la fréquence d'actualisation de la fenêtre, la fréquence à laquelle une mesure est enregistrée pour l'onglet Historique, et la durée des graphes en direct. Les réglages avancés les montrent une par une, avec le nombre de processus les plus actifs enregistrés à chaque fois ; des valeurs différentes de celles d'un cran s'affichent comme Personnalisé.\n\nDes intervalles plus courts et davantage de processus donnent plus de détail mais consomment plus de processeur et d'espace disque. Les valeurs par défaut sont choisies pour rester léger.",
     ),
     (
         "help_settings.collector.helper",
@@ -33,12 +33,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_settings.flush.body",
-        "Le délai d'écriture se règle dans la section « Écriture sur disque » de cet onglet (mode Avancé). Cette section explique le délai, ce qu'un plantage peut coûter, et propose un bouton Écrire maintenant. Un lien sous les réglages de collecte y mène directement.",
+        "Le délai d'écriture se règle sous « Écriture sur disque », dans les réglages avancés de l'historique. Cette section explique le délai, ce qu'un plantage peut coûter, et propose un bouton Écrire maintenant. Un lien sous les réglages de collecte y mène directement.",
     ),
     ("help_settings.flush.title", "Écrire sur le disque"),
     (
         "help_settings.notifications.body",
-        "KernelPulse peut afficher une notification de bureau quand il trouve un problème, même fenêtre fermée : c'est le collecteur qui l'envoie.\n\nNiveau : Silencieux n'avertit que des noms de programme suspects (usurpation possible : un programme qui n'est peut-être pas ce que son nom prétend) et des alertes de sécurité au démarrage. Équilibré ajoute les problèmes critiques, avec une limite du nombre de bulles et un seul récapitulatif pour le reste. Détaillé ajoute aussi les problèmes de niveau attention, avec la même limite et le même récapitulatif.\n\nEn mode Avancé, vous pouvez désactiver un type de problème. Les noms de programme suspects ne peuvent pas être désactivés un par un.\n\nLa suspension retient les notifications pendant une heure ou jusqu'à demain. Elle ne retient jamais les noms de programme suspects ni les alertes de sécurité au démarrage.\n\nL'interrupteur général arrête tout, alertes d'usurpation et de sécurité comprises : laissez-le activé sauf si vous ne voulez vraiment aucune notification. L'onglet Problèmes liste toujours tout.\n\nUne notification est un indice, pas un verdict. KernelPulse n'est pas un antivirus : faites analyser un programme suspect par votre antivirus.",
+        "KernelPulse peut afficher une notification de bureau quand il trouve un problème, même fenêtre fermée : c'est le collecteur qui l'envoie.\n\nNiveau : Silencieux n'avertit que des noms de programme suspects (usurpation possible : un programme qui n'est peut-être pas ce que son nom prétend) et des alertes de sécurité au démarrage. Équilibré ajoute les problèmes critiques, avec une limite du nombre de bulles et un seul récapitulatif pour le reste. Détaillé ajoute aussi les problèmes de niveau attention, avec la même limite et le même récapitulatif.\n\nDans les réglages avancés, vous pouvez désactiver un type de problème. Les noms de programme suspects ne peuvent pas être désactivés un par un.\n\nLa suspension retient les notifications pendant une heure ou jusqu'à demain. Elle ne retient jamais les noms de programme suspects ni les alertes de sécurité au démarrage.\n\nL'interrupteur général arrête tout, alertes d'usurpation et de sécurité comprises : laissez-le activé sauf si vous ne voulez vraiment aucune notification. L'onglet Problèmes liste toujours tout.\n\nUne notification est un indice, pas un verdict. KernelPulse n'est pas un antivirus : faites analyser un programme suspect par votre antivirus.",
     ),
     (
         "help_settings.notifications.helper",
@@ -50,7 +50,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_settings.retention.body",
-        "L'historique est conservé à trois niveaux de détail, et chaque niveau a sa propre durée.\n\nLes échantillons bruts sont les plus fins, pris toutes les quelques secondes, et sont gardés le moins longtemps. Les moyennes par minute sont condensées à partir des bruts et gardées plus longtemps. Les moyennes par heure sont les plus compactes et gardées le plus longtemps. Le détail ancien est condensé puis supprimé, ce qui garde le fichier petit.\n\nLe plafond de taille est une limite stricte : quand le fichier la dépasserait, les données les plus anciennes sont supprimées en premier, quelles que soient les durées.\n\nL'estimation indique la taille que l'historique devrait atteindre une fois plein avec vos réglages. C'est une estimation, pas une promesse. Un préréglage est un point de départ ; modifier une valeur bascule en Personnalisé.",
+        "L'historique est conservé à trois niveaux de détail, et chaque niveau a sa propre durée.\n\nLes échantillons bruts sont les plus fins, pris toutes les quelques secondes, et sont gardés le moins longtemps. Les moyennes par minute sont condensées à partir des bruts et gardées plus longtemps. Les moyennes par heure sont les plus compactes et gardées le plus longtemps. Le détail ancien est condensé puis supprimé, ce qui garde le fichier petit.\n\nLe plafond de taille est une limite stricte : quand le fichier la dépasserait, les données les plus anciennes sont supprimées en premier, quelles que soient les durées.\n\nL'estimation indique la taille que l'historique devrait atteindre une fois plein avec vos réglages. C'est une estimation, pas une promesse. Un préréglage est un point de départ ; modifier une valeur bascule en Personnalisé.\n\nConserver moins d'historique supprime des données au prochain nettoyage : KernelPulse demande d'abord une confirmation.",
     ),
     (
         "help_settings.retention.helper",

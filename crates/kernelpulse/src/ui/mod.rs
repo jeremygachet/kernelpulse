@@ -18,6 +18,7 @@ pub mod problems_view;
 pub mod process_table;
 mod process_view;
 pub mod retention_view;
+mod settings_save;
 mod settings_view;
 pub mod simple;
 pub mod theme;
@@ -243,7 +244,10 @@ pub struct App {
     /// The Diagnostic tab, and how it reads the machine.
     pub diagnostic: diagnostic_source::DiagnosticTab,
     top_bar: TopBar,
+    /// What the settings tab edits: ahead of `settings` only while an edit is in progress.
     pub settings_draft: Settings,
+    /// State of the settings tab.
+    settings_ui: settings_view::SettingsUi,
     /// State of the retention section of the settings tab.
     pub retention_ui: retention_view::RetentionUi,
     /// Signature checks of the programs listed in the problems tab.
@@ -252,10 +256,8 @@ pub struct App {
     applied_theme: Option<(ThemePref, u32)>,
     /// Language of the system, used while the settings do not choose one.
     system_lang: Lang,
-    /// Whether choosing a language writes the settings file (off in tests).
-    persist_language: bool,
-    /// Whether saving the settings writes the settings file (off in tests).
-    persist_settings: bool,
+    /// Writes the settings file and tells the collector, in order, off the interface thread.
+    settings_saver: settings_save::SettingsSaver,
     /// State of the simple mode.
     pub simple: simple::SimpleUi,
     /// Where the identity (publisher, signature, icon) of a program comes from (shared with the
@@ -303,8 +305,7 @@ impl App {
         if let Some(storage) = cc.storage {
             app.restore_state(storage);
         }
-        app.persist_language = true;
-        app.persist_settings = true;
+        app.set_settings_writer(Settings::save);
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
@@ -421,12 +422,13 @@ impl App {
             diagnostic: diagnostic_source::DiagnosticTab::default(),
             top_bar: TopBar::default(),
             settings_draft: draft,
+            settings_ui: settings_view::SettingsUi::default(),
             retention_ui,
             problems: problems_view::SignatureChecks::default(),
             applied_theme: None,
             system_lang,
-            persist_language: false,
-            persist_settings: false,
+            // Tests never write the real settings file.
+            settings_saver: settings_save::SettingsSaver::new(Arc::new(|_| Ok(()))),
             simple: simple::SimpleUi::new(),
             // Tests never read the files of the machine; `App::new` installs the system one.
             identity_provider: Arc::new(simple::PlainIdentity),
@@ -459,10 +461,12 @@ impl App {
     /// Writes the remembered table state to `storage`.
     pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
         self.table_state().save(storage);
+        self.settings_ui.save(storage);
     }
 
     /// Restores the remembered table state from `storage` (defaults when missing or damaged).
     pub fn restore_state(&mut self, storage: &dyn eframe::Storage) {
+        self.settings_ui.restore(storage);
         let state = columns::TableState::load(storage);
         self.columns = state.columns;
         (self.sort, self.sort_desc) = state.sort;
@@ -479,6 +483,15 @@ impl App {
     /// Replaces what plans and sends the actions on processes (tests use a simulated one).
     pub fn set_action_runner(&mut self, runner: Box<dyn confirm::ActionRunner>) {
         self.action_runner = runner;
+    }
+
+    /// Where the settings are written: the settings file in the application, nowhere in tests
+    /// unless they give their own.
+    pub fn set_settings_writer(
+        &mut self,
+        write: impl Fn(&Settings) -> anyhow::Result<()> + Send + Sync + 'static,
+    ) {
+        self.settings_saver = settings_save::SettingsSaver::new(Arc::new(write));
     }
 
     /// Replaces where the identity of the programs comes from (tests script it).
@@ -631,11 +644,7 @@ impl App {
             }
             Err(_) => return,
         };
-        if self.persist_settings
-            && let Err(e) = snapshot.save()
-        {
-            self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
-        }
+        self.settings_saver.save(snapshot, None, false);
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.
@@ -656,11 +665,7 @@ impl App {
             Err(_) => return,
         };
         i18n::set_lang(language.unwrap_or(self.system_lang));
-        if self.persist_language
-            && let Err(e) = snapshot.save()
-        {
-            self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
-        }
+        self.settings_saver.save(snapshot, None, false);
     }
 
     /// Switches `maintenance` and the write control of the retention section when the source
@@ -1108,6 +1113,7 @@ impl eframe::App for App {
             (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
             (UiMode::Advanced, Tab::Diagnostic) => diagnostic_source::show(self, ui),
         }
+        settings_view::settle(self, &ctx);
         if self.tour.is_active() {
             // The views of this frame recorded their anchors; the card goes next to the one of
             // the current step.

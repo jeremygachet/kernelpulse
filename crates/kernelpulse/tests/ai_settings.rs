@@ -149,7 +149,7 @@ fn key_typed_for_one_provider_is_not_saved_under_another() {
     assert_eq!(store.get(ProviderKind::ClaudeApi).unwrap(), None);
 }
 
-/// F11: "Default values" switches the provider back to the default one, so a key typed for the
+/// F11: restoring the defaults switches the provider back to the default one, so a key typed for the
 /// provider that was selected before must not stay in the field.
 #[test]
 fn key_typed_before_default_values_is_not_saved_under_the_default_provider() {
@@ -169,9 +169,10 @@ fn key_typed_before_default_values_is_not_saved_under_the_default_provider() {
     harness.run();
     assert_eq!(harness.state().ai.key_input_len(), "sk-gemini-only".len());
 
-    harness.get_by_label("Default values").scroll_to_me();
+    let reset = "Restore the default values: AI analysis";
+    harness.get_by_label(reset).scroll_to_me();
     harness.run();
-    harness.get_by_label("Default values").click();
+    harness.get_by_label(reset).click();
     harness.run();
     harness.run();
     assert_eq!(
@@ -235,17 +236,21 @@ fn typed_key_survives_a_failed_keyring_write() {
     );
 }
 
-/// F11: the connection test uses the same normalised draft as Save (a blank model is dropped, not
-/// sent as an empty name).
+/// Puts model names in the live settings, as a hand-edited file would.
+fn set_models(app: &App, claude: &str, gemini: &str) {
+    let mut live = app.settings.write().unwrap();
+    live.ai_models
+        .insert(ProviderKind::ClaudeApi, claude.into());
+    live.ai_models
+        .insert(ProviderKind::GeminiApi, gemini.into());
+}
+
+/// F11: the connection test uses the same normalised models as the saved settings (a blank model
+/// is dropped, not sent as an empty name).
 #[test]
 fn test_connection_normalises_the_draft() {
     let (mut app, _) = settings_app();
-    app.settings_draft
-        .ai_models
-        .insert(ProviderKind::ClaudeApi, "  ".into());
-    app.settings_draft
-        .ai_models
-        .insert(ProviderKind::GeminiApi, "  gemini-x  ".into());
+    set_models(&app, "  ", "  gemini-x  ");
     let seen: Arc<Mutex<Option<kernelpulse_core::config::Settings>>> = Arc::default();
     let sink = seen.clone();
     let calls = Arc::new(Calls::default());
@@ -337,7 +342,14 @@ fn provider_choice_lists_the_three_providers_and_keeps_one_model_each() {
     harness.run();
     harness.get_by_label("Model").type_text("gemini-test");
     harness.run();
-    let models = &harness.state().settings_draft.ai_models;
+    let live = |h: &Harness<'static, App>| h.state().settings.read().unwrap().ai_models.clone();
+    assert!(
+        !live(&harness).contains_key(&ProviderKind::GeminiApi),
+        "applied while the name is still being typed"
+    );
+    harness.key_press(eframe::egui::Key::Enter);
+    harness.run();
+    let models = live(&harness);
     assert_eq!(
         models.get(&ProviderKind::GeminiApi).map(String::as_str),
         Some("gemini-test")
@@ -351,20 +363,12 @@ fn provider_choice_lists_the_three_providers_and_keeps_one_model_each() {
 
 #[test]
 fn blank_model_falls_back_to_default_on_save() {
-    let (mut app, _) = settings_app();
-    app.settings_draft
-        .ai_models
-        .insert(ProviderKind::ClaudeApi, "  ".into());
-    app.settings_draft
-        .ai_models
-        .insert(ProviderKind::GeminiApi, String::new());
+    let (app, _) = settings_app();
+    set_models(&app, "  ", "");
     let mut harness = common::harness(app);
-    common::wait_for_settings(&mut harness);
-    harness
-        .get_by_label_contains("Apply and save")
-        .scroll_to_me();
     harness.run();
-    harness.get_by_label_contains("Apply and save").click();
+    // Any applied change saves clean names.
+    harness.get_by_label("Light").click();
     harness.run();
 
     let saved = harness.state().settings.read().unwrap().ai_models.clone();
@@ -378,7 +382,7 @@ fn blank_model_falls_back_to_default_on_save() {
 #[test]
 fn cli_not_found_message() {
     let (mut app, _) = settings_app();
-    app.settings_draft.ai_provider = ProviderKind::ClaudeCodeCli;
+    app.settings.write().unwrap().ai_provider = ProviderKind::ClaudeCodeCli;
     app.ai.set_cli_detector(Arc::new(|| None));
     let mut harness = common::harness(app);
     show_ai_section(&mut harness);
@@ -397,7 +401,7 @@ fn cli_not_found_message() {
 #[test]
 fn cli_path_is_shown_when_detected() {
     let (mut app, _) = settings_app();
-    app.settings_draft.ai_provider = ProviderKind::ClaudeCodeCli;
+    app.settings.write().unwrap().ai_provider = ProviderKind::ClaudeCodeCli;
     app.ai
         .set_cli_detector(Arc::new(|| Some(PathBuf::from("/opt/tools/claude"))));
     let mut harness = common::harness(app);
