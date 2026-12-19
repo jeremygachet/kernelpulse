@@ -317,8 +317,8 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 | Statut | Nombre |
 |---|---|
 | Backlog | 1 |
-| Prêt | 8 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 8 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 1 |
 | Bloqué | 0 |
@@ -329,14 +329,14 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | P0 | Contrat partagé : habituel, incidents, tâches, sujets d'analyse, schéma v4 (parent), protocole 4 | Sonnet high | M | — | Fusionné | lot3-P0-contract | 672ff38..a6f37fc | 2026-12-19 | Relecture high : approuvée (3 mineurs : 2 corrigés, 1 note de plan). Fusion 8882116 |
-| P1 | Habituel de chaque programme, dérive, tri des fausses alertes (calcul local) | Sonnet high | L | P0 | Prêt | — | — | 2026-12-19 | — |
-| P2 | Regroupement des alertes en incidents (calcul local) | Sonnet medium | M | P0 | Prêt | — | — | 2026-12-19 | — |
-| P3 | Dossier IA complet par programme, dates locales | Sonnet medium | M | P0 | Prêt | — | — | 2026-12-19 | — |
-| P4 | « Expliquer cette alerte », même si le processus a disparu | Sonnet high | M | P0 | Prêt | — | — | 2026-12-19 | Relecture high (vie privée) |
-| P5 | « Faire le point » sur la machine pour une période | Sonnet high | L | P0 | Prêt | — | — | 2026-12-19 | — |
-| P6 | Tâches suspendables : machine à états, énergie, collecteur | Sonnet high | L | P0 | Prêt | — | — | 2026-12-19 | Relecture high (concurrence) |
-| P7 | Tâches : écrans, analyses IA différées | Sonnet medium | M | P0 | Prêt | — | — | 2026-12-19 | — |
-| P8 | Modèle et effort par type d'analyse | Sonnet medium | M | P0 | Prêt | — | — | 2026-12-19 | — |
+| P1 | Habituel de chaque programme, dérive, tri des fausses alertes (calcul local) | Sonnet high | L | P0 | En cours (agent) | lot3-P1 | 70c18c1.. | 2026-12-19 (lancé) | — |
+| P2 | Regroupement des alertes en incidents (calcul local) | Sonnet medium | M | P0 | En cours (agent) | lot3-P2 | 70c18c1.. | 2026-12-19 (lancé) | — |
+| P3 | Dossier IA complet par programme, dates locales | Sonnet medium | M | P0 | En cours (agent) | lot3-P3 | 70c18c1.. | 2026-12-19 (lancé) | — |
+| P4 | « Expliquer cette alerte », même si le processus a disparu | Sonnet high | M | P0 | En cours (agent) | lot3-P4 | 70c18c1.. | 2026-12-19 (lancé) | Relecture high (vie privée) |
+| P5 | « Faire le point » sur la machine pour une période | Sonnet high | L | P0 | En cours (agent) | lot3-P5 | 70c18c1.. | 2026-12-19 (lancé) | — |
+| P6 | Tâches suspendables : machine à états, énergie, collecteur | Sonnet high | L | P0 | En cours (agent) | lot3-P6 | 70c18c1.. | 2026-12-19 (lancé) | Relecture high (concurrence) |
+| P7 | Tâches : écrans, analyses IA différées | Sonnet medium | M | P0 | En cours (agent) | lot3-P7 | 70c18c1.. | 2026-12-19 (lancé) | — |
+| P8 | Modèle et effort par type d'analyse | Sonnet medium | M | P0 | En cours (agent) | lot3-P8 | 70c18c1.. | 2026-12-19 (lancé) | — |
 | P9 | Documentation transverse, revue d'ensemble | Sonnet low | M | P1 à P8 | Backlog | — | — | 2026-12-19 | — |
 
 ## À planifier
@@ -719,3 +719,4 @@ Le plus récent en dernier.
 - 2026-12-19 — Lot 2 terminé : 14 / 14 fusionnées (ba680e9), clippy strict propre, suite complète = uniquement les échecs connus de Windows ; poussé (lot1 et master) ; construit en release et installé sur ce PC (collecteur relancé, démarrage automatique et réglages intacts). Restent hors lot : courbes grisées pendant le glissement de la bande, jointure par numéro de processus réutilisé, marqueur de build dans le script d'installation, captures Linux à réenregistrer, code Linux non compilé ici
 - 2026-12-19 — Lot 3 ajouté : étude de l'analyse IA, répartition calcul local / LLM, 10 tâches (P0 à P9) planifiées, P0 Prêt ; les autres attendent P0
 - 2026-12-19 — P0 : Prêt → Fusionné (relecture high approuvée, fusion 8882116) ; P1 à P8 : Backlog → Prêt
+- 2026-12-19 — P1 à P8 : Prêt → En cours (agent) (lancées en parallèle, Sonnet, effort par tâche). À prévoir après leur fusion : tâche P10 d'intégration (valeurs habituelles et incidents dans les dossiers IA, BaselineRefresh dans l'hôte de tâches, énergie dans les analyses différées)
