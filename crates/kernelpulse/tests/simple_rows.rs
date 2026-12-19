@@ -23,7 +23,7 @@ use kernelpulse::ui::theme;
 use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
-    send_group_tree_checked,
+    send_group_checked, send_group_tree_checked,
 };
 use kernelpulse_core::config::{Offer, Os, Settings, ThemePref, TutorialState, UiMode};
 use kernelpulse_core::identity::{AppIdentity, LocalizedText, Signature};
@@ -682,6 +682,42 @@ fn own_processes_are_excluded_even_with_the_typed_name() {
             .iter()
             .all(|m| !m.name.starts_with("kernelpulse"))
     );
+}
+
+/// The card's Close acts on every instance by name (`Scope::Group`): KernelPulse's own processes
+/// are left out of that as well, whichever name is typed.
+#[test]
+fn own_processes_are_excluded_from_a_group_by_name_too() {
+    let own_pid = std::process::id();
+    let mut procs = processes();
+    procs.push(proc(own_pid, 1, "kernelpulse"));
+    procs.push(proc(971, 1, "kernelpulse-collector"));
+    let list = ProtectedList::default_for(Os::Linux);
+
+    let target = ProcTarget::from_proc(procs.iter().find(|p| p.pid == own_pid).expect("own"));
+    let planned = plan(Scope::Group, &target, &procs, &list, own_pid);
+    assert!(planned.members.is_empty(), "{:?}", planned.members);
+    let collector = ProcTarget::from_proc(procs.iter().find(|p| p.pid == 971).expect("collector"));
+    let planned = plan(Scope::Group, &collector, &procs, &list, own_pid);
+    assert!(planned.members.is_empty(), "{:?}", planned.members);
+
+    // The signal is harmless in case of a bug (SIGCONT).
+    for (name, typed) in [
+        ("kernelpulse", None),
+        ("kernelpulse", Some("kernelpulse")),
+        ("kernelpulse-collector", Some("kernelpulse-collector")),
+    ] {
+        let result = send_group_checked(name, Action::Resume, &procs, &list, own_pid, typed);
+        assert!(
+            matches!(result, Err(ActionError::Failed(_))),
+            "{name} typed {typed:?}: {result:?}"
+        );
+    }
+
+    // A program that is not KernelPulse is planned as before.
+    let firefox = ProcTarget::from_proc(&procs[0]);
+    let planned = plan(Scope::Group, &firefox, &procs, &list, own_pid);
+    assert_eq!(planned.members.len(), 3);
 }
 
 #[cfg(unix)]
