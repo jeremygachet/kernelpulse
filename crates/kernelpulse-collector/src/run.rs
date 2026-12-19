@@ -123,21 +123,26 @@ impl RunContext {
 }
 
 /// Reads the settings file again. The settings of the file when its retention can be trusted
-/// (the fault is cleared), those in force otherwise (the fault is kept, or set): the defaults
-/// of an unreadable file are not settings.
+/// (stored in `current`, then the fault is cleared), those in force otherwise (the fault is kept,
+/// or set): the defaults of an unreadable file are not settings.
 fn read_again(
     reader: &(dyn Fn() -> SettingsRead + Send + Sync),
     current: &RwLock<Settings>,
     fault: &RwLock<Option<SettingsFault>>,
 ) -> Settings {
     let read = reader();
-    let unknown = read.fault.filter(SettingsFault::retention_unknown);
-    let kept = unknown.is_some();
-    *fault.write().unwrap_or_else(PoisonError::into_inner) = unknown;
-    if kept {
-        read_lock(current).clone()
-    } else {
-        read.settings
+    match read.fault.filter(SettingsFault::retention_unknown) {
+        Some(unknown) => {
+            *fault.write().unwrap_or_else(PoisonError::into_inner) = Some(unknown);
+            read_lock(current).clone()
+        }
+        None => {
+            // The settings of the file are in force before the fault goes: a maintenance that
+            // finds no fault must not find the defaults of the failed read either.
+            *current.write().unwrap_or_else(PoisonError::into_inner) = read.settings.clone();
+            *fault.write().unwrap_or_else(PoisonError::into_inner) = None;
+            read.settings
+        }
     }
 }
 
