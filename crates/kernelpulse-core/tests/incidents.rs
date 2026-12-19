@@ -276,6 +276,31 @@ fn the_store_query_is_bounded_by_the_limit_and_keeps_the_newest() {
     assert!(data.anomalies.iter().all(|a| a.ts >= 1_007.0));
 }
 
+#[test]
+fn the_list_is_built_once_newest_first_with_the_alerts_of_each_incident() {
+    let data = kernelpulse_core::history::store::IncidentData {
+        anomalies: vec![
+            warn(3_000.0, "b.exe", AnomalyKind::CrashLoop),
+            alert(2_990.0, "b.exe", AnomalyKind::CrashLoop, Severity::Info),
+            warn(1_000.0, "a.exe", AnomalyKind::MemoryLeak),
+        ],
+        parents: HashMap::new(),
+    };
+    let list = data.list(true, GAP, 10);
+    assert_eq!((list.alerts, list.total), (3, 2));
+    assert_eq!(list.shown[0].incident.programs, ["b.exe"]);
+    assert_eq!(list.shown[0].alerts.len(), 2);
+    assert_eq!(list.shown[1].alerts.len(), 1);
+    // Information alerts are left out unless asked for.
+    let list = data.list(false, GAP, 10);
+    assert_eq!(list.alerts, 2);
+    assert_eq!(list.shown[0].alerts.len(), 1);
+    // The cap keeps the newest and still counts all.
+    let list = data.list(true, GAP, 1);
+    assert_eq!((list.total, list.shown.len()), (2, 1));
+    assert_eq!(list.shown[0].incident.programs, ["b.exe"]);
+}
+
 /// Measure: 2 000 alerts over a day, 150 programs, 20 parents, on a database file.
 #[test]
 fn two_thousand_alerts_group_quickly() {
@@ -313,6 +338,14 @@ fn two_thousand_alerts_group_quickly() {
     let t = Instant::now();
     let got = data.incidents(GAP);
     let grouping = t.elapsed();
+    // What the worker builds once per reading: both lists the view switches between.
+    let t = Instant::now();
+    let with_info = data.list(true, GAP, 200);
+    let without_info = data.list(false, GAP, 200);
+    let listing = t.elapsed();
+    assert_eq!(with_info.alerts, 2_000);
+    assert!(without_info.alerts <= 2_000);
+    println!("incidents: both lists {listing:?}");
     println!(
         "incidents: query {query:?}, grouping {grouping:?}, {} alerts in {} incidents",
         data.anomalies.len(),
@@ -322,4 +355,5 @@ fn two_thousand_alerts_group_quickly() {
     assert_eq!(got.iter().map(|i| i.alerts).sum::<usize>(), 2_000);
     // Debug build, shared machine: far above what is measured, far below a visible stall.
     assert!(query.as_millis() < 500 && grouping.as_millis() < 200);
+    assert!(listing.as_millis() < 1_000);
 }
