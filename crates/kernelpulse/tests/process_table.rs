@@ -13,7 +13,7 @@ use kernelpulse::ui::columns::{ColumnConfig, ColumnId};
 use kernelpulse::ui::confirm::{ActionRequest, ActionRunner};
 use kernelpulse::ui::process_table::{
     GroupCells, MAX_CELL_VALUES, PriorityCache, PriorityProvider, compare_gpu, concat_values,
-    group_programs, group_programs_cached,
+    group_programs, group_programs_cached, process_gpu,
 };
 use kernelpulse::ui::{App, SortKey, Tab};
 use kernelpulse_core::actions::{
@@ -496,6 +496,7 @@ fn usage(total: f32, per_process: &[(u32, f32)]) -> GpuUsage {
     GpuUsage {
         total_pct: total,
         per_process: Some(per_process.iter().copied().collect()),
+        partial: false,
     }
 }
 
@@ -644,6 +645,7 @@ fn total_only(total: f32) -> GpuUsage {
     GpuUsage {
         total_pct: total,
         per_process: None,
+        partial: false,
     }
 }
 
@@ -679,6 +681,18 @@ fn a_process_missing_from_the_listed_processes_uses_zero() {
     harness.run();
     assert!(harness.query_by_label("—").is_none());
     assert!(harness.query_all_by_label_contains("0.0").count() >= 1);
+}
+
+#[test]
+fn a_process_missing_from_a_partial_reading_is_unmeasured() {
+    let partial = GpuUsage {
+        partial: true,
+        ..usage(50.0, &[(801, 10.0)])
+    };
+    assert_eq!(process_gpu(Some(&partial), 801), Some(10.0));
+    assert_eq!(process_gpu(Some(&partial), 802), None);
+    let complete = usage(50.0, &[(801, 10.0)]);
+    assert_eq!(process_gpu(Some(&complete), 802), Some(0.0));
 }
 
 #[test]
