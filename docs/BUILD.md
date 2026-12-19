@@ -284,7 +284,17 @@ programs. Check with the real ones:
 - [ ] **R7**: closing `lsass.exe` asks to type the process name; cancel, do not confirm.
 - [ ] Desktop notifications appear for a detected problem. **CR20** (known, skipped): the toast sender label shows “Windows PowerShell” instead of KernelPulse because no application identifier (AUMID) is registered; record what you see, it is not a blocker.
 - [ ] Timeline: the inactivity band (hatched, “user away”) is drawn correctly.
-- [ ] Full diagnostic: the Diagnostic tab shows the system state and the collector warnings.
+- [ ] Full diagnostic: the Diagnostic tab (Advanced mode) shows the system state and the collector warnings, says when it was read, and **Read again** and **Copy the diagnostic report** work. The temperatures say that Windows gives them to administrators only.
+- [ ] Settings: moving a slider or leaving a field applies and saves at once (no Save button); making the settings file read-only shows “Your changes are not saved yet.” with **Retry**; shortening a retention duration asks for a confirmation.
+- [ ] Displayed period: the period list is shared by the simple mode, the Processes tab and the History tab; a period longer than the retention is greyed with its reason; the overview strip moves and resizes the window with the mouse and the keyboard; the labels follow the Windows time zone.
+
+### Collector start, GPU and access (lot 2)
+
+- [ ] **E2, start button**: with no collector running, the banner shows the time of the last record and **Start the collector**; the click starts the collector, the banner goes away, and the collector keeps running after the window is closed.
+- [ ] **E2, failure**: rename `kernelpulse-collector.exe` beside the interface and click the button: the banner says that it was not found in the folder, and what to do next.
+- [ ] **E2, stop trace**: stop the collector with Ctrl+C in a console, by signing out, and by killing it in Task Manager. `collector.log` (in the data folder) gives the reason for the first two and, after the kill, the next start logs that the previous collector did not stop cleanly, with the time of its last record.
+- [ ] **E6, GPU**: on a machine with a GPU, run a video or a game: the GPU column of the Processes tab shows the program, the header gauge moves and the GPU curve of the details panel follows. On a machine with no GPU counters the cells show a dash, not 0. “Microsoft Basic Render Driver” and an NPU are not counted.
+- [ ] **E7, access**: use the camera (Windows Camera) and the microphone (Voice Recorder): the simple list shows the icon (and the dot while in use) on that application; the Diagnostic tab reports these measures as **Limited**, with the reason about built-in Windows or Store apps. The Connections tile of an application with open connections is not 0, and the network rate says “Not measured”.
 
 ### Guided tour and session end
 
