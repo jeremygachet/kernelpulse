@@ -16,7 +16,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use kernelpulse::ui::period::{
-    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Source, Window, band_labels, drawable,
+    CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Shown, Source, Window, band_labels, drawable,
     live_samples, overview_range, segments, source, window_text, with_holes,
 };
 use kernelpulse::ui::{App, Tab};
@@ -827,4 +827,121 @@ fn the_readings_wait_while_the_window_is_held_by_the_mouse() {
         Duration::ZERO,
         "dropped"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// What is shown while a window is read, and when it cannot be
+
+#[test]
+fn a_reading_is_shown_only_for_the_window_it_answered() {
+    let (_dir, db) = database(&[(HOUR, 0.0)]);
+    let mut app = advanced(&db);
+    app.period.read_inline = false;
+    let env = env(&app, Period::Hour);
+    let key = |span: i64, extra: &str| (span, None, extra.to_string());
+    let mut load = Load::<()>::default();
+    assert_eq!(load.shown(&key(1, "")), Shown::Reading, "nothing read yet");
+
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    load.start(&egui::Context::default(), &env, key(1, "a"), move |_| {
+        let _ = wait.recv();
+        Ok(())
+    });
+    assert_eq!(load.shown(&key(1, "a")), Shown::Reading, "under way");
+    release.send(()).unwrap();
+    while load.poll().is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(load.shown(&key(1, "a")), Shown::Fresh);
+    // What else the answer depends on does not make it another window.
+    assert_eq!(load.shown(&key(1, "b")), Shown::Fresh);
+    // Another window: what was read is not for it.
+    assert_eq!(load.shown(&key(2, "a")), Shown::Reading);
+    assert_eq!(
+        load.shown(&(1, Some(5), "a".to_string())),
+        Shown::Reading,
+        "the same length, another end"
+    );
+
+    // A reading that failed says why, for its window only.
+    app.period.read_inline = true;
+    let env = Env::new(&app, Period::Hour, NOW, 16 << 30);
+    load.start(&egui::Context::default(), &env, key(3, ""), |_| {
+        anyhow::bail!("disk full")
+    });
+    assert!(matches!(load.poll(), Some(Err(_))));
+    assert!(matches!(load.shown(&key(3, "")), Shown::Failed(e) if e.contains("disk full")));
+    assert_eq!(load.shown(&key(1, "")), Shown::Reading);
+}
+
+#[test]
+fn the_curves_of_another_window_are_never_shown_under_the_new_one() {
+    let (_dir, db) = database(&[(3.0 * DAY, 0.0)]);
+    let mut app = advanced(&db);
+    app.period.read_inline = false;
+    app.period.choose(Period::Hour);
+    let ctx = egui::Context::default();
+    let live: Vec<Sample> = Vec::new();
+    let first = loop {
+        let env = env(&app, Period::Hour);
+        let [cpu, _] = app.period.system_curves(&ctx, &env, &live);
+        if !cpu.is_empty() {
+            break cpu[0][0];
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(first > NOW - 2.0 * HOUR, "the last hour");
+
+    // The next period is asked for: until it is read nothing is drawn, and the hour is not.
+    app.period.choose(Period::ThreeDays);
+    let env = env(&app, Period::Hour);
+    let [cpu, memory] = app.period.system_curves(&ctx, &env, &live);
+    for curve in [cpu, memory] {
+        assert!(
+            curve.first().is_none_or(|p| p[0] < NOW - 2.0 * DAY),
+            "{:?}",
+            curve.first()
+        );
+    }
+}
+
+/// A database file that cannot be opened.
+fn corrupt_database() -> PathBuf {
+    let path = common::temp_db_path();
+    std::fs::write(&path, b"this is not a database, it is a sentence of more than a hundred bytes long, so that the file looks like a damaged one and not like a new one").unwrap();
+    path
+}
+
+#[test]
+fn a_database_that_cannot_be_read_is_not_a_missing_history() {
+    for (mode, tab) in [
+        (UiMode::Advanced, Tab::Processes),
+        (UiMode::Simple, Tab::Processes),
+    ] {
+        let mut h = common::harness(app(&corrupt_database(), mode, tab, |_| {}));
+        h.run();
+        h.get_by_label_contains("Cannot read the history");
+        assert!(
+            h.query_by_label_contains("No history yet").is_none(),
+            "{mode:?}: the collector is not the problem"
+        );
+        assert!(
+            h.query_by_label_contains("start the collector").is_none(),
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn a_window_that_is_being_read_says_so() {
+    let (_dir, db) = database(&[(3.0 * DAY, 0.0)]);
+    let mut app = advanced(&db);
+    app.period.read_inline = false;
+    app.period.choose(Period::Hour);
+    let mut h = common::harness(app);
+    settle(&mut h, |h| !has_label(h, "Reading the history"));
+    h.state_mut().period.choose(Period::ThreeDays);
+    h.step();
+    h.get_by_label_contains("Reading the history");
+    settle(&mut h, |h| !has_label(h, "Reading the history"));
 }
