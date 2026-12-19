@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{self, Event, Key, RichText};
 
 use super::help::next_step::{ErrorKind, with_next_step};
 use super::{App, theme};
@@ -189,6 +189,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     };
     let target = p.target();
     let (action, scope) = (p.action, p.scope);
+    // The window opens under the Enter that chose its action (a held key keeps repeating): the
+    // keys of that frame are not an answer, and the safe button is the one under the keyboard.
+    let frame = ctx.cumulative_frame_nr();
+    let opening = *p.opened_in.get_or_insert(frame) == frame;
     let planned = match app.collector.shared.lock() {
         Ok(g) => app
             .action_runner
@@ -274,7 +278,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     .add(egui::TextEdit::singleline(&mut p.typed).desired_width(260.0))
                     .labelled_by(prompt.id);
                 field_id = Some(field.id);
-                if ctx.memory(|m| m.focused()).is_none() {
+                if opening || ctx.memory(|m| m.focused()).is_none() {
                     field.request_focus();
                 }
             }
@@ -290,10 +294,28 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong()))
                 };
                 let cancel = ui.button(tr!("common.confirm.cancel"));
+                if opening && field_id.is_none() {
+                    cancel.request_focus();
+                }
                 // Enter confirms only when nothing but the confirmation controls could own it:
                 // no focus at all, the confirm button, or the typed-name field. With Cancel (or
-                // any other widget) focused, Enter must never run the action.
-                let enter_confirms = ui.input(|i| i.key_pressed(Key::Enter))
+                // any other widget) focused, Enter must never run the action. A key that is
+                // held down (repeat) or that opened the window never confirms.
+                let enter_pressed = ui.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            Event::Key {
+                                key: Key::Enter,
+                                pressed: true,
+                                repeat: false,
+                                ..
+                            }
+                        )
+                    })
+                });
+                let enter_confirms = !opening
+                    && enter_pressed
                     && match ctx.memory(|m| m.focused()) {
                         None => true,
                         Some(id) => id == confirm.id || Some(id) == field_id,

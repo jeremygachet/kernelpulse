@@ -543,14 +543,14 @@ fn a_held_enter_on_the_kill_entry_never_kills() {
     key_event(&mut harness, egui::Key::Tab, false);
     harness.run();
     key_event(&mut harness, egui::Key::Enter, false);
+    assert!(
+        harness.state().pending.is_some(),
+        "the sequence must reach the Kill entry"
+    );
     for _ in 0..6 {
         key_event(&mut harness, egui::Key::Enter, true);
     }
     harness.run();
-    assert!(
-        harness.state().pending.is_some() || !stops.0.lock().expect("calls").is_empty(),
-        "the sequence must reach the Kill entry"
-    );
     assert!(
         stops.0.lock().expect("calls").is_empty(),
         "the confirmation must be answered on purpose: {:?}",

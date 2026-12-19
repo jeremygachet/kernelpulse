@@ -148,6 +148,9 @@ pub struct PendingAction {
     pub scope: Scope,
     /// What the user typed to confirm a protected process.
     pub typed: String,
+    /// The frame the confirmation window was first drawn in: the keys of that frame belong to
+    /// whatever opened it.
+    pub opened_in: Option<u64>,
 }
 
 impl PendingAction {
@@ -165,6 +168,7 @@ impl PendingAction {
             action,
             scope,
             typed: String::new(),
+            opened_in: None,
         }
     }
 
