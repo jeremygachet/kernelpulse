@@ -1,15 +1,17 @@
 //! Claude Code CLI provider.
 //!
-//! Runs `claude -p` as a child process: the dossier goes to its standard input (never on the
-//! command line), every tool and MCP server is disabled, it runs from an empty scratch directory
-//! so no project `CLAUDE.md` is picked up, and on timeout the whole process tree is killed.
+//! Runs `claude -p` as a child process: the dossier and the conversation so far go to its standard
+//! input (never on the command line; the CLI keeps no session, so everything is sent each time),
+//! every tool and MCP server is disabled, it runs from an empty scratch directory
+//! so no project `CLAUDE.md` is picked up, and on timeout, or when the request is abandoned, the
+//! whole process tree is killed.
 //! No shell is involved (a Windows `.cmd` shim is started through `cmd /C` with fixed arguments
 //! only: the system prompt is handed over as a file in the scratch directory, never as text on
 //! the command line, so no `cmd` metacharacter or length limit can come into play).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,7 +19,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use kernelpulse_core::platform::child_kill;
 
-use crate::provider::{AiError, AiProvider, AiReport};
+use crate::context::transcript;
+use crate::provider::{AiError, AiProvider, AiReport, Turn, claude_input_tokens};
 
 /// Largest output accepted from the CLI (bytes).
 const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
@@ -27,12 +30,17 @@ const MAX_ERR_CHARS: usize = 500;
 /// hold them open).
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 
+/// Error of an abandoned request: the interface drops it without showing it.
+const ABANDONED: &str = "the request was abandoned";
+
 /// Name of the system prompt file inside the scratch directory.
 const SYSTEM_FILE: &str = "system.txt";
 
 pub struct ClaudeCliProvider {
     bin: PathBuf,
     timeout: Duration,
+    /// Set by the interface when the request is abandoned.
+    cancel: Arc<AtomicBool>,
 }
 
 impl ClaudeCliProvider {
@@ -65,7 +73,11 @@ impl ClaudeCliProvider {
     }
 
     pub fn new(bin: PathBuf, timeout: Duration) -> Self {
-        Self { bin, timeout }
+        Self {
+            bin,
+            timeout,
+            cancel: Arc::default(),
+        }
     }
 
     /// Builds the command (no shell). Exposed so tests can check how the CLI is invoked.
@@ -92,6 +104,9 @@ impl ClaudeCliProvider {
 
     /// Runs the CLI in `dir` with `input` on stdin and returns its standard output.
     fn run(&self, args: &[&str], input: &str, dir: &Path) -> Result<String> {
+        if self.cancel.load(Ordering::SeqCst) {
+            anyhow::bail!(ABANDONED);
+        }
         let mut cmd = self.build_command(args);
         cmd.current_dir(dir)
             .stdin(Stdio::piped())
@@ -119,24 +134,28 @@ impl ClaudeCliProvider {
         let err_pipe = read_in_thread(child.stderr.take());
 
         let deadline = Instant::now() + self.timeout;
+        let stop_tree = |child: &mut Child| {
+            guard.kill();
+            let _ = child.kill();
+            let _ = child.wait();
+            guard.mark_reaped();
+        };
         // `try_wait_and_kill` also stops the helpers the CLI left behind once it has exited, as
         // dropping the Job Object does on Windows.
         let status = loop {
             match guard.try_wait_and_kill(&mut child) {
                 Ok(Some(status)) => break status,
+                Ok(None) if self.cancel.load(Ordering::SeqCst) => {
+                    stop_tree(&mut child);
+                    anyhow::bail!(ABANDONED);
+                }
                 Ok(None) if Instant::now() >= deadline => {
-                    guard.kill();
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    guard.mark_reaped();
+                    stop_tree(&mut child);
                     return Err(AiError::Timeout.into());
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(20)),
                 Err(e) => {
-                    guard.kill();
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    guard.mark_reaped();
+                    stop_tree(&mut child);
                     return Err(anyhow::Error::from(e).context("waiting for the CLI"));
                 }
             }
@@ -160,7 +179,7 @@ impl ClaudeCliProvider {
 }
 
 impl AiProvider for ClaudeCliProvider {
-    fn analyze(&self, system: &str, context: &str) -> Result<AiReport> {
+    fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> Result<AiReport> {
         let scratch = ScratchDir::create()?;
         // The command runs inside the scratch directory: a fixed relative name keeps every
         // argument constant.
@@ -177,7 +196,7 @@ impl AiProvider for ClaudeCliProvider {
             "--system-prompt-file",
             SYSTEM_FILE,
         ];
-        let out = self.run(&args, context, scratch.path())?;
+        let out = self.run(&args, &transcript(dossier, turns), scratch.path())?;
         parse_output(&out)
     }
 
@@ -185,6 +204,10 @@ impl AiProvider for ClaudeCliProvider {
         let scratch = ScratchDir::create()?;
         let out = self.run(&["--version"], "", scratch.path())?;
         Ok(out.trim().to_string())
+    }
+
+    fn set_cancel(&mut self, cancel: Arc<AtomicBool>) {
+        self.cancel = cancel;
     }
 }
 
@@ -198,18 +221,15 @@ fn parse_output(out: &str) -> Result<AiReport> {
     if v.get("is_error").and_then(|e| e.as_bool()) == Some(true) {
         return Err(AiError::CliFailed(sanitize(text, Path::new(""))).into());
     }
-    let tokens = |key: &str| {
-        v.get("usage")
-            .and_then(|u| u.get(key))
-            .and_then(|n| n.as_u64())
-            .unwrap_or(0)
-    };
     let model = main_model(&v).unwrap_or_else(|| "claude-code".to_string());
     Ok(AiReport {
         text: text.to_string(),
         model,
-        input_tokens: tokens("input_tokens"),
-        output_tokens: tokens("output_tokens"),
+        input_tokens: claude_input_tokens(v.get("usage")),
+        output_tokens: v
+            .pointer("/usage/output_tokens")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0),
     })
 }
 

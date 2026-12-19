@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::provider::{AiError, AiProvider, AiReport, Timeouts, http};
+use crate::provider::{AiError, AiProvider, AiReport, Role, Timeouts, Turn, http};
 
 const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 
@@ -108,10 +108,19 @@ pub fn parse_response(v: &Value) -> Result<AiReport> {
 }
 
 impl AiProvider for GeminiProvider {
-    fn analyze(&self, system: &str, context: &str) -> Result<AiReport> {
+    fn converse(&self, system: &str, dossier: &str, turns: &[Turn]) -> Result<AiReport> {
+        let message = |role: &str, text: &str| json!({ "role": role, "parts": [{ "text": text }] });
+        let mut contents = vec![message("user", dossier)];
+        contents.extend(turns.iter().map(|turn| {
+            let role = match turn.role {
+                Role::User => "user",
+                Role::Assistant => "model",
+            };
+            message(role, &turn.text)
+        }));
         let body = self.post(&json!({
             "systemInstruction": { "parts": [{ "text": system }] },
-            "contents": [{ "role": "user", "parts": [{ "text": context }] }],
+            "contents": contents,
         }))?;
         parse_response(&body)
     }

@@ -12,7 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{MemoryStore, SecretStore};
-use kernelpulse_ai::{AiProvider, AiReport, ProviderKind};
+use kernelpulse_ai::{AiProvider, AiReport, ProviderKind, Turn};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::model::now_ts;
@@ -120,7 +120,7 @@ fn reset_then_save_keeps_ignore_rules_ui_mode_and_notice_flag() {
     // The live settings differ from the defaults, so that a save that did not happen shows.
     app.settings.write().unwrap().refresh_ms = 2_000;
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
 
     harness
         .get_by_label_contains("Default values")
@@ -169,7 +169,7 @@ struct GatedProvider {
 }
 
 impl AiProvider for GatedProvider {
-    fn analyze(&self, _system: &str, context: &str) -> anyhow::Result<AiReport> {
+    fn converse(&self, _system: &str, context: &str, _: &[Turn]) -> anyhow::Result<AiReport> {
         self.received
             .dossiers
             .lock()
@@ -231,29 +231,27 @@ fn wait_until(
     panic!("timed out waiting for: {what}");
 }
 
-/// Prepare the dossier, then send it. Returns once the provider has received it.
-fn prepare_and_send(h: &mut Harness<'static, App>, received: &Received) {
-    h.run();
-    h.get_by_label_contains("Prepare").click();
-    wait_until(h, "the send button is enabled", |h| {
-        !h.get_by_label_contains("Send for analysis")
+/// Sends the analysis. Returns once the provider has received the dossier.
+fn analyze(h: &mut Harness<'static, App>, received: &Received) {
+    wait_until(h, "the analysis is possible", |h| {
+        !h.get_by_label_contains("Analyze firefox")
             .accesskit_node()
             .is_disabled()
     });
-    h.get_by_label_contains("Send for analysis").click();
+    h.get_by_label_contains("Analyze firefox").click();
     wait_until(h, "the provider received the dossier", |_| {
         !received.dossiers.lock().unwrap().is_empty()
     });
 }
 
 // ---------------------------------------------------------------------------------------------
-// CR35: a report stays attributed to the process it was asked for
+// CR35: a report is never shown as the one of another process
 
 #[test]
-fn report_keeps_the_label_of_the_process_it_was_asked_for() {
+fn report_never_lands_on_another_process() {
     let (app, received, release) = ai_app(801);
     let mut harness = common::harness(app);
-    prepare_and_send(&mut harness, &received);
+    analyze(&mut harness, &received);
 
     // The user moves on to another process while the analysis runs.
     {
@@ -262,69 +260,18 @@ fn report_keeps_the_label_of_the_process_it_was_asked_for() {
         app.ai.reset_for_target();
     }
     harness.step();
+    assert!(!harness.state().ai.is_running());
     release.send(()).unwrap();
-    wait_until(&mut harness, "the report is shown", |h| {
-        h.query_by_label_contains("Report for").is_some()
-    });
-    let node = harness.get_by_label_contains("Report for");
-    let n = node.accesskit_node();
-    let text = n.value().or_else(|| n.label()).unwrap_or_default();
-    assert!(
-        text.contains("firefox (PID 801)"),
-        "the report is not attributed to the process it was asked for: {text}"
-    );
-}
-
-// ---------------------------------------------------------------------------------------------
-// CR40: what is sent is the question that is in the field
-
-#[test]
-fn send_never_uses_a_stale_question() {
-    use eframe::egui::accesskit::Role;
-
-    let (app, received, release) = ai_app(801);
-    let mut harness = common::harness(app);
-    harness.run();
-
-    let field = harness.get_by_role(Role::TextInput);
-    field.focus();
-    harness.run();
-    harness
-        .get_by_role(Role::TextInput)
-        .type_text("firstquestion");
-    harness.run();
-    harness.get_by_label_contains("Prepare").click();
-    wait_until(&mut harness, "the dossier is prepared", |h| {
-        h.query_by_label_contains("firstquestion").is_some()
-            && !h
-                .get_by_label_contains("Send for analysis")
-                .accesskit_node()
-                .is_disabled()
-    });
-
-    // The question changes after the dossier was prepared.
-    harness.get_by_role(Role::TextInput).focus();
-    harness.run();
-    harness
-        .get_by_role(Role::TextInput)
-        .type_text("secondquestion");
-    harness.step();
-    harness.step();
-
-    let send_enabled = !harness
-        .get_by_label_contains("Send for analysis")
-        .accesskit_node()
-        .is_disabled();
-    if send_enabled {
-        harness.get_by_label_contains("Send for analysis").click();
-        wait_until(&mut harness, "the provider received the dossier", |_| {
-            !received.dossiers.lock().unwrap().is_empty()
-        });
-        let sent = received.dossiers.lock().unwrap()[0].clone();
-        let _ = release.send(());
+    // Long enough for the abandoned thread to end.
+    for _ in 0..30 {
+        harness.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(harness.query_by_label_contains("(PID 610)").is_some());
+    for text in ["Report for", "Looks like a browser.", "firefox (PID 801)"] {
         assert!(
-            sent.contains("secondquestion"),
-            "a stale question was sent while the field shows another one: {sent}"
+            harness.query_by_label_contains(text).is_none(),
+            "{text:?} is shown on the page of another process"
         );
     }
 }
@@ -341,10 +288,14 @@ fn prepare_does_not_create_the_database() {
     app.ai.target = Some(801);
     let mut harness = common::harness(app);
     harness.run();
-    harness.get_by_label_contains("Prepare").click();
-    harness.run();
     // The dossier is built even without a history.
-    harness.get_by_label_contains("Process dossier");
+    assert!(
+        harness
+            .state()
+            .ai
+            .dossier()
+            .is_some_and(|d| d.contains("Process dossier"))
+    );
 
     let created: Vec<_> = sidecars(&db_path)
         .into_iter()
@@ -377,8 +328,6 @@ fn prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
     app.tab = Tab::Ai;
     app.ai.target = Some(801);
     let shared = app.collector.shared.clone();
-    let mut harness = common::harness(app);
-    harness.run();
 
     let lock_was_free = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
@@ -412,7 +361,8 @@ fn prepare_does_not_hold_the_collector_lock_while_it_reads_the_database() {
             }
         })
     };
-    harness.get_by_label_contains("Prepare").click();
+    // Opening the page reads the database, on this thread in the tests.
+    let mut harness = common::harness(app);
     harness.run();
     done.store(true, Ordering::SeqCst);
     watcher.join().unwrap();
@@ -724,7 +674,7 @@ fn manual_purge_does_not_block_the_frame() {
     });
     app.maintenance = runner.clone();
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
 
     harness.get_by_label_contains("Purge now").click();
     harness.run();

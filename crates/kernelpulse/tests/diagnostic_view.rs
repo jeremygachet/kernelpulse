@@ -341,7 +341,7 @@ struct FakeProvider {
 }
 
 impl AiProvider for FakeProvider {
-    fn analyze(&self, _: &str, _: &str) -> anyhow::Result<AiReport> {
+    fn converse(&self, _: &str, _: &str, _: &[kernelpulse_ai::Turn]) -> anyhow::Result<AiReport> {
         unreachable!("the diagnostic tab never analyzes")
     }
 

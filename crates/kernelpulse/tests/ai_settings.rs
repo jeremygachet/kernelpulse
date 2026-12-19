@@ -15,7 +15,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::i18n;
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore};
-use kernelpulse_ai::{AiError, AiProvider, AiReport, ProviderKind};
+use kernelpulse_ai::{AiError, AiProvider, AiReport, ProviderKind, Turn};
 use kernelpulse_core::config::DEFAULT_CLAUDE_MODEL;
 use kernelpulse_core::lang::Lang;
 
@@ -42,8 +42,9 @@ fn wait_until(
     what: &str,
     cond: impl Fn(&Harness<'static, App>) -> bool,
 ) {
+    // `step`, not `run`: a spinner turns while a job runs, and it never settles.
     for _ in 0..300 {
-        h.run();
+        h.step();
         if cond(h) {
             return;
         }
@@ -58,7 +59,7 @@ fn text_of<'t>(node: &impl NodeT<'t>) -> String {
 }
 
 fn show_ai_section(h: &mut Harness<'static, App>) {
-    h.run();
+    common::wait_for_settings(h);
     h.get_by_label("Provider").scroll_to_me();
     h.run();
 }
@@ -358,7 +359,7 @@ fn blank_model_falls_back_to_default_on_save() {
         .ai_models
         .insert(ProviderKind::GeminiApi, String::new());
     let mut harness = common::harness(app);
-    harness.run();
+    common::wait_for_settings(&mut harness);
     harness
         .get_by_label_contains("Apply and save")
         .scroll_to_me();
@@ -424,7 +425,7 @@ struct FakeProvider {
 }
 
 impl AiProvider for FakeProvider {
-    fn analyze(&self, system: &str, context: &str) -> anyhow::Result<AiReport> {
+    fn converse(&self, system: &str, context: &str, _: &[Turn]) -> anyhow::Result<AiReport> {
         self.calls
             .analyses
             .lock()
@@ -517,14 +518,12 @@ fn analysis_uses_the_system_prompt_in_the_interface_language() {
     let mut harness = common::harness(app);
     harness.run();
 
-    harness.get_by_label_contains("Préparer").click();
-    harness.run();
-    wait_until(&mut harness, "the send button is enabled", |h| {
-        !h.get_by_label_contains("Envoyer")
+    wait_until(&mut harness, "the analysis is possible", |h| {
+        !h.get_by_label_contains("Analyser firefox")
             .accesskit_node()
             .is_disabled()
     });
-    harness.get_by_label_contains("Envoyer").click();
+    harness.get_by_label_contains("Analyser firefox").click();
     wait_until(&mut harness, "the analysis ran", |_| {
         !calls.analyses.lock().unwrap().is_empty()
     });
