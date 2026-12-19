@@ -4,13 +4,16 @@ use eframe::egui::{self, RichText};
 
 use super::columns::{ColumnConfig, ColumnId};
 use super::live::Shared;
+use super::period::{self, Env, Period, PeriodUi};
 use super::theme::{self, Series};
 use super::tour::{steps, tour_anchor};
-use super::widgets::{fmt_bytes, fmt_duration, fmt_num, fmt_seconds_axis, meter, time_plot};
-use super::{App, details_panel, icons, process_table};
+use super::widgets::{fmt_bytes, fmt_duration, fmt_num, meter};
+use super::{App, Tab, details_panel, icons, process_table};
 use crate::tr;
 
-fn header_meters(ui: &mut egui::Ui, g: &Shared) {
+/// Gauges of the machine, then its curves over the displayed period. Returns true when the user
+/// asked for the retention settings.
+fn header_meters(ui: &mut egui::Ui, g: &Shared, period: &mut PeriodUi, env: &Env) -> bool {
     let s = &g.snapshot.system;
     let cores = s.per_core.len().max(1);
     let cols = if cores > 16 {
@@ -113,44 +116,33 @@ fn header_meters(ui: &mut egui::Ui, g: &Shared) {
         });
     });
     let now = s.ts;
-    let cpu: Vec<[f64; 2]> = g
-        .history
-        .system
-        .iter()
-        .map(|x| [x.ts - now, x.cpu as f64])
-        .collect();
-    let mem: Vec<[f64; 2]> = g
-        .history
-        .system
-        .iter()
-        .map(|x| {
-            [
-                x.ts - now,
-                if s.mem_total > 0 {
-                    x.mem_used as f64 * 100.0 / s.mem_total as f64
-                } else {
-                    0.0
-                },
-            ]
-        })
-        .collect();
+    let live = period::live_samples(&g.history);
+    let open_retention = period.show(ui, env, &live);
+    let (from, to) = period.window(env).range();
+    let [cpu, mem] = period.system_curves(ui.ctx(), env, &live);
+    let cpu = period::relative_to(cpu, now);
+    let mem = period::relative_to(mem, now);
+    period.note(ui, &period.curves_shown().clone());
     let mut series = vec![
         (tr!("process.plot.cpu"), cpu, Series::Cpu),
         (tr!("process.plot.memory"), mem, Series::Memory),
     ];
-    let gpu = g.history.gpu_points(now);
+    // The GPU is measured by the interface only: its curve covers what is in memory, and stops
+    // where it was not measured.
+    let gpu = period::with_holes(&g.history.gpu_points(now), env.system_every);
     if !gpu.is_empty() {
         series.push((tr!("process.plot.gpu"), gpu, Series::Gpu));
     }
-    time_plot(
+    period::window_plot(
         ui,
         "sys_plot",
-        90.0,
+        64.0,
         series,
+        (from - now, to - now),
         Some(100.0),
-        fmt_seconds_axis,
         |v| format!("{v:.0}%"),
     );
+    open_retention
 }
 
 /// The GPU gauge of the header. Without a source it is empty, muted and without a level icon,
@@ -198,8 +190,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let shared = app.collector.shared.clone();
     let Ok(g) = shared.lock() else { return };
 
+    let system = &g.snapshot.system;
+    let env = Env::new(app, Period::FiveMinutes, system.ts, system.mem_total);
     let meters = egui::Panel::top("meters").resizable(false).show(ui, |ui| {
-        header_meters(ui, &g);
+        if header_meters(ui, &g, &mut app.period, &env) {
+            app.tab = Tab::Settings;
+        }
         tour_anchor(ui, steps::ANCHOR_METERS);
         ui.add_space(2.0);
     });

@@ -2,6 +2,7 @@
 
 pub mod apps;
 pub mod buffer;
+pub mod curve;
 pub mod known_exe;
 pub mod meta;
 pub mod purge;

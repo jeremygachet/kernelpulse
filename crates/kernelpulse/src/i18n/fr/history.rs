@@ -41,10 +41,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "history.pending_note",
         "Les {n} dernières minutes ne sont pas encore écrites dans la base : les courbes les montrent, les listes ci-dessous non.",
     ),
-    ("history.period.day", "24 h"),
-    ("history.period.hour", "1 h"),
-    ("history.period.six_hours", "6 h"),
-    ("history.period.week", "7 j"),
     (
         "history.program_title",
         "Programme « {name} » (CPU % / mémoire)",
@@ -54,7 +50,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("history.sub.anomalies", "Anomalies passées ({n})"),
     ("history.sub.consumers", "Plus gros consommateurs"),
     ("history.sub.events", "Démarrages / arrêts ({n})"),
-    ("history.system_plot", "Système (axe horizontal en minutes)"),
+    ("history.system_plot", "Système"),
     ("history.title", "Historique"),
     (
         "history.write_failing",

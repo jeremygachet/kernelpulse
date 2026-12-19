@@ -12,6 +12,9 @@ use std::rc::Rc;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
+use kernelpulse::ui::period::{CurveQuery, Source};
 use kernelpulse::ui::timeline::{TimelineData, TimelineEnv, TimelineOutput, TimelineState};
 use kernelpulse::ui::{self, timeline};
 use kernelpulse_core::config::{Os, ThemePref};
@@ -26,6 +29,10 @@ use kernelpulse_core::model::SystemStats;
 const T0: f64 = 1_700_000_000.0;
 const HOUR: f64 = 3600.0;
 const CHART_LABEL: &str = "Timeline (CPU, memory, disk, network)";
+
+fn fixed(hours: i8) -> TimeZone {
+    TimeZone::fixed(Offset::constant(hours))
+}
 
 struct Fixture {
     state: TimelineState,
@@ -89,7 +96,7 @@ fn harness(f: Fixture) -> Harness<'static, Fixture> {
                 let env = TimelineEnv {
                     simple: f.simple,
                     idle_status: f.idle_status,
-                    utc_offset_secs: 0,
+                    zone: TimeZone::UTC,
                     now: T0 + HOUR,
                     top_app: &top_app,
                 };
@@ -210,41 +217,45 @@ fn idle_unavailable_hides_band() {
 fn wall_clock_label_edge_cases_are_pinned() {
     // Before the epoch, fractional seconds floor, a zone ahead of UTC wraps past midnight, and a
     // timestamp no calendar can hold gives an empty label.
-    assert_eq!(timeline::axis_label(true, -1.0, 0.0, 0, 300.0), "23:59");
     assert_eq!(
-        timeline::axis_label(true, T0 + 0.9, T0, 0, 10.0),
+        timeline::axis_label(true, -1.0, 0.0, &TimeZone::UTC, 300.0),
+        "23:59"
+    );
+    assert_eq!(
+        timeline::axis_label(true, T0 + 0.9, T0, &TimeZone::UTC, 10.0),
         "22:13:20"
     );
-    assert_eq!(timeline::axis_label(true, T0, T0, 2 * 3600, 300.0), "00:13");
-    assert_eq!(timeline::axis_label(true, 1e18, 0.0, 0, 300.0), "");
-}
-
-#[test]
-fn local_utc_offset_is_a_plausible_zone_offset() {
-    // Every real zone is within UTC-12..UTC+14 and a multiple of 15 minutes.
-    let offset = timeline::local_utc_offset_secs();
-    assert!((-12 * 3600..=14 * 3600).contains(&offset), "{offset}");
-    assert_eq!(offset % (15 * 60), 0, "{offset}");
+    assert_eq!(
+        timeline::axis_label(true, T0, T0, &fixed(2), 300.0),
+        "00:13"
+    );
+    assert_eq!(
+        timeline::axis_label(true, 1e18, 0.0, &TimeZone::UTC, 300.0),
+        ""
+    );
 }
 
 #[test]
 fn axis_uses_wall_clock_labels_in_simple_mode() {
     // Pure formatting: 22:13 UTC, and one hour later at UTC+1.
-    assert_eq!(timeline::axis_label(true, T0, T0 + HOUR, 0, 300.0), "22:13");
     assert_eq!(
-        timeline::axis_label(true, T0, T0 + HOUR, 3600, 300.0),
+        timeline::axis_label(true, T0, T0 + HOUR, &TimeZone::UTC, 300.0),
+        "22:13"
+    );
+    assert_eq!(
+        timeline::axis_label(true, T0, T0 + HOUR, &fixed(1), 300.0),
         "23:13"
     );
     assert_eq!(
-        timeline::axis_label(true, T0 + 30.0, T0 + HOUR, 0, 10.0),
+        timeline::axis_label(true, T0 + 30.0, T0 + HOUR, &TimeZone::UTC, 10.0),
         "22:13:50"
     );
     assert_eq!(
-        timeline::axis_label(false, T0 + HOUR - 300.0, T0 + HOUR, 0, 300.0),
+        timeline::axis_label(false, T0 + HOUR - 300.0, T0 + HOUR, &TimeZone::UTC, 300.0),
         "-5 min"
     );
     assert_eq!(
-        timeline::axis_label(false, T0 + HOUR - 30.0, T0 + HOUR, 0, 10.0),
+        timeline::axis_label(false, T0 + HOUR - 30.0, T0 + HOUR, &TimeZone::UTC, 10.0),
         "-30 s"
     );
 
@@ -272,7 +283,7 @@ fn zoom_can_be_reset() {
 }
 
 #[test]
-fn from_store_builds_cpu_memory_and_disk_curves() {
+fn load_builds_cpu_memory_and_disk_curves() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut store = Store::open(&dir.path().join("history.sqlite3")).expect("store");
     let mem_total = 16u64 << 30;
@@ -301,7 +312,16 @@ fn from_store_builds_cpu_memory_and_disk_curves() {
             )
             .expect("record process");
     }
-    let d = TimelineData::from_store(&store, T0 - 10.0, T0 + 100.0, 10, mem_total, &[(1.0, 2.0)]);
+    let query = CurveQuery {
+        range: (T0 - 10.0, T0 + 100.0),
+        source: Source::Raw,
+        mem_total,
+        system_every: 10.0,
+        process_every: 10.0,
+        pending: None,
+        live: Vec::new(),
+    };
+    let d = TimelineData::load(&query, Some(&store)).expect("curves");
     assert_eq!(d.range, (T0 - 10.0, T0 + 100.0));
     assert!(!d.curves[0].is_empty());
     assert!(d.curves[0].iter().all(|p| (p[1] - 50.0).abs() < 1e-6));
@@ -314,5 +334,135 @@ fn from_store_builds_cpu_memory_and_disk_curves() {
         d.curves[3].is_empty(),
         "the network is not recorded in lot 1"
     );
-    assert_eq!(d.idle, vec![(1.0, 2.0)]);
+    assert!(d.idle.is_empty(), "nor are the idle periods");
+}
+
+#[test]
+fn tooltip_gives_no_value_inside_a_hole() {
+    let mut f = fixture(false, Vec::new(), CapStatus::Unavailable);
+    // Nothing recorded between 20 and 40 minutes; the pointer is over the memory panel.
+    let hole = (T0 + 1200.0, T0 + 2400.0);
+    for curve in &mut f.data.curves {
+        curve.retain(|p| p[0] <= hole.0 || p[0] >= hole.1);
+        let at = curve.partition_point(|p| p[0] <= hole.0);
+        if at > 0 {
+            curve.splice(at..at, [[hole.0, f64::NAN], [hole.1, f64::NAN]]);
+        }
+    }
+    let mut h = harness(f);
+    h.run();
+    let rect = chart_rect(&h);
+    h.hover_at(pos_at(rect, 0.2));
+    h.run();
+    assert!(
+        h.query_by_label_contains("Disk: ").is_some()
+            || h.query_by_label_contains("Memory: ").is_some()
+    );
+    h.hover_at(pos_at(rect, 0.5));
+    h.run();
+    h.get_by_label_contains("caused by firefox");
+    assert!(h.query_by_label_contains("Disk: ").is_none());
+    assert!(h.query_by_label_contains("Memory: ").is_none());
+}
+
+#[test]
+fn long_views_have_dates_on_the_axis() {
+    const DAY: f64 = 86_400.0;
+    assert_eq!(
+        timeline::axis_label(true, T0, T0, &TimeZone::UTC, DAY),
+        "14/11"
+    );
+    assert_eq!(
+        timeline::axis_label(true, T0, T0, &TimeZone::UTC, DAY / 2.0),
+        "14/11 22:13"
+    );
+    let mut f = fixture(true, Vec::new(), CapStatus::Unavailable);
+    f.data.range = (T0 - 30.0 * DAY, T0);
+    let mut h = harness(f);
+    h.run();
+    let dates =
+        h.query_all_by_label_contains("/11").count() + h.query_all_by_label_contains("/10").count();
+    assert!((3..=8).contains(&dates), "{dates} dates");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Daylight saving time: every instant is shown in the zone as it was then.
+
+fn paris() -> TimeZone {
+    TimeZone::get("Europe/Paris").expect("the time zone database")
+}
+
+fn utc(text: &str) -> f64 {
+    text.parse::<Timestamp>().unwrap().as_second() as f64
+}
+
+fn local(ts: f64, pattern: &str) -> String {
+    kernelpulse::ui::local_time::format_in(ts, &paris(), pattern)
+}
+
+#[test]
+fn labels_follow_the_zone_across_a_spring_change() {
+    // 2024-03-31: at 01:00 UTC the clocks of Paris go from 02:00 to 03:00.
+    let (before, after) = (utc("2024-03-31T00:30:00Z"), utc("2024-03-31T01:30:00Z"));
+    let label = |ts| timeline::axis_label(true, ts, after, &paris(), 300.0);
+    assert_eq!(label(before), "01:30");
+    assert_eq!(label(after), "03:30");
+}
+
+#[test]
+fn labels_follow_the_zone_across_an_autumn_change() {
+    // 2024-10-27: at 01:00 UTC the clocks of Paris go from 03:00 back to 02:00.
+    let (before, after) = (utc("2024-10-27T00:30:00Z"), utc("2024-10-27T01:30:00Z"));
+    let label = |ts| timeline::axis_label(true, ts, after, &paris(), 300.0);
+    assert_eq!(label(before), "02:30");
+    assert_eq!(label(after), "02:30");
+    // Two days earlier the summer offset applies, two days later the winter one.
+    assert_eq!(label(before - 2.0 * 86_400.0), "02:30");
+    assert_eq!(label(utc("2024-10-29T12:00:00Z")), "13:00");
+    assert_eq!(label(utc("2024-10-25T12:00:00Z")), "14:00");
+}
+
+/// Every tick of `[from, to]` in Paris, formatted with `pattern`.
+fn tick_times(from: &str, to: &str, pattern: &str) -> Vec<String> {
+    let (from, to) = (utc(from), utc(to));
+    let (ticks, _) = timeline::ticks(from, to, to, true, &paris());
+    assert!(ticks.iter().all(|t| (from..=to).contains(t)));
+    assert!(ticks.windows(2).all(|w| w[0] < w[1]), "{ticks:?}");
+    ticks.into_iter().map(|t| local(t, pattern)).collect()
+}
+
+#[test]
+fn ticks_of_a_long_window_are_on_local_midnights_across_both_changes() {
+    for (from, to) in [
+        ("2024-03-15T00:00:00Z", "2024-04-14T00:00:00Z"),
+        ("2024-10-12T00:00:00Z", "2024-11-11T00:00:00Z"),
+    ] {
+        let ticks = tick_times(from, to, "%H:%M");
+        assert!(ticks.len() >= 3, "{ticks:?}");
+        assert!(ticks.iter().all(|t| t == "00:00"), "{ticks:?}");
+    }
+}
+
+#[test]
+fn ticks_of_a_short_window_are_on_round_local_times_across_both_changes() {
+    for (from, to) in [
+        ("2024-03-30T10:00:00Z", "2024-04-01T22:00:00Z"),
+        ("2024-10-26T10:00:00Z", "2024-10-28T22:00:00Z"),
+    ] {
+        let ticks = tick_times(from, to, "%H:%M");
+        assert!(ticks.len() >= 4, "{ticks:?}");
+        assert!(
+            ticks.iter().all(|t| t == "00:00" || t == "12:00"),
+            "{ticks:?}"
+        );
+    }
+}
+
+#[test]
+fn ticks_never_repeat_an_instant_in_the_hour_that_does_not_exist() {
+    // 02:00 to 03:00 of 2024-03-31 does not exist in Paris: an hourly tick lands on 03:00 once.
+    let (from, to) = (utc("2024-03-31T00:00:00Z"), utc("2024-03-31T03:00:00Z"));
+    let (ticks, step) = timeline::ticks(from, to, to, true, &paris());
+    assert_eq!(step, 3600.0);
+    assert!(ticks.windows(2).all(|w| w[0] < w[1]), "{ticks:?}");
 }

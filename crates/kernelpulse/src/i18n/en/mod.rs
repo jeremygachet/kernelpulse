@@ -10,6 +10,7 @@ pub mod help_settings;
 pub mod help_simple;
 pub mod help_table;
 pub mod history;
+pub mod period;
 pub mod problems;
 pub mod process;
 pub mod retention;
@@ -29,6 +30,7 @@ pub const DOMAINS: Domains = &[
     ("help_simple", help_simple::ENTRIES),
     ("help_table", help_table::ENTRIES),
     ("history", history::ENTRIES),
+    ("period", period::ENTRIES),
     ("problems", problems::ENTRIES),
     ("process", process::ENTRIES),
     ("retention", retention::ENTRIES),

@@ -11,18 +11,13 @@ pub fn format_local(ts: f64, pattern: &str) -> String {
 
 /// Like [`format_local`], in the given zone.
 pub fn format_in(ts: f64, zone: &TimeZone, pattern: &str) -> String {
-    Timestamp::from_second(ts as i64)
+    Timestamp::from_second(ts.floor() as i64)
         .map(|t| {
             t.to_zoned_datetime(zone.clone())
                 .strftime(pattern)
                 .to_string()
         })
         .unwrap_or_default()
-}
-
-/// Offset of the local time zone from UTC now, in seconds.
-pub fn local_utc_offset_secs() -> i32 {
-    TimeZone::system().to_offset(Timestamp::now()).seconds()
 }
 
 #[cfg(test)]
@@ -65,12 +60,5 @@ mod tests {
             format_in(f64::NAN, &TimeZone::UTC, "%Y-%m-%d %H:%M"),
             "1970-01-01 00:00"
         );
-    }
-
-    #[test]
-    fn local_offset_is_a_plausible_zone_offset() {
-        let offset = local_utc_offset_secs();
-        assert!((-12 * 3600..=14 * 3600).contains(&offset), "{offset}");
-        assert_eq!(offset % (15 * 60), 0, "{offset}");
     }
 }

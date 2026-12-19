@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::buffer::PendingRow;
+use kernelpulse_core::history::curve::{CurvePoint, Measure};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::ipc::client::{
@@ -740,6 +741,28 @@ fn replaced_collector_is_recognised_without_sending_anything() {
 
 // ------------------------------------------------------------------------------- curves
 
+/// The system curve as `(ts, cpu, memory)`.
+fn system_curve(
+    store: &Store,
+    since: f64,
+    until: f64,
+    points: usize,
+    pending: &[PendingRow],
+) -> Vec<(f64, f64, f64)> {
+    flat(store.curve(Measure::System, (since, until), points, pending, &[]))
+}
+
+/// The curve of the program "editor", up to now.
+fn editor_curve(store: &Store, since: f64, pending: &[PendingRow]) -> Vec<(f64, f64, f64)> {
+    let until = kernelpulse_core::model::now_ts();
+    flat(store.curve(Measure::Program("editor"), (since, until), 12, pending, &[]))
+}
+
+fn flat(curve: anyhow::Result<Vec<CurvePoint>>) -> Vec<(f64, f64, f64)> {
+    let point = |p: CurvePoint| (p.ts, p.values[0], p.values[1]);
+    curve.unwrap().into_iter().map(point).collect()
+}
+
 /// A database with system samples every 10 s from `T0` to `T0 + 590`, CPU 10 %.
 fn database_with_samples(dir: &Path) -> Store {
     let mut store = Store::open(&dir.join("history.sqlite3")).unwrap();
@@ -757,19 +780,6 @@ fn database_with_samples(dir: &Path) -> Store {
 }
 
 #[test]
-fn curves_without_pending_rows_are_the_database_curves() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = database_with_samples(dir.path());
-    let (since, until) = (T0, T0 + 1200.0);
-    assert_eq!(
-        store
-            .system_curve_with_pending(since, until, 12, &[])
-            .unwrap(),
-        store.system_curve(since, until, 12).unwrap()
-    );
-}
-
-#[test]
 fn pending_extends_curve_to_now() {
     let dir = tempfile::tempdir().unwrap();
     let store = database_with_samples(dir.path());
@@ -778,10 +788,8 @@ fn pending_extends_curve_to_now() {
         .map(|i| system_row(T0 + f64::from(i) * 10.0, 50.0, 2 << 30))
         .collect();
     let (since, until) = (T0, T0 + 1200.0);
-    let base = store.system_curve(since, until, 12).unwrap();
-    let merged = store
-        .system_curve_with_pending(since, until, 12, &pending)
-        .unwrap();
+    let base = system_curve(&store, since, until, 12, &[]);
+    let merged = system_curve(&store, since, until, 12, &pending);
     let last_base = base.last().unwrap().0;
     let last_merged = merged.last().unwrap().0;
     assert!(last_base < T0 + 600.0, "the database stops at {last_base}");
@@ -806,9 +814,7 @@ fn pending_extends_curve_to_now() {
             process_row(3, "other", 90.0, 1),
         ],
     }];
-    let curve = store
-        .program_curve_with_pending("editor", now - 1260.0, 12, &pending)
-        .unwrap();
+    let curve = editor_curve(&store, now - 1260.0, &pending);
     let last = curve.last().unwrap();
     assert!((last.0 - (now - 50.0)).abs() < 1e-6, "{curve:?}");
     assert!((last.1 - 8.0).abs() < 1e-6, "instances added: {curve:?}");
@@ -837,9 +843,7 @@ fn no_duplicate_after_flush() {
     // One bucket mixes the written rows (10 %) and the waiting ones (50 %): counting a row twice
     // would move its mean.
     let (since, until) = (T0, T0 + 1200.0);
-    let before = store
-        .system_curve_with_pending(since, until, 1, &pending)
-        .unwrap();
+    let before = system_curve(&store, since, until, 1, &pending);
     // The collector writes the buffer between the two reads of the interface, which still holds
     // the rows it was sent before.
     for row in &pending {
@@ -847,9 +851,7 @@ fn no_duplicate_after_flush() {
             store.record_system(s).unwrap();
         }
     }
-    let after = store
-        .system_curve_with_pending(since, until, 1, &pending)
-        .unwrap();
+    let after = system_curve(&store, since, until, 1, &pending);
     assert_same_curve(&after, &before);
 
     // Same for the program curve: the window was written with other values than the copy the
@@ -861,10 +863,8 @@ fn no_duplicate_after_flush() {
         ts: T0 + 900.0,
         rows: vec![process_row(1, "editor", 50.0, 1000)],
     }];
-    let with = store
-        .program_curve_with_pending("editor", T0 - 1.0, 12, &window)
-        .unwrap();
-    let without = store.program_curve("editor", T0 - 1.0, 12).unwrap();
+    let with = editor_curve(&store, T0 - 1.0, &window);
+    let without = editor_curve(&store, T0 - 1.0, &[]);
     assert_same_curve(&with, &without);
 }
 
@@ -876,9 +876,7 @@ fn curve_merge_keeps_database_row_on_same_timestamp() {
     // wins, the waiting one is ignored.
     let pending = vec![system_row(T0 + 590.0, 99.0, 7 << 30)];
     let (since, until) = (T0 + 585.0, T0 + 595.0);
-    let merged = store
-        .system_curve_with_pending(since, until, 1, &pending)
-        .unwrap();
+    let merged = system_curve(&store, since, until, 1, &pending);
     assert_eq!(merged.len(), 1, "{merged:?}");
     assert!((merged[0].1 - 10.0).abs() < 1e-6, "{merged:?}");
     assert!(
@@ -898,9 +896,7 @@ fn curves_ignore_waiting_rows_outside_the_period() {
     ];
     let (since, until) = (T0, T0 + 600.0);
     assert_same_curve(
-        &store
-            .system_curve_with_pending(since, until, 6, &pending)
-            .unwrap(),
-        &store.system_curve(since, until, 6).unwrap(),
+        &system_curve(&store, since, until, 6, &pending),
+        &system_curve(&store, since, until, 6, &[]),
     );
 }

@@ -100,7 +100,9 @@ impl GuardedDb {
         Self { dir, path }
     }
 
-    /// Name and content of every file in the folder (database, journal, WAL...).
+    /// Name and content of every file in the folder that holds data (database, journal, WAL...).
+    /// The interface reads the history: SQLite then leaves an index of shared memory and an empty
+    /// WAL behind a read-only connection. A WAL with anything in it is a write.
     fn fingerprint(&self) -> Vec<(String, Vec<u8>)> {
         let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(self.dir.path())
             .unwrap()
@@ -112,6 +114,9 @@ impl GuardedDb {
                 )
             })
             .collect();
+        files.retain(|(name, content)| {
+            !name.ends_with("-shm") && !(name.ends_with("-wal") && content.is_empty())
+        });
         files.sort();
         files
     }

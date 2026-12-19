@@ -8,12 +8,17 @@
 //! environment ([`TimelineEnv`]) that tells which mode is on and how to look up the application
 //! behind a period. Nothing is drawn continuously: the widget only repaints on input.
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
 use eframe::egui::{
     self, Align2, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Tooltip, WidgetInfo, pos2,
     vec2,
 };
 
 use super::icons;
+use super::local_time::format_in;
+use super::period::{CurveQuery, segments};
 use super::theme::{self, Series, SeriesStyle, StrokeStyle, Tokens};
 use super::widgets::{fmt_minutes_axis, fmt_num, fmt_rate, fmt_seconds_axis};
 use crate::tr;
@@ -88,51 +93,24 @@ pub struct TimelineData {
     /// Whole period (Unix seconds); the view is this period unless the user zoomed.
     pub range: (f64, f64),
     /// `(ts, value)` points of each curve, in the order of [`Metric::ALL`]: CPU %, memory % of
-    /// the RAM, disk bytes/s, network bytes/s. An empty curve shows "no data".
+    /// the RAM, disk bytes/s, network bytes/s. An empty curve shows "no data"; points without a
+    /// value (NaN) mark a hole in the recording, which is left blank.
     pub curves: [Vec<[f64; 2]>; 4],
     /// Periods without user input `(start, end)`.
     pub idle: Vec<(f64, f64)>,
 }
 
 impl TimelineData {
-    /// Loads the curves of `[since, until]` from the history, downsampled to `buckets` points.
-    /// CPU and memory come from the system samples, the disk from the recorded programs (a
-    /// lower bound of the whole disk). The network is not recorded by lot 1: its curve stays
-    /// empty.
-    pub fn from_store(
-        store: &Store,
-        since: f64,
-        until: f64,
-        buckets: usize,
-        mem_total: u64,
-        idle: &[(f64, f64)],
-    ) -> Self {
-        let system = store
-            .system_curve(since, until, buckets)
-            .unwrap_or_default();
-        let cpu = system.iter().map(|&(t, c, _)| [t, c]).collect();
-        let memory = system
-            .iter()
-            .map(|&(t, _, m)| {
-                let pct = if mem_total > 0 {
-                    m * 100.0 / mem_total as f64
-                } else {
-                    0.0
-                };
-                [t, pct]
-            })
-            .collect();
-        let disk = store
-            .io_curve(since, until, buckets)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(t, v)| [t, v])
-            .collect();
-        Self {
-            range: (since, until),
-            curves: [cpu, memory, disk, Vec::new()],
-            idle: idle.to_vec(),
-        }
+    /// Reads the curves of `query`. CPU and memory come from the system samples, the disk from the
+    /// recorded programs (a lower bound of the whole disk). The network is not recorded by lot 1
+    /// and neither are the idle periods: its curve and the bands stay empty.
+    pub fn load(query: &CurveQuery, store: Option<&Store>) -> anyhow::Result<Self> {
+        let [cpu, memory] = query.system(store)?;
+        Ok(Self {
+            range: query.range,
+            curves: [cpu, memory, query.disk(store)?, Vec::new()],
+            idle: Vec::new(),
+        })
     }
 }
 
@@ -143,18 +121,14 @@ pub struct TimelineEnv<'a> {
     /// Whether the idle periods can be measured on this system (`user.idle` capability); when
     /// `Unavailable` no band is drawn and a note says why.
     pub idle_status: CapStatus,
-    /// Offset of the local time zone from UTC (see [`local_utc_offset_secs`]).
-    pub utc_offset_secs: i32,
+    /// The time zone the clock labels are in. Each instant is shown with the offset the zone had
+    /// then, so a window across a daylight saving change stays right.
+    pub zone: TimeZone,
     /// The present instant (Unix seconds), the origin of the relative axis.
     pub now: f64,
-    /// Application that weighed most over a period (`Store::top_app_in`). Called at most once
-    /// per pointer position, never while the pointer is away.
+    /// Application that weighed most over a period (`Store::top_app_in`). Not called again for a
+    /// pointer position once it answered, never while the pointer is away.
     pub top_app: &'a dyn Fn((f64, f64)) -> Option<AppUsage>,
-}
-
-/// Offset of the local time zone from UTC, in seconds.
-pub fn local_utc_offset_secs() -> i32 {
-    super::local_time::local_utc_offset_secs()
 }
 
 /// State kept between frames.
@@ -169,7 +143,7 @@ pub struct TimelineState {
     drag_from: Option<f64>,
     drag_to: Option<f64>,
     /// Application lookup of the last hovered position, with its key (see [`lookup_key`]).
-    hover_cache: Option<((i64, i64), Option<AppUsage>)>,
+    hover_cache: Option<((i64, i64), AppUsage)>,
 }
 
 /// What a frame of the timeline did, for callers and tests.
@@ -180,10 +154,20 @@ pub struct TimelineOutput {
 }
 
 /// Label of an axis tick. Simple mode: the wall-clock time (`22:15`, with seconds when the ticks
-/// are closer than a minute). Advanced mode: the time relative to `now` (`-5 min`, `-30 s`).
-pub fn axis_label(simple: bool, ts: f64, now: f64, utc_offset_secs: i32, step_secs: f64) -> String {
+/// are closer than a minute, with the day when they are half a day apart or more). Advanced mode:
+/// the time relative to `now` (`-5 min`, `-30 s`).
+pub fn axis_label(simple: bool, ts: f64, now: f64, zone: &TimeZone, step_secs: f64) -> String {
     if simple {
-        clock(ts, utc_offset_secs, step_secs < 60.0)
+        let pattern = if step_secs < 60.0 {
+            "%H:%M:%S"
+        } else if step_secs < 43_200.0 {
+            "%H:%M"
+        } else if step_secs < 86_400.0 {
+            "%d/%m %H:%M"
+        } else {
+            "%d/%m"
+        };
+        format_in(ts, zone, pattern)
     } else if step_secs < 60.0 {
         fmt_seconds_axis(ts - now)
     } else {
@@ -191,49 +175,94 @@ pub fn axis_label(simple: bool, ts: f64, now: f64, utc_offset_secs: i32, step_se
     }
 }
 
-/// Wall-clock time of `ts` in the zone `utc_offset_secs` east of UTC.
-fn clock(ts: f64, utc_offset_secs: i32, with_seconds: bool) -> String {
-    let local = ts.floor() as i64 + i64::from(utc_offset_secs);
-    jiff::Timestamp::from_second(local)
-        .map(|t| {
-            t.strftime(if with_seconds { "%H:%M:%S" } else { "%H:%M" })
-                .to_string()
-        })
-        .unwrap_or_default()
+/// An instant of a view of `span` seconds: the time, with the day when the view is longer than
+/// one day.
+fn instant(ts: f64, zone: &TimeZone, span: f64) -> String {
+    let pattern = if span > 86_400.0 {
+        "%d/%m %H:%M"
+    } else {
+        "%H:%M:%S"
+    };
+    format_in(ts, zone, pattern)
 }
 
 /// Distance between two ticks for a view of `span` seconds: about five ticks.
 fn tick_step(span: f64) -> f64 {
-    const STEPS: [f64; 13] = [
-        10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 21_600.0, 43_200.0,
-        86_400.0,
+    const DAY: f64 = 86_400.0;
+    const STEPS: [f64; 17] = [
+        10.0,
+        30.0,
+        60.0,
+        120.0,
+        300.0,
+        600.0,
+        900.0,
+        1800.0,
+        3600.0,
+        7200.0,
+        21_600.0,
+        43_200.0,
+        DAY,
+        3.0 * DAY,
+        7.0 * DAY,
+        30.0 * DAY,
+        90.0 * DAY,
     ];
     STEPS
         .into_iter()
         .find(|s| *s >= span / 5.0)
-        .unwrap_or(86_400.0)
+        .unwrap_or(90.0 * DAY)
 }
 
-/// Instants of the ticks of the view `[from, to]`: on round wall-clock times in simple mode, on
-/// round distances before `now` in advanced mode.
-fn ticks(from: f64, to: f64, now: f64, simple: bool, utc_offset_secs: i32) -> (Vec<f64>, f64) {
+/// Instants of the ticks of the view `[from, to]`: on round wall-clock times of `zone` in simple
+/// mode, on round distances before `now` in advanced mode.
+pub fn ticks(from: f64, to: f64, now: f64, simple: bool, zone: &TimeZone) -> (Vec<f64>, f64) {
     let step = tick_step(to - from);
-    let mut first = if simple {
-        let off = f64::from(utc_offset_secs);
-        ((from + off) / step).ceil() * step - off
-    } else {
-        now - ((now - from) / step).floor() * step
-    };
-    if first < from {
-        first += step;
+    if simple {
+        return (wall_clock_ticks(from, to, step, zone), step);
+    }
+    let mut t = now - ((now - from) / step).floor() * step;
+    if t < from {
+        t += step;
     }
     let mut out = Vec::new();
-    let mut t = first;
     while t <= to && out.len() < 64 {
         out.push(t);
         t += step;
     }
     (out, step)
+}
+
+/// The instants of `[from, to]` at which the clock of `zone` reads a multiple of `step` seconds
+/// since midnight of 1 January 1970, so a day tick is a local midnight whatever the offset was
+/// then. A reading that does not exist (the hour skipped in spring) falls on the instant just
+/// after it.
+fn wall_clock_ticks(from: f64, to: f64, step: f64, zone: &TimeZone) -> Vec<f64> {
+    let offset_at = |ts: f64| {
+        Timestamp::from_second(ts.floor() as i64).map_or(0, |t| zone.to_offset(t).seconds())
+    };
+    let instant_of = |wall: f64| -> Option<f64> {
+        let clock = Timestamp::from_second(wall as i64)
+            .ok()?
+            .to_zoned_datetime(TimeZone::UTC)
+            .datetime();
+        let at = zone.to_zoned_datetime(clock).ok()?;
+        Some(at.timestamp().as_second() as f64)
+    };
+    let mut out: Vec<f64> = Vec::new();
+    let mut n = ((from + f64::from(offset_at(from))) / step).ceil();
+    // Bounded: a view holds a few ticks, and a fold repeats an hour at most once.
+    for _ in 0..256 {
+        let Some(t) = instant_of(n * step) else { break };
+        if t > to || out.len() >= 64 {
+            break;
+        }
+        if t >= from && out.last().is_none_or(|last| t > *last) {
+            out.push(t);
+        }
+        n += 1.0;
+    }
+    out
 }
 
 pub(super) fn stroke_line(painter: &egui::Painter, points: &[Pos2], style: SeriesStyle) {
@@ -292,11 +321,22 @@ fn lookup_key(ts: f64, radius: f64) -> (i64, i64) {
     ((ts / radius).round() as i64, radius.round() as i64)
 }
 
-/// Value of the curve at the point nearest to `ts`.
-fn nearest_value(points: &[[f64; 2]], ts: f64) -> Option<f64> {
-    points
-        .iter()
-        .min_by(|a, b| (a[0] - ts).abs().total_cmp(&(b[0] - ts).abs()))
+/// Value of the curve nearest to `ts`, if anything was measured there: none in a hole of the
+/// recording, nor further than `beyond` seconds from an end of the curve.
+fn value_at(points: &[[f64; 2]], ts: f64, beyond: f64) -> Option<f64> {
+    let next = points.partition_point(|p| p[0] < ts);
+    let around = [next.checked_sub(1), Some(next)].map(|i| points.get(i?));
+    let reach = if around.iter().all(Option::is_some) {
+        f64::INFINITY
+    } else {
+        beyond
+    };
+    let distance = |p: &[f64; 2]| (p[0] - ts).abs();
+    around
+        .into_iter()
+        .flatten()
+        .filter(|p| !p[1].is_nan() && distance(p) <= reach)
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
         .map(|p| p[1])
 }
 
@@ -309,6 +349,8 @@ pub fn show(
 ) -> TimelineOutput {
     let t = theme::current(ui.ctx());
     let idle_available = env.idle_status != CapStatus::Unavailable;
+    let (from, to) = visible_range(state.zoom, data.range);
+    let time = |ts: f64| instant(ts, &env.zone, to - from);
 
     ui.horizontal(|ui| {
         if state.zoom.is_some()
@@ -322,19 +364,11 @@ pub fn show(
         {
             state.zoom = None;
         }
-        let with_seconds = true;
         if let Some(ts) = state.selected {
-            ui.label(tr!(
-                "timeline.selected_instant",
-                time = clock(ts, env.utc_offset_secs, with_seconds)
-            ));
+            ui.label(tr!("timeline.selected_instant", time = time(ts)));
         }
         if let Some((a, b)) = state.selected_range {
-            ui.label(tr!(
-                "timeline.selected_range",
-                from = clock(a, env.utc_offset_secs, with_seconds),
-                to = clock(b, env.utc_offset_secs, with_seconds)
-            ));
+            ui.label(tr!("timeline.selected_range", from = time(a), to = time(b)));
         }
         let note = if idle_available {
             tr!("timeline.idle_legend")
@@ -431,8 +465,9 @@ pub fn show(
 
         // Curve.
         let points = &data.curves[metric.index()];
-        let in_view: Vec<&[f64; 2]> = points
+        let in_view: Vec<[f64; 2]> = points
             .iter()
+            .copied()
             .filter(|p| p[0] >= from - span && p[0] <= to + span)
             .collect();
         let style = theme::series_style(&t, metric.series());
@@ -440,7 +475,8 @@ pub fn show(
             .fixed_max()
             .unwrap_or_else(|| in_view.iter().map(|p| p[1]).fold(0.0, f64::max) * 1.1)
             .max(1.0);
-        if in_view.is_empty() {
+        let no_data = segments(&in_view).next().is_none();
+        if no_data {
             clipped.text(
                 plot.center(),
                 Align2::CENTER_CENTER,
@@ -449,14 +485,16 @@ pub fn show(
                 t.text_muted,
             );
         } else {
-            let line: Vec<Pos2> = in_view
-                .iter()
-                .map(|p| {
-                    let frac = (p[1] / y_max).clamp(0.0, 1.0) as f32;
-                    pos2(to_x(p[0]), plot.max.y - frac * plot.height())
-                })
-                .collect();
-            stroke_line(&clipped, &line, style);
+            for part in segments(&in_view) {
+                let line: Vec<Pos2> = part
+                    .iter()
+                    .map(|p| {
+                        let frac = (p[1] / y_max).clamp(0.0, 1.0) as f32;
+                        pos2(to_x(p[0]), plot.max.y - frac * plot.height())
+                    })
+                    .collect();
+                stroke_line(&clipped, &line, style);
+            }
         }
 
         // Legend: a sample of the line style (the style carries the identity, not only the
@@ -475,7 +513,7 @@ pub fn show(
             font.clone(),
             t.text,
         );
-        if !in_view.is_empty() {
+        if !no_data {
             clipped.text(
                 pos2(panel.max.x - 6.0, sample_y),
                 Align2::RIGHT_CENTER,
@@ -511,15 +549,17 @@ pub fn show(
         let key = lookup_key(ts, radius);
         if state.hover_cache.as_ref().map(|(k, _)| *k) != Some(key) {
             let center = key.0 as f64 * radius;
-            state.hover_cache = Some((key, (env.top_app)((center - radius, center + radius))));
+            let app = (env.top_app)((center - radius, center + radius));
+            state.hover_cache = app.map(|app| (key, app));
         }
-        let app = state.hover_cache.as_ref().and_then(|(_, a)| a.as_ref());
+        let app = state.hover_cache.as_ref().map(|(_, app)| app);
         let panel_index = (((pos.y - rect.min.y) / (PANEL_HEIGHT + PANEL_GAP)) as usize)
             .min(Metric::ALL.len() - 1);
         let metric = Metric::ALL[panel_index];
         Tooltip::for_widget(&response).at_pointer().show(|ui| {
-            ui.label(clock(ts, env.utc_offset_secs, true));
-            if let Some(v) = nearest_value(&data.curves[metric.index()], ts) {
+            ui.label(time(ts));
+            let beyond = (span / 100.0).max(MIN_LOOKUP_RADIUS_SECS);
+            if let Some(v) = value_at(&data.curves[metric.index()], ts, beyond) {
                 ui.label(tr!(
                     "timeline.tooltip.value",
                     metric = metric.label(),
@@ -540,21 +580,15 @@ pub fn show(
 
     // Time axis: labels are widgets, so that screen readers and tests can read them.
     let (axis, _) = ui.allocate_exact_size(vec2(width, AXIS_HEIGHT), Sense::hover());
-    let (tick_list, step) = ticks(from, to, env.now, env.simple, env.utc_offset_secs);
+    let (tick_list, step) = ticks(from, to, env.now, env.simple, &env.zone);
     for ts in tick_list {
-        let x = to_x(ts).clamp(axis.min.x + 32.0, axis.max.x - 32.0);
+        let x = to_x(ts).clamp(axis.min.x + 42.0, axis.max.x - 42.0);
         ui.put(
-            Rect::from_center_size(pos2(x, axis.center().y), vec2(64.0, AXIS_HEIGHT)),
+            Rect::from_center_size(pos2(x, axis.center().y), vec2(84.0, AXIS_HEIGHT)),
             egui::Label::new(
-                RichText::new(axis_label(
-                    env.simple,
-                    ts,
-                    env.now,
-                    env.utc_offset_secs,
-                    step,
-                ))
-                .size(theme::MIN_TEXT_SIZE)
-                .color(t.text_muted),
+                RichText::new(axis_label(env.simple, ts, env.now, &env.zone, step))
+                    .size(theme::MIN_TEXT_SIZE)
+                    .color(t.text_muted),
             ),
         );
     }

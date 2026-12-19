@@ -14,6 +14,7 @@ mod history_view;
 pub mod icons;
 pub mod live;
 pub mod local_time;
+pub mod period;
 pub mod problems_view;
 pub mod process_table;
 mod process_view;
@@ -242,6 +243,8 @@ pub struct App {
     /// Priorities of the rows shown, read on demand and kept a few seconds.
     pub priority_cache: PriorityCache,
     pub status: Option<(String, bool, Instant)>,
+    /// The displayed period, common to the simple mode, the Processes tab and the History tab.
+    pub period: period::PeriodUi,
     // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
@@ -375,9 +378,11 @@ impl App {
         app.ai.force_key_present(false);
         app.diagnostic.view.isolate();
         // The clock labels of the timeline do not depend on the machine's time zone.
-        app.simple.utc_offset_secs = 0;
+        app.simple.zone = jiff::tz::TimeZone::UTC;
         // Identities are looked up inline: the first frame does not depend on a worker thread.
         app.simple.identity_lookup_inline = true;
+        // So is the history.
+        app.period.read_inline = true;
         app.collector_start.inline = true;
         app
     }
@@ -420,6 +425,7 @@ impl App {
             // Tests never look at the real processes; `App::new` installs the system provider.
             priority_cache: PriorityCache::new(Box::new(NoPriority)),
             status: None,
+            period: period::PeriodUi::default(),
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
             // Tests never read the machine; `App::new` installs the system reader.
@@ -462,16 +468,19 @@ impl App {
         }
     }
 
-    /// Writes the remembered table state to `storage`.
+    /// Writes the remembered table state and period to `storage`.
     pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
         self.table_state().save(storage);
         self.settings_ui.save(storage);
         self.simple.sort.save(storage);
+        self.period.save(storage);
     }
 
-    /// Restores the remembered table state from `storage` (defaults when missing or damaged).
+    /// Restores the remembered table state and period from `storage` (defaults when missing or
+    /// damaged).
     pub fn restore_state(&mut self, storage: &dyn eframe::Storage) {
         self.settings_ui.restore(storage);
+        self.period.restore(storage);
         let state = columns::TableState::load(storage);
         self.columns = state.columns;
         (self.sort, self.sort_desc) = state.sort;

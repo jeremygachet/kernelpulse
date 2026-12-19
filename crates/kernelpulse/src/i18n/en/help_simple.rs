@@ -125,7 +125,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.timeline.body",
-        "The timeline shows the last hour: processor, memory, disk and network. Click to pick a moment, drag to pick a period, double-click to go back to the whole hour. Hatched bands show when you were away.\n\nThe collector fills it: a small background program that keeps recording even when the window is closed. If the timeline is empty, the collector is probably not running, and the screen tells you how to start it.",
+        "The timeline shows the period chosen in the list above it (one hour at first): processor, memory, disk and network. Click to pick a moment, drag to pick a period, double-click to go back to the whole period. The strip next to the list shows more of the history: drag its frame to move the period, or the edges of the frame to resize it. Hatched bands show when you were away.\n\nThe collector fills it: a small background program that keeps recording even when the window is closed. If the timeline is empty, the collector is probably not running, and the screen tells you how to start it.",
     ),
     ("help_simple.timeline.title", "The timeline"),
 ];

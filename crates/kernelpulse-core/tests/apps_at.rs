@@ -4,6 +4,7 @@
 use kernelpulse_core::config::Os;
 use kernelpulse_core::diag::CapStatus;
 use kernelpulse_core::diag::activity::{IDLE_THRESHOLD_SECS, IdleTracker, idle_capability};
+use kernelpulse_core::history::curve::Measure;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 
@@ -89,13 +90,15 @@ fn top_app_in_range_is_highest_cpu() {
 }
 
 #[test]
-fn io_curve_adds_reads_and_writes_of_every_program() {
+fn disk_curve_adds_reads_and_writes_of_every_program() {
     let (_dir, store) = fixture();
-    let curve = store.io_curve(900.0, 1100.0, 10).expect("io_curve");
+    let curve = store
+        .curve(Measure::Disk, (900.0, 1100.0), 10, &[], &[])
+        .expect("disk curve");
     assert!(!curve.is_empty());
     // 1000 + 500 + 200 + 100 = 1800 bytes/s at both instants.
-    for (_, bps) in &curve {
-        assert!((bps - 1800.0).abs() < 1e-6, "got {bps}");
+    for p in &curve {
+        assert!((p.values[0] - 1800.0).abs() < 1e-6, "got {p:?}");
     }
 }
 

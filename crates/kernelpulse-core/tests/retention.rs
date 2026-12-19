@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 
+use kernelpulse_core::history::curve::Measure;
 use kernelpulse_core::history::purge::DirectMaintenance;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::MaintenanceRunner;
@@ -557,9 +558,11 @@ fn system_curve_uses_minute_level_after_rollup() {
     store.rollup(NOW, &RetentionPolicy::default()).unwrap();
     assert_eq!(count(&c, "system_samples"), 0, "raw level is gone");
     assert_eq!(count(&c, "system_minute"), 120);
-    let curve = store.system_curve(NOW - 7.0 * DAY, NOW, 168).unwrap();
+    let curve = store
+        .curve(Measure::System, (NOW - 7.0 * DAY, NOW), 168, &[], &[])
+        .unwrap();
     assert!(!curve.is_empty(), "the 7-day curve reads the minute level");
-    let mean = curve.iter().map(|p| p.1).sum::<f64>() / curve.len() as f64;
+    let mean = curve.iter().map(|p| p.values[0]).sum::<f64>() / curve.len() as f64;
     assert!((mean - 30.0).abs() < 1e-6, "mean cpu {mean}");
 }
 
@@ -579,7 +582,7 @@ fn queries_read_every_level_and_agree() {
     store.rollup(NOW, &RetentionPolicy::default()).unwrap();
     assert_eq!(count(&c, "process_samples"), 10);
     assert_eq!(count(&c, "process_minute"), 1);
-    let top = store.top_consumers(NOW - 7.0 * DAY, 10).unwrap();
+    let top = store.top_consumers((NOW - 7.0 * DAY, NOW), 10).unwrap();
     assert_eq!(top.len(), 1);
     assert_eq!(top[0].name, "svc");
     assert_eq!(top[0].samples, 70);
@@ -899,12 +902,12 @@ fn store_opens_in_non_ascii_dir() {
     store
         .record_events(&[event(5.0, "tool --port 80")])
         .unwrap();
-    assert_eq!(store.recent_events(0.0, 10).unwrap().len(), 1);
+    assert_eq!(store.recent_events((0.0, f64::MAX), 10).unwrap().len(), 1);
     drop(store);
     assert_eq!(
         Store::open_read_only(&path)
             .unwrap()
-            .recent_events(0.0, 10)
+            .recent_events((0.0, f64::MAX), 10)
             .unwrap()
             .len(),
         1

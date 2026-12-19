@@ -13,12 +13,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
-use rusqlite::{Connection, ErrorCode, OpenFlags, params, params_from_iter};
+use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
-use super::buffer::PendingRow;
 use super::schema;
 use crate::analyzer::Anomaly;
-use crate::ipc::{MAX_PENDING_ROWS, MaintenanceReport};
+use crate::ipc::MaintenanceReport;
 use crate::model::{ProcEvent, Snapshot};
 use crate::platform::fs_perms::{is_writable_by_others, restrict_to_owner};
 use crate::redact::redact_for_storage;
@@ -36,19 +35,6 @@ const META_LAST_MAINTENANCE: &str = "last_maintenance_ts";
 /// Free pages (4 MiB) the periodic maintenance keeps for the next inserts, or a tenth of the
 /// file when that is more (see [`Store::periodic_maintenance`]).
 const FREE_PAGES_KEPT: u32 = 1_024;
-
-/// CPU / memory curve of a program: `?1` start of the period, `?2` bucket width, `?3` name.
-const PROGRAM_CURVE_SQL: &str = "WITH u(ts, cpu, mem, w) AS (
-         SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
-         WHERE ts >= ?1 AND name = ?3 GROUP BY ts
-         UNION ALL
-         SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
-         UNION ALL
-         SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
-     )
-     SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
-            SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
-     FROM u GROUP BY b ORDER BY b";
 
 /// Reports the free disk space (bytes) where a path lives, `None` when unknown.
 type FreeSpaceProbe<'a> = dyn Fn(&Path) -> Option<u64> + 'a;
@@ -531,31 +517,32 @@ impl Store {
         Ok(pages.max(0) as u64 + wal)
     }
 
-    /// Biggest consumers of the period, by program. Reads every tier that covers the period
+    /// Biggest consumers of the period `range`, by program. Reads every tier that covers the period
     /// (raw samples, minute and hour roll-ups), each weighted by the number of samples it
     /// stands for.
-    pub fn top_consumers(&self, since: f64, limit: usize) -> Result<Vec<TopConsumer>> {
+    pub fn top_consumers(&self, range: (f64, f64), limit: usize) -> Result<Vec<TopConsumer>> {
         let mut stmt = self.conn.prepare(
             "WITH raw AS (
                  SELECT ts, name, SUM(cpu) AS cpu, SUM(mem) AS mem, COUNT(*) AS inst
-                 FROM process_samples WHERE ts >= ?1 GROUP BY ts, name
+                 FROM process_samples WHERE ts >= ?1 AND ts <= ?3 GROUP BY ts, name
              ), u(name, avg_cpu, max_cpu, avg_mem, max_mem, w, inst) AS (
                  SELECT name, cpu, cpu, mem, mem, 1, inst FROM raw
                  UNION ALL
                  SELECT name, avg_cpu, max_cpu, avg_mem, max_mem, n, instances
-                 FROM process_minute WHERE ts >= ?1
+                 FROM process_minute WHERE ts >= ?1 AND ts <= ?3
                  UNION ALL
                  SELECT name, avg_cpu, max_cpu, avg_mem, max_mem, n, instances
-                 FROM process_hour WHERE ts >= ?1
+                 FROM process_hour WHERE ts >= ?1 AND ts <= ?3
              ), pids AS (
-                 SELECT name, COUNT(DISTINCT pid) AS n FROM process_samples WHERE ts >= ?1 GROUP BY name
+                 SELECT name, COUNT(DISTINCT pid) AS n FROM process_samples
+                 WHERE ts >= ?1 AND ts <= ?3 GROUP BY name
              )
              SELECT u.name, SUM(avg_cpu * w) / SUM(w), MAX(max_cpu), SUM(avg_mem * w) / SUM(w),
                     MAX(max_mem), SUM(w), MAX(MAX(inst), COALESCE(pids.n, 0))
              FROM u LEFT JOIN pids ON pids.name = u.name
              GROUP BY u.name ORDER BY SUM(avg_cpu * w) DESC LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![since, limit as i64], |r| {
+        let rows = stmt.query_map(params![range.0, limit as i64, range.1], |r| {
             Ok(TopConsumer {
                 name: r.get(0)?,
                 avg_cpu: r.get(1)?,
@@ -569,171 +556,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// System curve downsampled to `buckets` points: (ts, mean cpu, mean memory). Reads the raw
-    /// samples and the minute and hour roll-ups that cover the period (the tiers never overlap),
-    /// each weighted by the number of samples it stands for.
-    pub fn system_curve(
-        &self,
-        since: f64,
-        until: f64,
-        buckets: usize,
-    ) -> Result<Vec<(f64, f64, f64)>> {
-        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
+    /// The last starts and stops of the period `range`, newest first.
+    pub fn recent_events(&self, range: (f64, f64), limit: usize) -> Result<Vec<StoredEvent>> {
         let mut stmt = self.conn.prepare(
-            "WITH u(ts, cpu, mem, w) AS (
-                 SELECT ts, cpu, mem_used, 1 FROM system_samples WHERE ts >= ?1 AND ts <= ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_minute WHERE ts >= ?1 AND ts <= ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_hour WHERE ts >= ?1 AND ts <= ?3
-             )
-             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
-                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
-             FROM u GROUP BY b ORDER BY b",
+            "SELECT ts, pid, name, kind, lifetime FROM process_events WHERE ts >= ?1 AND ts <= ?3
+             ORDER BY ts DESC LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![since, width, until], |r| {
-            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// CPU / memory curve of a program (by name) over the period, from every tier that covers it.
-    pub fn program_curve(
-        &self,
-        name: &str,
-        since: f64,
-        buckets: usize,
-    ) -> Result<Vec<(f64, f64, f64)>> {
-        let until = crate::model::now_ts();
-        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let mut stmt = self.conn.prepare(PROGRAM_CURVE_SQL)?;
-        let rows = stmt.query_map(params![since, width, name], |r| {
-            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// [`Store::system_curve`] extended with the rows still waiting in the collector's write
-    /// buffer: they are one more source of the weighted mean (weight 1, like a raw sample),
-    /// except those whose timestamp is already in `system_samples` (written between the moment
-    /// they were received and this read), which are counted once, from the database. Rows that
-    /// are not system rows are ignored. Reads only.
-    pub fn system_curve_with_pending(
-        &self,
-        since: f64,
-        until: f64,
-        buckets: usize,
-        pending: &[PendingRow],
-    ) -> Result<Vec<(f64, f64, f64)>> {
-        let points = newest(
-            pending
-                .iter()
-                .filter_map(|row| match row {
-                    PendingRow::System(s) => {
-                        Some((s.ts, f64::from(s.cpu_total), s.mem_used as f64))
-                    }
-                    _ => None,
-                })
-                .collect(),
-        );
-        if points.is_empty() {
-            return self.system_curve(since, until, buckets);
-        }
-        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let sql = format!(
-            "WITH p(ts, cpu, mem) AS ({}),
-             u(ts, cpu, mem, w) AS (
-                 SELECT ts, cpu, mem_used, 1 FROM system_samples WHERE ts >= ?1 AND ts <= ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_minute WHERE ts >= ?1 AND ts <= ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem_used, n FROM system_hour WHERE ts >= ?1 AND ts <= ?3
-                 UNION ALL
-                 SELECT ts, cpu, mem, 1 FROM p WHERE ts >= ?1 AND ts <= ?3
-                     AND NOT EXISTS (SELECT 1 FROM system_samples s WHERE s.ts = p.ts)
-             )
-             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
-                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
-             FROM u GROUP BY b ORDER BY b",
-            values_clause(points.len(), 4)
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let values = [since, width, until]
-            .into_iter()
-            .chain(points.iter().flat_map(|&(t, c, m)| [t, c, m]));
-        let rows = stmt.query_map(params_from_iter(values), |r| {
-            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// [`Store::program_curve`] extended with the per-process windows still waiting in the
-    /// collector's write buffer (the instances of the program added, as in the database), except
-    /// the windows whose timestamp is already in `process_samples`. Reads only.
-    pub fn program_curve_with_pending(
-        &self,
-        name: &str,
-        since: f64,
-        buckets: usize,
-        pending: &[PendingRow],
-    ) -> Result<Vec<(f64, f64, f64)>> {
-        let points = newest(
-            pending
-                .iter()
-                .filter_map(|row| match row {
-                    PendingRow::Processes { ts, rows } => {
-                        let mine = rows.iter().filter(|r| r.name == name);
-                        let (n, cpu, mem) = mine.fold((0, 0.0, 0.0), |(n, c, m), r| {
-                            (n + 1, c + f64::from(r.cpu), m + r.mem as f64)
-                        });
-                        (n > 0).then_some((*ts, cpu, mem))
-                    }
-                    _ => None,
-                })
-                .collect(),
-        );
-        if points.is_empty() {
-            return self.program_curve(name, since, buckets);
-        }
-        let until = crate::model::now_ts();
-        let width = ((until - since) / buckets.max(1) as f64).max(1.0);
-        let sql = format!(
-            "WITH p(ts, cpu, mem) AS ({}),
-             u(ts, cpu, mem, w) AS (
-                 SELECT ts, SUM(cpu), SUM(mem), 1 FROM process_samples
-                 WHERE ts >= ?1 AND name = ?3 GROUP BY ts
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem, n FROM process_minute WHERE ts >= ?1 AND name = ?3
-                 UNION ALL
-                 SELECT ts, avg_cpu, avg_mem, n FROM process_hour WHERE ts >= ?1 AND name = ?3
-                 UNION ALL
-                 SELECT ts, cpu, mem, 1 FROM p WHERE ts >= ?1
-                     AND NOT EXISTS (SELECT 1 FROM process_samples s WHERE s.ts = p.ts)
-             )
-             SELECT CAST((ts - ?1) / ?2 AS INTEGER) AS b, SUM(ts * w) / SUM(w),
-                    SUM(cpu * w) / SUM(w), SUM(mem * w) / SUM(w)
-             FROM u GROUP BY b ORDER BY b",
-            values_clause(points.len(), 4)
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mut values: Vec<rusqlite::types::Value> =
-            vec![since.into(), width.into(), name.to_string().into()];
-        values.extend(
-            points
-                .iter()
-                .flat_map(|&(t, c, m)| [t.into(), c.into(), m.into()]),
-        );
-        let rows = stmt.query_map(params_from_iter(values), |r| {
-            Ok((r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    pub fn recent_events(&self, since: f64, limit: usize) -> Result<Vec<StoredEvent>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT ts, pid, name, kind, lifetime FROM process_events WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![since, limit as i64], |r| {
+        let rows = stmt.query_map(params![range.0, limit as i64, range.1], |r| {
             Ok(StoredEvent {
                 ts: r.get(0)?,
                 pid: r.get(1)?,
@@ -762,11 +591,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn recent_anomalies(&self, since: f64, limit: usize) -> Result<Vec<StoredAnomaly>> {
+    /// The last anomalies of the period `range`, newest first.
+    pub fn recent_anomalies(&self, range: (f64, f64), limit: usize) -> Result<Vec<StoredAnomaly>> {
         let mut stmt = self.conn.prepare(
-            "SELECT ts, pid, name, kind, severity, message FROM anomalies WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
+            "SELECT ts, pid, name, kind, severity, message FROM anomalies WHERE ts >= ?1 AND ts <= ?3
+             ORDER BY ts DESC LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![since, limit as i64], |r| {
+        let rows = stmt.query_map(params![range.0, limit as i64, range.1], |r| {
             Ok(StoredAnomaly {
                 ts: r.get(0)?,
                 pid: r.get(1)?,
@@ -840,27 +671,6 @@ impl Store {
             |r| r.get(0),
         )?)
     }
-}
-
-/// The newest [`MAX_PENDING_ROWS`] points at most (the most a collector sends at once): the
-/// number of bound parameters of a curve query stays far below SQLite's limit.
-fn newest(mut points: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
-    let excess = points.len().saturating_sub(MAX_PENDING_ROWS);
-    points.drain(..excess);
-    points
-}
-
-/// `VALUES (?first, ?first+1, ?first+2), ...` for `n` rows of three values.
-fn values_clause(n: usize, first: usize) -> String {
-    let mut sql = String::from("VALUES ");
-    for i in 0..n {
-        let p = first + 3 * i;
-        if i > 0 {
-            sql.push_str(", ");
-        }
-        sql.push_str(&format!("(?{}, ?{}, ?{})", p, p + 1, p + 2));
-    }
-    sql
 }
 
 /// Separate write paths of the collector (added by T04).
@@ -939,15 +749,12 @@ mod tests {
             };
             store.record_snapshot(&snap, 1).unwrap();
         }
-        let top = store.top_consumers(0.0, 10).unwrap();
+        let top = store.top_consumers((0.0, 10.0), 10).unwrap();
         assert_eq!(top[0].name, "busy");
         assert!((top[0].avg_cpu - 80.0).abs() < 1e-6);
         // "idle" is in neither the top CPU nor the top memory (top_n = 1).
         assert!(top.iter().all(|t| t.name != "idle"));
         assert!(top.iter().any(|t| t.name == "fat"));
-
-        let curve = store.system_curve(0.0, 10.0, 5).unwrap();
-        assert!(!curve.is_empty() && curve.len() <= 6);
 
         // Every tier of both families keeps one day at most: everything is past it.
         let one_day = Tiers {
@@ -1002,7 +809,7 @@ mod tests {
                 .unwrap();
         }
         let mut ro = Store::open_read_only(&path).unwrap();
-        assert_eq!(ro.recent_events(0.0, 10).unwrap().len(), 1);
+        assert_eq!(ro.recent_events((0.0, f64::MAX), 10).unwrap().len(), 1);
         assert!(ro.purge(1e12, &RetentionPolicy::default()).is_err());
         assert!(Store::open_read_only(&dir.path().join("missing.sqlite3")).is_err());
     }
@@ -1063,37 +870,6 @@ mod tests {
         }
     }
 
-    /// Plan of `sql` with three parameters bound, one line per step.
-    fn query_plan(store: &Store, sql: &str) -> Vec<String> {
-        let mut stmt = store
-            .conn
-            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-            .unwrap();
-        stmt.query_map(params![0.0, 60.0, "firefox"], |r| r.get::<_, String>(3))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
-    }
-
-    /// W7: the per-program curve reads the raw samples of the period through the time index,
-    /// the only index of `process_samples` (schema v3): never a full scan of the table.
-    #[test]
-    fn per_process_curve_query_uses_an_index() {
-        let store = Store::open_in_memory().unwrap();
-        let plan = query_plan(&store, PROGRAM_CURVE_SQL);
-        let raw: Vec<&String> = plan
-            .iter()
-            .filter(|l| l.contains("process_samples"))
-            .collect();
-        assert!(!raw.is_empty(), "{plan:?}");
-        for line in raw {
-            assert!(
-                line.starts_with("SEARCH process_samples USING INDEX idx_proc_ts (ts>?)"),
-                "the raw tier must be searched by time, plan: {plan:?}"
-            );
-        }
-    }
-
     /// N6: the grouped history has one line per (name, kind); the counts add up to the rows.
     #[test]
     fn grouped_query_matches_the_row_counts() {
@@ -1109,7 +885,7 @@ mod tests {
                 stored_anomaly("old", AnomalyKind::MemoryHog, Severity::Warning, 10.0),
             ])
             .unwrap();
-        let rows = store.recent_anomalies(500.0, 100).unwrap();
+        let rows = store.recent_anomalies((500.0, 2000.0), 100).unwrap();
         let groups = store.recent_anomalies_grouped(500.0, 100).unwrap();
         assert_eq!(groups.len(), 3, "{groups:?}");
         assert_eq!(
