@@ -30,6 +30,7 @@ use crate::ipc::{
     LiveState, MAX_PENDING_BYTES, MAX_PENDING_ROWS, MaintenanceReport, PROTO_VERSION, Request,
     Response, WriteControl,
 };
+use crate::jobs::{JobAction, JobInfo};
 use crate::model::ProcEvent;
 use crate::redact::redact_for_storage;
 
@@ -124,6 +125,15 @@ pub trait PendingSource: WriteControl {
     fn visit_rows(&self, visit: &mut dyn FnMut(&PendingRow) -> bool);
 }
 
+/// The background tasks of the collector, as the server sees them. Both calls are short: the
+/// tasks run on the collector loop, which never holds this list while it works.
+pub trait JobsAccess: Send + Sync {
+    /// Every task, the finished ones included while they are kept.
+    fn list(&self) -> Vec<JobInfo>;
+    /// Suspends, resumes or cancels one task. An error says why not (no such task, already over).
+    fn control(&self, id: u64, action: JobAction) -> Result<(), String>;
+}
+
 /// Everything the server shares with the collector, plus its own knobs.
 pub struct ServerConfig {
     pub live: Arc<RwLock<LiveState>>,
@@ -141,6 +151,8 @@ pub struct ServerConfig {
     pub write_timeout: Duration,
     /// The write buffer of the collector (`Pending`, `FlushNow`); `None` answers an error.
     pub write_buffer: Option<Arc<dyn PendingSource>>,
+    /// The background tasks (`Jobs`, `JobControl`); `None` answers no task and an error.
+    pub jobs: Option<Arc<dyn JobsAccess>>,
 }
 
 impl ServerConfig {
@@ -161,6 +173,7 @@ impl ServerConfig {
             reload_settings: Arc::new(Settings::load),
             write_timeout: Duration::from_secs(2),
             write_buffer: None,
+            jobs: None,
         }
     }
 }
@@ -645,12 +658,21 @@ fn handle(
             };
             write_frame(stream, &response)
         }
-        // The tasks have no host yet: none exists, none can be driven.
-        Request::Jobs => write_frame(stream, &Response::Jobs(Vec::new())),
-        Request::JobControl { .. } => write_frame(
-            stream,
-            &Response::Error("the background tasks are not available yet".into()),
-        ),
+        Request::Jobs => {
+            let list = config.jobs.as_ref().map(|jobs| jobs.list());
+            write_frame(stream, &Response::Jobs(list.unwrap_or_default()))
+        }
+        Request::JobControl { id, action } => {
+            let response = match &config.jobs {
+                // The answer is the list as it is after the action.
+                Some(jobs) => match jobs.control(id, action) {
+                    Ok(()) => Response::Jobs(jobs.list()),
+                    Err(reason) => Response::Error(reason),
+                },
+                None => Response::Error("the background tasks are not available".into()),
+            };
+            write_frame(stream, &response)
+        }
     }
 }
 

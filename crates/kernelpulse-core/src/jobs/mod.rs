@@ -1,10 +1,22 @@
 //! Types of the background tasks: what runs, when it may start, under which conditions, and
 //! where it stands. A task is made of short steps with a resume point, so that it can be
 //! suspended, resumed, cancelled or put off; the state machine and the host that run it are the
-//! business of the collector. These types travel between the collector and the interface
+//! business of the collector (`machine` is the pure state machine, `store` the file `jobs.json`,
+//! `work` what a task runs, `host` the list shared with the interface and the runner of the
+//! collector loop). These types travel between the collector and the interface
 //! (`ipc::Request::Jobs`) and are stored in `jobs.json`.
 
 use serde::{Deserialize, Serialize};
+
+pub mod host;
+pub mod machine;
+pub mod store;
+pub mod work;
+
+pub use host::{JOB_STEP_BUDGET, JobHost, JobRunner};
+pub use machine::{Environment, Event, Rules, next};
+pub use store::{JobRecord, JobStore};
+pub use work::{JobWork, StepOutcome, WorkFactory, WorkRegistry};
 
 /// What a task runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
