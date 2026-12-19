@@ -336,9 +336,16 @@ fn kill_buttons<'a>(
         .collect()
 }
 
+/// Makes the window tall enough for the whole list.
+fn show_every_row(harness: &mut Harness<'static, App>) {
+    harness.set_size(eframe::egui::vec2(1440.0, 1000.0));
+    harness.run();
+}
+
 #[test]
 fn every_row_has_a_kill_button() {
-    let harness = run(app_with(Lang::En, ThemePref::Dark));
+    let mut harness = run(app_with(Lang::En, ThemePref::Dark));
+    show_every_row(&mut harness);
     let expected = rows().len();
     assert!(expected >= 8);
     assert_eq!(
@@ -354,6 +361,7 @@ fn kill_button_is_destructive_with_icon_and_word() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut harness = run(app_with(Lang::En, ThemePref::Dark));
+    show_every_row(&mut harness);
     // The icon and the word, never the colour alone.
     let text = kill_button_text();
     assert!(text.contains(kernelpulse::ui::icons::SKULL), "icon: {text}");

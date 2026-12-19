@@ -2,10 +2,15 @@
 //! applications (one row per application), the card of the selected one, and the feed of the
 //! alerts in plain language.
 
+mod access_icons;
 pub mod alerts_feed;
 pub mod app_card;
 pub mod app_list;
+mod events_window;
 pub mod file_details;
+pub mod list_layout;
+mod preview;
+pub mod row_menu;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,16 +30,19 @@ use super::{App, PendingAction, Tab};
 use crate::tr;
 use alerts_feed::{AlertItem, FeedAction};
 use app_card::{CardAction, CardFacts, CardMeasures};
-use app_list::{AppRow, ROW_HEIGHT, build_rows};
+use app_list::{AppRow, ListSort, ROW_HEIGHT, build_rows, signature_rank, sort_rows};
+use events_window::EventsWindow;
 use file_details::{FileCache, FileInfoProvider, FileState, NoFiles};
-use kernelpulse_core::actions::{Action, Scope};
+use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
 use kernelpulse_core::diag::activity::idle_capability;
+use kernelpulse_core::history::History;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::identity::{self, AppIdentity, Signature};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::Snapshot;
+use row_menu::RowAction;
 
 /// The command that makes the collector start with the user's session. The interface shows it
 /// and copies it; it never runs it (the only program the interface starts is the collector, see
@@ -49,6 +57,8 @@ const TIMELINE_BUCKETS: usize = 240;
 const TIMELINE_REFRESH: Duration = Duration::from_secs(30);
 /// An identity is looked up again after this long (a signature check that failed is retried).
 const IDENTITY_TTL: Duration = Duration::from_secs(60);
+/// Rows drawn above and below the ones in view, so that Tab finds the next row.
+const ROWS_KEPT_BEYOND_VIEW: usize = 2;
 /// Width of the side panel (card and alert feed).
 const SIDE_WIDTH: f32 = 360.0;
 
@@ -106,6 +116,8 @@ struct IdentityCache {
     entries: HashMap<IdentityKey, (Instant, AppIdentity)>,
     in_flight: HashSet<IdentityKey>,
     worker: Option<IdentityWorker>,
+    /// Changes with every answer: tells when an order based on the identities is out of date.
+    generation: u64,
 }
 
 /// The worker thread of an [`IdentityCache`]; it stops when the cache drops its sender.
@@ -121,6 +133,7 @@ impl IdentityCache {
             entries: HashMap::new(),
             in_flight: HashSet::new(),
             worker: None,
+            generation: 0,
         }
     }
 
@@ -131,6 +144,7 @@ impl IdentityCache {
         self.entries.clear();
         self.in_flight.clear();
         self.worker = None;
+        self.generation += 1;
     }
 
     /// Takes in the answers the worker has produced.
@@ -139,6 +153,7 @@ impl IdentityCache {
         while let Ok((key, identity)) = worker.results.try_recv() {
             self.in_flight.remove(&key);
             self.entries.insert(key, (Instant::now(), identity));
+            self.generation += 1;
         }
     }
 
@@ -202,6 +217,7 @@ impl IdentityCache {
         if inline {
             let identity = self.provider.identify(Path::new(exe), lang);
             self.entries.insert(key, (Instant::now(), identity.clone()));
+            self.generation += 1;
             return Some(identity);
         }
         self.request(ctx, &key);
@@ -229,7 +245,29 @@ impl IdentityCache {
             })
             .unwrap_or_else(|| plain_identity(name))
     }
+
+    /// The identity to sort a program by: like [`IdentityCache::display`], but an answer already
+    /// there is never looked up again. Sorting reaches every program of the list, and only the
+    /// ones on screen are worth a fresh signature check.
+    fn known(
+        &mut self,
+        ctx: &egui::Context,
+        inline: bool,
+        name: &str,
+        exe: Option<&str>,
+        lang: Lang,
+    ) -> AppIdentity {
+        let entry = exe.and_then(|exe| self.entries.get(&(exe.to_string(), lang)));
+        match entry {
+            Some((_, identity)) => identity.clone(),
+            None => self.display(ctx, inline, name, exe, lang),
+        }
+    }
 }
+
+/// What the order of the rows was computed from: the snapshot, the chosen order, the language
+/// and, when it matters, the state of the identities.
+type OrderKey = (u64, ListSort, Lang, u64);
 
 /// State of the simple mode kept between frames.
 pub struct SimpleUi {
@@ -258,6 +296,14 @@ pub struct SimpleUi {
     /// cycle, not once per frame.
     rows: Option<(u64, Vec<AppRow>)>,
     rows_builds: usize,
+    /// The curves of the programs, one more point per collection.
+    curves: preview::Curves,
+    /// Order of the list, remembered between launches.
+    pub sort: ListSort,
+    /// The rows in that order.
+    ordered: Option<(OrderKey, Arc<[AppRow]>)>,
+    /// The "Events" window, while it is open.
+    events: Option<EventsWindow>,
 }
 
 impl SimpleUi {
@@ -276,6 +322,10 @@ impl SimpleUi {
             identity_lookup_inline: false,
             rows: None,
             rows_builds: 0,
+            curves: preview::Curves::default(),
+            sort: ListSort::default(),
+            ordered: None,
+            events: None,
         }
     }
 
@@ -284,27 +334,87 @@ impl SimpleUi {
         self.rows_builds
     }
 
-    /// The rows of `snapshot`, rebuilt only when the snapshot changed.
-    fn rows_for(&mut self, snapshot: &Snapshot) -> Vec<AppRow> {
+    /// Rebuilds the rows when `snapshot` changed.
+    fn refresh_rows(&mut self, snapshot: &Snapshot, history: &History) {
         let key = snapshot_fingerprint(snapshot);
-        match &self.rows {
-            Some((k, rows)) if *k == key => rows.clone(),
-            _ => {
-                let rows = build_rows(
-                    &snapshot.processes,
-                    &snapshot.system,
-                    super::confirm::own_pid(),
-                );
-                self.rows_builds += 1;
-                self.rows = Some((key, rows.clone()));
-                rows
-            }
+        if self.rows.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
         }
+        let mut rows = build_rows(
+            &snapshot.processes,
+            &snapshot.system,
+            super::confirm::own_pid(),
+        );
+        preview::fill(
+            &mut self.curves,
+            &mut rows,
+            snapshot.system.ts,
+            history,
+            &snapshot.extras,
+            snapshot.system.per_core.len(),
+            snapshot.system.mem_total,
+        );
+        let access = snapshot.extras.access.as_deref();
+        access_icons::fill(&mut rows, access, snapshot.system.ts);
+        self.rows_builds += 1;
+        self.rows = Some((key, rows));
+    }
+
+    /// The rows in the chosen order, sorted again only when something it depends on changed.
+    fn ordered_rows(&mut self, ctx: &egui::Context, lang: Lang) -> Arc<[AppRow]> {
+        // A row must not slip away under an open menu: the list waits until it is closed.
+        if let Some((_, rows)) = &self.ordered
+            && egui::Popup::is_any_open(ctx)
+        {
+            return rows.clone();
+        }
+        self.identities.poll();
+        let sort = self.sort;
+        let generation = if sort.by_identity() {
+            self.identities.generation
+        } else {
+            0
+        };
+        let Some((snapshot, rows)) = &self.rows else {
+            return Arc::default();
+        };
+        let key = (*snapshot, sort, lang, generation);
+        if let Some((k, rows)) = &self.ordered
+            && *k == key
+        {
+            return rows.clone();
+        }
+        let inline = self.identity_lookup_inline;
+        let identities = &mut self.identities;
+        let rows: Arc<[AppRow]> = sort_rows(rows.clone(), sort, |row| {
+            let identity = identities.known(ctx, inline, &row.name, row.exe.as_deref(), lang);
+            (
+                identity.display_name.to_lowercase(),
+                signature_rank(&identity.signature),
+            )
+        })
+        .into();
+        self.ordered = Some((key, rows.clone()));
+        rows
     }
 
     /// Replaces where the identities come from; the ones looked up so far are forgotten.
     pub fn set_identity_provider(&mut self, provider: Arc<dyn IdentityProvider>) {
         self.identities.set_provider(provider);
+    }
+
+    /// The measures of the card of the selected program (`None` when there is no card), taken
+    /// from the rows of the last snapshot, whatever order the list is shown in.
+    fn selected_measures(&mut self, snapshot: &Snapshot) -> Option<CardMeasures> {
+        let name = self.selected.as_ref()?;
+        let row = self
+            .rows
+            .as_ref()?
+            .1
+            .iter()
+            .find(|r| &r.name == name)?
+            .clone();
+        Some(self.measures_for(snapshot, &row))
     }
 
     /// The measures of the card of `row`, recomputed when the cycle or the program changed.
@@ -399,15 +509,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.current_lang();
     let shared = app.collector.shared.clone();
     // Everything the screen shows is copied out, so that the lock is not held while drawing.
-    let (rows, anomalies, now, mem_total, mode, measures) = {
+    let (anomalies, now, mem_total, mode, access_measured, measures) = {
         let Ok(g) = shared.lock() else { return };
-        let rows = app.simple.rows_for(&g.snapshot);
-        let selected_row = app
-            .simple
-            .selected
-            .as_ref()
-            .and_then(|name| rows.iter().find(|r| &r.name == name));
-        let measures = selected_row.map(|row| app.simple.measures_for(&g.snapshot, row));
+        app.simple.refresh_rows(&g.snapshot, &g.history);
+        let measures = app.simple.selected_measures(&g.snapshot);
         let mut anomalies: Vec<_> = g
             .analyzer
             .active
@@ -429,14 +534,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .then(a.0.since.total_cmp(&b.0.since))
         });
         (
-            rows,
             anomalies,
             g.snapshot.system.ts,
             g.snapshot.system.mem_total,
             g.mode,
+            g.snapshot.extras.access.is_some(),
             measures,
         )
     };
+    let rows = app.simple.ordered_rows(ui.ctx(), lang);
     app.simple.refresh_timeline(&app.db_path, now, mem_total);
 
     let alerts: Vec<AlertItem> = anomalies
@@ -502,9 +608,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
 
     let advice = app.collector_start.advice();
-    let mut clicked: Option<String> = None;
-    let mut kill: Option<AppRow> = None;
+    let mut row_action: Option<(RowAction, AppRow)> = None;
     egui::CentralPanel::default().show(ui, |ui| {
+        // What the panel was given. A line that cannot wrap would stretch it, and the columns
+        // would then be laid out past the side panel.
+        let panel_width = ui.available_width();
         let simple = &mut app.simple;
         let top_app = |range| {
             simple
@@ -542,38 +650,58 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         }
         let selected = simple.selected.clone();
+        let layout = app_list::layout_for(ui, panel_width);
+        if !rows.is_empty()
+            && let Some(sort) = app_list::show_headers(ui, &layout, simple.sort, access_measured)
+        {
+            simple.sort = sort;
+        }
+        // Only the rows in view are drawn, and a few more on each side: Tab can only go to a
+        // widget that exists, and the one it reaches is scrolled into view.
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
-                for row in &rows[range] {
+            .show_viewport(ui, |ui, viewport| {
+                let step = ROW_HEIGHT + ui.spacing().item_spacing.y;
+                let count = rows.len();
+                ui.set_height((step * count as f32 - ui.spacing().item_spacing.y).max(0.0));
+                let first = ((viewport.min.y / step).floor().max(0.0) as usize)
+                    .saturating_sub(ROWS_KEPT_BEYOND_VIEW);
+                let last = (((viewport.max.y / step).ceil().max(0.0) as usize)
+                    + ROWS_KEPT_BEYOND_VIEW)
+                    .min(count);
+                let (left, top, width) = (
+                    ui.max_rect().min.x,
+                    ui.max_rect().min.y,
+                    ui.max_rect().width(),
+                );
+                for (index, row) in rows.iter().enumerate().take(last).skip(first) {
+                    let place = egui::Rect::from_min_size(
+                        egui::pos2(left, top + index as f32 * step),
+                        egui::vec2(width, ROW_HEIGHT),
+                    );
                     let identity =
                         simple.identity_for(ui.ctx(), &row.name, row.exe.as_deref(), lang);
                     let is_selected = selected.as_deref() == Some(row.name.as_str());
-                    let response = app_list::show_row(ui, row, &identity, lang, is_selected);
-                    if response.clicked {
-                        clicked = Some(row.name.clone());
-                    }
-                    if response.kill {
-                        kill = Some(row.clone());
+                    let action = ui
+                        .scope_builder(
+                            egui::UiBuilder::new().max_rect(place).id_salt(&row.name),
+                            |ui| app_list::show_row(ui, &layout, row, &identity, lang, is_selected),
+                        )
+                        .inner;
+                    if let Some(action) = action {
+                        row_action = Some((action, row.clone()));
                     }
                 }
             });
     });
 
-    if let Some(name) = clicked {
-        app.simple.selected = Some(name);
+    if let Some((action, row)) = row_action {
+        apply_row_action(app, ui.ctx(), action, &row, lang);
     }
-    if let Some(row) = kill
-        && app.pending.is_none()
+    if let Some(events) = &mut app.simple.events
+        && (app.tour.is_active() || !events.show(ui.ctx()))
     {
-        // The program and everything it started, after a confirmation that counts them.
-        app.pending = Some(PendingAction::new(
-            row.rep_pid,
-            row.name.clone(),
-            row.rep_start_time,
-            Action::Kill,
-            Scope::GroupTree,
-        ));
+        app.simple.events = None;
     }
     if let Some((action, row)) = card_action {
         apply_card_action(app, action, &row);
@@ -600,7 +728,7 @@ fn empty_history(ui: &mut egui::Ui, advice: StartAdvice) {
         return;
     }
     ui.label(tr!("timeline.empty.command"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::Label::new(egui::RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true),
         );
@@ -641,6 +769,79 @@ fn severity_rank(s: Severity) -> u8 {
         Severity::Warning => 1,
         Severity::Critical => 2,
     }
+}
+
+fn apply_row_action(
+    app: &mut App,
+    ctx: &egui::Context,
+    action: RowAction,
+    row: &AppRow,
+    lang: Lang,
+) {
+    match action {
+        RowAction::Select => app.simple.selected = Some(row.name.clone()),
+        RowAction::Kill if app.pending.is_none() => {
+            // The program and everything it started, after a confirmation that counts them.
+            app.pending = Some(PendingAction::new(
+                row.rep_pid,
+                row.name.clone(),
+                row.rep_start_time,
+                Action::Kill,
+                Scope::GroupTree,
+            ));
+        }
+        RowAction::Kill => {}
+        RowAction::Priority(level) => {
+            let targets: Vec<ProcTarget> = match app.collector.shared.lock() {
+                Ok(g) => g
+                    .snapshot
+                    .processes
+                    .iter()
+                    .filter(|p| p.name == row.name && row.members.contains(&(p.pid, p.start_time)))
+                    .map(ProcTarget::from_proc)
+                    .collect(),
+                Err(_) => return,
+            };
+            let name = shown_name(app, ctx, row, lang);
+            let word = tr!(level.label_key()).to_lowercase();
+            super::confirm::change_priority(app, &name, &targets, level.nice(), &word);
+        }
+        RowAction::Events => {
+            let (live, now) = match app.collector.shared.lock() {
+                Ok(g) => (
+                    g.history
+                        .events
+                        .iter()
+                        .filter(|e| e.name == row.name)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    g.snapshot.system.ts,
+                ),
+                Err(_) => return,
+            };
+            let title = shown_name(app, ctx, row, lang);
+            app.simple.events = Some(EventsWindow::open(
+                ctx,
+                app.db_path.clone(),
+                row.name.clone(),
+                title,
+                &live,
+                now,
+            ));
+        }
+        RowAction::OpenLocation => {
+            if let Some(exe) = &row.exe {
+                super::confirm::open_location(app, exe);
+            }
+        }
+    }
+}
+
+/// The name the list shows `row` with.
+fn shown_name(app: &mut App, ctx: &egui::Context, row: &AppRow, lang: Lang) -> String {
+    app.simple
+        .identity_for(ctx, &row.name, row.exe.as_deref(), lang)
+        .display_name
 }
 
 fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {

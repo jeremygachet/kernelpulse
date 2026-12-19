@@ -236,7 +236,7 @@ fn ticks(from: f64, to: f64, now: f64, simple: bool, utc_offset_secs: i32) -> (V
     (out, step)
 }
 
-fn stroke_line(painter: &egui::Painter, points: &[Pos2], style: SeriesStyle) {
+pub(super) fn stroke_line(painter: &egui::Painter, points: &[Pos2], style: SeriesStyle) {
     if points.len() < 2 {
         if let Some(p) = points.first() {
             painter.circle_filled(*p, 2.0, style.color);

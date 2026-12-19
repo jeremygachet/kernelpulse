@@ -346,6 +346,22 @@ fn empty_history_offers_to_start_collector() {
             "simple/app_list.rs",
             include_str!("../src/ui/simple/app_list.rs"),
         ),
+        (
+            "simple/row_menu.rs",
+            include_str!("../src/ui/simple/row_menu.rs"),
+        ),
+        (
+            "simple/preview.rs",
+            include_str!("../src/ui/simple/preview.rs"),
+        ),
+        (
+            "simple/access_icons.rs",
+            include_str!("../src/ui/simple/access_icons.rs"),
+        ),
+        (
+            "simple/events_window.rs",
+            include_str!("../src/ui/simple/events_window.rs"),
+        ),
         ("timeline.rs", include_str!("../src/ui/timeline.rs")),
         (
             "help/next_step.rs",
