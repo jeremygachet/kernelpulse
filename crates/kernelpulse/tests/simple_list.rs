@@ -811,6 +811,64 @@ fn the_events_of_a_program_are_listed() {
     }
 }
 
+#[test]
+fn a_start_seen_live_and_recorded_later_is_listed_once() {
+    let db_path = common::temp_db_path();
+    {
+        let mut store = Store::open(&db_path).expect("temporary database");
+        // The same start, as the history and as the interface (a missed snapshot) timed it.
+        store
+            .record_events(&[ProcEvent {
+                ts: common::FIXTURE_TS - 400.0,
+                pid: 960,
+                name: "cargo".into(),
+                kind: ProcEventKind::Started,
+                lifetime: 0.0,
+                cmd: String::new(),
+            }])
+            .expect("events");
+    }
+    let app = common::test_app_with_db(db_path.clone());
+    app.settings.write().expect("settings").ui_mode = Some(UiMode::Simple);
+    app.collector
+        .shared
+        .lock()
+        .expect("shared")
+        .history
+        .events
+        .push_back(ProcEvent {
+            ts: common::FIXTURE_TS - 100.0,
+            pid: 960,
+            name: "cargo".into(),
+            kind: ProcEventKind::Started,
+            lifetime: 0.0,
+            cmd: String::new(),
+        });
+    let mut harness = run(app);
+    choose(&mut harness, "cargo", "Events…");
+    for _ in 0..500 {
+        if harness
+            .query_by_label_contains("Reading the history")
+            .is_none()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.run();
+    }
+    assert_eq!(
+        harness.query_all_by_label_contains("Started").count(),
+        1,
+        "one start happened"
+    );
+    drop(harness);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db_path.clone().into_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Preview of the consumption
 // ---------------------------------------------------------------------------------------------
