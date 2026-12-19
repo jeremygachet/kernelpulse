@@ -342,6 +342,41 @@ fn a_stopped_collector_has_nothing_left_to_tell() {
     assert!(!has(&h, "The collector may stop when"), "it did stop");
 }
 
+/// The sentence says what to do when the collector did stop, with the name of the button.
+#[test]
+fn the_stop_sentence_tells_what_to_do() {
+    for lang in [Lang::En, Lang::Fr] {
+        let sentence =
+            kernelpulse::i18n::lookup(lang, "common.banner.may_stop_with_parent").unwrap();
+        let button = kernelpulse::i18n::lookup(lang, "common.banner.start").unwrap();
+        assert!(sentence.contains(button), "{lang:?}: {sentence}");
+    }
+}
+
+/// A collector that answers with another version, or that is not one, is not the one that was
+/// started: its sentence must not come back when a later collector connects.
+#[test]
+fn a_refused_collector_leaves_nothing_to_tell() {
+    for refusal in [
+        FallbackReason::VersionMismatch,
+        FallbackReason::PeerRejected,
+    ] {
+        let mut h = absent(&Script::new(Ok(TIED), true));
+        click_start(&mut h);
+        set_mode(h.state(), SourceMode::Collector);
+        h.run_steps(2);
+        assert!(has(&h, "The collector may stop when"));
+        set_mode(h.state(), SourceMode::InProcess(refusal));
+        h.run_steps(2);
+        set_mode(h.state(), SourceMode::Collector);
+        h.run_steps(2);
+        assert!(
+            !has(&h, "The collector may stop when"),
+            "{refusal:?}: a later collector inherits the sentence"
+        );
+    }
+}
+
 /// The start is watched for a moment: the collector may answer before that is over.
 #[test]
 fn what_a_start_tells_after_the_connection_is_not_lost() {
