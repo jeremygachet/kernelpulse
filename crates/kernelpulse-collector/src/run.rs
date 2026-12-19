@@ -24,6 +24,7 @@ use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
 use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
+use kernelpulse_core::jobs::{Environment, JobHost, JobKind, WorkFactory};
 use kernelpulse_core::model::{Pid, ProcEvent, Snapshot, now_ts};
 use kernelpulse_core::platform::shutdown::{StopReason, stop_reason};
 use kernelpulse_core::sampler::Sampler;
@@ -375,6 +376,35 @@ impl Collector {
         };
         collector.open_store();
         collector
+    }
+
+    /// The tasks of the collector, shared with its IPC server.
+    pub fn jobs(&self) -> Arc<JobHost> {
+        todo!()
+    }
+
+    /// Sets the work that runs a kind of task.
+    pub fn register_job_work(&mut self, kind: JobKind, factory: WorkFactory) {
+        let _ = (kind, factory);
+        todo!()
+    }
+
+    /// Replaces where the tasks read the machine from (tests inject theirs).
+    pub fn set_job_environment(&mut self, source: impl Fn() -> Environment + Send + 'static) {
+        let _ = source;
+        todo!()
+    }
+
+    /// Keeps the tasks in `jobs.json` next to the database, and puts back in the plan those
+    /// that were running when the last collector stopped. Only for the collector that stays.
+    pub fn start_jobs(&mut self) {
+        todo!()
+    }
+
+    /// Advances the task that runs by one step of at most [`crate::jobs::JOB_STEP_BUDGET`];
+    /// true when a step ran. Called by the loop between two sleeps.
+    pub fn advance_jobs(&mut self) -> bool {
+        todo!()
     }
 
     /// Stops the new-application and impersonation checks (tests that need a quiet database:
