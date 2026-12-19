@@ -1,7 +1,7 @@
 //! Graphical interface (egui / eframe).
 
 pub mod about;
-mod ai_schedule;
+pub mod ai_schedule;
 mod ai_view;
 pub mod app_icon;
 pub mod collector_start;
@@ -14,6 +14,7 @@ pub mod help;
 mod history_view;
 pub mod icons;
 mod incidents_view;
+pub mod jobs_view;
 pub mod live;
 pub mod local_time;
 pub mod period;
@@ -1237,6 +1238,7 @@ impl eframe::App for App {
         }
         // Drawn last, over everything, so that it is never hidden by a panel.
         theme::paint_focus_ring(&ctx);
+        ai_schedule::tick(self, &ctx);
         // The AI analysis thread does not know the egui context: keep refreshing while it runs.
         if self.ai.is_running() {
             self.collector

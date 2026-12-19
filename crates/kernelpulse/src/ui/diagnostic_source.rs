@@ -288,14 +288,15 @@ fn content(app: &mut App, ui: &mut egui::Ui) {
         ui.ctx().request_repaint_after(JOB_POLL);
     }
     let paused = app.collector.paused.load(Ordering::Relaxed);
-    let Ok(input) = app
-        .collector
-        .shared
-        .lock()
-        .map(|shared| build_input(tab.facts(), &shared, paused, now_ts()))
-    else {
+    let Ok((input, link)) = app.collector.shared.lock().map(|shared| {
+        (
+            build_input(tab.facts(), &shared, paused, now_ts()),
+            shared.link.clone(),
+        )
+    }) else {
         return;
     };
+    tab.view.jobs.use_link(link.as_ref());
     let Ok(settings) = app.settings.read() else {
         return;
     };

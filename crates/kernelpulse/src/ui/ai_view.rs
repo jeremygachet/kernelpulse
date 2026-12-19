@@ -282,6 +282,8 @@ pub struct AiUi {
     pub(super) notice: Option<Notice>,
     /// The running job is a connection test.
     pub(super) testing: bool,
+    /// The analyses put off with "Send later".
+    pub(super) schedule: ai_schedule::Schedule,
 }
 
 impl Default for AiUi {
@@ -310,6 +312,7 @@ impl Default for AiUi {
             job: None,
             notice: None,
             testing: false,
+            schedule: ai_schedule::Schedule::default(),
         }
     }
 }
@@ -371,6 +374,8 @@ impl AiUi {
         };
         self.status = None;
         self.prepare_inline = true;
+        // Nothing scheduled in a test is read from, or written to, the real data folder.
+        self.schedule = ai_schedule::Schedule::isolated();
     }
 
     /// Whether the dossier is made on the interface thread (tests) or on a worker.
@@ -534,7 +539,7 @@ impl AiUi {
     }
 
     /// Collects the dossier and the answer of the workers, when they are done.
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         if let Some(rx) = &self.preparing {
             match rx.try_recv() {
                 Ok(dossier) => self.set_dossier(dossier),
@@ -1162,7 +1167,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(tr!("ai.preparing"));
             }
         });
-        ai_schedule::show(ui, &subject);
+        ai_schedule::show(ui, ai);
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -1393,6 +1398,54 @@ fn question_zone(ui: &mut egui::Ui, ai: &mut AiUi, can_send: bool, tokens: &str)
         .wrap(),
     );
     clicked
+}
+
+/// What the scheduled analyses (`ai_schedule`) need of the page.
+impl AiUi {
+    /// The dossier of the page, as the user sees it, when nothing was sent yet: the subject, the
+    /// name of the send button, how the page calls the subject, and the text. This is what
+    /// "Send later" freezes.
+    pub(super) fn frozen_dossier(&self) -> Option<(AiSubject, String, String, String)> {
+        let dossier = self.dossier.as_ref()?;
+        let subject = self.prepared_for.clone()?;
+        (!self.started() && self.prepared_for == self.target).then(|| {
+            (
+                subject,
+                dossier.name.clone(),
+                self.who.clone(),
+                dossier.text.clone(),
+            )
+        })
+    }
+
+    /// A request is in flight, or one that was abandoned has not ended.
+    pub(super) fn is_sending(&self) -> bool {
+        self.running.is_some() || self.abandoned.is_some()
+    }
+
+    /// The page holds answers: a new subject would replace them.
+    pub(super) fn has_conversation(&self) -> bool {
+        !self.answers.is_empty()
+    }
+
+    /// Sends the analysis that was put off, with the dossier it kept and no other: the page is
+    /// pointed at its subject, and the first request leaves like one of the send button.
+    pub(super) fn send_frozen(
+        &mut self,
+        item: &ai_schedule::ScheduledAnalysis,
+        ctx: &egui::Context,
+        settings: &Settings,
+        lang: Lang,
+    ) {
+        self.target = Some(item.subject.clone());
+        self.reset_for_target();
+        self.who.clone_from(&item.who);
+        self.dossier = Some(Dossier {
+            name: item.name.clone(),
+            text: item.dossier.clone(),
+        });
+        self.send(ctx, settings, lang);
+    }
 }
 
 #[cfg(test)]
