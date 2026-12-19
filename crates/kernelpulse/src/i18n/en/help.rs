@@ -18,7 +18,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help.menu.tour", "Replay the guided tour"),
     (
         "help.page.ai.body",
-        "The AI analysis tab can explain a problem in plain words. Nothing is sent anywhere until you click the analysis button, and secrets found in command lines are masked first.\n\nAn analysis can be wrong: never disable a protection or stop a system program based only on it. The AI never acts by itself.",
+        "The AI analysis tab can explain a process in plain words. Nothing is sent anywhere until you click the analyze button, and secrets found in command lines are masked first. You can read what will be sent before.\n\nOne click gives a short sheet: what the program is, how it uses the computer, what deserves attention and what to do. You can then ask more questions in a chat, up to 10 per analysis: each question sends the dossier and the whole conversation again. \"New analysis\" starts again from the current figures.\n\nAn analysis can be wrong: never disable a protection or stop a system program based only on it. The AI never acts by itself.",
     ),
     ("help.page.ai.title", "AI analysis"),
     (
@@ -28,12 +28,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help.page.getting_started.title", "Getting started"),
     (
         "help.page.glossary.body",
-        "Process: a program, or a part of a program, that is running.\n\nCPU: the processor. A process uses a share of it, shown as a percentage of one core.\n\nMemory (RAM): the fast working memory of the computer. A process that holds too much of it slows everything down.\n\nZombie: a process that has finished but has not yet been collected by its parent. It uses almost nothing and goes away when its parent reacts.\n\nDisk wait: a process waiting for the disk, which cannot be interrupted for a moment.\n\nTree: the view that shows each process under the process that started it.\n\nCollector: the small background program that records the history, even when the window is closed.\n\nVerified: the program carries a valid signature from its publisher. It tells who published it, not that it is safe.",
+        "Process: a program, or a part of a program, that is running.\n\nCPU: the processor. A process uses a share of it, shown as a percentage of one core.\n\nMemory (RAM): the fast working memory of the computer. A process that holds too much of it slows everything down.\n\nGPU: the graphics processor. Its use is shown for each program when the computer gives that figure.\n\nZombie: a process that has finished but has not yet been collected by its parent. It uses almost nothing and goes away when its parent reacts.\n\nDisk wait: a process waiting for the disk, which cannot be interrupted for a moment.\n\nTree: the view that shows each process under the process that started it.\n\nCollector: the small background program that records the history, even when the window is closed.\n\nVerified: the program carries a valid signature from its publisher. It tells who published it, not that it is safe.",
     ),
     ("help.page.glossary.title", "Glossary"),
     (
         "help.page.history.body",
-        "The History tab draws the CPU, memory, disk and network curves over the period you choose, and lists the events that were recorded: a program that started or stopped, or an alert.\n\nThe history is kept for the number of days set in Settings, then removed automatically. A recent write can be lost if the computer crashes: at most the last few seconds are at risk.",
+        "The History tab draws the CPU, memory, disk and network curves over the period you choose, from 5 minutes to 30 days, and lists the events that were recorded: a program that started or stopped, or an alert. The strip next to the list of periods shows more of the history: drag its frame to move the period, or its edges to resize it. A period longer than the history kept is greyed out.\n\nHow long each level of detail is kept is set in Settings, then older data is removed automatically. The collector writes to the disk in batches: after a sudden stop (a power cut, a crash) up to one write delay of history can be missing, 5 minutes by default.",
     ),
     ("help.page.history.title", "History"),
     (
@@ -51,12 +51,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help.page.problems.title", "Problems"),
     (
         "help.page.reading_table.body",
-        "Each row is a process, that is a program (or a part of one) that is running.\n\nCPU is the share of one processor core the process uses: 100 % is one full core, so a busy program can go above 100 % on a computer with several cores. Memory is the RAM the process holds right now. The state tells whether it is running, sleeping, waiting for the disk, stopped, or a zombie (finished, but not yet collected by its parent).\n\nClick a column header to sort, press F3 to search by name, F5 to switch between the list and the tree of parent and child processes, and F6 to reverse the sort order.",
+        "Each row is a process, that is a program (or a part of one) that is running.\n\nCPU is the share of one processor core the process uses: 100 % is one full core, so a busy program can go above 100 % on a computer with several cores. Memory is the RAM the process holds right now. The state tells whether it is running, sleeping, waiting for the disk, stopped, or a zombie (finished, but not yet collected by its parent).\n\nClick a column header to sort, press F3 to search by name, F5 to switch between the list and the tree of parent and child processes, and F6 to reverse the sort order.\n\nA click anywhere on a row, the name included, selects it, and a right click opens the action menu. The GPU column is the share of the graphics processor: a dash means the computer gives no figure, which is not the same as 0. With \"Group by program\" there is one row per program: the figures of its instances are added up, and PID, user, priority and state list the distinct values (five at most, then \"…\"; keep the pointer on the cell for a second to see them all).",
     ),
     ("help.page.reading_table.title", "Reading the table"),
     (
         "help.page.settings.body",
-        "Settings holds the language, the theme and text size, the refresh rate, how long the history is kept, the AI provider, and the interface mode (Simple or Advanced).\n\nThe language and the mode can also be changed from the top bar at any time.",
+        "Settings is a list of cards: Appearance (theme, language, text size), Collection (how often KernelPulse looks at your computer), History (how long it is kept and when it is written to disk), Alerts, Desktop notifications and AI analysis. The language and the mode (Simple or Advanced) can also be changed from the top bar at any time.\n\nThere is no Save button: every change applies at once and is saved in the background. If the settings file cannot be written, \"Your changes are not saved yet.\" appears with a Retry button. Keeping less history asks you to confirm first, and Cancel undoes the whole change. Escape in a field gives back the previous value.\n\nEach card starts with a few simple choices, for example Responsiveness and Sensitivity. \"Advanced settings\" shows the values one by one, open by default in Advanced mode; values that match no level show as Custom. \"Restore the default values\" restores that card only, and never the language.",
     ),
     ("help.page.settings.title", "Settings"),
     (

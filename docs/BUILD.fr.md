@@ -288,7 +288,17 @@ faux programmes. À vérifier avec les vrais :
 - [ ] **R7** : la fermeture de `lsass.exe` demande de saisir le nom du processus ; annuler, ne pas confirmer.
 - [ ] Des notifications de bureau apparaissent pour un problème détecté. **CR20** (connu, non traité) : l'étiquette de l'expéditeur du toast affiche « Windows PowerShell » au lieu de KernelPulse, faute d'identifiant d'application (AUMID) enregistré ; notez ce que vous voyez, ce n'est pas bloquant.
 - [ ] Ligne de temps : la bande d'inactivité (hachurée, « utilisateur absent ») s'affiche correctement.
-- [ ] Diagnostic complet : l'onglet Diagnostic montre l'état du système et les avertissements du collecteur.
+- [ ] Diagnostic complet : l'onglet Diagnostic (mode Avancé) montre l'état du système et les avertissements du collecteur, dit quand il a été lu, et **Relire** et **Copier le rapport de diagnostic** fonctionnent. Les températures disent que Windows ne les donne qu'aux administrateurs.
+- [ ] Réglages : bouger un curseur ou quitter un champ applique et enregistre tout de suite (pas de bouton Enregistrer) ; rendre le fichier de réglages en lecture seule affiche « Vos modifications ne sont pas encore enregistrées. » avec **Réessayer** ; raccourcir une durée de rétention demande une confirmation.
+- [ ] Période affichée : la liste des périodes est commune au mode simple, à l'onglet Processus et à l'onglet Historique ; une période plus longue que la rétention est grisée avec sa raison ; la bande d'aperçu déplace et redimensionne la fenêtre à la souris et au clavier ; les étiquettes suivent le fuseau horaire de Windows.
+
+### Démarrage du collecteur, GPU et accès (lot 2)
+
+- [ ] **E2, bouton de démarrage** : sans collecteur, le bandeau donne l'heure du dernier enregistrement et propose **Démarrer le collecteur** ; le clic le lance, le bandeau disparaît, et le collecteur continue après la fermeture de la fenêtre.
+- [ ] **E2, échec** : renommez `kernelpulse-collector.exe` à côté de l'interface et cliquez sur le bouton : le bandeau dit qu'il est introuvable dans le dossier, et quoi faire ensuite.
+- [ ] **E2, trace d'arrêt** : arrêtez le collecteur par Ctrl+C dans une console, par une fermeture de session, et en le tuant dans le Gestionnaire des tâches. `collector.log` (dans le dossier de données) donne la raison pour les deux premiers et, après le kill, le démarrage suivant journalise que le collecteur précédent ne s'est pas arrêté proprement, avec l'heure de son dernier enregistrement.
+- [ ] **E6, GPU** : sur une machine avec un GPU, lancez une vidéo ou un jeu : la colonne GPU de l'onglet Processus montre le programme, la jauge de l'en-tête bouge et la courbe GPU du panneau de détails suit. Sur une machine sans compteurs GPU, les cellules montrent un tiret, pas 0. « Microsoft Basic Render Driver » et un NPU ne sont pas comptés.
+- [ ] **E7, accès** : utilisez la caméra (Caméra Windows) et le microphone (Enregistreur vocal) : la liste simple montre l'icône (et le point pendant l'usage) sur cette application ; l'onglet Diagnostic signale ces mesures comme **Limitée**, avec la raison sur les applications Windows intégrées ou du Store. La tuile Connexions d'une application ayant des connexions ouvertes n'est pas à 0, et le débit réseau dit « Non mesuré ».
 
 ### Visite guidée et fin de session
 

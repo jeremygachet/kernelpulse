@@ -125,7 +125,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.timeline.body",
-        "La ligne de temps montre la période choisie dans la liste au-dessus (une heure au départ) : processeur, mémoire, disque et réseau. Cliquez pour choisir un instant, faites glisser pour choisir une période, double-cliquez pour revenir à toute la période. La bande à côté de la liste montre plus d'historique : faites glisser son cadre pour déplacer la période, ou les bords du cadre pour la redimensionner. Les bandes hachurées indiquent les moments où vous étiez absent.\n\nLe collecteur la remplit : un petit programme d'arrière-plan qui continue d'enregistrer même fenêtre fermée. Si la ligne de temps est vide, le collecteur n'est probablement pas lancé, et l'écran vous dit comment le démarrer.",
+        "La ligne de temps montre la période choisie dans la liste au-dessus (une heure au départ) : processeur, mémoire, disque et réseau. Cliquez pour choisir un instant, faites glisser pour choisir une période, double-cliquez pour revenir à toute la période. La liste propose des périodes de 5 minutes à 30 jours ; une période plus longue que l'historique conservé est grisée. La bande à côté de la liste montre plus d'historique : faites glisser son cadre pour déplacer la période, ou les bords du cadre pour la redimensionner. Les bandes hachurées indiquent les moments où vous étiez absent.\n\nLe collecteur la remplit : un petit programme d'arrière-plan qui continue d'enregistrer même fenêtre fermée. Si la ligne de temps est vide, le collecteur n'est probablement pas lancé, et l'écran vous dit comment le démarrer.",
     ),
     ("help_simple.timeline.title", "La ligne de temps"),
 ];

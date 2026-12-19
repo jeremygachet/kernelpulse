@@ -31,7 +31,7 @@ or subscription. History is limited only by the user's retention settings (AppCo
 | AppControl feature | AC | KernelPulse | How to do it for free (Linux / Windows) | Lot |
 |---|---|---|---|---|
 | CPU, memory, disk in real time | G | ✅ | sysinfo | — |
-| GPU in real time and history | G | 📋 A8 | Linux: AMD/Intel sysfs, NVML (free NVIDIA library); Windows: PDH "GPU Engine" counters | 2 |
+| GPU in real time (history: not stored) | G | ✅ A8 (lot 2) | Windows: "GPU Engine" performance counters read through Perflib (per process: busiest kind of engine; software renderer and NPUs left out); Linux: DRM engine times per client in `/proc/<pid>/fdinfo`, else `gpu_busy_percent` (total only); no NVML; video memory not done | 2 |
 | Upload / download network in real time and history | G | 📋 A6 | sysinfo (interfaces) | 1 |
 | CPU / GPU temperatures, history | G / P | 📋 A9 | Linux: hwmon via sysinfo; Windows: WMI (partial coverage, depends on hardware) | 2 |
 | Disk temperature | P | 🆕 | Linux: hwmon `drivetemp` / SMART (read); Windows: WMI `MSFT_StorageReliabilityCounter` | 3 |
@@ -81,8 +81,8 @@ or subscription. History is limited only by the user's retention settings (AppCo
 | AppControl feature | AC | KernelPulse | How to do it for free | Lot |
 |---|---|---|---|---|
 | "New application never seen" alert (especially unsigned) | G | 🆕 M4 | table of known executables (path + fingerprint); first appearance → notification | 1 |
-| Camera / microphone / location access per application | G | 🆕 M9 | Windows: `CapabilityAccessManager\ConsentStore` registry (usage dates per application, without admin rights); Linux: microphone via PipeWire / PulseAudio, camera via open `/dev/video*` (light scan every 5 s), location via GeoClue | 2 |
-| Network connections per application | G | 📋 D3 | Linux `/proc/net/*` + `sock_diag`; Windows `GetExtendedTcpTable` / `GetExtendedUdpTable` | 2 |
+| Camera / microphone / location access per application | G | 🟡 M9 (lot 2) | Windows: `CapabilityAccessManager\ConsentStore` registry, user and machine, read only, no admin rights, at most every 10 s (a few built-in or Store apps cannot be matched: permanently "Limited"); Linux: seen while it lasts through open video devices and sound devices (behind a sound server, the server is shown), remembered 24 h in memory; location not measured on Linux; Linux code not compiled or run yet | 2 |
+| Network connections per application | G | 🟡 D3 (lot 2) | the **count** of established TCP connections and open UDP endpoints per program, at most every 5 s, no address kept; Windows: IP helper tables (`GetExtendedTcpTable` / `GetExtendedUdpTable` family); Linux: without administrator rights, other users' programs cannot be read (needs administrator rights); no throughput per program | 2 |
 | "First connection of an application" alert | P | 🆕 M9 | based on connections | 2 |
 | Program added to startup alert | P | 🆕 M9 | watch startup locations: Windows `Run` keys, Startup folder, scheduled tasks, services; Linux `~/.config/autostart`, `/etc/xdg/autostart`, user systemd units, crontab | 2 |
 | **Manage** startup programs (enable / disable) | ✗ | 🆕 M9 | same locations, reversible changes | 2 |
@@ -112,7 +112,7 @@ or subscription. History is limited only by the user's retention settings (AppCo
 advanced mode is the current interface (per-core gauges, htop table, tree, signals).
 
 1. **Timeline** at the top (M3): CPU / memory / disk / network curves over the chosen period
-   (1 h, 24 h, 7 d…), idle periods greyed out; hover over a spike → "caused by Firefox (62 %)";
+   (5 min, 1 h, 3 h, 1 day, 3 days, 14 days or 30 days: the displayed period, built in lot 2), idle periods greyed out; hover over a spike → "caused by Firefox (62 %)";
    click → the list below shows the applications at that moment; drag to zoom.
 2. **Application list** (M1): one row per application (not per process), with icon, friendly name,
    publisher and "Verified / Unsigned" badge, impact (Low / Medium / High) instead of raw percentages,

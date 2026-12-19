@@ -78,7 +78,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help_table.column.cpu.title", "Colonne CPU"),
     (
         "help_table.column.gpu.body",
-        "La part du processeur graphique (GPU) que le processus utilise à l'instant, pour son moteur le plus occupé. 100 % signifie que ce moteur est pleinement utilisé.\n\nUn tiret signifie que l'ordinateur ne fournit aucune mesure du GPU, ce qui n'est pas la même chose que 0 %. Pour un programme à plusieurs instances, la valeur est leur somme.",
+        "La part du processeur graphique (GPU) que le processus utilise à l'instant, pour son moteur le plus occupé. 100 % signifie que ce moteur est pleinement utilisé.\n\nUn tiret signifie que l'ordinateur ne fournit aucune mesure du GPU, ce qui n'est pas la même chose que 0 %. Pour un programme à plusieurs instances, la valeur est leur somme. L'historique ne conserve pas cette valeur : elle est affichée en direct, et pour les dernières minutes gardées en mémoire.",
     ),
     ("help_table.column.gpu.title", "Colonne GPU"),
     (
@@ -179,7 +179,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("help_table.diag.ai.title", "Diagnostic : fournisseur d'IA"),
     (
         "help_table.diag.capabilities.body",
-        "Quelles mesures KernelPulse peut effectuer sur cet ordinateur : disponible, partiellement disponible ou indisponible, avec la raison.\n\nCertaines mesures sont limitées sans droits d'administrateur, par exemple le détail des programmes d'autres utilisateurs ; la raison l'indique. Rien n'est en panne quand une mesure est limitée.",
+        "Quelles mesures KernelPulse peut effectuer sur cet ordinateur : disponible, partiellement disponible ou indisponible, avec la raison.\n\nCertaines mesures sont limitées sans droits d'administrateur, par exemple le détail des programmes d'autres utilisateurs ; la raison l'indique. Rien n'est en panne quand une mesure est limitée. Quand le collecteur tourne, une ligne qui dépend des droits dit que le collecteur mesure avec ses propres droits. Windows ne donne les températures qu'aux administrateurs.",
     ),
     (
         "help_table.diag.capabilities.title",
@@ -187,7 +187,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.collector.body",
-        "Le collecteur est le petit programme d'arrière-plan qui enregistre l'historique, même fenêtre fermée. Ce bloc indique s'il tourne, et affiche tout avertissement sur l'écriture de l'historique.\n\nSans lui, la fenêtre mesure seule, pour l'affichage uniquement : rien n'est ajouté à l'historique.",
+        "Le collecteur est le petit programme d'arrière-plan qui enregistre l'historique, même fenêtre fermée. Ce bloc indique s'il tourne (ou pourquoi non : arrêté, d'une autre version, ou refusé parce que ce n'est pas le programme attendu), quand il a mesuré pour la dernière fois, combien de processeur et de mémoire il utilise, et tout avertissement, comme un historique qui ne peut pas être écrit ou un démarrage automatique modifié.\n\nSans lui, la fenêtre mesure seule, pour l'affichage uniquement : rien n'est ajouté à l'historique. Ce bloc est en direct, comme celui de l'activité : il se fige quand l'affichage est en pause.",
     ),
     ("help_table.diag.collector.title", "Diagnostic : collecteur"),
     (
@@ -200,7 +200,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.diag.inventory.body",
-        "Ce que KernelPulse lit sur cet ordinateur à chaque ouverture de cet onglet ou clic sur Relire : son nom, le système, le processeur, la mémoire, les disques, les cartes réseau et la carte graphique.\n\nCela reste sur cet ordinateur, sauf si vous copiez le rapport pour le partager vous-même.",
+        "Ce que KernelPulse lit sur cet ordinateur à chaque ouverture de cet onglet ou clic sur Relire : son nom, le système, le processeur, la mémoire, les disques, les cartes réseau et la carte graphique.\n\nCela reste sur cet ordinateur, sauf si vous copiez le rapport pour le partager vous-même.\n\nLa date en haut de l'onglet dit quand le matériel, les capacités, la base et les notifications ont été lus ; l'activité et le collecteur sont en direct. Une lecture qui dure plus de 20 secondes est abandonnée, et après deux d'entre elles il faut redémarrer KernelPulse pour relire.",
     ),
     ("help_table.diag.inventory.title", "Diagnostic : matériel"),
     (
@@ -213,7 +213,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_table.ignore.body",
-        "Ignorer un programme demande à KernelPulse de ne plus signaler un type d'anomalie pour lui, ou tous les types sauf l'usurpation de nom.\n\nLa règle est liée au chemin du fichier du programme et à son éditeur s'il est signé, ou à son empreinte (le SHA-256 du fichier) sinon. Elle n'est jamais liée au nom seul : un autre fichier du même nom, ou le même fichier remplacé par un autre, est de nouveau signalé.\n\nVous pouvez retirer une règle à tout moment dans la liste des programmes ignorés.",
+        "Ignorer un programme demande à KernelPulse de ne plus signaler un type d'anomalie pour lui, ou tous les types sauf l'usurpation de nom. Quand une même alerte regroupe plusieurs programmes (des nouvelles applications d'un même dossier, par exemple), seul le programme choisi quitte le groupe et les autres restent signalés. L'alerte disparaît aussitôt, et le programme reste ignoré.\n\nLa règle est liée au chemin du fichier du programme et à son éditeur s'il est signé, ou à son empreinte (le SHA-256 du fichier) sinon. Elle n'est jamais liée au nom seul : un autre fichier du même nom, ou le même fichier remplacé par un autre, est de nouveau signalé.\n\nVous pouvez retirer une règle à tout moment dans la liste des programmes ignorés.",
     ),
     ("help_table.ignore.title", "Ignorer un programme"),
 ];

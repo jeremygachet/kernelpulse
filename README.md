@@ -27,7 +27,7 @@ English | [Français](README.fr.md)
 | **Storage** | Local SQLite database (WAL mode); nothing leaves your machine unless you send an AI analysis yourself |
 | **Programs** | `kernelpulse` (graphical interface) and `kernelpulse-collector` (small windowless background collector) |
 | **Languages of the interface** | English and French |
-| **Status** | Pre-release (lot 1). No published binaries yet: build from source |
+| **Status** | Pre-release (lots 1 and 2). No published binaries yet: build from source, then install with the scripts |
 | **Resource budgets** | Collector: CPU < 0.5 %, RSS < 25 MB, writes < 520 MB/day (first set at 50, revised after measurement: see the FAQ below). Interface: CPU < 2 %, RSS < 80 MB. **Not yet met on Linux** (see [How much CPU and RAM does it use?](#how-much-cpu-and-ram-does-it-use)) |
 | **CI** | None: every build and check runs locally, on Linux and on Windows |
 
@@ -35,15 +35,16 @@ English | [Français](README.fr.md)
 
 ### Two modes
 
-- **Simple mode**: a timeline, one row per application with a plain-language card (what it is, its publisher, its impact) and a feed of alerts.
+- **Simple mode**: a timeline, a sortable list with one row per application (small curves, connections, camera / microphone / location icons, a row menu to kill, change the priority or see the events), a plain-language card (what it is, its publisher, its impact, its file) and a feed of alerts.
 - **Advanced mode**: the full htop-style view, with per-core CPU gauges, memory, swap, load average, uptime and a sortable process table.
 - Chosen at first launch, switchable in one click.
 
 ### Monitoring and history
 
-- **Process table** (Advanced): PID, user, nice, state, CPU, memory, threads, disk I/O, duration, command; incremental filter; parent/child tree view.
-- **Timeline**: interactive curves for CPU, memory, disk and network over the same period; select an instant or zoom on a range; the tooltip names the application behind a peak.
-- **Headless collector**: samples every 5 s by default, records the history, detects problems and sends desktop notifications. It can start with your session.
+- **Process table** (Advanced): PID, user, nice, state, CPU, GPU, memory, threads, disk I/O, duration, command; incremental filter; parent/child tree view; optional grouping by program.
+- **GPU, connections, camera / microphone / location**: GPU use per process (Windows and Linux; a dash when the system gives no figure, live only, not in the history), the number of connections per program (not a throughput) and the camera, microphone and location accesses seen. What each source can and cannot see is in the [user guide](docs/USER-GUIDE.md) and in the Diagnostic tab.
+- **Timeline and displayed period**: interactive curves for CPU, memory, disk and network over one period shared by the whole interface (5 min, 1 h, 3 h, 1 day, 3 days, 14 days, 30 days), with an overview strip to move and resize the window; select an instant or zoom on a range; the tooltip names the application behind a peak.
+- **Headless collector**: samples every 5 s by default, records the history, detects problems and sends desktop notifications. It can start with your session; when it is not running, the interface says so, shows the time of the last record and offers a **Start the collector** button.
 - **History in SQLite**: system curves, biggest consumers, curve for one program, start/stop log and past anomalies.
 - **Retention**: per data type, with presets (Light, Standard, Long term) or custom durations, progressive aggregation (raw, per-minute, per-hour) and a size ceiling.
 
@@ -52,12 +53,13 @@ English | [Français](README.fr.md)
 - **Friendly application identification**: known system programs and installed applications are named in plain language, with their publisher and a badge (Verified, Packaged, Unsigned, Unknown).
 - **New-application alert**: a program seen for the first time on this machine is reported, with a suggestion to scan it with your antivirus.
 - **Impersonation alert**: a well-known system name running from the wrong place or signed by the wrong publisher is flagged.
-- **Problem detection**: sustained CPU, excessive memory, memory leak (linear regression), zombie, blocked I/O (state D), I/O storm, crash loop, child-process explosion. Thresholds are adjustable.
+- **Problem detection**: sustained CPU, excessive memory, memory leak (linear regression), zombie, blocked I/O (state D), I/O storm, crash loop, child-process explosion. Thresholds are adjustable; "Ignore" on a grouped alert removes only that program from the group.
 - **Desktop notifications** for critical problems and collector warnings: at most one per program every 15 minutes, never containing a command line, can be turned off.
 
 ### Diagnostic tab and actions
 
-- **Diagnostic tab**: hardware inventory (processors, memory), activity (CPU, memory, disks, network), which metrics this system can provide, health of the collector and of the history database, state of the AI provider, and a copyable report.
+- **Diagnostic tab** (Advanced mode): hardware inventory (processors, memory, disks, network cards, graphics), activity (CPU, memory, disks, network), which metrics this system can provide and why not when it cannot, health of the collector and of the history database, state of the AI provider, and a copyable report.
+- **Settings**: every change applies and is saved at once (no Save button); simple choices (Responsiveness, alert Sensitivity) with the detailed values under "Advanced settings"; shortening a retention duration asks for confirmation; "Restore the default values" per card.
 - **Actions**: end, kill, interrupt, reload (SIGHUP), suspend and resume; priority change (`nice` on Linux, priority class on Windows); a whole process tree or all instances of a program. Every action asks for confirmation (a typed name for protected programs), and the target is checked again so a reused PID is never hit.
 - **Interface**: English and French, dark, light or system theme, adjustable text size.
 
@@ -104,6 +106,8 @@ cargo build --release -p kernelpulse -p kernelpulse-collector
 
 The binaries are written to `target/release/`. The full prerequisites, the benchmarks and the Windows commands are in [docs/BUILD.md](docs/BUILD.md).
 
+**Install and uninstall** (for your user, no administrator rights): `scripts/linux/install.sh` and `uninstall.sh`, or `scripts\windows\install.ps1` and `uninstall.ps1` (option `--autostart` / `-Autostart` to start the collector with your session). Running the install script again updates. Uninstalling keeps your history, settings and API keys unless you ask to delete them (`--purge-data` / `-PurgeData`, which cannot be undone). The details are in [docs/BUILD.md](docs/BUILD.md#install-and-uninstall).
+
 ## Usage
 
 Run the interface:
@@ -112,13 +116,15 @@ Run the interface:
 ./target/release/kernelpulse
 ```
 
-Without a collector, the interface works on its own for the display, **without recording any history**, and a banner says so. To record the history, run the collector too, from its final location (never from a temporary or downloads folder):
+Without a collector, the interface works on its own for the display, **without recording any history**, and a banner says so, with a **Start the collector** button that starts the `kernelpulse-collector` found in the same folder. To record the history, run the collector too, from its final location (never from a temporary or downloads folder):
 
 ```bash
 ./target/release/kernelpulse-collector                      # run it now
 ./target/release/kernelpulse-collector --install-autostart  # start it with your session
 ./target/release/kernelpulse-collector --autostart-status
 ./target/release/kernelpulse-collector --uninstall-autostart
+./target/release/kernelpulse-collector --uninstall           # before deleting the programs; add --purge-data to delete the data too
+kernelpulse --delete-api-keys                                # delete the API keys of the keyring
 ```
 
 The collector starts with your user session, not as a system service. The autostart refuses unsafe locations and records the SHA-256 of the executable: a later change is reported in the Diagnostic tab and by a notification. Recovery steps and the Windows commands are in [docs/BUILD.md](docs/BUILD.md).
@@ -153,9 +159,9 @@ The analysis is optional and never automatic. In *Settings*, choose a provider:
 
 How it works:
 
-1. You prepare a context file: identity, command line with secrets masked, process tree, history and anomalies.
-2. You review it. Then you click “Send”. Nothing is sent before.
-3. The provider returns a diagnosis: identification, diagnosis, risks and recommended actions.
+1. You click “Analyze”. KernelPulse prepares a context file: identity, command line with secrets masked, process tree, history and anomalies. You can read it (“See what will be sent”, with an “Exact text” view). Nothing is sent before you click.
+2. The provider returns a short sheet: in short, what it is, resource use, points of attention, what to do, going further.
+3. You can ask follow-up questions in a chat (10 per analysis, each one sends the file and the conversation again; the screen shows an estimate of the tokens). “New analysis” abandons the request in progress.
 
 Secret redaction is best effort: values such as `--password`, `TOKEN=`, credentials in URLs, long tokens, `-H "Authorization: ..."`, `-u user:password` and `-p<password>` are masked, but a secret in an unusual form can slip through, so read the file before sending. Process names, paths and arguments are treated as untrusted data: they are fenced and escaped in the file, never obeyed, and no action button is ever built from an AI report. The keys `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` are only a read-only fallback when no key is stored.
 
@@ -193,7 +199,7 @@ On Ubuntu: yes. KernelPulse is developed and measured on Ubuntu 26.04 (GNOME on 
 
 ### Is there a download or an installer?
 
-Not yet. There are no published binaries; you build from source with `cargo build --release` (see [Installation and build from source](#installation-and-build-from-source)).
+Not yet an installer package or published binaries: you build from source with `cargo build --release`, then the install scripts copy the two programs for your user and can remove them cleanly (see [Installation and build from source](#installation-and-build-from-source)).
 
 ### Which AI providers are supported?
 
@@ -209,14 +215,14 @@ KernelPulse runs as your user, and the autostart is per user, not a system servi
 
 ## Roadmap and status
 
-KernelPulse is in **pre-release, lot 1**. Done in lot 1: collector and interface, SQLite history with retention, Diagnostic tab, Simple and Advanced modes, timeline, alerts, notifications, AI providers and a security review.
+KernelPulse is in **pre-release, lots 1 and 2**. Done in lot 1: collector and interface, SQLite history with retention, Simple and Advanced modes, timeline, alerts, notifications, AI providers and a security review. Done in lot 2: the Diagnostic tab, the displayed period and overview strip, settings applied at once, the application list and card of the simple mode, GPU, connections and camera / microphone / location per application, the AI sheet and chat, the collector start button and stop trace, and the install and uninstall scripts. The Linux code of lot 2 was written on a Windows PC and has not been compiled or run yet.
 
 Open items before a first release:
 
 - Meet the resource budgets on Linux (collector CPU and writes, interface CPU and memory).
 - Validate and measure on a real Windows machine ([checklist](docs/BUILD.md)).
 - Windows-only security checks (the four important findings of the [security review](docs/security/2026-lot1.md) were fixed after it was written; the Windows paths are still only type-checked).
-- Lot 2: export of the history to a centralised tool.
+- Export of the history to a centralised tool (not started).
 
 Project documents: [features](docs/FEATURES.md), [release checklist](docs/RELEASE.md), [design guide](docs/DESIGN-GUIDE.md), [quality strategy](docs/QUALITY-STRATEGY.md).
 

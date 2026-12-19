@@ -38,8 +38,11 @@ Goal: keep the best of each existing tool to build a graphical, cross-platform p
 ### History (atop, below, Task Manager)
 - In-memory circular buffer (≈ 10 min at 1 s resolution) for the graphs.
 - **Sampled SQLite persistence** (every 5 s): system + top processes.
-- "History" view: cumulative consumers over 1 h / 24 h / 7 d, log of processes that appeared/ended,
-  system curves over the period.
+- "History" view: cumulative consumers, log of processes that appeared/ended and system curves over a
+  **displayed period** of 5 min, 1 h, 3 h, 1 day, 3 days, 14 days or 30 days, shared with the simple-mode
+  timeline and the Processes tab. The data comes from the finest source that covers the period (memory,
+  raw samples, per-minute or per-hour aggregates), 500 points per curve at most, read-only and off the
+  interface thread. Programs are kept less long than the system as a whole, so their curves may be shorter.
 - Configurable retention with automatic purge.
 
 ### Detection of problematic processes (glances, atop, Resource Monitor)
@@ -56,21 +59,25 @@ Heuristic rules, each with a level (Info / Warning / Critical) and an explanatio
 - "Problems" tab listing active anomalies + history of anomalies in the database.
 
 ### AI analysis (new)
-- "Analyse with AI" button on a process: builds a context file (identity, command
+- One click on "Analyze {program}" (context menu, or "Explain with AI" in the application card): builds a context file (identity, command
   **with secrets redacted (best effort, review the file before sending)**, parent/children, historical statistics, detected anomalies) and sends it
   to the chosen provider: Claude API (Anthropic, model `claude-opus-5-5` by default), Gemini API
   (Google) or the local Claude Code CLI.
-- Structured reply: probable role of the program, diagnosis, risks (security / stability),
-  recommended actions.
+- Reply as a short sheet (in short, what it is, resource use, points of attention, what to do, going
+  further), then a **conversation**: up to 10 questions per analysis, each resent with the dossier and
+  the earlier turns; up to 3 suggested questions only fill the field. The provider contract is
+  `AiProvider::converse(system, dossier, turns)` (it replaced `analyze`). "New analysis" abandons a request
+  in progress: Claude Code is stopped at once, an API request cannot be interrupted and the next
+  analysis waits for it (10 min at most for Claude, 2 min for Gemini).
 - Never automatic: sending is explicit, and the content sent is visible before sending.
 - API keys live in the operating system keyring (the `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` variables are only a
   fallback); extensible `AiProvider` architecture.
 
 ## 3. Later ideas (roadmap)
-- Per-process network connections, open files / handles, loaded modules (Process Explorer).
+- Per-process network **throughput** and remote addresses, open files / handles, loaded modules (Process Explorer). The *count* of connections per program is done.
 - Signature verification + SHA-256 fingerprint and reputation (VirusTotal).
 - systemd services / Windows services, startup programs.
-- Per-process GPU.
+- Video memory per process. (GPU utilisation per process is done: Windows "GPU Engine" counters, Linux DRM `fdinfo`, live only.)
 - Custom alert rules + desktop notifications.
 - Prometheus / CSV export, atop-style temporal "replay" mode.
 - Secondary TUI mode (ratatui) sharing the same core.

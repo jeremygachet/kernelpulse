@@ -39,8 +39,12 @@ de programmes problématiques et analyse IA.
 ### Historique (atop, below, Gestionnaire des tâches)
 - Tampon circulaire en mémoire (≈ 10 min à 1 s de résolution) pour les graphes.
 - **Persistance SQLite** échantillonnée (toutes les 5 s) : système + top processus.
-- Vue "Historique" : consommateurs cumulés sur 1 h / 24 h / 7 j, journal des processus apparus/terminés,
-  courbes système sur la période.
+- Vue "Historique" : consommateurs cumulés, journal des processus apparus/terminés et courbes système
+  sur une **période affichée** de 5 min, 1 h, 3 h, 1 jour, 3 jours, 14 jours ou 30 jours, commune à la
+  ligne de temps du mode simple et à l'onglet Processus. Les données viennent de la source la plus fine
+  qui couvre la période (mémoire, échantillons bruts, agrégats par minute ou par heure), 500 points par
+  courbe au plus, en lecture seule et hors du fil de l'interface. Les programmes sont conservés moins
+  longtemps que le système dans son ensemble : leurs courbes peuvent être plus courtes.
 - Rétention configurable avec purge automatique.
 
 ### Détection de processus problématiques (glances, atop, Resource Monitor)
@@ -57,21 +61,26 @@ Règles heuristiques, chacune avec un niveau (Info / Attention / Critique) et un
 - Onglet "Problèmes" listant les anomalies actives + historique des anomalies en base.
 
 ### Analyse IA (nouveau)
-- Bouton "Analyser avec l'IA" sur un processus : construit un dossier contexte (identité, commande
+- Un clic sur « Analyser {programme} » (menu contextuel, ou « Expliquer avec l'IA » dans la fiche d'application) : construit un dossier contexte (identité, commande
   **expurgée des secrets au mieux (relisez le dossier avant l'envoi)**, parent/enfants, statistiques historiques, anomalies détectées) et l'envoie
   au fournisseur choisi : API Claude (Anthropic, modèle `claude-opus-5-5` par défaut), API Gemini
   (Google) ou la CLI Claude Code locale.
-- Réponse structurée : rôle probable du programme, diagnostic, risques (sécurité / stabilité),
-  actions recommandées.
+- Réponse sous forme de fiche courte (en bref, ce que c'est, consommation, points d'attention, que faire,
+  pour aller plus loin), puis **conversation** : 10 questions au plus par analyse, chacune renvoyée avec
+  le dossier et les tours précédents ; jusqu'à 3 questions suggérées ne font que remplir le champ. Le
+  contrat de fournisseur est `AiProvider::converse(system, dossier, tours)` (il a remplacé `analyze`).
+  « Nouvelle analyse » abandonne une demande en cours : Claude Code est arrêté aussitôt, une requête
+  d'API ne peut pas être interrompue et la prochaine analyse l'attend (10 min au plus pour Claude, 2 min
+  pour Gemini).
 - Jamais automatique : l'envoi est explicite, le contenu envoyé est visible avant l'envoi.
 - Les clés d'API sont conservées dans le trousseau du système (les variables `ANTHROPIC_API_KEY` / `GEMINI_API_KEY`
   ne servent que de repli) ; architecture `AiProvider` extensible.
 
 ## 3. Pistes ultérieures (roadmap)
-- Connexions réseau par processus, fichiers / handles ouverts, modules chargés (Process Explorer).
+- **Débit** réseau par processus et adresses distantes, fichiers / handles ouverts, modules chargés (Process Explorer). Le *nombre* de connexions par programme est fait.
 - Vérification de signature + empreinte SHA-256 et réputation (VirusTotal).
 - Services systemd / services Windows, programmes au démarrage.
-- GPU par processus.
+- Mémoire vidéo par processus. (L'utilisation du GPU par processus est faite : compteurs « GPU Engine » sous Windows, `fdinfo` DRM sous Linux, en direct seulement.)
 - Règles d'alerte personnalisées + notifications bureau.
 - Export Prometheus / CSV, mode "relecture" temporelle façon atop.
 - Mode TUI secondaire (ratatui) partageant le même cœur.
