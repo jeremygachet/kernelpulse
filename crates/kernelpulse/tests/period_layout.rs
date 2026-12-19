@@ -16,8 +16,6 @@ use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::UiMode;
 use kernelpulse_core::lang::Lang;
 
-const NOW: f64 = common::FIXTURE_TS;
-
 fn app(mode: UiMode, tab: Tab, lang: Lang, scale: f32) -> App {
     let mut settings = common::test_settings(None);
     settings.ui_mode = Some(mode);
