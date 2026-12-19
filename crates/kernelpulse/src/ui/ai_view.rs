@@ -883,7 +883,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 minutes = limit.as_secs() / 60,
                 seconds = old.started.elapsed().as_secs()
             ),
-            None => tr!("ai.stopping_previous"),
+            None => tr!("ai.stopping_previous").to_string(),
         });
         ui.horizontal(|ui| {
             if ai.answers.is_empty() {
@@ -893,7 +893,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .fill(t.accent);
                 send |= ui
                     .add_enabled(can_send, button)
-                    .on_disabled_hover_text(wait.clone().unwrap_or_else(|| tr!("ai.send_disabled")))
+                    .on_disabled_hover_text(
+                        wait.clone()
+                            .unwrap_or_else(|| tr!("ai.send_disabled").to_string()),
+                    )
                     .clicked();
             }
             let again = if ai.started() {

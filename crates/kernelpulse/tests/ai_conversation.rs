@@ -560,14 +560,11 @@ fn abandon_then_analyze(kind: Kind, abandon: fn(&mut H), next: &str) {
                 assert!(shown(&h, "in 10 minutes at most ("), "{kind:?} {next}");
                 assert!(!enabled(&h, next), "{kind:?} {next}");
             }
+            // The greyed button gives the reason too, in its tooltip.
             h.get_by_label_contains(next).hover();
-            h.step();
-            h.step();
-            let reasons = h.query_all_by_label_contains(waiting).count();
-            assert!(
-                reasons >= 2,
-                "the greyed button gives the reason: {reasons}"
-            );
+            wait_until(&mut h, "the tooltip", |h| {
+                h.query_all_by_label_contains(waiting).count() >= 2
+            });
             assert!(!shown(&h, "The dossier must be ready"));
             assert_eq!(gate.started.load(Ordering::SeqCst), 1);
             gate.open.store(true, Ordering::SeqCst);
