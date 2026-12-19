@@ -336,11 +336,12 @@ pub fn percent_text(v: f32) -> String {
     tr!("common.percent", n = fmt_num(f64::from(v), 1))
 }
 
-/// The columns of a list that takes the width left in `ui`, at the current text size.
-pub fn layout_for(ui: &egui::Ui) -> ListLayout {
+/// The columns of a list that takes `width` (what its panel was given), at the current text
+/// size.
+pub fn layout_for(ui: &egui::Ui, width: f32) -> ListLayout {
     let scale = egui::TextStyle::Body.resolve(ui.style()).size / BODY_SIZE;
     let bar = ui.spacing().scroll.allocated_width();
-    ListLayout::new(ui.available_width() - bar - 2.0 * ROW_MARGIN, scale)
+    ListLayout::new(width - bar - 2.0 * ROW_MARGIN, scale)
 }
 
 /// Catalog key of the header of a column, and whether a click sorts by it.

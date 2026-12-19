@@ -545,6 +545,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     let mut row_action: Option<(RowAction, AppRow)> = None;
     egui::CentralPanel::default().show(ui, |ui| {
+        // What the panel was given. A line that cannot wrap would stretch it, and the columns
+        // would then be laid out past the side panel.
+        let panel_width = ui.available_width();
         let simple = &mut app.simple;
         let top_app = |range| {
             simple
@@ -582,7 +585,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         }
         let selected = simple.selected.clone();
-        let layout = app_list::layout_for(ui);
+        let layout = app_list::layout_for(ui, panel_width);
         if !rows.is_empty()
             && let Some(sort) = app_list::show_headers(ui, &layout, simple.sort, access_measured)
         {
@@ -629,7 +632,7 @@ fn empty_history(ui: &mut egui::Ui) {
         tr!("timeline.empty.title")
     ));
     ui.label(tr!("timeline.empty.command"));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::Label::new(egui::RichText::new(AUTOSTART_COMMAND).monospace()).selectable(true),
         );
