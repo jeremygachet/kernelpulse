@@ -1008,6 +1008,33 @@ fn a_blank_that_the_retention_causes_is_explained() {
     assert!(!has_label(&h, "Programs are only kept for"));
 }
 
+#[test]
+fn a_single_day_of_programs_is_not_called_days() {
+    use kernelpulse_core::lang::Lang;
+    for (lang, said, wrong) in [
+        (
+            Lang::En,
+            "Programs are only kept for 1 day:",
+            "kept for 1 days",
+        ),
+        (Lang::Fr, "conservés que 1 jour :", "1 jours"),
+    ] {
+        let (_dir, db) = database(&[(DAY, 0.0)]);
+        let mut app = app(&db, UiMode::Simple, Tab::Processes, |s| {
+            s.language = Some(lang);
+            s.retention.process = Tiers {
+                raw_hours: 6,
+                minute_days: 0,
+                hour_days: 0,
+            };
+        });
+        app.period.choose(Period::Day);
+        let mut h = common::harness(app);
+        settle(&mut h, |h| has_label(h, said));
+        assert!(!has_label(&h, wrong), "{lang:?}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The texts of the interface
 
