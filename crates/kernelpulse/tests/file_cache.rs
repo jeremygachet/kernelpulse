@@ -252,3 +252,18 @@ fn a_failing_sources_reading_is_not_retried_on_every_frame() {
     let reads = frames_asking_sources(&mut cache, &provider, Duration::from_millis(500));
     assert_eq!(reads, 1, "one reading, then a pause before the next");
 }
+
+#[test]
+fn a_failing_sources_reading_is_tried_again_after_the_pause() {
+    let provider = Arc::new(Sources {
+        reads: Default::default(),
+        panics: true,
+    });
+    let mut cache = FileCache::new(provider.clone());
+    cache.set_sources_retry(Duration::from_millis(100));
+    let reads = frames_asking_sources(&mut cache, &provider, Duration::from_millis(600));
+    assert!(
+        (2..=7).contains(&reads),
+        "{reads} readings in 600 ms with a pause of 100 ms"
+    );
+}
