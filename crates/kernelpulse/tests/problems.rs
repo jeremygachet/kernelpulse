@@ -498,7 +498,8 @@ fn take_stock_opens_the_machine_report_for_the_shared_period() {
     for (lang, label) in [(Lang::En, "Take stock"), (Lang::Fr, "Faire le point")] {
         let mut harness = problems_harness(app_with(lang, vec![]));
         harness.get_by_label_contains(label).click();
-        harness.run();
+        // The Ai page starts a background job and keeps repainting: a few frames are enough.
+        harness.run_steps(3);
         let app = harness.state();
         assert_eq!(app.tab, Tab::Ai, "{lang:?}");
         // The period the other tabs show, ending at the present of the fixture: a day by default.
@@ -524,7 +525,8 @@ fn take_stock_follows_the_period_chosen_in_another_tab() {
     app.period.choose(Period::ThreeHours);
     let mut harness = problems_harness(app);
     harness.get_by_label_contains("Take stock").click();
-    harness.run();
+    // The Ai page starts a background job and keeps repainting: a few frames are enough.
+    harness.run_steps(3);
     assert_eq!(
         harness.state().ai.target,
         Some(AiSubject::Machine {
