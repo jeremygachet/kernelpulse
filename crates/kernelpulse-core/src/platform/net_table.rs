@@ -161,7 +161,7 @@ mod tests {
                 *size = 16 * calls.get();
                 return ERROR_INSUFFICIENT_BUFFER;
             }
-            assert_eq!(*size, 32);
+            assert!(*size >= 32, "the buffer holds what was asked for");
             // SAFETY: the buffer holds the 32 bytes asked for by the previous call.
             unsafe {
                 buf.write(1);
@@ -175,6 +175,27 @@ mod tests {
         );
         let refused = read_table::<MIB_UDPROW_OWNER_PID>(|_, _| 5);
         assert_eq!(refused.err(), Some(5));
+    }
+
+    /// A table that gets longer between every two calls: a buffer of exactly the reported size
+    /// is always too small by the next call, so the buffer needs some room to spare.
+    #[test]
+    fn a_table_that_grows_at_every_call_is_read_with_room_to_spare() {
+        let needed = std::cell::Cell::new(400u32);
+        let calls = std::cell::Cell::new(0);
+        let read: Result<Vec<MIB_UDPROW_OWNER_PID>, u32> = read_table(|buf, size| {
+            calls.set(calls.get() + 1);
+            let now = needed.get();
+            needed.set(now + 12);
+            if buf.is_null() || *size < now {
+                *size = now;
+                return ERROR_INSUFFICIENT_BUFFER;
+            }
+            // SAFETY: the buffer holds `*size` bytes, at least four.
+            unsafe { buf.write(0) };
+            NO_ERROR
+        });
+        assert!(read.is_ok(), "gave up after {} calls", calls.get());
     }
 
     #[test]
