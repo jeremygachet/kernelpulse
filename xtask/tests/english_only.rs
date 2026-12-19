@@ -70,6 +70,21 @@ const MESSAGE_CALLS: &[&str] = &[
     "unimplemented",
 ];
 
+/// Names of the standard integer methods that read or write a byte order: their `le` / `be`
+/// is "little endian", not the French article. Whole names only, longest first.
+const STD_BYTE_ORDER_NAMES: &[&str] = &[
+    "from_le_bytes",
+    "from_be_bytes",
+    "from_ne_bytes",
+    "to_le_bytes",
+    "to_be_bytes",
+    "to_ne_bytes",
+    "from_le",
+    "from_be",
+    "to_le",
+    "to_be",
+];
+
 // Named exclusion.
 
 /// Exclusion: test literals that intentionally contain accents (secret-masking tests, for
@@ -122,13 +137,43 @@ fn words(text: &str) -> Vec<String> {
     out
 }
 
+/// `text` without the standard byte-order method names (see [`STD_BYTE_ORDER_NAMES`]) that stand
+/// as whole identifiers.
+fn without_byte_order_names(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let is_ident = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        let start_of_ident = i == 0 || !is_ident(c[i - 1]);
+        let name = STD_BYTE_ORDER_NAMES.iter().find(|name| {
+            let n = name.chars().count();
+            start_of_ident
+                && c.len() >= i + n
+                && c[i..i + n].iter().copied().eq(name.chars())
+                && c.get(i + n).is_none_or(|&ch| !is_ident(ch))
+        });
+        match name {
+            Some(name) => {
+                out.push(' ');
+                i += name.chars().count();
+            }
+            None => {
+                out.push(c[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 fn french_problem(text: &str) -> Option<String> {
     let foreign =
         |c: &char| !c.is_ascii() && c.is_alphabetic() && !ALLOWED_NON_ASCII_LETTERS.contains(*c);
     if let Some(c) = text.chars().find(foreign) {
         return Some(format!("accent '{c}'"));
     }
-    words(text)
+    words(&without_byte_order_names(text))
         .into_iter()
         .find(|w| FRENCH_WORDS.contains(&w.as_str()))
         .map(|w| format!("French word '{w}'"))
