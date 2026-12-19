@@ -219,11 +219,9 @@ pub fn concat_values(
     }
 }
 
-/// GPU use of one process, in percent. `None` when the source gives no figure per process; a
-/// process the source did not list uses none.
+/// GPU use of one process, in percent; `None` when it was not measured.
 pub fn process_gpu(usage: Option<&GpuUsage>, pid: Pid) -> Option<f32> {
-    let map = usage?.per_process.as_ref()?;
-    Some(map.get(&pid).copied().unwrap_or(0.0))
+    usage?.of(pid)
 }
 
 /// GPU use of a group: the sum over its instances, which the GPU itself caps at 100 %. `None` when
