@@ -3,10 +3,13 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, Once, PoisonError};
 use std::thread::ThreadId;
 
+use kernelpulse_collector::DATA_DIR_ENV;
+use kernelpulse_collector::cli::{OPTIONS, Parsed, parse};
 use kernelpulse_collector::panic_log::{install_panic_hook, panic_text, short_file};
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource, run_with};
 use kernelpulse_core::config::Settings;
@@ -185,6 +188,37 @@ fn a_requested_stop_is_logged_and_clears_the_mark() {
 
     collector(&db, 1_700_000_100.0).track_run();
     assert!(own_lines(UNCLEAN).is_empty(), "it stopped cleanly");
+}
+
+/// The options that do one thing and exit never become a run, which alone opens the history and
+/// leaves the mark.
+#[test]
+fn only_a_real_run_can_leave_the_mark() {
+    for opt in OPTIONS {
+        let line = match opt.flag {
+            "--purge-data" => vec!["--uninstall".to_string(), opt.flag.to_string()],
+            flag => vec![flag.to_string()],
+        };
+        let runs = matches!(parse(&line), Ok(Parsed::Run(_)));
+        assert_eq!(
+            runs,
+            ["--foreground", "--once"].contains(&opt.flag),
+            "{}",
+            opt.flag
+        );
+    }
+
+    // The program itself, for the ones that touch neither the automatic start nor the files.
+    let dir = tempfile::tempdir().unwrap();
+    for flag in ["--version", "--help", "--delete-api-keys"] {
+        Command::new(env!("CARGO_BIN_EXE_kernelpulse-collector"))
+            .arg(flag)
+            .env(DATA_DIR_ENV, dir.path())
+            .output()
+            .unwrap();
+        let left = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 0, "{flag} leaves neither a log nor a history");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
