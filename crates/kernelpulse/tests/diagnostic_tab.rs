@@ -547,12 +547,13 @@ fn a_reading_that_hangs_gives_the_button_back_twice_at_most() {
     let mut h = common::harness(app);
     let started = |threads: &Mutex<Vec<_>>| threads.lock().unwrap().len();
 
+    // A thread pushes its id a moment after the timeout has run out on a loaded machine.
     wait_for(&mut h, "could not be completed");
-    assert_eq!(started(&threads), 1);
+    wait_until(&mut h, "the first reading", |_| started(&threads) == 1);
     h.get_by_label_contains(READ_AGAIN).click();
     h.step();
     wait_for(&mut h, "Restart KernelPulse");
-    assert_eq!(started(&threads), 2);
+    wait_until(&mut h, "the second reading", |_| started(&threads) == 2);
 
     // No third one: neither by the button nor by opening the tab again.
     h.get_by_label_contains(READ_AGAIN).click();
