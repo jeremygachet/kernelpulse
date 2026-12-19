@@ -530,6 +530,62 @@ mod tests {
         );
     }
 
+    fn access(app: &str) -> kernelpulse_core::model::AppAccess {
+        kernelpulse_core::model::AppAccess {
+            app: app.into(),
+            kind: AccessKind::Camera,
+            last_start: None,
+            last_stop: None,
+            in_use: false,
+        }
+    }
+
+    #[test]
+    fn access_of_instances_without_a_known_file_is_not_measured() {
+        let mut p = proc_(1, 10, 1.0);
+        p.exe = None;
+        let procs = vec![p];
+        let (sys, tz) = (SystemStats::default(), tz());
+        let extras = SnapshotExtras {
+            access: Some(vec![]),
+            ..SnapshotExtras::default()
+        };
+        let d = build(&input(&procs, &sys, &extras, &tz));
+        assert!(
+            d.contains("- Camera, microphone, location: not measured"),
+            "{d}"
+        );
+        assert!(!d.contains("no recent use"), "{d}");
+    }
+
+    #[test]
+    fn access_is_matched_by_the_full_path_of_each_file() {
+        let procs = vec![proc_(1, 10, 1.0)];
+        let (sys, tz) = (SystemStats::default(), tz());
+        let extras = SnapshotExtras {
+            access: Some(vec![access("C:\\Users\\alice\\chrome.exe")]),
+            ..SnapshotExtras::default()
+        };
+        let d = build(&input(&procs, &sys, &extras, &tz));
+        assert!(d.contains("recent use of camera"), "{d}");
+    }
+
+    /// A packaged application is recorded under its package family name, not under its path.
+    #[cfg(windows)]
+    #[test]
+    fn access_of_a_packaged_application_is_found() {
+        let mut p = proc_(1, 10, 1.0);
+        p.exe = Some("C:\\Program Files\\WindowsApps\\Foo_1.0.0.0_x64__abc123\\foo.exe".into());
+        let procs = vec![p];
+        let (sys, tz) = (SystemStats::default(), tz());
+        let extras = SnapshotExtras {
+            access: Some(vec![access("Foo_abc123")]),
+            ..SnapshotExtras::default()
+        };
+        let d = build(&input(&procs, &sys, &extras, &tz));
+        assert!(d.contains("recent use of camera"), "{d}");
+    }
+
     #[test]
     fn publisher_and_signature_are_data() {
         let procs = vec![proc_(1, 10, 1.0)];
