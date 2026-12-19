@@ -19,7 +19,7 @@ use super::help::{HelpTopic, TableTopic, help_icon};
 use super::{icons, theme, widgets};
 use crate::i18n;
 use crate::tr;
-use kernelpulse_ai::keys::{KeyringStore, SecretStore, get_key_or_env};
+use kernelpulse_ai::keys::{KeyringStore, MemoryStore, SecretStore, get_key_or_env};
 use kernelpulse_ai::{AiProvider, ProviderKind, claude_cli, factory};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::diag::{CapStatus, Capability, Inventory};
@@ -46,27 +46,41 @@ const CORE_METER_WIDTH: f32 = 90.0;
 const CORE_CELL_WIDTH: f32 = 230.0;
 
 /// Size of the history database and the date of its last purge.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DbInfo {
     /// `None` when there is no database file yet.
     pub size_bytes: Option<u64>,
     /// Unix seconds of the last complete maintenance run, `None` when there was none.
     pub last_maintenance_ts: Option<f64>,
+    /// Why the file could not be read, when it is there and could not.
+    pub error: Option<String>,
+}
+
+impl DbInfo {
+    /// A database that could not be read, which is not the same as no database.
+    pub fn unreadable(error: impl std::fmt::Display) -> Self {
+        Self {
+            error: Some(error.to_string()),
+            ..Self::default()
+        }
+    }
 }
 
 /// Reads the size and the last purge of the database at `path`, read only. Does a bit of disk
 /// work: call it now and then, not on every frame.
 pub fn read_db_info(path: &Path) -> DbInfo {
-    if !path.exists() {
-        return DbInfo::default();
-    }
-    match Store::open_read_only(path) {
-        Ok(store) => DbInfo {
-            size_bytes: store.size_bytes().ok(),
-            last_maintenance_ts: store.last_maintenance_ts().ok().flatten(),
-        },
-        Err(_) => DbInfo::default(),
-    }
+    let read = || -> anyhow::Result<DbInfo> {
+        if !path.try_exists()? {
+            return Ok(DbInfo::default());
+        }
+        let store = Store::open_read_only(path)?;
+        Ok(DbInfo {
+            size_bytes: Some(store.size_bytes()?),
+            last_maintenance_ts: store.last_maintenance_ts()?,
+            error: None,
+        })
+    };
+    read().unwrap_or_else(|e| DbInfo::unreadable(format!("{e:#}")))
 }
 
 /// Most bytes of the stored statistics that are parsed (a larger value is not ours).
@@ -146,6 +160,14 @@ pub fn read_notify_info(path: &Path) -> NotifyInfo {
         .unwrap_or_default()
 }
 
+/// Why there is nothing to show of what is read from the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// The first reading runs.
+    Running,
+    Failed,
+}
+
 /// Everything the screen shows, gathered by the caller.
 #[derive(Debug, Clone)]
 pub struct DiagnosticInput {
@@ -158,6 +180,11 @@ pub struct DiagnosticInput {
     pub db: DbInfo,
     /// What the notification policy did, as the collector wrote it.
     pub notify: NotifyInfo,
+    /// When the inventory, the capabilities, the database and the notifications were read (Unix
+    /// seconds), or why they were not. The rest comes from the running samples.
+    pub read_at: Result<f64, Unread>,
+    /// The display is paused: the samples are no longer the current ones.
+    pub paused: bool,
     /// Current time (Unix seconds), injected so that the ages shown are deterministic.
     pub now: f64,
 }
@@ -291,6 +318,14 @@ impl DiagnosticUi {
         self.backend.builder = Some(builder);
     }
 
+    /// Keeps the AI section away from the keyring, the environment and the programs of the
+    /// machine (tests of the whole application).
+    pub(super) fn isolate(&mut self) {
+        self.set_store(Arc::new(MemoryStore::default()));
+        self.set_env(Arc::new(|_| None));
+        self.set_cli_detector(Arc::new(|| None));
+    }
+
     fn reset_ai(&mut self) {
         self.state = AiState::Unknown;
         self.probed = None;
@@ -367,6 +402,7 @@ fn cap_status_text(status: CapStatus) -> &'static str {
         CapStatus::Available => tr!("diagnostic.cap.available"),
         CapStatus::Partial => tr!("diagnostic.cap.partial"),
         CapStatus::Unavailable => tr!("diagnostic.cap.unavailable"),
+        CapStatus::Unknown => tr!("diagnostic.cap.unknown"),
     }
 }
 
@@ -374,7 +410,7 @@ fn cap_level(status: CapStatus) -> theme::Level {
     match status {
         CapStatus::Available => theme::Level::Ok,
         CapStatus::Partial => theme::Level::Warn,
-        CapStatus::Unavailable => theme::Level::Info,
+        CapStatus::Unavailable | CapStatus::Unknown => theme::Level::Info,
     }
 }
 
@@ -383,29 +419,74 @@ fn fmt_when(ts: f64) -> String {
     super::local_time::format_local(ts, "%Y-%m-%d %H:%M")
 }
 
-/// Lines describing the machine.
+/// When the machine was read, and whether the rest is live.
+fn read_at_line(input: &DiagnosticInput) -> String {
+    let read = match input.read_at {
+        Ok(ts) => tr!(
+            "diagnostic.read_at",
+            when = super::local_time::format_local(ts, "%Y-%m-%d %H:%M:%S")
+        ),
+        Err(_) => tr!("diagnostic.read_none").to_string(),
+    };
+    let rest = if input.paused {
+        tr!("diagnostic.paused")
+    } else {
+        tr!("diagnostic.live")
+    };
+    format!("{read} {rest}")
+}
+
+/// `lines`, or the one that says why the machine was not read.
+fn if_read(input: &DiagnosticInput, lines: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    match input.read_at {
+        Ok(_) => lines(),
+        Err(Unread::Running) => vec![tr!("diagnostic.reading").to_string()],
+        Err(Unread::Failed) => vec![tr!("diagnostic.unread").to_string()],
+    }
+}
+
+/// A name the system gave, or the words that say it gave none.
+fn given(name: &str) -> &str {
+    if name.trim().is_empty() {
+        tr!("diagnostic.not_measured")
+    } else {
+        name
+    }
+}
+
+/// Lines describing the machine. What the system did not give is said, never shown as zero.
 fn inventory_lines(inv: &Inventory) -> Vec<String> {
     let mut lines = vec![
-        tr!("diagnostic.inv.host", name = inv.host_name),
-        tr!("diagnostic.inv.os", name = inv.os_name),
+        tr!("diagnostic.inv.host", name = given(&inv.host_name)),
+        tr!("diagnostic.inv.os", name = given(&inv.os_name)),
+        tr!(
+            "diagnostic.inv.kernel",
+            name = given(inv.kernel.as_deref().unwrap_or_default())
+        ),
+        tr!("diagnostic.inv.cpu", name = given(&inv.cpu.model)),
     ];
-    if let Some(kernel) = &inv.kernel {
-        lines.push(tr!("diagnostic.inv.kernel", name = kernel));
-    }
-    lines.push(tr!("diagnostic.inv.cpu", name = inv.cpu.model));
-    lines.push(tr!(
-        "diagnostic.inv.cores",
-        physical = inv.cpu.physical_cores,
-        logical = inv.cpu.logical_cores
-    ));
-    if let Some(mhz) = inv.cpu.max_freq_mhz {
-        lines.push(tr!("diagnostic.inv.freq", mhz = mhz));
-    }
-    lines.push(tr!(
-        "diagnostic.inv.memory",
-        mem = widgets::fmt_bytes(inv.mem_total),
-        swap = widgets::fmt_bytes(inv.swap_total)
-    ));
+    lines.push(if inv.cpu.logical_cores > 0 {
+        tr!(
+            "diagnostic.inv.cores",
+            physical = inv.cpu.physical_cores,
+            logical = inv.cpu.logical_cores
+        )
+    } else {
+        tr!("diagnostic.inv.cores_none").to_string()
+    });
+    lines.push(match inv.cpu.max_freq_mhz {
+        Some(mhz) => tr!("diagnostic.inv.freq", mhz = mhz),
+        None => tr!("diagnostic.inv.freq_none").to_string(),
+    });
+    lines.push(if inv.mem_total > 0 {
+        tr!(
+            "diagnostic.inv.memory",
+            mem = widgets::fmt_bytes(inv.mem_total),
+            swap = widgets::fmt_bytes(inv.swap_total)
+        )
+    } else {
+        tr!("diagnostic.inv.memory_none").to_string()
+    });
     match &inv.gpu {
         Some(gpu) => {
             lines.push(match gpu.vram_bytes {
@@ -419,6 +500,9 @@ fn inventory_lines(inv: &Inventory) -> Vec<String> {
         }
         None => lines.push(tr!("diagnostic.inv.gpu_none").to_string()),
     }
+    if inv.disks.is_empty() {
+        lines.push(tr!("diagnostic.inv.disk_none").to_string());
+    }
     for d in &inv.disks {
         lines.push(tr!(
             "diagnostic.inv.disk",
@@ -427,6 +511,9 @@ fn inventory_lines(inv: &Inventory) -> Vec<String> {
             fs = d.file_system,
             size = widgets::fmt_bytes(d.total_bytes)
         ));
+    }
+    if inv.nets.is_empty() {
+        lines.push(tr!("diagnostic.inv.net_none").to_string());
     }
     for n in &inv.nets {
         lines.push(match &n.mac {
@@ -450,24 +537,23 @@ fn memory_lines(s: &SystemStats) -> Vec<String> {
             size = widgets::fmt_bytes(s.mem_available)
         ),
     ];
-    if let Some(cache) = s.mem_cache {
-        lines.push(tr!(
-            "diagnostic.mem.cache",
-            size = widgets::fmt_bytes(cache)
-        ));
-    }
+    lines.push(match s.mem_cache {
+        Some(cache) => tr!("diagnostic.mem.cache", size = widgets::fmt_bytes(cache)),
+        None => tr!("diagnostic.mem.cache_none").to_string(),
+    });
     lines.push(tr!(
         "diagnostic.mem.swap",
         used = widgets::fmt_bytes(s.swap_used),
         total = widgets::fmt_bytes(s.swap_total)
     ));
-    if let (Some(sin), Some(sout)) = (s.swap_in_ps, s.swap_out_ps) {
-        lines.push(tr!(
+    lines.push(match (s.swap_in_ps, s.swap_out_ps) {
+        (Some(sin), Some(sout)) => tr!(
             "diagnostic.mem.swap_io",
             sin = widgets::fmt_rate(sin),
             sout = widgets::fmt_rate(sout)
-        ));
-    }
+        ),
+        _ => tr!("diagnostic.mem.swap_io_none").to_string(),
+    });
     lines
 }
 
@@ -520,6 +606,11 @@ fn net_lines(s: &SystemStats) -> Vec<String> {
         .collect()
 }
 
+/// Whether a sample has arrived: before the first one, every figure of the activity is zero.
+fn is_sampled(s: &SystemStats) -> bool {
+    s.mem_total > 0
+}
+
 /// One capability as a sentence: metric, status and reason.
 fn capability_line(c: &Capability) -> String {
     let base = format!("{}: {}", metric_text(&c.metric), cap_status_text(c.status));
@@ -533,11 +624,11 @@ fn capability_line(c: &Capability) -> String {
 fn collector_headline(input: &DiagnosticInput) -> (theme::Level, String) {
     match input.source {
         SourceMode::Collector => {
-            let pid = input.status.as_ref().map_or(0, |s| s.pid);
-            (
-                theme::Level::Ok,
-                tr!("diagnostic.collector.running", pid = pid),
-            )
+            let text = match &input.status {
+                Some(s) => tr!("diagnostic.collector.running", pid = s.pid),
+                None => tr!("diagnostic.collector.no_status").to_string(),
+            };
+            (theme::Level::Ok, text)
         }
         SourceMode::InProcess(FallbackReason::NoCollector) => (
             theme::Level::Warn,
@@ -576,23 +667,25 @@ fn collector_lines(input: &DiagnosticInput) -> Vec<String> {
     let Some(s) = &input.status else {
         return Vec::new();
     };
-    let age = (input.now - s.last_sample_ts).max(0.0);
-    let delay = (age - f64::from(s.interval_ms) / 1000.0).max(0.0);
-    let mut lines = vec![
-        tr!(
+    let mut lines = Vec::new();
+    // While the display is paused, the age of the sample shown says nothing of the collector.
+    if !input.paused {
+        let age = (input.now - s.last_sample_ts).max(0.0);
+        let delay = (age - f64::from(s.interval_ms) / 1000.0).max(0.0);
+        lines.push(tr!(
             "diagnostic.collector.last_sample",
             age = widgets::fmt_num(age, 0)
-        ),
-        tr!(
+        ));
+        lines.push(tr!(
             "diagnostic.collector.delay",
             secs = widgets::fmt_num(delay, 0)
-        ),
-        tr!(
-            "diagnostic.collector.consumption",
-            cpu = widgets::fmt_num(f64::from(s.self_cpu), 1),
-            mem = widgets::fmt_bytes(s.self_rss)
-        ),
-    ];
+        ));
+    }
+    lines.push(tr!(
+        "diagnostic.collector.consumption",
+        cpu = widgets::fmt_num(f64::from(s.self_cpu), 1),
+        mem = widgets::fmt_bytes(s.self_rss)
+    ));
     if let Some(e) = &s.store_error {
         lines.push(with_next_step(
             &tr!("diagnostic.collector.store_error", error = e),
@@ -603,6 +696,9 @@ fn collector_lines(input: &DiagnosticInput) -> Vec<String> {
 }
 
 fn db_lines(db: &DbInfo) -> Vec<String> {
+    if let Some(error) = &db.error {
+        return vec![tr!("diagnostic.db.unreadable", error = error)];
+    }
     let size = match db.size_bytes {
         Some(b) => widgets::fmt_bytes(b),
         None => tr!("diagnostic.db.no_file").to_string(),
@@ -618,8 +714,11 @@ fn db_lines(db: &DbInfo) -> Vec<String> {
 }
 
 /// Lines of the notifications block: the counters, then the suppressed ones by reason, or the
-/// explanation of why there is nothing yet.
-fn notify_lines(info: &NotifyInfo) -> Vec<String> {
+/// explanation of why there is nothing. They are kept in the database.
+fn notify_lines(info: &NotifyInfo, db: &DbInfo) -> Vec<String> {
+    if info.stats.is_none() && db.error.is_some() {
+        return vec![tr!("diagnostic.notify.unreadable").to_string()];
+    }
     let Some(s) = &info.stats else {
         return vec![tr!("diagnostic.notify.empty").to_string()];
     };
@@ -679,7 +778,11 @@ fn ai_level(state: &AiState) -> theme::Level {
 /// The diagnostic report as plain text, to paste into a message or a bug report. It holds
 /// nothing the screen does not show, and no key.
 pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
-    let mut out = vec![tr!("diagnostic.report.title").to_string(), String::new()];
+    let mut out = vec![
+        tr!("diagnostic.report.title").to_string(),
+        read_at_line(input),
+        String::new(),
+    ];
     let mut section = |title: &'static str, lines: Vec<String>| {
         out.push(format!("== {} ==", i18n::tr_key(title)));
         out.extend(lines);
@@ -687,16 +790,23 @@ pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
     };
     section(
         "diagnostic.inventory.title",
-        inventory_lines(&input.inventory),
+        if_read(input, || inventory_lines(&input.inventory)),
     );
-    let mut activity = vec![cpu_breakdown_line(&input.system)];
-    activity.extend(memory_lines(&input.system));
-    activity.extend(disk_lines(&input.system));
-    activity.extend(net_lines(&input.system));
+    let mut activity = Vec::new();
+    if is_sampled(&input.system) {
+        activity.push(cpu_breakdown_line(&input.system));
+        activity.extend(memory_lines(&input.system));
+        activity.extend(disk_lines(&input.system));
+        activity.extend(net_lines(&input.system));
+    } else {
+        activity.push(tr!("diagnostic.activity.none").to_string());
+    }
     section("diagnostic.activity.title", activity);
     section(
         "diagnostic.capabilities.title",
-        input.capabilities.iter().map(capability_line).collect(),
+        if_read(input, || {
+            input.capabilities.iter().map(capability_line).collect()
+        }),
     );
     let mut collector = vec![collector_headline(input).1];
     collector.extend(collector_lines(input));
@@ -704,8 +814,14 @@ pub fn build_report(input: &DiagnosticInput, ai: &AiState) -> String {
         collector.extend(s.warnings.iter().map(|w| warning_text(w)));
     }
     section("diagnostic.collector.title", collector);
-    section("diagnostic.db.title", db_lines(&input.db));
-    section("diagnostic.notify.title", notify_lines(&input.notify));
+    section(
+        "diagnostic.db.title",
+        if_read(input, || db_lines(&input.db)),
+    );
+    section(
+        "diagnostic.notify.title",
+        if_read(input, || notify_lines(&input.notify, &input.db)),
+    );
     section("diagnostic.ai.title", vec![ai_text(ai)]);
     out.join("\n")
 }
@@ -719,7 +835,7 @@ fn lines(ui: &mut egui::Ui, lines: &[String]) {
     }
 }
 
-fn level_line(ui: &mut egui::Ui, level: theme::Level, text: &str) {
+pub(super) fn level_line(ui: &mut egui::Ui, level: theme::Level, text: &str) {
     let t = theme::current(ui.ctx());
     ui.label(RichText::new(format!("{} {text}", level.icon())).color(level.color(&t)));
 }
@@ -758,7 +874,11 @@ fn cpu_section(ui: &mut egui::Ui, s: &SystemStats) {
         });
 }
 
-fn capabilities_section(ui: &mut egui::Ui, caps: &[Capability]) {
+fn capabilities_section(ui: &mut egui::Ui, input: &DiagnosticInput) {
+    let caps = &input.capabilities;
+    if input.read_at.is_err() {
+        lines(ui, &if_read(input, Vec::new));
+    }
     egui::Grid::new("diagnostic_capabilities")
         .num_columns(3)
         .spacing([16.0, 4.0])
@@ -771,8 +891,15 @@ fn capabilities_section(ui: &mut egui::Ui, caps: &[Capability]) {
                 ui.end_row();
             }
         });
-    // A partial diagnostic says what to do about it.
-    if caps.iter().any(|c| c.status != CapStatus::Available) {
+    // What the rights limit can be had, when this program is the one that measures. The other
+    // reasons have no remedy here.
+    let rights = ["needs_admin", "sensors_need_admin", "gpu_drm_clients_own"];
+    if input.source != SourceMode::Collector
+        && caps
+            .iter()
+            .filter_map(|c| c.reason.as_deref())
+            .any(|reason| rights.contains(&reason))
+    {
         ui.label(RichText::new(next_step(ErrorKind::DiagnosticPartial)).weak());
     }
 }
@@ -842,6 +969,7 @@ pub fn show(
                     level_line(ui, theme::Level::Ok, tr!("diagnostic.copied"));
                 }
             });
+            ui.label(RichText::new(read_at_line(input)).weak());
 
             section(
                 ui,
@@ -849,7 +977,7 @@ pub fn show(
                 tr!("diagnostic.inventory.title"),
                 TableTopic::DiagInventory,
             );
-            lines(ui, &inventory_lines(&input.inventory));
+            lines(ui, &if_read(input, || inventory_lines(&input.inventory)));
 
             section(
                 ui,
@@ -857,13 +985,17 @@ pub fn show(
                 tr!("diagnostic.activity.title"),
                 TableTopic::DiagActivity,
             );
-            cpu_section(ui, &input.system);
-            ui.add_space(4.0);
-            lines(ui, &memory_lines(&input.system));
-            ui.add_space(4.0);
-            lines(ui, &disk_lines(&input.system));
-            ui.add_space(4.0);
-            lines(ui, &net_lines(&input.system));
+            if is_sampled(&input.system) {
+                cpu_section(ui, &input.system);
+                ui.add_space(4.0);
+                lines(ui, &memory_lines(&input.system));
+                ui.add_space(4.0);
+                lines(ui, &disk_lines(&input.system));
+                ui.add_space(4.0);
+                lines(ui, &net_lines(&input.system));
+            } else {
+                ui.label(tr!("diagnostic.activity.none"));
+            }
 
             section(
                 ui,
@@ -871,7 +1003,7 @@ pub fn show(
                 tr!("diagnostic.capabilities.title"),
                 TableTopic::DiagCapabilities,
             );
-            capabilities_section(ui, &input.capabilities);
+            capabilities_section(ui, input);
 
             section(
                 ui,
@@ -887,7 +1019,7 @@ pub fn show(
                 tr!("diagnostic.db.title"),
                 TableTopic::DiagDatabase,
             );
-            lines(ui, &db_lines(&input.db));
+            lines(ui, &if_read(input, || db_lines(&input.db)));
 
             section(
                 ui,
@@ -895,7 +1027,10 @@ pub fn show(
                 tr!("diagnostic.notify.title"),
                 TableTopic::DiagNotifications,
             );
-            lines(ui, &notify_lines(&input.notify));
+            lines(
+                ui,
+                &if_read(input, || notify_lines(&input.notify, &input.db)),
+            );
 
             section(
                 ui,

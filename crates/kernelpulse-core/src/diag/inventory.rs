@@ -1,19 +1,12 @@
-//! Hardware and system inventory, read once.
-
-use std::sync::OnceLock;
+//! Hardware and system inventory.
 
 use sysinfo::{Disks, Gpus, Networks, System};
 
 use super::{CpuInfo, DiskInfo, GpuInfo, Inventory, NetInfo};
 
-/// The machine inventory. It is read from the system on the first call only (it takes a few
-/// hundred milliseconds with a GPU driver around) and cloned from memory afterwards.
+/// The machine inventory, read from the system on each call: a disk or a network card can come
+/// and go. It takes a few hundred milliseconds with a GPU driver around: worker thread only.
 pub fn inventory() -> Inventory {
-    static INVENTORY: OnceLock<Inventory> = OnceLock::new();
-    INVENTORY.get_or_init(read_inventory).clone()
-}
-
-fn read_inventory() -> Inventory {
     let Ok(mut sys) = System::new() else {
         return Inventory::default();
     };

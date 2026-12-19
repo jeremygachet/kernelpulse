@@ -7,6 +7,7 @@ pub mod collector_start;
 pub mod columns;
 pub mod confirm;
 pub mod details_panel;
+pub mod diagnostic_source;
 pub mod diagnostic_view;
 pub mod help;
 mod history_view;
@@ -118,6 +119,7 @@ pub enum Tab {
     Processes,
     Problems,
     History,
+    Diagnostic,
     Ai,
     Settings,
 }
@@ -183,6 +185,27 @@ impl PendingAction {
     }
 }
 
+/// Space between two elements of the top bar.
+const BAR_SPACING: f32 = 8.0;
+
+/// Layout of the top bar, from its last frame: when the logo, the tabs and the menus do not fit
+/// on one row, the tabs take a second one.
+#[derive(Debug, Clone, Copy, Default)]
+struct TopBar {
+    /// Width of everything on one row.
+    need: f32,
+    stacked: bool,
+}
+
+impl TopBar {
+    /// Whether the tabs go on a second row. The way back asks for a little more room: widths are
+    /// rounded, and the bar must not go back and forth at the limit.
+    fn stacks(self, available: f32) -> bool {
+        let margin = if self.stacked { 4.0 } else { 0.0 };
+        available < self.need + margin
+    }
+}
+
 pub struct App {
     pub settings: Arc<RwLock<Settings>>,
     pub collector: Collector,
@@ -217,6 +240,9 @@ pub struct App {
     // Other tabs
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
+    /// The Diagnostic tab, and how it reads the machine.
+    pub diagnostic: diagnostic_source::DiagnosticTab,
+    top_bar: TopBar,
     pub settings_draft: Settings,
     /// State of the retention section of the settings tab.
     pub retention_ui: retention_view::RetentionUi,
@@ -286,6 +312,8 @@ impl App {
             app.db_path.clone(),
         )));
         app.set_collector_control(Box::new(collector_start::SystemCollector::new()));
+        app.diagnostic
+            .set_reader(Arc::new(diagnostic_source::read_machine));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -340,6 +368,7 @@ impl App {
         );
         // No test depends on the environment of the machine it runs on.
         app.ai.force_key_present(false);
+        app.diagnostic.view.isolate();
         // The clock labels of the timeline do not depend on the machine's time zone.
         app.simple.utc_offset_secs = 0;
         // Identities are looked up inline: the first frame does not depend on a worker thread.
@@ -388,6 +417,9 @@ impl App {
             status: None,
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
+            // Tests never read the machine; `App::new` installs the system reader.
+            diagnostic: diagnostic_source::DiagnosticTab::default(),
+            top_bar: TopBar::default(),
             settings_draft: draft,
             retention_ui,
             problems: problems_view::SignatureChecks::default(),
@@ -791,6 +823,58 @@ impl App {
         }
     }
 
+    /// The tabs of `mode`, on the current row. Returns the width they take.
+    fn tabs(&mut self, ui: &mut egui::Ui, mode: UiMode, problems: usize, critical: bool) -> f32 {
+        let t = theme::current(ui.ctx());
+        ui.spacing_mut().item_spacing.x = BAR_SPACING;
+        let start = ui.cursor().min.x;
+        if mode == UiMode::Simple {
+            // Home holds the applications, the timeline and the alerts.
+            let active = if matches!(self.tab, Tab::Ai | Tab::Settings) {
+                self.tab
+            } else {
+                Tab::Processes
+            };
+            for (tab, label) in [
+                (Tab::Processes, tr!("simple.tab.home")),
+                (Tab::Ai, tr!("common.tab.ai")),
+                (Tab::Settings, tr!("common.tab.settings")),
+            ] {
+                if ui.selectable_label(active == tab, label).clicked() {
+                    self.tab = tab;
+                }
+            }
+        } else {
+            ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
+            let label = if problems > 0 {
+                let (level, strong) = if critical {
+                    (theme::Level::Crit, true)
+                } else {
+                    (theme::Level::Warn, false)
+                };
+                let txt = format!(
+                    "{} {}",
+                    level.icon(),
+                    tr!("common.tab.problems_count", n = problems)
+                );
+                let rt = RichText::new(txt).color(level.color(&t));
+                if strong { rt.strong() } else { rt }
+            } else {
+                RichText::new(tr!("common.tab.problems"))
+            };
+            ui.selectable_value(&mut self.tab, Tab::Problems, label);
+            ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
+            ui.selectable_value(
+                &mut self.tab,
+                Tab::Diagnostic,
+                format!("{} {}", icons::HEARTBEAT, tr!("common.tab.diagnostic")),
+            );
+            ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
+            ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
+        }
+        ui.min_rect().max.x - start
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui, mode: UiMode) {
         let (problems, critical) = self
             .collector
@@ -800,50 +884,19 @@ impl App {
             .unwrap_or((0, false));
         let t = theme::current(ui.ctx());
         egui::Panel::top("tabs").show(ui, |ui| {
+            let available = ui.available_width();
+            let stacked = self.top_bar.stacks(available);
+            // One gap before the tabs, one after.
+            let mut need = 2.0 * BAR_SPACING;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.label(RichText::new("Kernel").size(22.0));
                 ui.label(theme::semibold("Pulse").size(22.0).color(t.accent));
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing.x = BAR_SPACING;
                 ui.separator();
-                if mode == UiMode::Simple {
-                    // Home holds the applications, the timeline and the alerts.
-                    let active = if matches!(self.tab, Tab::Ai | Tab::Settings) {
-                        self.tab
-                    } else {
-                        Tab::Processes
-                    };
-                    for (tab, label) in [
-                        (Tab::Processes, tr!("simple.tab.home")),
-                        (Tab::Ai, tr!("common.tab.ai")),
-                        (Tab::Settings, tr!("common.tab.settings")),
-                    ] {
-                        if ui.selectable_label(active == tab, label).clicked() {
-                            self.tab = tab;
-                        }
-                    }
-                } else {
-                    ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
-                    let label = if problems > 0 {
-                        let (level, strong) = if critical {
-                            (theme::Level::Crit, true)
-                        } else {
-                            (theme::Level::Warn, false)
-                        };
-                        let txt = format!(
-                            "{} {}",
-                            level.icon(),
-                            tr!("common.tab.problems_count", n = problems)
-                        );
-                        let rt = RichText::new(txt).color(level.color(&t));
-                        if strong { rt.strong() } else { rt }
-                    } else {
-                        RichText::new(tr!("common.tab.problems"))
-                    };
-                    ui.selectable_value(&mut self.tab, Tab::Problems, label);
-                    ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
-                    ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
-                    ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
+                need += ui.min_rect().width();
+                if !stacked {
+                    need += self.tabs(ui, mode, problems, critical);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let paused = self.collector.paused.load(Ordering::Relaxed);
@@ -926,8 +979,16 @@ impl App {
                             menu_rect.y_range(),
                         ),
                     );
+                    need += menu_rect.width();
                 });
             });
+            if stacked {
+                ui.horizontal(|ui| need += self.tabs(ui, mode, problems, critical));
+            }
+            self.top_bar = TopBar { need, stacked };
+            if self.top_bar.stacks(available) != stacked {
+                ui.ctx().request_repaint();
+            }
         });
     }
 
@@ -1045,6 +1106,7 @@ impl eframe::App for App {
             (UiMode::Advanced, Tab::Processes) => process_view::show(self, ui),
             (UiMode::Advanced, Tab::Problems) => problems_view::show_problems(self, ui),
             (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
+            (UiMode::Advanced, Tab::Diagnostic) => diagnostic_source::show(self, ui),
         }
         if self.tour.is_active() {
             // The views of this frame recorded their anchors; the card goes next to the one of

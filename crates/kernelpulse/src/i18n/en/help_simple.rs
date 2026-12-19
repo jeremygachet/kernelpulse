@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.diagnostic_partial",
-        "For the full picture, start KernelPulse with administrator rights: each limited measure says why.",
+        "Normal use does not need administrator rights. They only add the measures above that ask for them: to see those, start KernelPulse as administrator.",
     ),
     (
         "help_simple.next.history_unavailable",

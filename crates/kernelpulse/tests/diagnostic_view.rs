@@ -106,8 +106,11 @@ fn input() -> DiagnosticInput {
         db: DbInfo {
             size_bytes: Some(3 * 1024 * 1024),
             last_maintenance_ts: Some(common::FIXTURE_TS),
+            error: None,
         },
         notify: NotifyInfo::default(),
+        read_at: Ok(common::FIXTURE_TS),
+        paused: false,
         now: NOW,
     }
 }
@@ -290,10 +293,7 @@ fn shows_db_size_and_last_purge() {
     assert!(has(&h, &format!("Last purge: {when}")));
 
     let mut empty = input();
-    empty.db = DbInfo {
-        size_bytes: None,
-        last_maintenance_ts: None,
-    };
+    empty.db = DbInfo::default();
     let mut h = harness(empty);
     h.run();
     assert!(has(&h, "Last purge: never"));
