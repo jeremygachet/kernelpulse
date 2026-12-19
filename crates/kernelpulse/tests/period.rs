@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use kernelpulse::ui::period::{
     CurveQuery, Env, Load, MAX_POINTS, Period, SETTLE, Shown, Source, Window, band_labels,
-    drawable, live_samples, overview_range, segments, source, window_text, with_holes,
+    drawable, live_samples, overview_range, programs_kept_days, segments, source, window_text, with_holes,
 };
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::config::{Settings, UiMode};
@@ -27,7 +27,7 @@ use kernelpulse_core::history::curve::{CurvePoint, Sample};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::ipc::{FlushReport, PendingInfo, PendingRows, WriteControl};
 use kernelpulse_core::model::SystemStats;
-use kernelpulse_core::retention::Tiers;
+use kernelpulse_core::retention::{Preset, RetentionPolicy, Tiers};
 
 const NOW: f64 = common::FIXTURE_TS;
 const HOUR: f64 = 3_600.0;
@@ -944,4 +944,60 @@ fn a_window_that_is_being_read_says_so() {
     h.step();
     h.get_by_label_contains("Reading the history");
     settle(&mut h, |h| !has_label(h, "Reading the history"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Programs are kept less long than the machine
+
+fn light(s: &mut Settings) {
+    // The system is kept 30 days, the programs 14.
+    s.retention = RetentionPolicy::preset(Preset::Light);
+}
+
+#[test]
+fn the_days_the_programs_are_kept_are_known_only_for_a_window_that_goes_further_back() {
+    let (_dir, db) = database(&[(HOUR, 0.0)]);
+    let mut app = app(&db, UiMode::Simple, Tab::Processes, light);
+    app.period.choose(Period::ThirtyDays);
+    assert_eq!(window(&app, Period::Hour).span(), 30.0 * DAY, "30 days stay possible");
+    let env = env(&app, Period::Hour);
+    let wide = app.period.window(&env);
+    assert_eq!(programs_kept_days(&wide, &env), Some(14));
+    app.period.choose(Period::ThreeDays);
+    assert_eq!(programs_kept_days(&app.period.window(&env), &env), None);
+    // A few hours are one day, not zero.
+    let mut few = app(&db, UiMode::Simple, Tab::Processes, |s| {
+        s.retention.process = Tiers {
+            raw_hours: 6,
+            minute_days: 0,
+            hour_days: 0,
+        };
+    });
+    few.period.choose(Period::Day);
+    let env = env(&few, Period::Hour);
+    assert_eq!(programs_kept_days(&few.period.window(&env), &env), Some(1));
+}
+
+#[test]
+fn a_blank_that_the_retention_causes_is_explained() {
+    for (mode, tab) in [
+        (UiMode::Simple, Tab::Processes),
+        (UiMode::Advanced, Tab::History),
+    ] {
+        let (_dir, db) = database(&[(DAY, 0.0)]);
+        let mut app = app(&db, mode, tab, light);
+        app.period.choose(Period::ThirtyDays);
+        let mut h = common::harness(app);
+        settle(&mut h, |h| has_label(h, "Programs are only kept for 14 days"));
+        h.state_mut().period.choose(Period::Day);
+        h.run();
+        assert!(!has_label(&h, "Programs are only kept for"), "{mode:?}");
+    }
+    // The standard retention keeps the programs longer than any period.
+    let (_dir, db) = database(&[(DAY, 0.0)]);
+    let mut app = app(&db, UiMode::Simple, Tab::Processes, |_| {});
+    app.period.choose(Period::ThirtyDays);
+    let mut h = common::harness(app);
+    h.run();
+    assert!(!has_label(&h, "Programs are only kept for"));
 }
