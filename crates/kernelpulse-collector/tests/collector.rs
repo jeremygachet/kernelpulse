@@ -226,6 +226,8 @@ fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
         .env("KERNELPULSE_DATA_DIR", dir.path())
         .env("XDG_CONFIG_HOME", dir.path().join("config"))
         .env("XDG_RUNTIME_DIR", dir.path().join("runtime"))
+        // Without a terminal the log goes to `collector.log`, read below.
+        .stderr(std::process::Stdio::null())
         .spawn()
         .expect("the collector binary starts");
 
@@ -289,6 +291,9 @@ fn sigterm_stops_the_collector_cleanly_and_flushes_the_history() {
         counts.process_writes >= 1,
         "the pending process rows are flushed on the way out"
     );
+    let log = std::fs::read_to_string(dir.path().join("collector.log")).unwrap();
+    assert!(log.contains("stopping: stop requested"), "{log}");
+    assert!(log.contains("collector stopped"), "{log}");
 }
 
 /// CR17: a collector that cannot even create its lock must not exit as if all were well.

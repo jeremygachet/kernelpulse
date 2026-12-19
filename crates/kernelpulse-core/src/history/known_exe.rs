@@ -147,6 +147,18 @@ impl Store {
         }
     }
 
+    /// When the executable at `path` was first seen; `None` for a path never recorded.
+    pub fn first_seen(&self, path: &Path) -> Result<Option<f64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT first_seen FROM known_executables WHERE path = ?1",
+                [path_key(path)],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Up to `limit` executables whose hash has not been computed yet, oldest first.
     pub fn pending_hashes(&self, limit: usize) -> Result<Vec<PendingHash>> {
         self.ensure_known_executables()?;

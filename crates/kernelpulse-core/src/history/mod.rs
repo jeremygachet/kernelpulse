@@ -410,6 +410,7 @@ mod tests {
         measured.extras.gpu = Some(GpuUsage {
             total_pct: 37.5,
             per_process: Default::default(),
+            partial: false,
         });
         h.push(&measured);
         h.push(&snap(1.0, vec![]));

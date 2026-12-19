@@ -3,11 +3,11 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "help_settings.ai.body",
-        "KernelPulse can ask an AI to explain a process. Choose a provider: the Claude API or the Gemini API (each needs an API key), or Claude Code, which uses the command-line tool installed on your computer.\n\nThe API key is kept in the keyring of your operating system. It is never written to a file on disk and never appears in the logs. An environment variable is only used when no key is stored.\n\nNothing is sent until you click \"Send for analysis\". Before that you prepare a dossier and can read it: it is the masked context, with secrets in command lines and user names hidden, and it is exactly what is sent.\n\nAI can be wrong. Treat its answer as an opinion to check, never as a verdict, and never disable a protection because of it. KernelPulse is not an antivirus.",
+        "KernelPulse can ask an AI to explain a process. Choose a provider: the Claude API or the Gemini API (each needs an API key), or Claude Code, which uses the command-line tool installed on your computer.\n\nThe API key is kept in the keyring of your operating system. It is never written to a file on disk and never appears in the logs. An environment variable is only used when no key is stored.\n\nNothing is sent until you click \"Analyze\", then \"Send\" for each question. Before that you can read the dossier: it is the masked context, with secrets in command lines and user names hidden. \"Exact text\" shows exactly what is sent. Each question sends the same dossier and the whole conversation again.\n\nAI can be wrong. Treat its answer as an opinion to check, never as a verdict, and never disable a protection because of it. KernelPulse is not an antivirus.",
     ),
     (
         "help_settings.ai.helper",
-        "Nothing is sent until you click. Only the masked dossier shown first leaves your computer, and the API key stays in the system keyring. The AI may be mistaken.",
+        "Nothing is sent until you click. Only the masked dossier, which you can read first, and your questions leave your computer, and the API key stays in the system keyring. The AI may be mistaken.",
     ),
     ("help_settings.ai.title", "AI provider and key"),
     (

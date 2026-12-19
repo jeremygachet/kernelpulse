@@ -15,7 +15,7 @@ use kernelpulse::i18n::{self, en, fr};
 use kernelpulse::ui::help::{HelpTopic, SettingsTopic};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{MemoryStore, SecretStore};
-use kernelpulse_ai::{AiProvider, AiReport, ProviderKind};
+use kernelpulse_ai::{AiProvider, AiReport, ProviderKind, Turn};
 use kernelpulse_core::config::UiMode;
 use kernelpulse_core::lang::Lang;
 
@@ -165,7 +165,7 @@ struct Fake {
 }
 
 impl AiProvider for Fake {
-    fn analyze(&self, _: &str, _: &str) -> anyhow::Result<AiReport> {
+    fn converse(&self, _: &str, _: &str, _: &[Turn]) -> anyhow::Result<AiReport> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         anyhow::bail!("must not be called")
     }

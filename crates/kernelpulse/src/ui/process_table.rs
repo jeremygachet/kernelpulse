@@ -895,7 +895,7 @@ fn values_cell(ui: &mut egui::Ui, cell: &CellValues, column: &str, key: egui::Id
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let full_width = ui
         .painter()
-        .layout_no_wrap(cell.shown.clone(), font, egui::Color32::PLACEHOLDER)
+        .layout_no_wrap(cell.shown.clone(), font, egui::Color32::TRANSPARENT)
         .size()
         .x;
     let cut = cell.truncated || full_width > ui.available_width();

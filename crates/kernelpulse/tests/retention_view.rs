@@ -171,7 +171,7 @@ fn purge_calls_runner_once_after_confirm() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    harness.run();
+    harness.step();
 
     assert_eq!(runner.runs.load(Ordering::SeqCst), 1);
     assert!(

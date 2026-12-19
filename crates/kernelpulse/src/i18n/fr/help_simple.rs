@@ -77,7 +77,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.ai_thread_stopped",
-        "Cliquez de nouveau sur Envoyer pour analyse.",
+        "Envoyez de nouveau votre demande.",
     ),
     (
         "help_simple.next.ai_timeout",
@@ -85,7 +85,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.collector_absent",
-        "Pour lancer le collecteur avec votre session, exécutez kernelpulse-collector --install-autostart dans un terminal.",
+        "Cliquez sur « Démarrer le collecteur » en haut de la fenêtre.",
     ),
     (
         "help_simple.next.collector_rejected",
@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.diagnostic_partial",
-        "Pour un tableau complet, lancez KernelPulse avec les droits d'administrateur : chaque mesure limitée en donne la raison.",
+        "L'usage normal ne demande pas les droits d'administrateur. Ils ajoutent seulement les mesures ci-dessus qui les demandent : pour les voir, lancez KernelPulse en tant qu'administrateur.",
     ),
     (
         "help_simple.next.history_unavailable",

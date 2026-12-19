@@ -1,31 +1,41 @@
-//! "AI analysis" tab: context preparation, explicit sending, report display.
+//! "AI analysis" tab: one click analyses the process, then a conversation follows.
+//!
+//! Opening the page prepares the dossier on this computer and sends nothing. Every request leaves
+//! on a click on a send button, and carries only what "See what will be sent" shows: the fixed
+//! instructions, the dossier (frozen for the whole conversation) and the turns. The conversation
+//! is kept in memory only, and is lost when the target changes.
 //!
 //! Also holds the state of the AI section of the settings tab (key field, provider status,
 //! connection test), because both screens share the same provider backend.
 //!
-//! An AI report is untrusted text: it is shown as plain text (no link, no image, nothing
-//! clickable), always with the fixed `safety.ai_warning` notice under it, and no action button
-//! (terminate, ignore, disable...) is ever built from it.
+//! An AI answer is untrusted text: it is shown as plain text (no link, no image), always with the
+//! fixed `safety.ai_warning` notice under it, and no action button (terminate, ignore, disable...)
+//! is ever built from it. The questions it suggests only fill the question field.
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Align, RichText, text::LayoutJob};
 
 use super::help::SettingsTopic;
 use super::help::next_step::{ErrorKind, with_next_step};
+use super::live::Shared;
 use super::theme::{self, Level};
 use super::tour::{steps, tour_anchor};
-use super::widgets::markdown;
+use super::widgets::{fmt_num, markdown};
 use super::{App, icons};
 use crate::tr;
-use kernelpulse_ai::context::{ContextInput, build};
+use kernelpulse_ai::context::{self, ContextInput, Segment, build, segments, transcript};
 use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore, get_key_or_env};
-use kernelpulse_ai::{AiError, AiProvider, AiReport, claude_cli, factory, system_prompt};
+use kernelpulse_ai::sheet::{Sheet, clean_answer};
+use kernelpulse_ai::{
+    AiError, AiProvider, AiReport, Role, Turn, claude_cli, factory, system_prompt,
+};
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::lang::Lang;
@@ -38,6 +48,9 @@ pub type ProviderBuilder =
 pub type EnvReader = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// Finds the Claude Code executable.
 pub type CliDetector = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
+/// Most questions after the first analysis: each one sends the whole conversation again.
+pub const MAX_QUESTIONS: usize = 10;
 
 /// The analysis thread ended without an answer.
 #[derive(Debug)]
@@ -187,15 +200,66 @@ pub(super) enum Notice {
     TestFailed(anyhow::Error),
 }
 
+/// The dossier of a process, as it will be sent.
+struct Dossier {
+    /// Name of the program.
+    name: String,
+    text: String,
+}
+
+/// An answer of the model, with the question it answers (none for the first analysis).
+struct Answer {
+    question: Option<String>,
+    report: AiReport,
+}
+
+/// The request in flight.
+struct Running {
+    answer: Receiver<anyhow::Result<AiReport>>,
+    started: Instant,
+    question: Option<String>,
+    /// Tells the provider that nobody waits for the answer any more.
+    cancel: Arc<AtomicBool>,
+    /// Longest time the request may run, when it cannot be interrupted.
+    limit: Option<Duration>,
+}
+
+/// A request that nobody waits for any more, until its thread ends.
+struct Abandoned {
+    answer: Receiver<anyhow::Result<AiReport>>,
+    started: Instant,
+    limit: Option<Duration>,
+}
+
 pub struct AiUi {
     pub target: Option<Pid>,
+    /// The process the fields below, up to `error`, belong to.
+    prepared_for: Option<Pid>,
+    /// Pass of the interface that last drew the page, to notice that it was reopened.
+    last_pass: u64,
+    preparing: Option<Receiver<Option<Dossier>>>,
+    /// The process was gone before its dossier could be made.
+    gone: bool,
+    dossier: Option<Dossier>,
+    /// Label of the process, such as `firefox (PID 801)`.
+    who: String,
+    /// The first analysis, then the answers to the questions.
+    answers: Vec<Answer>,
+    /// The first answer, split for display.
+    sheet: Sheet,
+    running: Option<Running>,
+    /// A request that was abandoned and whose thread has not ended: nothing is sent meanwhile, so
+    /// that there is never more than one request at a time.
+    abandoned: Option<Abandoned>,
+    error: Option<anyhow::Error>,
+    /// The question being typed.
     question: String,
-    context: Option<String>,
-    show_context: bool,
-    /// The analysis in flight: its answer, when it started, and the label of the process it was
-    /// asked for (the target may change while it runs).
-    running: Option<(Receiver<anyhow::Result<AiReport>>, Instant, String)>,
-    result: Option<(String, anyhow::Result<AiReport>)>,
+    /// Show the exact text instead of the readable dossier.
+    exact: bool,
+    /// Bring the last question to the top of the page on the next frame.
+    scroll_to_last: bool,
+    /// Make the dossier on the interface thread (tests: no frame depends on a worker).
+    prepare_inline: bool,
     backend: Backend,
     /// The API key being typed. Emptied once the keyring accepted it, and whenever the provider
     /// changes (a key typed for one provider must never be saved under another).
@@ -211,11 +275,21 @@ impl Default for AiUi {
     fn default() -> Self {
         Self {
             target: None,
-            question: String::new(),
-            context: None,
-            show_context: false,
+            prepared_for: None,
+            last_pass: 0,
+            preparing: None,
+            gone: false,
+            dossier: None,
+            who: String::new(),
+            answers: Vec::new(),
+            sheet: Sheet::default(),
             running: None,
-            result: None,
+            abandoned: None,
+            error: None,
+            question: String::new(),
+            exact: false,
+            scroll_to_last: false,
+            prepare_inline: false,
             backend: Backend::production(),
             key_input: String::new(),
             status: None,
@@ -227,15 +301,38 @@ impl Default for AiUi {
 }
 
 impl AiUi {
+    /// Forgets the dossier and the conversation. A request in flight is abandoned: the provider is
+    /// told to stop it, when it can, and its answer is dropped. The page prepares a new dossier
+    /// when it is drawn.
     pub fn reset_for_target(&mut self) {
-        self.context = None;
-        self.result = None;
-        self.show_context = false;
+        self.prepared_for = self.target;
+        self.preparing = None;
+        self.gone = false;
+        self.dossier = None;
+        self.who.clear();
+        self.answers.clear();
+        self.sheet = Sheet::default();
+        if let Some(running) = self.running.take() {
+            running.cancel.store(true, Ordering::SeqCst);
+            self.abandoned = Some(Abandoned {
+                answer: running.answer,
+                started: running.started,
+                limit: running.limit,
+            });
+        }
+        self.error = None;
+        self.question.clear();
+    }
+
+    /// Whether something was sent since the dossier was prepared: it is then frozen.
+    fn started(&self) -> bool {
+        !self.answers.is_empty() || self.running.is_some() || self.error.is_some()
     }
 
     /// Freezes what the AI code reads from the machine: an empty in-memory key store (holding a
-    /// key for each API provider when `present`), no environment, no Claude Code. Tests call it
-    /// so that they never touch the real keyring, environment or PATH.
+    /// key for each API provider when `present`), no environment, no Claude Code, and the dossier
+    /// made on the calling thread. Tests call it so that they never touch the real keyring,
+    /// environment or PATH.
     pub fn force_key_present(&mut self, present: bool) {
         let store = MemoryStore::default();
         if present {
@@ -250,6 +347,12 @@ impl AiUi {
             builder: None,
         };
         self.status = None;
+        self.prepare_inline = true;
+    }
+
+    /// Whether the dossier is made on the interface thread (tests) or on a worker.
+    pub fn set_prepare_inline(&mut self, inline: bool) {
+        self.prepare_inline = inline;
     }
 
     /// Replaces the key store (tests).
@@ -275,10 +378,21 @@ impl AiUi {
         self.backend.builder = Some(builder);
     }
 
-    /// Shows `result` as the report of `who` (a label such as `firefox (PID 801)`).
+    /// Shows `result` as the first analysis of `who` (a label such as `firefox (PID 801)`).
     pub fn set_result(&mut self, who: String, result: anyhow::Result<AiReport>) {
-        self.result = Some((who, result));
-        self.running = None;
+        self.reset_for_target();
+        self.who = who;
+        self.receive(None, result);
+    }
+
+    /// The dossier that will be sent, once it is prepared.
+    pub fn dossier(&self) -> Option<&str> {
+        self.dossier.as_ref().map(|d| d.text.as_str())
+    }
+
+    /// The question being typed.
+    pub fn question(&self) -> &str {
+        &self.question
     }
 
     /// Number of characters in the API key field (the key itself is never exposed).
@@ -396,21 +510,164 @@ impl AiUi {
         };
     }
 
+    /// Collects the dossier and the answer of the workers, when they are done.
     fn poll(&mut self) {
-        let Some((rx, _, who)) = &self.running else {
-            return;
-        };
-        match rx.try_recv() {
-            Ok(r) => {
-                self.result = Some((who.clone(), r));
-                self.running = None;
-            }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                self.result = Some((who.clone(), Err(ThreadStopped.into())));
-                self.running = None;
+        if let Some(rx) = &self.preparing {
+            match rx.try_recv() {
+                Ok(dossier) => self.set_dossier(dossier),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.set_dossier(None),
             }
         }
+        if let Some(old) = &self.abandoned
+            && !matches!(old.answer.try_recv(), Err(TryRecvError::Empty))
+        {
+            self.abandoned = None;
+        }
+        let Some(running) = &self.running else {
+            return;
+        };
+        let result = match running.answer.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(ThreadStopped.into()),
+        };
+        let question = self.running.take().and_then(|r| r.question);
+        self.receive(question, result);
+    }
+
+    fn set_dossier(&mut self, dossier: Option<Dossier>) {
+        self.preparing = None;
+        self.gone = dossier.is_none();
+        if let (Some(d), Some(pid)) = (&dossier, self.prepared_for) {
+            self.who = format!("{} (PID {pid})", d.name);
+        }
+        self.dossier = dossier;
+    }
+
+    /// Adds an answer to the conversation. A question that failed goes back to the field: it is
+    /// not part of the conversation, and can be sent again.
+    fn receive(&mut self, question: Option<String>, result: anyhow::Result<AiReport>) {
+        match result {
+            Ok(report) => {
+                if question.is_none() {
+                    self.sheet = Sheet::parse(&report.text);
+                }
+                self.scroll_to_last = question.is_some();
+                self.answers.push(Answer { question, report });
+            }
+            Err(e) => {
+                self.question = question.unwrap_or_default();
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// Starts making the dossier of the target. Nothing is sent.
+    fn prepare(&mut self, ctx: &egui::Context, shared: &Arc<Mutex<Shared>>, db_path: &Path) {
+        let Some(pid) = self.target else { return };
+        if self.prepare_inline {
+            let dossier = prepare_dossier(shared, db_path, pid);
+            self.set_dossier(dossier);
+            return;
+        }
+        let (shared, db_path, ctx) = (shared.clone(), db_path.to_path_buf(), ctx.clone());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(prepare_dossier(&shared, &db_path, pid));
+            ctx.request_repaint();
+        });
+        self.preparing = Some(rx);
+    }
+
+    /// Questions already answered.
+    fn questions_asked(&self) -> usize {
+        self.answers.len().saturating_sub(1)
+    }
+
+    /// The question of the field as it would be sent; `None` before the first analysis and when
+    /// the field is empty.
+    fn next_question(&self) -> Option<String> {
+        let question = context::question(&self.question);
+        (!self.answers.is_empty() && !question.is_empty()).then_some(question)
+    }
+
+    /// The conversation so far, ending with `question`.
+    fn turns(&self, question: Option<&str>) -> Vec<Turn> {
+        let mut turns = Vec::new();
+        for answer in &self.answers {
+            turns.extend(answer.question.as_deref().map(Turn::user));
+            turns.push(Turn::assistant(answer.report.text.as_str()));
+        }
+        turns.extend(question.map(Turn::user));
+        turns
+    }
+
+    /// Everything the next request carries, as titled texts in the order they are sent. This is
+    /// what the page shows as the exact text.
+    fn outgoing(&self, kind: ProviderKind, lang: Lang) -> Vec<(&'static str, String)> {
+        let Some(dossier) = &self.dossier else {
+            return Vec::new();
+        };
+        let turns = self.turns(self.next_question().as_deref());
+        let mut parts = vec![(tr!("ai.sent.instructions"), system_prompt(lang))];
+        if kind == ProviderKind::ClaudeCodeCli {
+            // The command takes the dossier and the conversation as one text.
+            parts.push((tr!("ai.sent.dossier"), transcript(&dossier.text, &turns)));
+            return parts;
+        }
+        parts.push((tr!("ai.sent.dossier"), dossier.text.clone()));
+        parts.extend(turns.into_iter().map(|turn| {
+            let title = match turn.role {
+                Role::User => tr!("ai.sent.question"),
+                Role::Assistant => tr!("ai.sent.answer"),
+            };
+            (title, turn.text)
+        }));
+        parts
+    }
+
+    /// Sends the dossier and the conversation; called by the two send buttons only. The first
+    /// request has no question, the next ones need one.
+    fn send(&mut self, ctx: &egui::Context, settings: &Settings, lang: Lang) {
+        let question = self.next_question();
+        let is_first = self.answers.is_empty();
+        if self.running.is_some()
+            || self.abandoned.is_some()
+            || (!is_first && question.is_none())
+            || self.questions_asked() >= MAX_QUESTIONS
+        {
+            return;
+        }
+        let Some(dossier) = self.dossier.as_ref().map(|d| d.text.clone()) else {
+            return;
+        };
+        let turns = self.turns(question.as_deref());
+        let (tx, rx) = channel();
+        let (backend, settings, ctx) = (self.backend.clone(), settings.clone(), ctx.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let abandoned = cancel.clone();
+        let limit = factory::request_limit(settings.ai_provider);
+        std::thread::spawn(move || {
+            let r = backend.build_provider(&settings, lang).and_then(|mut p| {
+                p.set_cancel(abandoned.clone());
+                // Reading the keyring may take a while: nothing leaves if it was too long.
+                anyhow::ensure!(!abandoned.load(Ordering::SeqCst), "abandoned");
+                p.converse(&system_prompt(lang), &dossier, &turns)
+            });
+            let _ = tx.send(r);
+            ctx.request_repaint();
+        });
+        self.running = Some(Running {
+            answer: rx,
+            started: Instant::now(),
+            question,
+            cancel,
+            limit,
+        });
+        self.question.clear();
+        self.error = None;
+        self.scroll_to_last = !is_first;
     }
 }
 
@@ -477,12 +734,12 @@ fn provider_summary(settings: &Settings) -> String {
     }
 }
 
-/// Builds the dossier of `pid`. The history is read read-only (the collector is the only writer)
-/// and without the collector lock: the lock is taken once to read the name of the program, then
-/// again, after the database was read, to read the live data.
-fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
+/// Makes the dossier of `pid`, or `None` when the process is gone. The history is read read-only
+/// (the collector is the only writer) and without the collector lock: the lock is taken once to
+/// read the name of the program, then again, after the database was read, to read the live data.
+fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<Dossier> {
     let name = {
-        let g = app.collector.shared.lock().ok()?;
+        let g = shared.lock().ok()?;
         g.snapshot
             .processes
             .iter()
@@ -490,8 +747,8 @@ fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
             .name
             .clone()
     };
-    let (past, starts) = if app.db_path.exists() {
-        match Store::open_read_only(&app.db_path) {
+    let (past, starts) = if db_path.exists() {
+        match Store::open_read_only(db_path) {
             Ok(s) => (
                 s.anomalies_for(&name, 10).unwrap_or_default(),
                 s.start_count(&name, now_ts() - 86_400.0).ok(),
@@ -501,10 +758,10 @@ fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
     } else {
         (Vec::new(), None)
     };
-    let g = app.collector.shared.lock().ok()?;
+    let g = shared.lock().ok()?;
     let procs = &g.snapshot.processes;
     let p = procs.iter().find(|p| p.pid == pid)?;
-    Some(build(&ContextInput {
+    let text = build(&ContextInput {
         proc_: p,
         parent: p.ppid.and_then(|pp| procs.iter().find(|x| x.pid == pp)),
         children: procs.iter().filter(|c| c.ppid == Some(pid)).collect(),
@@ -513,8 +770,13 @@ fn prepare_context(app: &App, pid: Pid, question: &str) -> Option<String> {
         active_anomalies: g.analyzer.for_pid(pid).collect(),
         past_anomalies: past,
         starts_24h: starts,
-        user_question: question.to_string(),
-    }))
+    });
+    Some(Dossier { name, text })
+}
+
+/// Rough token count of what a request carries: about four characters each.
+fn estimate_tokens(parts: &[(&str, String)]) -> usize {
+    parts.iter().map(|(_, t)| t.chars().count()).sum::<usize>() / 4
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -524,27 +786,48 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .map(|s| s.clone())
         .unwrap_or_else(|_| Settings::default());
     let lang = app.current_lang();
-    let target_label = app.ai.target.and_then(|pid| {
-        let g = app.collector.shared.lock().ok()?;
+    let ctx = ui.ctx().clone();
+    let ai = &mut app.ai;
+    ai.poll();
+    ai.poll_job();
+    ai.ensure_status(&ctx);
+
+    // A dossier nobody used yet is made again when the page is opened again, so that old figures
+    // are not sent. Never while the page stays open: what was read is what is sent.
+    let pass = ctx.cumulative_pass_nr();
+    let reopened = ai.last_pass + 1 < pass;
+    ai.last_pass = pass;
+    if ai.prepared_for != ai.target || (reopened && !ai.started()) {
+        ai.reset_for_target();
+    }
+    if ai.dossier.is_none() && ai.preparing.is_none() && !ai.gone {
+        ai.prepare(&ctx, &app.collector.shared, &app.db_path);
+    }
+    let alive = app.collector.shared.lock().is_ok_and(|g| {
         g.snapshot
             .processes
             .iter()
-            .find(|p| p.pid == pid)
-            .map(|p| format!("{} (PID {pid})", p.name))
+            .any(|p| Some(p.pid) == ai.target)
     });
-    app.ai.poll();
-    app.ai.poll_job();
-    app.ai.ensure_status(ui.ctx());
+
     let kind = settings.ai_provider;
     // `None` while the first status refresh is running: nothing is claimed yet.
-    let ready = app.ai.status.as_ref().map(|s| s.ready(kind));
-    let t = theme::current(ui.ctx());
+    let ready = ai.status.as_ref().map(|s| s.ready(kind));
+    let can_send = ready == Some(true)
+        && ai.dossier.is_some()
+        && ai.running.is_none()
+        && ai.abandoned.is_none();
+    let tokens = fmt_num(estimate_tokens(&ai.outgoing(kind, lang)) as f64, 0);
+    let t = theme::current(&ctx);
+    let mut send = false;
 
-    // The fixed warning is pinned under the report, outside the scrolled area, so that it stays
-    // visible however long the report is. It is text of the program, never of the model.
-    if matches!(&app.ai.result, Some((_, Ok(_)))) && app.ai.target.is_some() {
+    // The question field and the fixed warning are pinned under the conversation, outside the
+    // scrolled area, so that they stay visible however long the answers are. The warning is text
+    // of the program, never of the model.
+    if !ai.answers.is_empty() {
         egui::Panel::bottom("ai_warning").show(ui, |ui| {
             ui.add_space(4.0);
+            send |= question_zone(ui, ai, can_send, &tokens);
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
@@ -575,122 +858,301 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         tour_anchor(ui, steps::ANCHOR_AI);
         ui.separator();
 
-        let Some(pid) = app.ai.target else {
+        let Some(pid) = ai.target else {
             ui.label(tr!("ai.pick"));
             return;
         };
-        let Some(label) = target_label.clone() else {
+        if ai.gone && !ai.started() {
             ui.label(tr!("ai.gone", pid = pid));
             return;
-        };
-        ui.label(
-            RichText::new(tr!("ai.target", label = &label))
-                .strong()
-                .size(16.0),
-        );
-        ui.horizontal(|ui| {
-            ui.label(tr!("ai.question"));
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut app.ai.question)
-                    .hint_text(tr!("ai.question_hint"))
-                    .desired_width(520.0),
+        }
+        if !ai.who.is_empty() {
+            ui.label(
+                RichText::new(tr!("ai.target", label = &ai.who))
+                    .strong()
+                    .size(16.0),
             );
-            if edit.changed() {
-                // The dossier embeds the question: what is shown is what is sent, so a new
-                // question needs a new preparation.
-                app.ai.context = None;
-            }
+        }
+        if !alive && ai.dossier.is_some() {
+            ui.label(RichText::new(tr!("ai.ended")).weak());
+        }
+        // Why nothing can be sent while an abandoned request runs.
+        let wait = ai.abandoned.as_ref().map(|old| match old.limit {
+            Some(limit) => tr!(
+                "ai.waiting_previous",
+                minutes = limit.as_secs() / 60,
+                seconds = old.started.elapsed().as_secs()
+            ),
+            None => tr!("ai.stopping_previous").to_string(),
         });
         ui.horizontal(|ui| {
+            if ai.answers.is_empty() {
+                let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
+                let label = format!("{} {}", icons::SPARKLE, tr!("ai.analyze", name = name));
+                let button = egui::Button::new(RichText::new(label).strong().color(t.on_accent))
+                    .fill(t.accent);
+                send |= ui
+                    .add_enabled(can_send, button)
+                    .on_disabled_hover_text(
+                        wait.clone()
+                            .unwrap_or_else(|| tr!("ai.send_disabled").to_string()),
+                    )
+                    .clicked();
+            }
+            let again = if ai.started() {
+                tr!("ai.new_analysis")
+            } else {
+                tr!("ai.refresh")
+            };
+            let button = egui::Button::new(format!("{} {again}", icons::ARROWS_CLOCKWISE));
             if ui
-                .button(format!("{} {}", icons::CLIPBOARD_TEXT, tr!("ai.prepare")))
+                .add(button)
+                .on_hover_text(tr!("ai.new_analysis_hint"))
                 .clicked()
             {
-                app.ai.context = prepare_context(app, pid, &app.ai.question.clone());
-                app.ai.show_context = true;
+                // The next frame prepares a new dossier. A click on "Analyze" in this same frame
+                // must not send the old one.
+                ai.reset_for_target();
+                send = false;
+                ui.ctx().request_repaint();
             }
-            let can_send =
-                ready == Some(true) && app.ai.context.is_some() && app.ai.running.is_none();
-            let send = ui
-                .add_enabled(
-                    can_send,
-                    egui::Button::new(
-                        RichText::new(format!("{} {}", icons::ROCKET_LAUNCH, tr!("ai.send")))
-                            .strong(),
-                    ),
-                )
-                .on_disabled_hover_text(tr!("ai.send_disabled"));
-            if send.clicked()
-                && let Some(context) = app.ai.context.clone()
-            {
-                let (tx, rx) = channel();
-                let backend = app.ai.backend.clone();
-                let ctx = ui.ctx().clone();
-                let settings = settings.clone();
-                std::thread::spawn(move || {
-                    let r = backend
-                        .build_provider(&settings, lang)
-                        .and_then(|p| p.analyze(&system_prompt(lang), &context));
-                    let _ = tx.send(r);
-                    ctx.request_repaint();
-                });
-                app.ai.running = Some((rx, Instant::now(), label.clone()));
-                app.ai.result = None;
-            }
-            if let Some((_, started, _)) = &app.ai.running {
+            if let Some(wait) = &wait {
                 ui.spinner();
-                ui.label(tr!("ai.running", n = started.elapsed().as_secs()));
+                ui.label(wait);
+            }
+            if ai.preparing.is_some() {
+                ui.spinner();
+                ui.label(tr!("ai.preparing"));
             }
         });
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if let Some(c) = &app.ai.context {
-                    egui::CollapsingHeader::new(tr!("ai.dossier"))
-                        .open(Some(app.ai.show_context))
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(c).monospace().small())
-                                    .selectable(true),
-                            );
-                        })
-                        .header_response
-                        .clicked()
-                        .then(|| app.ai.show_context = !app.ai.show_context);
+                if ai.dossier.is_some() {
+                    egui::CollapsingHeader::new(tr!("ai.dossier", n = &tokens))
+                        .id_salt("ai_dossier")
+                        .show(ui, |ui| dossier_view(ui, ai, kind, lang));
                 }
-                if let Some((who, res)) = &app.ai.result {
-                    ui.separator();
-                    match res {
-                        Ok(r) => {
-                            ui.label(
-                                RichText::new(tr!(
-                                    "ai.report",
-                                    who = who,
-                                    model = &r.model,
-                                    input = r.input_tokens,
-                                    output = r.output_tokens
-                                ))
-                                .weak(),
-                            );
-                            if ui.small_button(tr!("ai.copy")).clicked() {
-                                ui.ctx().copy_text(r.text.clone());
-                            }
-                            ui.add_space(4.0);
-                            markdown(ui, &r.text);
-                        }
-                        Err(e) => {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} {}",
-                                    Level::Crit.icon(),
-                                    tr!("ai.failed", error = error_text(e))
-                                ))
-                                .color(t.crit),
-                            );
-                        }
-                    }
-                }
+                conversation(ui, ai);
             });
     });
+    if send {
+        app.ai.send(&ctx, &settings, lang);
+    }
+}
+
+/// What will be sent: the dossier laid out for reading, or the exact text of everything.
+fn dossier_view(ui: &mut egui::Ui, ai: &mut AiUi, kind: ProviderKind, lang: Lang) {
+    ui.label(RichText::new(tr!("ai.dossier_note")).weak());
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut ai.exact, false, tr!("ai.view.readable"));
+        ui.selectable_value(&mut ai.exact, true, tr!("ai.view.exact"));
+    });
+    if ai.exact {
+        for (title, text) in ai.outgoing(kind, lang) {
+            ui.add_space(4.0);
+            ui.label(theme::semibold(title));
+            ui.add(egui::Label::new(RichText::new(text).monospace().small()).wrap());
+        }
+        return;
+    }
+    let Some(dossier) = &ai.dossier else { return };
+    for line in dossier.text.lines() {
+        if let Some(title) = line.strip_prefix('#') {
+            ui.label(theme::semibold(title.trim_start_matches('#').trim()));
+        } else if line.is_empty() {
+            ui.add_space(4.0);
+        } else {
+            ui.add(egui::Label::new(readable_line(ui, line)).wrap());
+        }
+    }
+}
+
+/// A dossier line where the values copied from the computer are highlighted instead of being
+/// fenced by markers. They are drawn as they are, never as markup.
+fn readable_line(ui: &egui::Ui, line: &str) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for segment in segments(line) {
+        let text = match segment {
+            Segment::Template(text) => RichText::new(text),
+            Segment::Data(value) => RichText::new(value)
+                .monospace()
+                .background_color(ui.visuals().extreme_bg_color),
+        };
+        text.append_to(
+            &mut job,
+            ui.style(),
+            egui::FontSelection::Default,
+            Align::Center,
+        );
+    }
+    job
+}
+
+/// The answers, the request in flight and the last error.
+fn conversation(ui: &mut egui::Ui, ai: &mut AiUi) {
+    let scroll = std::mem::take(&mut ai.scroll_to_last);
+    let last = ai.answers.len().saturating_sub(1);
+    for (i, answer) in ai.answers.iter().enumerate() {
+        ui.separator();
+        let r = &answer.report;
+        if let Some(question) = &answer.question {
+            question_line(ui, question, scroll && i == last && ai.running.is_none());
+            ui.label(
+                RichText::new(tr!(
+                    "ai.answer",
+                    model = &r.model,
+                    input = r.input_tokens,
+                    output = r.output_tokens
+                ))
+                .weak(),
+            );
+        } else {
+            ui.label(
+                RichText::new(tr!(
+                    "ai.report",
+                    who = &ai.who,
+                    model = &r.model,
+                    input = r.input_tokens,
+                    output = r.output_tokens
+                ))
+                .weak(),
+            );
+        }
+        if ui.small_button(tr!("ai.copy")).clicked() {
+            ui.ctx().copy_text(clean_answer(&r.text));
+        }
+        ui.add_space(4.0);
+        if answer.question.is_some() {
+            markdown(ui, &r.text);
+        } else {
+            sheet(ui, &ai.sheet);
+        }
+    }
+    if let Some(running) = &ai.running {
+        ui.separator();
+        if let Some(question) = &running.question {
+            question_line(ui, question, scroll);
+        }
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(tr!("ai.running", n = running.started.elapsed().as_secs()));
+        });
+    }
+    if let Some(e) = &ai.error {
+        ui.separator();
+        ui.label(
+            RichText::new(format!(
+                "{} {}",
+                Level::Crit.icon(),
+                tr!("ai.failed", error = error_text(e))
+            ))
+            .color(theme::current(ui.ctx()).crit),
+        );
+    }
+}
+
+/// A question of the user: their own text, drawn as it is.
+fn question_line(ui: &mut egui::Ui, question: &str, scroll_here: bool) {
+    let title = ui.label(theme::semibold(tr!("ai.you")));
+    if scroll_here {
+        title.scroll_to_me(Some(Align::TOP));
+    }
+    ui.add(egui::Label::new(question).wrap());
+    ui.add_space(4.0);
+}
+
+/// The first answer: its summary in a card, the rest below, which can be folded.
+fn sheet(ui: &mut egui::Ui, sheet: &Sheet) {
+    let Some(brief) = &sheet.brief else {
+        markdown(ui, &sheet.body);
+        return;
+    };
+    let t = theme::current(ui.ctx());
+    egui::Frame::new()
+        .fill(t.surface_alt)
+        .stroke(egui::Stroke::new(1.0, t.accent))
+        .corner_radius(theme::RADIUS_CARD)
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(theme::semibold(tr!("ai.brief")).size(17.0));
+            markdown(ui, brief);
+        });
+    ui.add_space(4.0);
+    if !sheet.body.is_empty() {
+        egui::CollapsingHeader::new(tr!("ai.details"))
+            .id_salt("ai_details")
+            .default_open(true)
+            .show(ui, |ui| markdown(ui, &sheet.body));
+    }
+}
+
+/// Suggested questions, question field and send button. Returns whether "Send" was clicked.
+fn question_zone(ui: &mut egui::Ui, ai: &mut AiUi, can_send: bool, tokens: &str) -> bool {
+    if ai.questions_asked() >= MAX_QUESTIONS {
+        ui.add(egui::Label::new(tr!("ai.limit", max = MAX_QUESTIONS)).wrap());
+        return false;
+    }
+    let mut suggestions = ai.sheet.suggestions.clone();
+    if suggestions.is_empty() {
+        suggestions = [
+            tr!("ai.suggest.memory"),
+            tr!("ai.suggest.close"),
+            tr!("ai.suggest.startup"),
+        ]
+        .map(String::from)
+        .to_vec();
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr!("ai.suggestions")).weak());
+        for question in suggestions {
+            if ai
+                .answers
+                .iter()
+                .any(|a| a.question.as_ref() == Some(&question))
+            {
+                continue;
+            }
+            // A click only fills the field.
+            if ui
+                .add_enabled(ai.running.is_none(), egui::Button::new(&question).small())
+                .on_hover_text(tr!("ai.suggestion_hint"))
+                .clicked()
+            {
+                ai.question = question;
+            }
+        }
+    });
+    let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
+    let label = ui.add(egui::Label::new(tr!("ai.ask", name = name)).wrap());
+    let clicked = ui
+        .horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut ai.question)
+                .hint_text(tr!("ai.question_hint"))
+                .desired_width((ui.available_width() - 160.0).max(120.0));
+            ui.add_enabled(ai.running.is_none(), field)
+                .labelled_by(label.id);
+            let button = egui::Button::new(
+                RichText::new(format!("{} {}", icons::ROCKET_LAUNCH, tr!("ai.send"))).strong(),
+            );
+            ui.add_enabled(can_send && ai.next_question().is_some(), button)
+                .on_disabled_hover_text(tr!("ai.ask_disabled"))
+                .clicked()
+        })
+        .inner;
+    ui.add(
+        egui::Label::new(
+            RichText::new(tr!(
+                "ai.cost",
+                n = ai.questions_asked() + 1,
+                max = MAX_QUESTIONS,
+                tokens = tokens
+            ))
+            .weak(),
+        )
+        .wrap(),
+    );
+    clicked
 }

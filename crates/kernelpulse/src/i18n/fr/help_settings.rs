@@ -3,11 +3,11 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     (
         "help_settings.ai.body",
-        "KernelPulse peut demander à une IA d'expliquer un processus. Choisissez un fournisseur : l'API Claude ou l'API Gemini (chacune demande une clé d'API), ou Claude Code, qui utilise l'outil en ligne de commande installé sur votre ordinateur.\n\nLa clé d'API est conservée dans le trousseau de votre système. Elle n'est jamais écrite dans un fichier sur le disque et n'apparaît jamais dans les journaux. Une variable d'environnement n'est utilisée que si aucune clé n'est enregistrée.\n\nRien n'est envoyé tant que vous ne cliquez pas sur « Envoyer pour analyse ». Avant cela, vous préparez un dossier et pouvez le lire : c'est le contexte masqué, avec les secrets des lignes de commande et les noms d'utilisateur cachés, et c'est exactement ce qui est envoyé.\n\nL'IA peut se tromper. Considérez sa réponse comme un avis à vérifier, jamais comme un verdict, et ne désactivez jamais une protection à cause d'elle. KernelPulse n'est pas un antivirus.",
+        "KernelPulse peut demander à une IA d'expliquer un processus. Choisissez un fournisseur : l'API Claude ou l'API Gemini (chacune demande une clé d'API), ou Claude Code, qui utilise l'outil en ligne de commande installé sur votre ordinateur.\n\nLa clé d'API est conservée dans le trousseau de votre système. Elle n'est jamais écrite dans un fichier sur le disque et n'apparaît jamais dans les journaux. Une variable d'environnement n'est utilisée que si aucune clé n'est enregistrée.\n\nRien n'est envoyé tant que vous ne cliquez pas sur « Analyser », puis sur « Envoyer » pour chaque question. Avant cela, vous pouvez lire le dossier : c'est le contexte masqué, avec les secrets des lignes de commande et les noms d'utilisateur cachés. « Texte exact » montre exactement ce qui est envoyé. Chaque question renvoie le même dossier et toute la conversation.\n\nL'IA peut se tromper. Considérez sa réponse comme un avis à vérifier, jamais comme un verdict, et ne désactivez jamais une protection à cause d'elle. KernelPulse n'est pas un antivirus.",
     ),
     (
         "help_settings.ai.helper",
-        "Rien n'est envoyé tant que vous n'avez pas cliqué. Seul le dossier masqué, affiché d'abord, quitte votre ordinateur, et la clé d'API reste dans le trousseau du système. Une IA peut se tromper.",
+        "Rien n'est envoyé tant que vous n'avez pas cliqué. Seuls le dossier masqué, que vous pouvez lire d'abord, et vos questions quittent votre ordinateur, et la clé d'API reste dans le trousseau du système. Une IA peut se tromper.",
     ),
     ("help_settings.ai.title", "Fournisseur d'IA et clé"),
     (

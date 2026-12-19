@@ -48,7 +48,7 @@ mod imp {
         WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
-    use crate::platform::shutdown::wait_complete;
+    use crate::platform::shutdown::{StopReason, record_stop, wait_complete};
 
     /// The stop flag shared with the collector loop, set once by [`watch`].
     static STOP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
@@ -67,9 +67,11 @@ mod imp {
                 // `wparam` is false when the end of the session was cancelled.
                 if wparam != 0
                     && let Some(stop) = STOP.get()
-                    && !super::on_session_end(stop, wait_complete)
                 {
-                    log::warn!("the session ended before the history was written");
+                    record_stop(StopReason::SessionEnd);
+                    if !super::on_session_end(stop, wait_complete) {
+                        log::warn!("the session ended before the history was written");
+                    }
                 }
                 0
             }

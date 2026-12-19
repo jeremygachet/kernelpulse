@@ -10,6 +10,7 @@ pub mod cli;
 pub mod flush;
 pub mod lock;
 pub mod notify;
+pub mod panic_log;
 pub mod run;
 pub mod uninstall;
 

@@ -1,13 +1,14 @@
-//! Diagnostic data: the machine inventory (read once) and which metrics are available.
+//! Diagnostic data: the machine inventory and which metrics are available.
 
 pub mod activity;
 pub mod capabilities;
 pub mod inventory;
+pub mod platform_env;
 pub mod procstat;
 
 use serde::{Deserialize, Serialize};
 
-/// What the machine is made of, read once at startup.
+/// What the machine is made of.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Inventory {
     pub host_name: String,
@@ -61,6 +62,8 @@ pub enum CapStatus {
     /// Measured, but with a limitation (see `reason`).
     Partial,
     Unavailable,
+    /// It cannot be told from here (see `reason`).
+    Unknown,
 }
 
 /// Availability of one metric. `metric` and `reason` are stable keys (`cpu.breakdown`,

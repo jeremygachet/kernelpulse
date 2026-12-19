@@ -463,3 +463,23 @@ pub fn snapshot_dir() -> PathBuf {
         .join("snapshots")
         .join(std::env::consts::OS)
 }
+
+/// Steps the Settings tab (in English) until its two background reads are shown: the state of the
+/// AI provider, which keeps the buttons of the AI section disabled until then, and the answer of
+/// the collector about its write buffer, which adds a line and moves what is under it. A click
+/// made before that is lost.
+pub fn wait_for_settings(h: &mut Harness<'static, App>) {
+    use egui_kittest::kittest::Queryable;
+    for _ in 0..500 {
+        h.step();
+        if h.query_by_label_contains("Checking…").is_none()
+            && h.query_by_label_contains("The collector is not running: nothing")
+                .is_some()
+        {
+            h.run();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the Settings tab never finished loading");
+}

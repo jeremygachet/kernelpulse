@@ -77,7 +77,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.ai_thread_stopped",
-        "Click Send for analysis again.",
+        "Send your request again.",
     ),
     (
         "help_simple.next.ai_timeout",
@@ -85,7 +85,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.collector_absent",
-        "To start the collector with your session, run kernelpulse-collector --install-autostart in a terminal.",
+        "Click \"Start the collector\" at the top of the window.",
     ),
     (
         "help_simple.next.collector_rejected",
@@ -93,7 +93,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "help_simple.next.diagnostic_partial",
-        "For the full picture, start KernelPulse with administrator rights: each limited measure says why.",
+        "Normal use does not need administrator rights. They only add the measures above that ask for them: to see those, start KernelPulse as administrator.",
     ),
     (
         "help_simple.next.history_unavailable",

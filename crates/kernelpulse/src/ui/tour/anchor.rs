@@ -23,6 +23,8 @@ struct Entry {
 #[derive(Debug, Clone, Default)]
 struct Registry {
     entries: Vec<Entry>,
+    /// The anchors of the last complete frame.
+    last: Vec<Entry>,
     /// The anchor of the current step: scrolled into view when it is next registered.
     scroll_to: Option<AnchorId>,
 }
@@ -131,8 +133,17 @@ pub(super) fn visible_rect(ctx: &Context, id: AnchorId) -> Option<Rect> {
 /// Forgets this frame's rectangles (the next frame registers them again).
 pub(super) fn clear(ctx: &Context) {
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Registry>(registry_key())
-            .entries
-            .clear();
+        let registry = d.get_temp_mut_or_default::<Registry>(registry_key());
+        registry.last = std::mem::take(&mut registry.entries);
     });
+}
+
+/// Where the anchor `id` was in the last complete frame (layout tests read it).
+pub fn last_rect(ctx: &Context, id: AnchorId) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<Registry>(registry_key()))?
+        .last
+        .iter()
+        .rev()
+        .find(|e| e.id == id)
+        .map(|e| e.rect)
 }

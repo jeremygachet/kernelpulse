@@ -3,9 +3,11 @@
 pub mod about;
 mod ai_view;
 pub mod app_icon;
+pub mod collector_start;
 pub mod columns;
 pub mod confirm;
 pub mod details_panel;
+pub mod diagnostic_source;
 pub mod diagnostic_view;
 pub mod help;
 mod history_view;
@@ -118,6 +120,7 @@ pub enum Tab {
     Processes,
     Problems,
     History,
+    Diagnostic,
     Ai,
     Settings,
 }
@@ -183,6 +186,27 @@ impl PendingAction {
     }
 }
 
+/// Space between two elements of the top bar.
+const BAR_SPACING: f32 = 8.0;
+
+/// Layout of the top bar, from its last frame: when the logo, the tabs and the menus do not fit
+/// on one row, the tabs take a second one.
+#[derive(Debug, Clone, Copy, Default)]
+struct TopBar {
+    /// Width of everything on one row.
+    need: f32,
+    stacked: bool,
+}
+
+impl TopBar {
+    /// Whether the tabs go on a second row. The way back asks for a little more room: widths are
+    /// rounded, and the bar must not go back and forth at the limit.
+    fn stacks(self, available: f32) -> bool {
+        let margin = if self.stacked { 4.0 } else { 0.0 };
+        available < self.need + margin
+    }
+}
+
 pub struct App {
     pub settings: Arc<RwLock<Settings>>,
     pub collector: Collector,
@@ -218,6 +242,9 @@ pub struct App {
     pub history: history_view::HistoryUi,
     pub ai: ai_view::AiUi,
     /// What the settings tab edits: ahead of `settings` only while an edit is in progress.
+    /// The Diagnostic tab, and how it reads the machine.
+    pub diagnostic: diagnostic_source::DiagnosticTab,
+    top_bar: TopBar,
     pub settings_draft: Settings,
     /// State of the settings tab.
     settings_ui: settings_view::SettingsUi,
@@ -236,6 +263,8 @@ pub struct App {
     /// Where the identity (publisher, signature, icon) of a program comes from (shared with the
     /// simple mode's lookup worker and the signature checks of the problems tab).
     identity_provider: Arc<dyn simple::IdentityProvider>,
+    /// The banner of an absent collector, and the start of the collector.
+    pub collector_start: collector_start::CollectorStart,
     /// The first-launch "not an antivirus" notice is open.
     notice_open: bool,
     /// The About window is open.
@@ -280,6 +309,12 @@ impl App {
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
+        app.set_file_info_provider(Box::new(simple::file_details::SystemFiles::new(
+            app.db_path.clone(),
+        )));
+        app.set_collector_control(Box::new(collector_start::SystemCollector::new()));
+        app.diagnostic
+            .set_reader(Arc::new(diagnostic_source::read_machine));
         app.applied_theme = Some((
             app.settings_draft.theme,
             app.settings_draft.text_scale.to_bits(),
@@ -334,10 +369,12 @@ impl App {
         );
         // No test depends on the environment of the machine it runs on.
         app.ai.force_key_present(false);
+        app.diagnostic.view.isolate();
         // The clock labels of the timeline do not depend on the machine's time zone.
         app.simple.utc_offset_secs = 0;
         // Identities are looked up inline: the first frame does not depend on a worker thread.
         app.simple.identity_lookup_inline = true;
+        app.collector_start.inline = true;
         app
     }
 
@@ -381,6 +418,9 @@ impl App {
             status: None,
             history: history_view::HistoryUi::default(),
             ai: ai_view::AiUi::default(),
+            // Tests never read the machine; `App::new` installs the system reader.
+            diagnostic: diagnostic_source::DiagnosticTab::default(),
+            top_bar: TopBar::default(),
             settings_draft: draft,
             settings_ui: settings_view::SettingsUi::default(),
             retention_ui,
@@ -392,6 +432,10 @@ impl App {
             simple: simple::SimpleUi::new(),
             // Tests never read the files of the machine; `App::new` installs the system one.
             identity_provider: Arc::new(simple::PlainIdentity),
+            // Tests never start a program; `App::new` installs the system control.
+            collector_start: collector_start::CollectorStart::new(Arc::new(
+                collector_start::NoCollectorControl,
+            )),
             notice_open: !notice_seen,
             about_open: false,
             help: help::HelpUi::default(),
@@ -455,6 +499,19 @@ impl App {
         self.identity_provider = Arc::from(provider);
         self.simple
             .set_identity_provider(self.identity_provider.clone());
+    }
+
+    /// Replaces where the facts about a program's file come from (tests script it).
+    pub fn set_file_info_provider(
+        &mut self,
+        provider: Box<dyn simple::file_details::FileInfoProvider>,
+    ) {
+        self.simple.set_file_info_provider(Arc::from(provider));
+    }
+
+    /// Replaces what starts the collector and knows its automatic start (tests script it).
+    pub fn set_collector_control(&mut self, control: Box<dyn collector_start::CollectorControl>) {
+        self.collector_start.set_control(Arc::from(control));
     }
 
     /// The interface mode: the chosen one; the simple mode until the user has chosen.
@@ -628,18 +685,20 @@ impl App {
     }
 
     /// Banner shown when the interface samples by itself: the reason decides the text, and a
-    /// refused collector is a stronger warning than an absent one or one of another version.
+    /// refused collector is a stronger warning than an absent one or one of another version. An
+    /// absent one can be started from there.
     fn source_banner(&mut self, ui: &mut egui::Ui) {
         let mode = self
             .collector
             .shared
             .lock()
             .map_or(SourceMode::Fixed, |s| s.mode);
+        self.collector_start.update(ui.ctx(), mode, &self.db_path);
         let (level, text) = match mode {
-            SourceMode::InProcess(FallbackReason::NoCollector) => (
-                theme::Level::Warn,
-                tr!("common.banner.collector_absent").to_string(),
-            ),
+            SourceMode::InProcess(FallbackReason::NoCollector) => {
+                egui::Panel::top("source_banner").show(ui, |ui| self.collector_start.show(ui));
+                return;
+            }
             SourceMode::InProcess(FallbackReason::PeerRejected) => (
                 theme::Level::Crit,
                 tr!("common.banner.collector_rejected").to_string(),
@@ -651,6 +710,11 @@ impl App {
                     help::next_step::ErrorKind::CollectorVersion,
                 ),
             ),
+            SourceMode::Collector if self.collector_start.has_notice() => {
+                egui::Panel::top("source_banner")
+                    .show(ui, |ui| self.collector_start.show_notice(ui));
+                return;
+            }
             SourceMode::Connecting | SourceMode::Collector | SourceMode::Fixed => return,
         };
         let t = theme::current(ui.ctx());
@@ -764,6 +828,58 @@ impl App {
         }
     }
 
+    /// The tabs of `mode`, on the current row. Returns the width they take.
+    fn tabs(&mut self, ui: &mut egui::Ui, mode: UiMode, problems: usize, critical: bool) -> f32 {
+        let t = theme::current(ui.ctx());
+        ui.spacing_mut().item_spacing.x = BAR_SPACING;
+        let start = ui.cursor().min.x;
+        if mode == UiMode::Simple {
+            // Home holds the applications, the timeline and the alerts.
+            let active = if matches!(self.tab, Tab::Ai | Tab::Settings) {
+                self.tab
+            } else {
+                Tab::Processes
+            };
+            for (tab, label) in [
+                (Tab::Processes, tr!("simple.tab.home")),
+                (Tab::Ai, tr!("common.tab.ai")),
+                (Tab::Settings, tr!("common.tab.settings")),
+            ] {
+                if ui.selectable_label(active == tab, label).clicked() {
+                    self.tab = tab;
+                }
+            }
+        } else {
+            ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
+            let label = if problems > 0 {
+                let (level, strong) = if critical {
+                    (theme::Level::Crit, true)
+                } else {
+                    (theme::Level::Warn, false)
+                };
+                let txt = format!(
+                    "{} {}",
+                    level.icon(),
+                    tr!("common.tab.problems_count", n = problems)
+                );
+                let rt = RichText::new(txt).color(level.color(&t));
+                if strong { rt.strong() } else { rt }
+            } else {
+                RichText::new(tr!("common.tab.problems"))
+            };
+            ui.selectable_value(&mut self.tab, Tab::Problems, label);
+            ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
+            ui.selectable_value(
+                &mut self.tab,
+                Tab::Diagnostic,
+                format!("{} {}", icons::HEARTBEAT, tr!("common.tab.diagnostic")),
+            );
+            ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
+            ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
+        }
+        ui.min_rect().max.x - start
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui, mode: UiMode) {
         let (problems, critical) = self
             .collector
@@ -773,50 +889,19 @@ impl App {
             .unwrap_or((0, false));
         let t = theme::current(ui.ctx());
         egui::Panel::top("tabs").show(ui, |ui| {
+            let available = ui.available_width();
+            let stacked = self.top_bar.stacks(available);
+            // One gap before the tabs, one after.
+            let mut need = 2.0 * BAR_SPACING;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.label(RichText::new("Kernel").size(22.0));
                 ui.label(theme::semibold("Pulse").size(22.0).color(t.accent));
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing.x = BAR_SPACING;
                 ui.separator();
-                if mode == UiMode::Simple {
-                    // Home holds the applications, the timeline and the alerts.
-                    let active = if matches!(self.tab, Tab::Ai | Tab::Settings) {
-                        self.tab
-                    } else {
-                        Tab::Processes
-                    };
-                    for (tab, label) in [
-                        (Tab::Processes, tr!("simple.tab.home")),
-                        (Tab::Ai, tr!("common.tab.ai")),
-                        (Tab::Settings, tr!("common.tab.settings")),
-                    ] {
-                        if ui.selectable_label(active == tab, label).clicked() {
-                            self.tab = tab;
-                        }
-                    }
-                } else {
-                    ui.selectable_value(&mut self.tab, Tab::Processes, tr!("common.tab.processes"));
-                    let label = if problems > 0 {
-                        let (level, strong) = if critical {
-                            (theme::Level::Crit, true)
-                        } else {
-                            (theme::Level::Warn, false)
-                        };
-                        let txt = format!(
-                            "{} {}",
-                            level.icon(),
-                            tr!("common.tab.problems_count", n = problems)
-                        );
-                        let rt = RichText::new(txt).color(level.color(&t));
-                        if strong { rt.strong() } else { rt }
-                    } else {
-                        RichText::new(tr!("common.tab.problems"))
-                    };
-                    ui.selectable_value(&mut self.tab, Tab::Problems, label);
-                    ui.selectable_value(&mut self.tab, Tab::History, tr!("common.tab.history"));
-                    ui.selectable_value(&mut self.tab, Tab::Ai, tr!("common.tab.ai"));
-                    ui.selectable_value(&mut self.tab, Tab::Settings, tr!("common.tab.settings"));
+                need += ui.min_rect().width();
+                if !stacked {
+                    need += self.tabs(ui, mode, problems, critical);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let paused = self.collector.paused.load(Ordering::Relaxed);
@@ -899,8 +984,16 @@ impl App {
                             menu_rect.y_range(),
                         ),
                     );
+                    need += menu_rect.width();
                 });
             });
+            if stacked {
+                ui.horizontal(|ui| need += self.tabs(ui, mode, problems, critical));
+            }
+            self.top_bar = TopBar { need, stacked };
+            if self.top_bar.stacks(available) != stacked {
+                ui.ctx().request_repaint();
+            }
         });
     }
 
@@ -1018,6 +1111,7 @@ impl eframe::App for App {
             (UiMode::Advanced, Tab::Processes) => process_view::show(self, ui),
             (UiMode::Advanced, Tab::Problems) => problems_view::show_problems(self, ui),
             (UiMode::Advanced, Tab::History) => history_view::show(self, ui),
+            (UiMode::Advanced, Tab::Diagnostic) => diagnostic_source::show(self, ui),
         }
         settings_view::settle(self, &ctx);
         if self.tour.is_active() {

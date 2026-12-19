@@ -4,7 +4,7 @@
 //! `error_kinds!` macro: a variant cannot exist without its catalog key nor be missing from `ALL`
 //! (the French and English texts are checked by the `error_next_step_is_translated_fr_en` test).
 //! To add an error, add one line to that list and its two sentences to the catalogs (domain
-//! `help_simple`; the errors of the write buffer and of the collector version, added by W5, are
+//! `help_simple`; the errors of the write buffer, of the collector version and of its start are
 //! in the domain `common`). The sentences are static texts, never built from process data.
 
 use kernelpulse_ai::AiError;
@@ -36,6 +36,10 @@ macro_rules! error_kinds {
 }
 
 error_kinds! {
+    /// The collector is not in the folder of the interface.
+    CollectorMissing => "common.next.collector_missing",
+    /// The collector could not be started, or ended at once.
+    CollectorStartFailed => "common.next.collector_start_failed",
     /// The collector running speaks another version of the protocol.
     CollectorVersion => "common.next.collector_version",
     /// The history cannot be written: the disk is full.

@@ -20,7 +20,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("tour.skip", "Skip"),
     (
         "tour.step.ai.body",
-        "Optionally, ask an AI to explain a process. The API key is kept in your system keychain, and nothing is sent until you review the dossier and click Send for analysis.",
+        "Optionally, ask an AI to explain a process. The API key is kept in your system keychain, and nothing is sent until you click Analyze. You can read the dossier first.",
     ),
     ("tour.step.ai.title", "AI analysis (optional)"),
     (

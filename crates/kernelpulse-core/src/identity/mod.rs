@@ -10,6 +10,7 @@
 //! checked first; the (costly) signature check only happens when the path is right.
 
 pub mod catalog;
+pub mod file_info;
 pub mod linux;
 pub mod windows;
 
