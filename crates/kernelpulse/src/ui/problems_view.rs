@@ -17,6 +17,7 @@ use super::tour::{steps, tour_anchor};
 use super::widgets::fmt_duration;
 use super::{App, PendingAction, Tab};
 use crate::tr;
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::{Action, Scope};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{IgnoreBinding, IgnoreRule};
@@ -556,8 +557,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         app.tab = Tab::Processes;
     }
     if let Some(pid) = analyze {
-        app.ai.target = Some(pid);
-        app.ai.reset_for_target();
+        app.ai.open(AiSubject::Process(pid));
         app.tab = Tab::Ai;
     }
     if terminate.is_some() && app.pending.is_none() {

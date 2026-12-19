@@ -20,6 +20,7 @@ use kernelpulse::ui::simple::app_list::{Impact, build_rows};
 use kernelpulse::ui::theme::Level;
 use kernelpulse::ui::tour::model::TOUR_VERSION;
 use kernelpulse::ui::{App, Tab};
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::{
     Action, ActionError, Plan, ProcTarget, ProtectedList, Scope, TreeReport, plan,
 };
@@ -455,7 +456,9 @@ fn explain_with_ai_opens_the_ai_tab_on_the_application() {
     harness.run();
     let state = harness.state();
     assert_eq!(state.tab, Tab::Ai);
-    let target = state.ai.target.expect("an AI target");
+    let Some(AiSubject::Process(target)) = state.ai.target else {
+        panic!("an AI target on a process, got {:?}", state.ai.target);
+    };
     assert!([801, 802, 803].contains(&target));
 }
 

@@ -1,4 +1,5 @@
-//! "AI analysis" tab: one click analyses the process, then a conversation follows.
+//! "AI analysis" tab: one click analyses the subject (a process, a program, an alert or the
+//! machine over a period), then a conversation follows.
 //!
 //! Opening the page prepares the dossier on this computer and sends nothing. Every request leaves
 //! on a click on a send button, and carries only what "See what will be sent" shows: the fixed
@@ -28,18 +29,23 @@ use super::live::Shared;
 use super::theme::{self, Level};
 use super::tour::{steps, tour_anchor};
 use super::widgets::{fmt_num, markdown};
-use super::{App, icons};
+use super::{App, ai_schedule, icons};
+use crate::i18n::tr_dynamic;
 use crate::tr;
 use kernelpulse_ai::context::{self, ContextInput, Segment, build, segments, transcript};
+use kernelpulse_ai::context_alert::{self, AlertInput};
+use kernelpulse_ai::context_machine::{self, MachineInput};
+use kernelpulse_ai::context_program::{self, ProgramInput};
 use kernelpulse_ai::keys::{KeyError, MemoryStore, SecretStore, get_key_or_env};
 use kernelpulse_ai::sheet::{Sheet, clean_answer};
+use kernelpulse_ai::subject::{AiSubject, AnalysisKind};
 use kernelpulse_ai::{
     AiError, AiProvider, AiReport, Role, Turn, claude_cli, factory, system_prompt,
 };
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::lang::Lang;
-use kernelpulse_core::model::{Pid, now_ts};
+use kernelpulse_core::model::{Pid, SystemStats, now_ts};
 
 /// Builds the provider for the given settings (tests inject fakes).
 pub type ProviderBuilder =
@@ -200,9 +206,9 @@ pub(super) enum Notice {
     TestFailed(anyhow::Error),
 }
 
-/// The dossier of a process, as it will be sent.
+/// The dossier of a subject, as it will be sent.
 struct Dossier {
-    /// Name of the program.
+    /// Name of the program, or what the button says for a subject that has none.
     name: String,
     text: String,
 }
@@ -232,9 +238,9 @@ struct Abandoned {
 }
 
 pub struct AiUi {
-    pub target: Option<Pid>,
-    /// The process the fields below, up to `error`, belong to.
-    prepared_for: Option<Pid>,
+    pub target: Option<AiSubject>,
+    /// The subject the fields below, up to `error`, belong to.
+    prepared_for: Option<AiSubject>,
     /// Pass of the interface that last drew the page, to notice that it was reopened.
     last_pass: u64,
     preparing: Option<Receiver<Option<Dossier>>>,
@@ -301,11 +307,18 @@ impl Default for AiUi {
 }
 
 impl AiUi {
+    /// Points the page at `subject`, with a clean conversation: the dossier of the previous
+    /// subject is forgotten and a new one is made when the page is drawn.
+    pub fn open(&mut self, subject: AiSubject) {
+        self.target = Some(subject);
+        self.reset_for_target();
+    }
+
     /// Forgets the dossier and the conversation. A request in flight is abandoned: the provider is
     /// told to stop it, when it can, and its answer is dropped. The page prepares a new dossier
     /// when it is drawn.
     pub fn reset_for_target(&mut self) {
-        self.prepared_for = self.target;
+        self.prepared_for.clone_from(&self.target);
         self.preparing = None;
         self.gone = false;
         self.dossier = None;
@@ -536,13 +549,24 @@ impl AiUi {
         self.receive(question, result);
     }
 
-    fn set_dossier(&mut self, dossier: Option<Dossier>) {
+    fn set_dossier(&mut self, mut dossier: Option<Dossier>) {
         self.preparing = None;
         self.gone = dossier.is_none();
-        if let (Some(d), Some(pid)) = (&dossier, self.prepared_for) {
-            self.who = format!("{} (PID {pid})", d.name);
+        if let (Some(d), Some(subject)) = (&mut dossier, &self.prepared_for) {
+            self.who = subject_label(subject, &d.name);
+            // An alert or a machine has no program name for the button: it says the label.
+            if matches!(subject, AiSubject::Alert(_) | AiSubject::Machine { .. }) {
+                d.name.clone_from(&self.who);
+            }
         }
         self.dossier = dossier;
+    }
+
+    /// The kind of analysis of the subject the dossier was made for.
+    fn analysis_kind(&self) -> AnalysisKind {
+        self.prepared_for
+            .as_ref()
+            .map_or(AnalysisKind::Sheet, AiSubject::kind)
     }
 
     /// Adds an answer to the conversation. A question that failed goes back to the field: it is
@@ -565,16 +589,18 @@ impl AiUi {
 
     /// Starts making the dossier of the target. Nothing is sent.
     fn prepare(&mut self, ctx: &egui::Context, shared: &Arc<Mutex<Shared>>, db_path: &Path) {
-        let Some(pid) = self.target else { return };
+        let Some(subject) = self.target.clone() else {
+            return;
+        };
         if self.prepare_inline {
-            let dossier = prepare_dossier(shared, db_path, pid);
+            let dossier = prepare_dossier(shared, db_path, &subject);
             self.set_dossier(dossier);
             return;
         }
         let (shared, db_path, ctx) = (shared.clone(), db_path.to_path_buf(), ctx.clone());
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(prepare_dossier(&shared, &db_path, pid));
+            let _ = tx.send(prepare_dossier(&shared, &db_path, &subject));
             ctx.request_repaint();
         });
         self.preparing = Some(rx);
@@ -610,7 +636,10 @@ impl AiUi {
             return Vec::new();
         };
         let turns = self.turns(self.next_question().as_deref());
-        let mut parts = vec![(tr!("ai.sent.instructions"), system_prompt(lang))];
+        let mut parts = vec![(
+            tr!("ai.sent.instructions"),
+            system_prompt(lang, self.analysis_kind()),
+        )];
         if kind == ProviderKind::ClaudeCodeCli {
             // The command takes the dossier and the conversation as one text.
             parts.push((tr!("ai.sent.dossier"), transcript(&dossier.text, &turns)));
@@ -643,6 +672,7 @@ impl AiUi {
             return;
         };
         let turns = self.turns(question.as_deref());
+        let kind = self.analysis_kind();
         let (tx, rx) = channel();
         let (backend, settings, ctx) = (self.backend.clone(), settings.clone(), ctx.clone());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -653,7 +683,7 @@ impl AiUi {
                 p.set_cancel(abandoned.clone());
                 // Reading the keyring may take a while: nothing leaves if it was too long.
                 anyhow::ensure!(!abandoned.load(Ordering::SeqCst), "abandoned");
-                p.converse(&system_prompt(lang), &dossier, &turns)
+                p.converse(&system_prompt(lang, kind), &dossier, &turns)
             });
             let _ = tx.send(r);
             ctx.request_repaint();
@@ -734,10 +764,58 @@ fn provider_summary(settings: &Settings) -> String {
     }
 }
 
+/// How `subject` is called on the page; `name` is the program name the dossier was made with.
+/// Called on the interface thread, whose language `tr!` follows.
+fn subject_label(subject: &AiSubject, name: &str) -> String {
+    match subject {
+        AiSubject::Process(pid) => format!("{name} (PID {pid})"),
+        AiSubject::Program(_) => tr!("ai_program.label", name = name),
+        AiSubject::Alert(alert) => tr!(
+            "ai_alert.label",
+            kind = tr_dynamic(&alert.kind).unwrap_or(&alert.kind),
+            name = name
+        ),
+        AiSubject::Machine { .. } => tr!("ai_report.label").to_string(),
+    }
+}
+
+/// Makes the dossier of `subject`, or `None` when it is a process that is gone. Only a process
+/// needs the history and the live data; the others start from their own header.
+fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) -> Option<Dossier> {
+    let system_dossier = |name: String, build: &dyn Fn(&SystemStats) -> String| {
+        // The lock is held only to copy the system figures: the builders of the later tasks read
+        // the history, and a slow build must never stall the frame that shares this lock.
+        let system = {
+            let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.snapshot.system.clone()
+        };
+        Some(Dossier {
+            name,
+            text: build(&system),
+        })
+    };
+    match subject {
+        AiSubject::Process(pid) => process_dossier(shared, db_path, *pid),
+        AiSubject::Program(name) => system_dossier(name.clone(), &|system| {
+            context_program::build(&ProgramInput { name, system })
+        }),
+        AiSubject::Alert(alert) => system_dossier(alert.name.clone(), &|system| {
+            context_alert::build(&AlertInput { alert, system })
+        }),
+        AiSubject::Machine { from, to } => system_dossier(String::new(), &|system| {
+            context_machine::build(&MachineInput {
+                from: *from,
+                to: *to,
+                system,
+            })
+        }),
+    }
+}
+
 /// Makes the dossier of `pid`, or `None` when the process is gone. The history is read read-only
 /// (the collector is the only writer) and without the collector lock: the lock is taken once to
 /// read the name of the program, then again, after the database was read, to read the live data.
-fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<Dossier> {
+fn process_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<Dossier> {
     let name = {
         let g = shared.lock().ok()?;
         g.snapshot
@@ -803,12 +881,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if ai.dossier.is_none() && ai.preparing.is_none() && !ai.gone {
         ai.prepare(&ctx, &app.collector.shared, &app.db_path);
     }
-    let alive = app.collector.shared.lock().is_ok_and(|g| {
-        g.snapshot
-            .processes
-            .iter()
-            .any(|p| Some(p.pid) == ai.target)
-    });
+    // Only a process can end; the other subjects are described from the history.
+    let alive = match &ai.target {
+        Some(AiSubject::Process(pid)) => app
+            .collector
+            .shared
+            .lock()
+            .is_ok_and(|g| g.snapshot.processes.iter().any(|p| p.pid == *pid)),
+        _ => true,
+    };
 
     let kind = settings.ai_provider;
     // `None` while the first status refresh is running: nothing is claimed yet.
@@ -858,12 +939,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         tour_anchor(ui, steps::ANCHOR_AI);
         ui.separator();
 
-        let Some(pid) = ai.target else {
+        let Some(subject) = ai.target.clone() else {
             ui.label(tr!("ai.pick"));
             return;
         };
         if ai.gone && !ai.started() {
-            ui.label(tr!("ai.gone", pid = pid));
+            if let Some(pid) = subject.pid() {
+                ui.label(tr!("ai.gone", pid = pid));
+            }
             return;
         }
         if !ai.who.is_empty() {
@@ -925,6 +1008,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(tr!("ai.preparing"));
             }
         });
+        ai_schedule::show(ui, &subject);
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

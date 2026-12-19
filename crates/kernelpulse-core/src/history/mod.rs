@@ -38,6 +38,9 @@ pub struct ProcSeries {
     /// Parent process, when the system reports one. Refreshed on every collection (a process
     /// can be reparented).
     pub ppid: Option<Pid>,
+    /// Name of the parent program when the process was first seen; empty when unknown. Kept for
+    /// the exit event: the parent may be gone by then.
+    pub parent: String,
     pub start_time: u64,
     pub first_seen: f64,
     pub last_seen: f64,
@@ -164,6 +167,21 @@ impl History {
             s.alive = false;
         }
 
+        // Name of a parent program, from this snapshot. Built on the first use only: most
+        // collections start no process.
+        let mut names: Option<HashMap<Pid, &str>> = None;
+        let mut parent_name = |ppid: Option<Pid>| -> String {
+            let names = names.get_or_insert_with(|| {
+                snap.processes
+                    .iter()
+                    .map(|p| (p.pid, p.name.as_str()))
+                    .collect()
+            });
+            ppid.and_then(|pp| names.get(&pp))
+                .map(|name| (*name).to_string())
+                .unwrap_or_default()
+        };
+
         for p in &snap.processes {
             let sample = ProcSample {
                 ts,
@@ -185,6 +203,7 @@ impl History {
                 }
             }
             let series = self.procs.entry(p.pid).or_insert_with(|| {
+                let parent = parent_name(p.ppid);
                 if self.initialized {
                     new_events.push(ProcEvent {
                         ts,
@@ -193,6 +212,7 @@ impl History {
                         kind: ProcEventKind::Started,
                         lifetime: 0.0,
                         cmd: p.redacted_command_line(),
+                        parent: parent.clone(),
                     });
                 }
                 ProcSeries {
@@ -200,6 +220,7 @@ impl History {
                     name: p.name.clone(),
                     exe: None,
                     ppid: p.ppid,
+                    parent,
                     start_time: p.start_time,
                     first_seen: ts,
                     last_seen: ts,
@@ -271,6 +292,7 @@ fn exit_event(s: &ProcSeries, ts: f64) -> ProcEvent {
         kind: ProcEventKind::Exited,
         lifetime: s.last_seen - s.first_seen,
         cmd: String::new(),
+        parent: s.parent.clone(),
     }
 }
 
@@ -374,6 +396,82 @@ mod tests {
         let ev = h.push(&snap(1.0, vec![proc(10, 99)]));
         let kinds: Vec<_> = ev.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, vec![ProcEventKind::Exited, ProcEventKind::Started]);
+    }
+
+    /// A process with no known parent, to be the parent of others.
+    fn root(pid: Pid) -> ProcInfo {
+        ProcInfo {
+            ppid: None,
+            ..proc(pid, 0)
+        }
+    }
+
+    #[test]
+    fn a_started_event_names_the_parent_program() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![root(1)]));
+        let ev = h.push(&snap(1.0, vec![root(1), proc(10, 5)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, ProcEventKind::Started);
+        assert_eq!(ev[0].parent, "p1");
+    }
+
+    #[test]
+    fn a_parent_that_is_not_known_gives_an_empty_name() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![]));
+        let mut orphan = proc(10, 5);
+        orphan.ppid = Some(999);
+        let mut parentless = proc(11, 6);
+        parentless.ppid = None;
+        let ev = h.push(&snap(1.0, vec![orphan, parentless]));
+        assert_eq!(ev.len(), 2);
+        assert!(ev.iter().all(|e| e.parent.is_empty()), "{ev:?}");
+    }
+
+    #[test]
+    fn the_exit_event_reuses_the_parent_recorded_at_the_start() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![root(1)]));
+        h.push(&snap(1.0, vec![root(1), proc(10, 5)]));
+        // The parent stops first, then the child: its name must not be lost.
+        let ev = h.push(&snap(2.0, vec![proc(10, 5)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].pid, 1);
+        assert_eq!(ev[0].parent, "", "the parent of the parent is unknown");
+        let ev = h.push(&snap(3.0, vec![]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, ProcEventKind::Exited);
+        assert_eq!(ev[0].pid, 10);
+        assert_eq!(ev[0].parent, "p1");
+    }
+
+    #[test]
+    fn a_process_seen_at_the_first_collection_has_its_parent_at_its_exit() {
+        let mut h = History::new(60.0);
+        assert!(
+            h.push(&snap(0.0, vec![root(1), proc(10, 5)])).is_empty(),
+            "no event at initialization"
+        );
+        let ev = h.push(&snap(1.0, vec![root(1)]));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].parent, "p1");
+    }
+
+    #[test]
+    fn a_reused_pid_ends_the_old_process_with_its_own_parent() {
+        let mut h = History::new(60.0);
+        h.push(&snap(0.0, vec![root(1), root(2), proc(10, 5)]));
+        let mut again = proc(10, 99);
+        again.ppid = Some(2);
+        let ev = h.push(&snap(1.0, vec![root(1), root(2), again]));
+        let exited = ev.iter().find(|e| e.kind == ProcEventKind::Exited).unwrap();
+        let started = ev
+            .iter()
+            .find(|e| e.kind == ProcEventKind::Started)
+            .unwrap();
+        assert_eq!(exited.parent, "p1");
+        assert_eq!(started.parent, "p2");
     }
 
     #[test]

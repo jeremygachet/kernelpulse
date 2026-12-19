@@ -306,6 +306,10 @@ pub struct ProcEvent {
     /// Lifetime known at the time of the event (seconds).
     pub lifetime: f64,
     pub cmd: String,
+    /// Name of the parent program: the one the process had when it started, also at its exit
+    /// (the parent may be gone by then). Empty when the parent was not known; the rows written
+    /// before schema v4 have none.
+    pub parent: String,
 }
 
 pub fn now_ts() -> f64 {

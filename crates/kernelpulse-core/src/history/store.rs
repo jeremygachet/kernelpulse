@@ -71,6 +71,8 @@ pub struct StoredEvent {
     pub name: String,
     pub kind: String,
     pub lifetime: f64,
+    /// Name of the parent program; empty for the rows written before schema v4.
+    pub parent: String,
 }
 
 #[derive(Debug, Clone)]
@@ -250,7 +252,7 @@ impl Store {
 
     /// Same as [`Store::open`], with the free-space probe injected (tests).
     ///
-    /// An older database (the prototype's v1, `user_version` 0, or a v2) is migrated to the
+    /// An older database (the prototype's v1, `user_version` 0, or a v2 or v3) is migrated to the
     /// current schema in one transaction. A v1 one is then converted to
     /// `auto_vacuum = INCREMENTAL`, which needs a one-off `VACUUM` of the whole file: it is
     /// blocking and may need up to twice the size of the database in free disk space, so it runs
@@ -292,7 +294,7 @@ impl Store {
     /// Opens an existing database without write access. Fails if the file does not exist.
     ///
     /// A database older than the current schema is migrated first, through a short write
-    /// opening (v2 to v3 drops one index: no row is copied). That
+    /// opening (v3 to v4 adds one column: no row is copied). That
     /// opening never runs the one-off `VACUUM` of the incremental auto-vacuum conversion (a
     /// blocking pass over the whole file, unacceptable on the interface thread): the collector's
     /// own opening does it.
@@ -390,7 +392,8 @@ impl Store {
                     e.name,
                     e.kind.as_str(),
                     e.lifetime,
-                    redact_for_storage(&e.cmd)
+                    redact_for_storage(&e.cmd),
+                    e.parent
                 ])?;
             }
         }
@@ -559,7 +562,7 @@ impl Store {
     /// The last starts and stops of the period `range`, newest first.
     pub fn recent_events(&self, range: (f64, f64), limit: usize) -> Result<Vec<StoredEvent>> {
         let mut stmt = self.conn.prepare(
-            "SELECT ts, pid, name, kind, lifetime FROM process_events WHERE ts >= ?1 AND ts <= ?3
+            "SELECT ts, pid, name, kind, lifetime, parent FROM process_events WHERE ts >= ?1 AND ts <= ?3
              ORDER BY ts DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![range.0, limit as i64, range.1], |r| {
@@ -569,6 +572,7 @@ impl Store {
                 name: r.get(2)?,
                 kind: r.get(3)?,
                 lifetime: r.get(4)?,
+                parent: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -577,7 +581,7 @@ impl Store {
     /// The newest starts and stops of one program since `since`, newest first.
     pub fn events_for(&self, name: &str, since: f64, limit: usize) -> Result<Vec<StoredEvent>> {
         let mut stmt = self.conn.prepare(
-            "SELECT ts, pid, name, kind, lifetime FROM process_events WHERE name = ?1 AND ts >= ?2 ORDER BY ts DESC LIMIT ?3",
+            "SELECT ts, pid, name, kind, lifetime, parent FROM process_events WHERE name = ?1 AND ts >= ?2 ORDER BY ts DESC LIMIT ?3",
         )?;
         let rows = stmt.query_map(params![name, since, limit as i64], |r| {
             Ok(StoredEvent {
@@ -586,6 +590,7 @@ impl Store {
                 name: r.get(2)?,
                 kind: r.get(3)?,
                 lifetime: r.get(4)?,
+                parent: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -714,6 +719,7 @@ mod tests {
             kind: crate::model::ProcEventKind::Started,
             lifetime: 0.0,
             cmd: String::new(),
+            parent: String::new(),
         };
         store
             .record_events(&[
@@ -805,6 +811,7 @@ mod tests {
                     kind: crate::model::ProcEventKind::Started,
                     lifetime: 0.0,
                     cmd: String::new(),
+                    parent: String::new(),
                 }])
                 .unwrap();
         }

@@ -13,7 +13,9 @@ pub mod diag;
 pub mod gpu_usage;
 pub mod history;
 pub mod identity;
+pub mod insights;
 pub mod ipc;
+pub mod jobs;
 pub mod lang;
 pub mod model;
 #[allow(unsafe_code)]

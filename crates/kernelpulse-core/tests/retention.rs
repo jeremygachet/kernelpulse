@@ -155,6 +155,7 @@ fn event(ts: f64, cmd: &str) -> ProcEvent {
         kind: ProcEventKind::Started,
         lifetime: 0.0,
         cmd: cmd.into(),
+        parent: String::new(),
     }
 }
 
@@ -170,7 +171,7 @@ fn migration_preserves_v1_rows() {
         drop(store);
     }
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(count(&c, "system_samples"), 5);
     assert_eq!(count(&c, "process_samples"), 5);
     assert_eq!(count(&c, "process_events"), 3);
@@ -206,7 +207,7 @@ fn fresh_database_is_incremental_auto_vacuum() {
     Store::open(&path).unwrap();
     let c = raw(&path);
     assert_eq!(auto_vacuum(&c), 2);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
 }
 
 #[test]
@@ -218,7 +219,7 @@ fn migration_defers_vacuum_when_disk_space_insufficient() {
     Store::open_with_free_space(&path, &|_| Some(0)).unwrap();
     {
         let c = raw(&path);
-        assert_eq!(user_version(&c), 3, "the migration itself still happens");
+        assert_eq!(user_version(&c), 4, "the migration itself still happens");
         assert_eq!(auto_vacuum(&c), 0, "the VACUUM is deferred");
         assert_eq!(count(&c, "system_samples"), 5);
     }
@@ -250,7 +251,7 @@ fn concurrent_open_migrates_once() {
         h.join().unwrap().expect("both openings succeed");
     }
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(count(&c, "process_events"), 2_000);
     for table in [
         "system_samples",
@@ -286,7 +287,7 @@ fn open_read_only_migrates_a_v1_database() {
     make_v1_db(&path, 1);
     let ro = Store::open_read_only(&path).unwrap();
     assert_eq!(ro.last_maintenance_ts().unwrap(), None);
-    assert_eq!(user_version(&raw(&path)), 3);
+    assert_eq!(user_version(&raw(&path)), 4);
     // And the handle is read-only.
     let policy = RetentionPolicy::default();
     let mut ro = ro;
@@ -301,7 +302,7 @@ fn open_read_only_leaves_the_vacuum_to_the_collector() {
     make_v1_db(&path, 1);
     assert_ne!(auto_vacuum(&raw(&path)), 2);
     drop(Store::open_read_only(&path).unwrap());
-    assert_eq!(user_version(&raw(&path)), 3, "the migration itself is done");
+    assert_eq!(user_version(&raw(&path)), 4, "the migration itself is done");
     assert_ne!(
         auto_vacuum(&raw(&path)),
         2,
@@ -619,7 +620,7 @@ fn purge_respects_each_type_duration() {
     }
     for days in [20.0, 40.0] {
         c.execute(
-            "INSERT INTO process_events VALUES (?1, 1, 'e', 'start', 0.0, '')",
+            "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'e', 'start', 0.0, '')",
             [ago(days)],
         )
         .unwrap();
@@ -658,7 +659,7 @@ fn purge_deletes_in_batches() {
     let tx = c.unchecked_transaction().unwrap();
     for i in 0..12_345 {
         tx.execute(
-            "INSERT INTO process_events VALUES (?1, 1, 'e', 'start', 0.0, '')",
+            "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'e', 'start', 0.0, '')",
             [NOW - 100.0 * DAY + i as f64],
         )
         .unwrap();
@@ -682,7 +683,7 @@ fn purge_does_not_block_writer() {
         let tx = c.unchecked_transaction().unwrap();
         for i in 0..60_000 {
             tx.execute(
-                "INSERT INTO process_events VALUES (?1, 1, 'old', 'start', 0.0, 'cmd')",
+                "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'old', 'start', 0.0, 'cmd')",
                 [NOW - 200.0 * DAY + i as f64],
             )
             .unwrap();
@@ -855,7 +856,7 @@ fn maintenance_runs_every_step_and_records_its_time() {
         insert_system(&c, NOW - 3.0 * DAY + i as f64, 10.0);
     }
     c.execute(
-        "INSERT INTO process_events VALUES (?1, 1, 'e', 'start', 0.0, '')",
+        "INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'e', 'start', 0.0, '')",
         [NOW - 60.0 * DAY],
     )
     .unwrap();

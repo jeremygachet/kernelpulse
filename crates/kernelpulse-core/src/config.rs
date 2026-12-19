@@ -513,6 +513,27 @@ impl<'de> Deserialize<'de> for NotificationPolicy {
     }
 }
 
+/// The local analysis of lot 3 (usual ranges, drift, alert triage, incidents). Both switches are
+/// on by default; the first one stops everything that is computed, the second only the lowering
+/// of alerts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InsightsSettings {
+    /// Compute the usual ranges and what is built on them.
+    pub enabled: bool,
+    /// Lower to Info the alerts that stay within the usual range of their program.
+    pub triage: bool,
+}
+
+impl Default for InsightsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            triage: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
     /// Refresh interval of the interface while it is visible (ms).
@@ -558,6 +579,8 @@ pub struct Settings {
     pub flush_max_rows: u32,
     /// Guided tour: offered once, remembered.
     pub tutorial: TutorialState,
+    /// Local analysis: usual ranges, drift, alert triage.
+    pub insights: InsightsSettings,
 }
 
 impl Default for Settings {
@@ -586,6 +609,7 @@ impl Default for Settings {
             flush_interval_secs: DEFAULT_FLUSH_INTERVAL_SECS,
             flush_max_rows: DEFAULT_FLUSH_MAX_ROWS,
             tutorial: TutorialState::default(),
+            insights: InsightsSettings::default(),
         }
     }
 }
@@ -668,6 +692,7 @@ struct SettingsWire {
     flush_interval_secs: Option<u32>,
     flush_max_rows: Option<u32>,
     tutorial: Option<TutorialState>,
+    insights: Option<InsightsSettings>,
     /// Version 1 field: copied into `ai_models[ClaudeApi]` when that entry is missing.
     #[serde(default)]
     ai_model: Option<String>,
@@ -727,6 +752,7 @@ impl Settings {
                 .filter(|&rows| rows != FORMER_DEFAULT_FLUSH_MAX_ROWS)
                 .unwrap_or(d.flush_max_rows),
             tutorial: w.tutorial.unwrap_or(d.tutorial),
+            insights: w.insights.unwrap_or(d.insights),
         }
     }
 }

@@ -111,7 +111,7 @@ fn populate(path: &Path, rng: &mut Rng) {
             }
         }
         let mut event = tx
-            .prepare("INSERT INTO process_events VALUES (?1, ?2, ?3, 'start', 0.0, ?4)")
+            .prepare("INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, ?2, ?3, 'start', 0.0, ?4)")
             .unwrap();
         let mut anomaly = tx
             .prepare(
@@ -184,6 +184,7 @@ fn five_minutes(rng: &mut Rng, start: f64) -> Batch {
             kind: ProcEventKind::Started,
             lifetime: 0.0,
             cmd: format!("/usr/bin/tool --flag {}", "x".repeat(200)),
+            parent: String::new(),
         }));
     }
     Batch { rows }
@@ -214,8 +215,8 @@ fn schema_v3_has_no_redundant_process_index() {
     let path = db_path(&dir);
     drop(Store::open(&path).unwrap());
     let c = raw(&path);
-    assert_eq!(SCHEMA_VERSION, 3);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(user_version(&c), 4);
     // Every query of the raw process samples is driven by time (the per-program curve filters
     // the name over the raw tier, a few hours at most): the (name, ts) index, rewritten at
     // random places by every write and every roll-up, is gone.
@@ -273,12 +274,23 @@ const ALL_TABLES: [&str; 10] = [
     "known_executables",
 ];
 
-/// Every row of every table, as text, in a stable order (duplicates kept).
+/// Every row of every table, as text, in a stable order (duplicates kept). The column that
+/// schema v4 adds is left out: a migration must keep what was there, not what it adds (its own
+/// tests, in `schema_v4.rs`, look at the new column).
 fn dump(conn: &Connection) -> Vec<(String, Vec<String>)> {
     ALL_TABLES
         .iter()
         .map(|table| {
-            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns: String = conn
+                .query_row(
+                    "SELECT group_concat(name) FROM pragma_table_info(?1) WHERE name <> 'parent'",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let mut stmt = conn
+                .prepare(&format!("SELECT {columns} FROM {table}"))
+                .unwrap();
             let width = stmt.column_count();
             let mut rows: Vec<String> = stmt
                 .query_map([], |r| {
@@ -333,7 +345,7 @@ fn migration_v2_to_v3_keeps_every_row() {
 
     drop(Store::open(&path).unwrap());
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(index_names(&c, "process_samples"), vec!["idx_proc_ts"]);
     assert_eq!(dump(&c), before, "no row lost, changed or duplicated");
     drop(c);
@@ -342,7 +354,7 @@ fn migration_v2_to_v3_keeps_every_row() {
     drop(Store::open(&path).unwrap());
     drop(Store::open_read_only(&path).unwrap());
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(dump(&c), before);
 }
 
@@ -355,7 +367,7 @@ fn read_only_opening_migrates_a_v2_database() {
     let ro = Store::open_read_only(&path).unwrap();
     assert!(!ro.top_consumers((0.0, f64::MAX), 10).unwrap().is_empty());
     let c = raw(&path);
-    assert_eq!(user_version(&c), 3);
+    assert_eq!(user_version(&c), 4);
     assert_eq!(index_names(&c, "process_samples"), vec!["idx_proc_ts"]);
     assert_eq!(dump(&c), before);
 }
@@ -642,7 +654,7 @@ fn leave_free_pages(path: &Path, rows: usize) {
     let tx = c.transaction().unwrap();
     {
         let mut insert = tx
-            .prepare("INSERT INTO process_events VALUES (?1, 1, 'scratch', 'start', 0.0, ?2)")
+            .prepare("INSERT INTO process_events (ts, pid, name, kind, lifetime, cmd) VALUES (?1, 1, 'scratch', 'start', 0.0, ?2)")
             .unwrap();
         for i in 0..rows {
             insert
@@ -729,6 +741,7 @@ fn large_purge_still_gives_the_space_back() {
                 kind: ProcEventKind::Started,
                 lifetime: 0.0,
                 cmd: format!("/usr/bin/old {}", "z".repeat(400)),
+                parent: String::new(),
             })
         })
         .collect();
@@ -765,6 +778,7 @@ fn periodic_maintenance_that_does_something_records_its_time() {
             kind: ProcEventKind::Started,
             lifetime: 0.0,
             cmd: String::new(),
+            parent: String::new(),
         }])
         .unwrap();
     let report = store

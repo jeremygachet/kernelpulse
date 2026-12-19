@@ -215,7 +215,7 @@ fn stored_severity_en(stored: &str) -> String {
         )
 }
 
-fn stored_kind_en(stored: &str) -> String {
+pub(crate) fn stored_kind_en(stored: &str) -> String {
     AnomalyKind::ALL
         .iter()
         .find(|k| k.label_key() == stored)
@@ -271,12 +271,8 @@ fn line_for(p: &ProcInfo) -> String {
     )
 }
 
-pub fn build(i: &ContextInput) -> String {
-    let p = i.proc_;
-    let s = i.system;
-    let mut o = String::new();
-
-    let _ = writeln!(o, "# Process dossier (PID {})\n", p.pid);
+/// The "System" section every dossier opens with.
+pub(crate) fn write_system(o: &mut String, s: &SystemStats) {
     let _ = writeln!(o, "## System");
     let os = if s.os_name.is_empty() {
         std::env::consts::OS
@@ -304,6 +300,23 @@ pub fn build(i: &ContextInput) -> String {
         s.load[0], s.load[1], s.load[2]
     );
     let _ = writeln!(o, "- Uptime: {}\n", fmt_duration_en(s.uptime));
+}
+
+/// A moment as it is written in a dossier: UTC, to the minute; empty for a timestamp no calendar
+/// can hold.
+pub(crate) fn when_utc(ts: f64) -> String {
+    jiff::Timestamp::from_second(ts as i64)
+        .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+pub fn build(i: &ContextInput) -> String {
+    let p = i.proc_;
+    let mut o = String::new();
+
+    let _ = writeln!(o, "# Process dossier (PID {})\n", p.pid);
+    write_system(&mut o, i.system);
+    let s = i.system;
 
     let _ = writeln!(o, "## Identity");
     let _ = writeln!(o, "- Name: {}", untrusted_block("process_name", &p.name));
@@ -433,9 +446,7 @@ pub fn build(i: &ContextInput) -> String {
         );
     }
     for a in i.past_anomalies.iter().take(10) {
-        let when = jiff::Timestamp::from_second(a.ts as i64)
-            .map(|t| t.strftime("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_default();
+        let when = when_utc(a.ts);
         let _ = writeln!(
             o,
             "- [past {when}] {} - {}: {}",

@@ -11,6 +11,7 @@ use super::widgets::{
 };
 use super::{App, PendingAction, Tab, icons};
 use crate::tr;
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::{self, Action, ProcTarget, Scope};
 use kernelpulse_core::model::Pid;
 
@@ -234,8 +235,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, g: &Shared, pid: Pid) {
         .button(RichText::new(format!("{} {}", icons::SPARKLE, tr!("process.analyze"))).strong())
         .clicked()
     {
-        app.ai.target = Some(pid);
-        app.ai.reset_for_target();
+        app.ai.open(AiSubject::Process(pid));
         app.tab = Tab::Ai;
     }
 }

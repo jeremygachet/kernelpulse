@@ -37,6 +37,7 @@ use app_card::{CardAction, CardFacts, CardMeasures};
 use app_list::{AppRow, ListSort, ROW_HEIGHT, build_rows, signature_rank, sort_rows};
 use events_window::EventsWindow;
 use file_details::{FileCache, FileInfoProvider, FileState, NoFiles};
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::actions::{Action, ProcTarget, Scope};
 use kernelpulse_core::analyzer::Severity;
 use kernelpulse_core::config::Os;
@@ -896,8 +897,7 @@ fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {
         }
         CardAction::Close => {}
         CardAction::Explain => {
-            app.ai.target = Some(row.rep_pid);
-            app.ai.reset_for_target();
+            app.ai.open(AiSubject::Process(row.rep_pid));
             app.tab = Tab::Ai;
         }
         CardAction::OpenLocation | CardAction::Properties => {

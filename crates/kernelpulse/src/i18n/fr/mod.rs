@@ -3,6 +3,9 @@
 use super::Domains;
 
 pub mod ai;
+pub mod ai_alert;
+pub mod ai_program;
+pub mod ai_report;
 pub mod common;
 pub mod diagnostic;
 pub mod help;
@@ -10,6 +13,8 @@ pub mod help_settings;
 pub mod help_simple;
 pub mod help_table;
 pub mod history;
+pub mod insights;
+pub mod jobs;
 pub mod period;
 pub mod problems;
 pub mod process;
@@ -23,6 +28,9 @@ pub mod tour;
 /// Every domain of this language: `(domain name, entries sorted by key)`.
 pub const DOMAINS: Domains = &[
     ("ai", ai::ENTRIES),
+    ("ai_alert", ai_alert::ENTRIES),
+    ("ai_program", ai_program::ENTRIES),
+    ("ai_report", ai_report::ENTRIES),
     ("common", common::ENTRIES),
     ("diagnostic", diagnostic::ENTRIES),
     ("help", help::ENTRIES),
@@ -30,6 +38,8 @@ pub const DOMAINS: Domains = &[
     ("help_simple", help_simple::ENTRIES),
     ("help_table", help_table::ENTRIES),
     ("history", history::ENTRIES),
+    ("insights", insights::ENTRIES),
+    ("jobs", jobs::ENTRIES),
     ("period", period::ENTRIES),
     ("problems", problems::ENTRIES),
     ("process", process::ENTRIES),

@@ -9,9 +9,13 @@
 //!   most of the pages a write touched. Every query of the raw process tier is bounded by time,
 //!   and that tier holds a few hours: the time index serves them all, the per-program curve
 //!   included (it filters the name over the period).
+//! * **v4**: adds `process_events.parent`, the name of the parent program at the start and at
+//!   the stop of a process (lot 3: it groups the alerts of one incident). One `ALTER TABLE ...
+//!   ADD COLUMN`, so no row is rewritten; the rows already there get an empty parent.
 //!
-//! The raw tables keep their v1 columns, so a v3 database stays readable by the prototype
-//! queries (only slower for a per-program read).
+//! The raw tables keep their v1 columns and the new one has a default, so a v4 database stays
+//! readable and writable by queries that name their columns, the prototype's included (only
+//! slower for a per-program read).
 
 use anyhow::Result;
 use rusqlite::{Connection, TransactionBehavior, params};
@@ -19,12 +23,12 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use crate::redact::redact_for_storage;
 
 /// Version written to `PRAGMA user_version` once the migration is done.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Rows rewritten per statement batch when masking existing command lines.
 const REDACT_BATCH: usize = 5_000;
 
-/// Raw tables: identical to what the prototype created.
+/// Raw tables: what the prototype created, plus `process_events.parent` (v4).
 const RAW_TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS system_samples (
     ts        REAL NOT NULL,
@@ -53,7 +57,8 @@ CREATE TABLE IF NOT EXISTS process_events (
     name     TEXT NOT NULL,
     kind     TEXT NOT NULL,
     lifetime REAL NOT NULL,
-    cmd      TEXT NOT NULL
+    cmd      TEXT NOT NULL,
+    parent   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON process_events(ts);
 
@@ -163,13 +168,22 @@ pub fn has_tables(conn: &Connection) -> Result<bool> {
     )?)
 }
 
+/// True when `table` has a column called `column`.
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        params![table, column],
+        |r| r.get(0),
+    )?)
+}
+
 /// Brings the database to [`SCHEMA_VERSION`]; returns whether this call performed the migration.
 ///
 /// Runs inside `BEGIN IMMEDIATE` and re-reads `user_version` once the write lock is held, so
 /// that two processes opening the same old database migrate it once: the second one waits on
 /// the lock (see the busy timeout of the connection), then finds the current version and does
 /// nothing. Everything is atomic: a failure leaves the database as it was. No row is copied:
-/// v2 to v3 only drops an index.
+/// v2 to v3 only drops an index, v3 to v4 only adds a column.
 pub fn migrate(conn: &mut Connection) -> Result<bool> {
     if user_version(conn)? >= SCHEMA_VERSION {
         return Ok(false);
@@ -187,6 +201,10 @@ pub fn migrate(conn: &mut Connection) -> Result<bool> {
         0
     };
     tx.execute_batch("DROP INDEX IF EXISTS idx_proc_name;")?;
+    // `create_tables` already made the column of a new database; an older table lacks it.
+    if !has_column(&tx, "process_events", "parent")? {
+        tx.execute_batch("ALTER TABLE process_events ADD COLUMN parent TEXT NOT NULL DEFAULT '';")?;
+    }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     if masked > 0 {

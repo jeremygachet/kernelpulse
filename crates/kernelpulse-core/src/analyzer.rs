@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{IgnoreBinding, IgnoreRule, Os, Settings, Thresholds};
 use crate::history::{History, ProcSample, ProcSeries};
 use crate::identity::{AppIdentity, BackgroundLookup, IdentityLookup, Signature};
+use crate::insights::BaselineSet;
 use crate::lang::Lang;
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, fmt_bytes, fmt_rate};
 
@@ -975,6 +976,7 @@ fn pool_series(members: &[&ProcSeries], t: &Thresholds) -> Option<ProcSeries> {
         name: leader.name.clone(),
         exe: leader.exe.clone(),
         ppid: leader.ppid,
+        parent: leader.parent.clone(),
         start_time: leader.start_time,
         first_seen: first,
         last_seen: samples.back()?.ts,
@@ -998,6 +1000,8 @@ pub struct Analyzer {
     pub active: Vec<Anomaly>,
     identity: Box<dyn IdentityLookup>,
     os: Os,
+    /// What is usual for each program; empty until the local analysis has computed it.
+    usual: Arc<BaselineSet>,
 }
 
 impl Default for Analyzer {
@@ -1017,6 +1021,7 @@ impl Analyzer {
             active: Vec::new(),
             identity: Box::new(BackgroundLookup::new()),
             os: Os::current(),
+            usual: Arc::new(BaselineSet::default()),
         }
     }
 
@@ -1024,6 +1029,18 @@ impl Analyzer {
     pub fn with_identity(mut self, identity: Box<dyn IdentityLookup>) -> Self {
         self.identity = identity;
         self
+    }
+
+    /// Gives the analyzer the usual ranges of the programs. The collector and the interface each
+    /// have an analyzer and hand both the same set.
+    pub fn with_usual(mut self, usual: Arc<BaselineSet>) -> Self {
+        self.usual = usual;
+        self
+    }
+
+    /// The usual ranges the analyzer was given.
+    pub fn usual(&self) -> &Arc<BaselineSet> {
+        &self.usual
     }
 
     /// Whether an ignore rule of `rules` covers this anomaly of the program `pid`.
@@ -1601,6 +1618,7 @@ mod tests {
             samples: samples.into(),
             alive: true,
             ppid: None,
+            parent: String::new(),
         }
     }
 
@@ -1697,6 +1715,7 @@ mod tests {
                 kind: ProcEventKind::Exited,
                 lifetime: 2.0,
                 cmd: String::new(),
+                parent: String::new(),
             })
             .collect();
         let fresh = a.run(&h, &events, 1, &cfg);
@@ -1727,6 +1746,7 @@ mod tests {
                 kind: ProcEventKind::Exited,
                 lifetime: 2.0,
                 cmd: String::new(),
+                parent: String::new(),
             })
             .collect();
         let fresh = a.run(&h, &events, 1, &cfg);

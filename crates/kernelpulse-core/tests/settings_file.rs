@@ -630,3 +630,52 @@ fn only_a_few_copies_are_kept_and_the_save_still_goes_on() {
         .count();
     assert_eq!(kept, 5);
 }
+
+// ------------------------------------------------------------------------------------ insights
+
+#[test]
+fn a_file_without_insights_keeps_them_on() {
+    let s = load_json(r#"{"refresh_ms": 600}"#);
+    assert_eq!(s.refresh_ms, 600);
+    assert!(s.insights.enabled);
+    assert!(s.insights.triage);
+    assert_eq!(s.insights, Settings::default().insights);
+}
+
+#[test]
+fn a_partial_insights_object_fills_the_missing_switch() {
+    let s = load_json(r#"{"insights": {"triage": false}}"#);
+    assert!(s.insights.enabled, "the missing switch keeps its default");
+    assert!(!s.insights.triage);
+    let s = load_json(r#"{"insights": {"enabled": false}}"#);
+    assert!(!s.insights.enabled);
+    assert!(s.insights.triage);
+}
+
+#[test]
+fn insights_are_written_back_with_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    let mut s = Settings::default();
+    s.insights.triage = false;
+    s.save_to(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"insights\""), "{text}");
+    assert_eq!(Settings::load_from(&path), s);
+    assert!(!Settings::load_from(&path).insights.triage);
+}
+
+#[test]
+fn damaged_insights_fall_back_without_losing_other_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(&path, r#"{"refresh_ms": 700, "insights": 3}"#).unwrap();
+    let read = Settings::read_from(&path);
+    assert_eq!(read.settings.refresh_ms, 700);
+    assert_eq!(read.settings.insights, Default::default());
+    assert!(
+        matches!(read.fault, Some(SettingsFault::Fields(ref f)) if f == &["insights".to_string()]),
+        "{:?}",
+        read.fault
+    );
+}

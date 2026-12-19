@@ -798,6 +798,7 @@ fn add_event_of_60_days(db: &Path) {
             kind: kernelpulse_core::model::ProcEventKind::Started,
             lifetime: 0.0,
             cmd: "old".into(),
+            parent: String::new(),
         }])
         .unwrap();
 }

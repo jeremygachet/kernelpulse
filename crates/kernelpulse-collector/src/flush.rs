@@ -624,6 +624,7 @@ mod tests {
                 kind: ProcEventKind::Started,
                 lifetime: 0.0,
                 cmd: "x".repeat(cmd_len),
+                parent: String::new(),
             }));
             assert!(
                 !buffer.is_full(),
