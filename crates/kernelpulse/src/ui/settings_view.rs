@@ -370,7 +370,9 @@ pub(super) fn settle(app: &mut App, ctx: &egui::Context) {
     // The edit is over. The file may have been held by another program when the interface
     // started, and been released since: what is in force then is the defaults, and the draft is
     // an edit of the defaults. The file's settings come first, and the edit is not applied.
-    if adopt_file_if_readable(app) {
+    // Once the confirmation is open the file is not looked at again at every frame: the answer
+    // does it (see `save_live`).
+    if !app.settings_ui.confirm_shrink && adopt_file_if_readable(app) {
         ctx.request_repaint();
         app.notify(tr!("settings.reread_not_applied"), false);
         return;

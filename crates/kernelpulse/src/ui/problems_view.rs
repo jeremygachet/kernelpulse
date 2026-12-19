@@ -278,6 +278,12 @@ impl App {
             }
             Err(_) => return,
         };
+        // While the settings file cannot be read the rule lives in memory only (the hiding and
+        // the analyzer use it): the defaults are not written over the file by a rule.
+        if self.settings_fault().is_some() {
+            self.notify(tr!("settings.rule_not_saved"), true);
+            return;
+        }
         self.settings_saver
             .save(snapshot, Some(self.maintenance.clone()), false);
     }

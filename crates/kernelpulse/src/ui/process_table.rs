@@ -1079,6 +1079,9 @@ fn menu_entry(ui: &mut egui::Ui, label: String, unavailable: Option<&'static str
     let button = ui.add_enabled(unavailable.is_none(), egui::Button::new(label));
     match unavailable {
         Some(reason) => {
+            ui.ctx().accesskit_node_builder(button.id, |node| {
+                node.set_description(reason);
+            });
             button.on_disabled_hover_text(reason);
             false
         }

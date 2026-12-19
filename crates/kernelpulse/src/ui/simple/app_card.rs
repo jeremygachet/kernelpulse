@@ -315,6 +315,9 @@ pub fn show(
         let unavailable = super::row_menu::close_unavailable(row);
         let close = destructive_button(ui, tr!("simple.card.close"), unavailable.is_none());
         if let Some(reason) = unavailable {
+            ui.ctx().accesskit_node_builder(close.id, |node| {
+                node.set_description(reason);
+            });
             close.on_disabled_hover_text(reason);
         } else if close.clicked() {
             action = Some(CardAction::Close);

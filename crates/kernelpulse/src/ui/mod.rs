@@ -330,7 +330,12 @@ impl App {
                 .as_ref()
                 .is_some_and(SettingsFault::retention_unknown);
             if unread {
-                settings.save_replacing_unread()
+                settings.save_replacing_unread()?;
+                // The file holds written settings now: a second queued save is a normal one.
+                *fault_cell
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                Ok(())
             } else {
                 settings.save()
             }
@@ -724,10 +729,12 @@ impl App {
     /// Saves a change nobody asked to save (a notice seen, a language chosen on the way). Not
     /// while the settings file could not be read: it may be the only copy of the user's
     /// settings, and what is in memory then is the defaults.
-    fn save_by_itself(&mut self, snapshot: Settings) {
-        if self.settings_fault().is_none() {
+    fn save_by_itself(&mut self, snapshot: Settings) -> bool {
+        let free = self.settings_fault().is_none();
+        if free {
             self.settings_saver.save(snapshot, None, false);
         }
+        free
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.

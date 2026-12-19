@@ -139,6 +139,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.responsiveness.responsive", "Responsive"),
     ("settings.retry", "Retry"),
     (
+        "settings.rule_not_saved",
+        "The settings file cannot be read, so this rule is not saved yet: it applies until you quit. Use Retry on the settings page.",
+    ),
+    (
         "settings.save_failed",
         "Could not save: {error} Check that the settings file can be written to (free disk space, access rights), then try again.",
     ),
