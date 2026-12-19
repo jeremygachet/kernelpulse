@@ -1327,3 +1327,89 @@ fn a_change_made_on_the_way_goes_on_top_of_the_file_that_became_readable() {
     assert_eq!(written.settings.refresh_ms, 2_345);
     assert!(!path.with_file_name("settings.json.bad").exists());
 }
+
+/// The file looked held when the save was decided and is free when it is written: the writer
+/// refuses (`SettingsFileReadable`), and "Retry" adopts the file instead of writing again.
+#[test]
+fn a_refused_save_is_resolved_by_retry_adopting_the_file() {
+    use kernelpulse_core::config::SettingsFileReadable;
+    use std::sync::Mutex;
+
+    let on_disk = Settings {
+        refresh_ms: 2_345,
+        ..Settings::default()
+    };
+    let unreadable = || SettingsFault::Unreadable("used by another process".into());
+    let file = Arc::new(Mutex::new(SettingsRead {
+        settings: Settings::default(),
+        fault: Some(unreadable()),
+    }));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut app = common::test_app(None);
+    let counter = writes.clone();
+    app.set_settings_writer(move |_: &Settings| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow::Error::new(SettingsFileReadable))
+    });
+    let source = file.clone();
+    app.set_settings_reader(Arc::new(move || source.lock().unwrap().clone()));
+    app.set_settings_fault(Some(unreadable()));
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+
+    h.get_by_label("Light").click();
+    settle(&mut h, "the refusal is shown", |h| {
+        writes.load(Ordering::SeqCst) == 1 && h.query_by_label_contains("Could not save").is_some()
+    });
+
+    // The file can be read for good now.
+    *file.lock().unwrap() = SettingsRead {
+        settings: on_disk.clone(),
+        fault: None,
+    };
+    let retry = h
+        .query_all_by_label("Retry")
+        .next()
+        .expect("a Retry button");
+    retry.click();
+    settle(&mut h, "the file is adopted", |h| {
+        h.state().settings_fault().is_none()
+    });
+    assert_eq!(live(&h), on_disk);
+    assert_eq!(
+        writes.load(Ordering::SeqCst),
+        1,
+        "nothing was written again"
+    );
+}
+
+/// While the window of a shorter retention is open, the file is not read at every frame.
+#[test]
+fn the_file_is_not_read_at_every_frame_while_a_confirmation_is_open() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut app = common::test_app(None);
+    let counter = reads.clone();
+    app.set_settings_reader(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        SettingsRead {
+            settings: Settings::default(),
+            fault: Some(SettingsFault::Unreadable("used by another process".into())),
+        }
+    }));
+    app.set_settings_fault(Some(SettingsFault::Unreadable("used".into())));
+    app.tab = Tab::Settings;
+    let mut h = common::settings_harness(app);
+    h.run();
+    h.get_by_label("Lightweight").click();
+    h.run();
+    h.get_by_label("Shorten");
+    for _ in 0..30 {
+        h.run();
+    }
+    assert!(
+        reads.load(Ordering::SeqCst) <= 2,
+        "{} reads",
+        reads.load(Ordering::SeqCst)
+    );
+}

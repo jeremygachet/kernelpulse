@@ -449,3 +449,45 @@ fn grouping_is_never_colour_only() {
     harness.get_by_label_contains("2 episodes");
     harness.get_by_label_contains("Critical");
 }
+
+/// A settings file that still cannot be read: a rule is kept in memory (and hides the alert), but
+/// nothing is written over the file, and the user is told.
+#[test]
+fn a_rule_is_not_written_over_a_settings_file_that_still_cannot_be_read() {
+    use kernelpulse_core::config::{Settings, SettingsFault, SettingsRead};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut app = app_with(Lang::En, vec![]);
+    let counter = writes.clone();
+    app.set_settings_writer(move |_: &Settings| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let unreadable = || SettingsFault::Unreadable("used by another process".into());
+    app.set_settings_reader(Arc::new(move || SettingsRead {
+        settings: Settings::default(),
+        fault: Some(unreadable()),
+    }));
+    app.set_settings_fault(Some(unreadable()));
+    let mut harness = problems_harness(app);
+    harness
+        .state_mut()
+        .ignore_program(
+            Path::new("/opt/firefox/firefox"),
+            &identity(Signature::Verified {
+                signer: "Mozilla Corporation".into(),
+            }),
+            None,
+        )
+        .expect("the rule");
+    for _ in 0..20 {
+        harness.run();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(rules(harness.state()).len(), 1, "active in memory");
+    assert_eq!(writes.load(Ordering::SeqCst), 0, "nothing is written");
+    assert!(harness.state().settings_fault().is_some());
+    harness.get_by_label_contains("not saved yet");
+}

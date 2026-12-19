@@ -253,6 +253,20 @@ fn group_entries_of_kernelpulse_itself_are_unavailable() {
         let entry = harness.get_by_label(label);
         assert!(entry.accesskit_node().is_disabled(), "{label}");
     }
+    for label in [
+        "Terminate all instances of kernelpulse",
+        "Kill all instances of kernelpulse",
+    ] {
+        let described = harness
+            .get_by_label(label)
+            .accesskit_node()
+            .description()
+            .unwrap_or_default();
+        assert!(
+            described.contains("KernelPulse itself"),
+            "{label}: {described:?}"
+        );
+    }
     // The other entries of the menu are still there.
     harness.get_by_label("Terminate (SIGTERM)");
 }

@@ -932,23 +932,32 @@ impl Settings {
     /// `<name>.bad` first, and nothing is written when it cannot be kept: the settings in
     /// memory may be the defaults, and the file the only copy of the user's.
     pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
-        self.write_to(path, Keep::Unusable)
+        self.write_to(path)
     }
 
     /// [`Settings::save_to`] for settings that come from a read that failed (they are the
-    /// defaults, not the user's): whatever the file holds now is copied to `<name>.bad` first,
-    /// even when it reads fine. The file may have become readable since, and then it is the
-    /// user's settings, the only copy.
+    /// defaults, not the user's). The file may have become readable since: it is then the
+    /// user's settings, and [`SettingsFileReadable`] is returned instead of replacing it.
     pub fn save_to_replacing_unread(&self, path: &Path) -> anyhow::Result<()> {
-        self.write_to(path, Keep::Anything)
+        let readable = std::fs::read(path).is_ok_and(|bytes| {
+            settings_text(&bytes).is_ok_and(|text| {
+                !Self::parse_lenient(text)
+                    .1
+                    .is_some_and(|fault| fault.retention_unknown())
+            })
+        });
+        if readable {
+            return Err(SettingsFileReadable.into());
+        }
+        self.save_to(path)
     }
 
-    fn write_to(&self, path: &Path, keep: Keep) -> anyhow::Result<()> {
+    fn write_to(&self, path: &Path) -> anyhow::Result<()> {
         use std::io::Write;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        keep_file(path, keep)?;
+        keep_unusable_file(path)?;
         let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
         tmp_name.push(format!(".{}.tmp", std::process::id()));
         let tmp = path.with_file_name(tmp_name);
@@ -979,19 +988,28 @@ fn settings_text(bytes: &[u8]) -> Result<&str, String> {
     std::str::from_utf8(bytes).map_err(|e| format!("the text is not valid: {e}"))
 }
 
-/// What a save keeps of the file it replaces.
-#[derive(Clone, Copy)]
-enum Keep {
-    /// A file that cannot be used as it is.
-    Unusable,
-    /// Any file: the settings written are not the user's.
-    Anything,
+/// A save of settings that were never read was refused: the file can be read now, so it holds
+/// the user's settings, and the defaults in memory are not written over it.
+#[derive(Debug)]
+pub struct SettingsFileReadable;
+
+impl std::fmt::Display for SettingsFileReadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the settings file can be read again, so it was not replaced")
+    }
 }
 
-/// Copies the file at `path` to `<name>.bad` when it exists and is to be kept (see [`Keep`]). A
-/// file that cannot be read at all cannot be kept either: that is an error, the save must not go
-/// on.
-fn keep_file(path: &Path, keep: Keep) -> anyhow::Result<()> {
+impl std::error::Error for SettingsFileReadable {}
+
+/// How many copies of damaged settings files are kept at most (`.bad`, `.bad.1`, ...).
+const KEPT_COPIES: u32 = 5;
+
+/// Copies the file at `path` to `<name>.bad` when it exists and cannot be used as it is. A copy
+/// that is already there is never overwritten: the first one is the original damaged file, the
+/// next ones go to `.bad.1` to `.bad.4`, and once those are taken no more are kept (the save goes
+/// on). The same content is kept once. A file that cannot be read at all cannot be kept either:
+/// that is an error, the save must not go on.
+fn keep_unusable_file(path: &Path) -> anyhow::Result<()> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -1001,10 +1019,24 @@ fn keep_file(path: &Path, keep: Keep) -> anyhow::Result<()> {
         ),
     };
     let intact = settings_text(&bytes).is_ok_and(|text| Settings::parse_lenient(text).1.is_none());
-    if intact && matches!(keep, Keep::Unusable) {
+    if intact {
         return Ok(());
     }
-    let bad = bad_path(path);
+    let mut target = None;
+    for n in 0..KEPT_COPIES {
+        let slot = bad_path(path, n);
+        if !slot.is_file() {
+            target = Some(slot);
+            break;
+        }
+        if std::fs::read(&slot).is_ok_and(|kept| kept == bytes) {
+            return Ok(());
+        }
+    }
+    let Some(bad) = target else {
+        log::warn!("{KEPT_COPIES} copies of a damaged settings file are kept already");
+        return Ok(());
+    };
     std::fs::write(&bad, &bytes).map_err(|e| {
         anyhow::anyhow!(
             "{} is damaged and cannot be kept as {}, so it is not replaced: {e}",
@@ -1014,10 +1046,13 @@ fn keep_file(path: &Path, keep: Keep) -> anyhow::Result<()> {
     })
 }
 
-/// `settings.json` -> `settings.json.bad`.
-fn bad_path(path: &Path) -> PathBuf {
+/// `settings.json` -> `settings.json.bad` (n = 0), `settings.json.bad.1` (n = 1), ...
+fn bad_path(path: &Path, n: u32) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".bad");
+    if n > 0 {
+        name.push(format!(".{n}"));
+    }
     path.with_file_name(name)
 }
 

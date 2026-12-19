@@ -160,6 +160,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.responsiveness.responsive", "Réactif"),
     ("settings.retry", "Réessayer"),
     (
+        "settings.rule_not_saved",
+        "Le fichier des réglages est illisible : cette règle n'est pas encore enregistrée, elle s'applique jusqu'à la fermeture. Utilisez Réessayer dans les réglages.",
+    ),
+    (
         "settings.save_failed",
         "Enregistrement impossible : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
     ),

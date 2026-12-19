@@ -7,7 +7,8 @@ use std::time::Duration;
 use kernelpulse_core::config::{
     MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS, MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N,
     MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS, MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS,
-    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings, SettingsFault, SettingsRead, read_with_retries,
+    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings, SettingsFault, SettingsFileReadable, SettingsRead,
+    read_with_retries,
 };
 use kernelpulse_core::retention::{RetentionPolicy, estimate_db_bytes};
 
@@ -538,10 +539,10 @@ fn a_utf16_file_is_a_fault_that_says_so() {
     }
 }
 
-/// The settings in memory come from a read that failed: a file that turned out intact in the
-/// meantime is the user's, and a save that replaces it keeps it, byte for byte.
+/// The settings in memory come from a read that failed (they are the defaults): when the file
+/// turned readable before the write, it is the user's, and it is not replaced.
 #[test]
-fn saving_over_a_file_that_was_never_read_keeps_it_even_when_it_is_intact() {
+fn saving_unread_settings_over_a_file_that_became_readable_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = settings_path(&dir);
     let mine = Settings {
@@ -550,20 +551,82 @@ fn saving_over_a_file_that_was_never_read_keeps_it_even_when_it_is_intact() {
     };
     mine.save_to(&path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    Settings::default().save_to_replacing_unread(&path).unwrap();
-    let bad = dir.path().join("settings.json.bad");
+    let error = Settings::default()
+        .save_to_replacing_unread(&path)
+        .unwrap_err();
+    assert!(error.downcast_ref::<SettingsFileReadable>().is_some());
     assert!(
-        std::fs::read(&bad).unwrap() == bytes,
-        "the copy is the file"
+        std::fs::read(&path).unwrap() == bytes,
+        "the file is untouched"
     );
-    assert_eq!(Settings::read_from(&path).settings, Settings::default());
+    assert!(!dir.path().join("settings.json.bad").exists());
 }
 
 #[test]
-fn saving_over_a_file_that_was_never_read_needs_no_copy_of_a_missing_one() {
+fn saving_unread_settings_over_a_file_that_is_still_unusable_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(&path, b"{ this is not json").unwrap();
+    Settings::default().save_to_replacing_unread(&path).unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("settings.json.bad")).unwrap(),
+        b"{ this is not json"
+    );
+    assert_eq!(Settings::read_from(&path).fault, None);
+}
+
+#[test]
+fn saving_unread_settings_with_no_file_just_writes() {
     let dir = tempfile::tempdir().unwrap();
     let path = settings_path(&dir);
     Settings::default().save_to_replacing_unread(&path).unwrap();
     assert!(path.exists());
     assert!(!dir.path().join("settings.json.bad").exists());
+}
+
+/// The first copy is the original damaged file: a later one never takes its place.
+#[test]
+fn a_kept_copy_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    let copy = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+    for n in 0..4 {
+        std::fs::write(&path, format!("{{ damaged {n}")).unwrap();
+        Settings::default().save_to(&path).unwrap();
+    }
+    assert_eq!(copy("settings.json.bad"), b"{ damaged 0");
+    assert_eq!(copy("settings.json.bad.1"), b"{ damaged 1");
+    assert_eq!(copy("settings.json.bad.2"), b"{ damaged 2");
+    assert_eq!(copy("settings.json.bad.3"), b"{ damaged 3");
+}
+
+#[test]
+fn the_same_damaged_content_is_not_kept_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    for _ in 0..3 {
+        std::fs::write(&path, b"{ damaged").unwrap();
+        Settings::default().save_to(&path).unwrap();
+    }
+    assert!(dir.path().join("settings.json.bad").exists());
+    assert!(!dir.path().join("settings.json.bad.1").exists());
+}
+
+#[test]
+fn only_a_few_copies_are_kept_and_the_save_still_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    for n in 0..9 {
+        std::fs::write(&path, format!("{{ damaged {n}")).unwrap();
+        Settings::default().save_to(&path).unwrap();
+        assert_eq!(Settings::read_from(&path).fault, None, "save {n}");
+    }
+    let kept = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().contains(".bad")
+        })
+        .count();
+    assert_eq!(kept, 5);
 }

@@ -378,6 +378,31 @@ fn close_is_unavailable_for_kernelpulse_even_with_a_child_under_it() {
     assert!(close.accesskit_node().is_disabled(), "Close is enabled");
 }
 
+/// The reason a Close is unavailable is also given to the screen reader, as the row menu does.
+#[test]
+fn the_reason_close_is_unavailable_is_the_description_of_the_button() {
+    let app = default_app(verified());
+    {
+        let mut shared = app.collector.shared.lock().expect("shared state");
+        let own = ProcInfo {
+            pid: std::process::id(),
+            name: "kernelpulse".into(),
+            exe: Some("/usr/bin/kernelpulse".into()),
+            cpu: 800.0,
+            ..shared.snapshot.processes[0].clone()
+        };
+        shared.snapshot.processes.push(own);
+    }
+    let mut harness = run(app);
+    harness
+        .get_by_role_and_label(Role::Button, "kernelpulse")
+        .click();
+    harness.run();
+    let close = harness.get_by_role_and_label(Role::Button, "Close");
+    let described = close.accesskit_node().description().unwrap_or_default();
+    assert!(described.contains("KernelPulse itself"), "{described:?}");
+}
+
 #[test]
 fn protected_app_close_requires_typed_name() {
     let label = "Type the exact process name to confirm:";
