@@ -7,7 +7,7 @@ use eframe::egui::{self, RichText, TextFormat};
 use super::super::confirm::destructive_button;
 use super::super::help::{HelpTopic, SimpleTopic, help_icon};
 use super::super::theme::{self, Level};
-use super::super::widgets::{fmt_bytes, fmt_rate};
+use super::super::widgets::{fmt_bytes, fmt_num, fmt_rate};
 use super::super::{app_icon, icons, local_time};
 use super::app_list::{AppRow, instances_text, percent_text};
 use super::file_details::FileState;
@@ -15,6 +15,7 @@ use crate::tr;
 use kernelpulse_core::access::{AccessSources, Source, access_of};
 use kernelpulse_core::identity::file_info::FileInfo;
 use kernelpulse_core::identity::{AppIdentity, Signature};
+use kernelpulse_core::insights::{MIN_RELIABLE_MINUTES, UsualRange};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{AccessKind, AppAccess, Snapshot};
 
@@ -143,6 +144,29 @@ pub struct CardFacts<'a> {
     pub launch_failed: bool,
     /// The system has a properties window to open.
     pub can_show_properties: bool,
+    /// What is usual for the program, when the history has it.
+    pub usual: Option<UsualRange>,
+}
+
+/// The line that says what the program usually uses, or that the history is too short to say.
+/// The processor is in % of one core, the unit the history keeps it in.
+pub fn usual_text(usual: Option<&UsualRange>) -> String {
+    let Some(r) = usual.filter(|r| r.minutes >= MIN_RELIABLE_MINUTES) else {
+        return tr!("insights.usual.unknown").to_string();
+    };
+    let days = if r.days == 1 {
+        tr!("insights.usual.days.one").to_string()
+    } else {
+        tr!("insights.usual.days.many", n = r.days)
+    };
+    tr!(
+        "insights.usual.line",
+        cpu_from = fmt_num(f64::from(r.cpu_p50), 1),
+        cpu_to = fmt_num(f64::from(r.cpu_p95), 1),
+        mem_from = fmt_bytes(r.mem_p50),
+        mem_to = fmt_bytes(r.mem_p95),
+        days = days
+    )
 }
 
 /// One consumption tile: a small title over the value, as one text for screen readers.
@@ -384,6 +408,8 @@ pub fn show(
             .small()
             .weak(),
     );
+    ui.add_space(2.0);
+    ui.label(usual_text(facts.usual.as_ref()));
 
     ui.separator();
     ui.strong(tr!("simple.card.section.about"));

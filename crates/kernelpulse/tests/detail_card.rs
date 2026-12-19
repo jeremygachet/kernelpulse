@@ -682,23 +682,29 @@ fn the_sheet_of_an_app_says_what_is_usual_from_the_shared_set() {
     const MIB: u64 = 1 << 20;
     let files = Files::default();
     let h = open_card(app(&files));
-    assert!(on_screen(&h, "Usual: not enough history"), "{:?}", texts(&h));
+    assert!(
+        on_screen(&h, "Usual: not enough history"),
+        "{:?}",
+        texts(&h)
+    );
     // Once the set is built, the next frame shows the range of the program.
     let app = app(&files);
-    app.collector.baseline.set(std::sync::Arc::new(BaselineSet::from_ranges([(
-        "firefox".to_string(),
-        UsualRange {
-            minutes: 5_000,
-            days: 5,
-            cpu_p50: 0.2,
-            cpu_p95: 4.6,
-            mem_p50: 137 * MIB,
-            mem_p95: 547 * MIB,
-            mem_max: 900 * MIB,
-            instances_p50: 1,
-            instances_p95: 3,
-        },
-    )])));
+    app.collector
+        .baseline
+        .set(std::sync::Arc::new(BaselineSet::from_ranges([(
+            "firefox".to_string(),
+            UsualRange {
+                minutes: 5_000,
+                days: 5,
+                cpu_p50: 0.2,
+                cpu_p95: 4.6,
+                mem_p50: 137 * MIB,
+                mem_p95: 547 * MIB,
+                mem_max: 900 * MIB,
+                instances_p50: 1,
+                instances_p95: 3,
+            },
+        )])));
     let h = open_card(app);
     assert!(
         on_screen(&h, "Usual: processor 0.2 to 4.6 % of one core"),

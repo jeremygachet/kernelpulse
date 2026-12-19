@@ -5,7 +5,7 @@ mod common;
 
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::i18n;
 use kernelpulse::ui::simple::app_card::{self, CardFacts, CardMeasures};
 use kernelpulse::ui::simple::app_list::build_rows;
@@ -79,8 +79,13 @@ fn card_texts(lang: Lang, usual: Option<UsualRange>, width: f32, scale: f32) -> 
         );
     }
     h.query_all_by_label_contains("")
-        .filter_map(|n| n.accesskit_node().label())
-        .map(|l| l.to_string())
+        .map(|n| {
+            let node = n.accesskit_node();
+            node.value()
+                .or_else(|| node.label())
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        })
         .collect()
 }
 
@@ -91,11 +96,17 @@ fn has(texts: &[String], needle: &str) -> bool {
 #[test]
 fn the_card_says_what_is_usual_for_the_program() {
     let en = card_texts(Lang::En, Some(range(5_000)), 400.0, 1.0);
-    assert!(has(&en, "Usual: processor 0.2 to 4.6 % of one core"), "{en:?}");
+    assert!(
+        has(&en, "Usual: processor 0.2 to 4.6 % of one core"),
+        "{en:?}"
+    );
     assert!(has(&en, "memory 137.0 MiB to 547.0 MiB"), "{en:?}");
     assert!(has(&en, "over 5 days"), "{en:?}");
     let fr = card_texts(Lang::Fr, Some(range(5_000)), 400.0, 1.0);
-    assert!(has(&fr, "Habituel : processeur 0,2 à 4,6 % d'un cœur"), "{fr:?}");
+    assert!(
+        has(&fr, "Habituel : processeur 0,2 à 4,6 % d'un cœur"),
+        "{fr:?}"
+    );
     assert!(has(&fr, "mémoire 137,0 Mio à 547,0 Mio"), "{fr:?}");
     assert!(has(&fr, "sur 5 jours"), "{fr:?}");
 }

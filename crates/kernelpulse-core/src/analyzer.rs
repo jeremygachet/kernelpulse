@@ -13,6 +13,7 @@ use crate::config::{IgnoreBinding, IgnoreRule, Os, Settings, Thresholds};
 use crate::history::{History, ProcSample, ProcSeries};
 use crate::identity::{AppIdentity, BackgroundLookup, IdentityLookup, Signature};
 use crate::insights::BaselineSet;
+use crate::insights::triage;
 use crate::lang::Lang;
 use crate::model::{Pid, ProcEvent, ProcEventKind, ProcState, fmt_bytes, fmt_rate};
 
@@ -104,6 +105,12 @@ pub struct Anomaly {
 }
 
 impl Anomaly {
+    /// Whether the triage lowered this alert to information because its program is within its
+    /// usual range (see [`triage::is_lowered`]: the pair kind and severity is the reason).
+    pub fn is_lowered_by_triage(&self) -> bool {
+        triage::is_lowered(self.kind, self.severity)
+    }
+
     /// A program seen for the first time on this machine (T29). Info; Warning when the program
     /// is not signed and no package manager owns it. Never a verdict: the message only suggests
     /// having it scanned when it is unverified.
@@ -1043,6 +1050,49 @@ impl Analyzer {
         &self.usual
     }
 
+    /// Replaces the usual ranges (a new set was built).
+    pub fn set_usual(&mut self, usual: Arc<BaselineSet>) {
+        self.usual = usual;
+    }
+
+    /// Lowers to information the warnings of a leak or a sustained processor use whose program
+    /// stays within its usual range (see [`triage::within_usual`]). The program is judged as a
+    /// whole: the memory and the processor of all its live instances now. The message is kept,
+    /// and the alert stays listed: only its severity changes.
+    fn lower_within_usual(&self, h: &History, found: &mut [Detection]) {
+        let judged = |d: &Detection| triage::can_lower(d.kind, d.severity);
+        let names: HashSet<String> = found
+            .iter()
+            .filter(|d| judged(d) && self.usual.get(&d.name).is_some())
+            .map(|d| d.name.clone())
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let mut now: HashMap<&str, (f32, u64)> = HashMap::new();
+        for s in h.procs.values().filter(|s| s.alive) {
+            let Some(last) = s.samples.back() else {
+                continue;
+            };
+            let Some(name) = names.get(s.name.as_str()) else {
+                continue;
+            };
+            let recent: Vec<f32> = s.samples.iter().rev().take(10).map(|x| x.cpu).collect();
+            let cpu = recent.iter().sum::<f32>() / recent.len().max(1) as f32;
+            let total = now.entry(name).or_default();
+            total.0 += cpu;
+            total.1 += last.mem;
+        }
+        for d in found.iter_mut().filter(|d| judged(d)) {
+            if let (Some(range), Some(&(cpu, mem))) =
+                (self.usual.get(&d.name), now.get(d.name.as_str()))
+                && triage::within_usual(d.kind, range, cpu, mem)
+            {
+                d.severity = Severity::Info;
+            }
+        }
+    }
+
     /// Whether an ignore rule of `rules` covers this anomaly of the program `pid`.
     fn is_ignored(&self, h: &History, pid: Pid, kind: AnomalyKind, rules: &[IgnoreRule]) -> bool {
         let exe = h.procs.get(&pid).and_then(|s| s.exe.as_deref());
@@ -1321,6 +1371,10 @@ impl Analyzer {
             Self::prune(&mut self.episodes, |exe, kind| {
                 ignored_by(identity, os, exe, kind, &cfg.ignore)
             });
+        }
+
+        if cfg.insights.enabled && cfg.insights.triage {
+            self.lower_within_usual(h, &mut found);
         }
 
         let mut fresh = Vec::new();
@@ -3153,7 +3207,10 @@ mod tests {
         let mut rig = triage_rig(usual_for(few, 4.0, 1_000), Settings::default());
         assert_eq!(leak_run(&mut rig, 120)[0].severity, Severity::Warning);
         // The threshold itself is enough history.
-        let mut rig = triage_rig(usual_for(MIN_RELIABLE_MINUTES, 4.0, 1_000), Settings::default());
+        let mut rig = triage_rig(
+            usual_for(MIN_RELIABLE_MINUTES, 4.0, 1_000),
+            Settings::default(),
+        );
         assert_eq!(leak_run(&mut rig, 120)[0].severity, Severity::Info);
     }
 
@@ -3202,7 +3259,11 @@ mod tests {
         let mut rig = triage_rig(usual_for(5_000, 4.0, 260), Settings::default());
         let raised = leak_run(&mut rig, 120);
         let severities: Vec<Severity> = raised.iter().map(|a| a.severity).collect();
-        assert_eq!(severities, [Severity::Info, Severity::Warning], "{raised:?}");
+        assert_eq!(
+            severities,
+            [Severity::Info, Severity::Warning],
+            "{raised:?}"
+        );
     }
 
     #[test]
@@ -3229,10 +3290,18 @@ mod tests {
         assert_eq!(hog[0].severity, Severity::Warning);
         for kind in AnomalyKind::ALL {
             let lowers = matches!(kind, AnomalyKind::MemoryLeak | AnomalyKind::SustainedCpu);
-            assert_eq!(triage::can_lower(*kind, Severity::Warning), lowers, "{kind:?}");
+            assert_eq!(
+                triage::can_lower(*kind, Severity::Warning),
+                lowers,
+                "{kind:?}"
+            );
             assert!(!triage::can_lower(*kind, Severity::Critical), "{kind:?}");
             assert!(!triage::can_lower(*kind, Severity::Info), "{kind:?}");
-            assert_eq!(triage::is_lowered(*kind, Severity::Info), lowers, "{kind:?}");
+            assert_eq!(
+                triage::is_lowered(*kind, Severity::Info),
+                lowers,
+                "{kind:?}"
+            );
             assert!(!triage::is_lowered(*kind, Severity::Warning), "{kind:?}");
         }
     }

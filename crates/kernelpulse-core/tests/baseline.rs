@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::usage::DailyMax;
 use kernelpulse_core::insights::{
-    BaselineBuilder, BaselineRefresh, BaselineSet, Deviation, MIN_RELIABLE_MINUTES,
-    SharedBaseline, StepOutcome, compare, compute_trend,
+    BaselineBuilder, BaselineRefresh, BaselineSet, Deviation, MIN_RELIABLE_MINUTES, SharedBaseline,
+    StepOutcome, compare, compute_trend,
 };
 
 const MIB: u64 = 1 << 20;
@@ -217,7 +217,10 @@ fn a_build_in_small_steps_gives_the_same_set_as_one_go() {
         steps += 1;
         assert!(steps < 10_000, "a step makes no progress");
     }
-    assert!(steps > 10, "a zero budget gives one chunk per step: {steps}");
+    assert!(
+        steps > 10,
+        "a zero budget gives one chunk per step: {steps}"
+    );
     assert_eq!(builder.finish(), whole);
 }
 
@@ -251,7 +254,14 @@ fn a_build_that_is_dropped_leaves_the_store_and_nothing_else_changed() {
     );
     drop(builder);
     // A new build starts over and is complete.
-    assert_eq!(BaselineSet::build(&store).unwrap().get("prog-00").unwrap().minutes, 1_500);
+    assert_eq!(
+        BaselineSet::build(&store)
+            .unwrap()
+            .get("prog-00")
+            .unwrap()
+            .minutes,
+        1_500
+    );
 }
 
 // ---- Drift ----
@@ -298,9 +308,18 @@ fn only_the_last_two_weeks_count() {
 fn a_slope_inside_the_noise_is_stable() {
     // Growing by a few hundred kilobytes a day is the noise of a program in use.
     let trend = compute_trend(&[
-        DailyMax { day: 1, mem: 500 * MIB },
-        DailyMax { day: 2, mem: 500 * MIB + 300_000 },
-        DailyMax { day: 3, mem: 500 * MIB + 600_000 },
+        DailyMax {
+            day: 1,
+            mem: 500 * MIB,
+        },
+        DailyMax {
+            day: 2,
+            mem: 500 * MIB + 300_000,
+        },
+        DailyMax {
+            day: 3,
+            mem: 500 * MIB + 600_000,
+        },
     ])
     .unwrap();
     assert!(trend.is_stable());
@@ -403,7 +422,9 @@ fn the_refresh_waits_for_the_startup_burst_then_builds_a_step_at_a_time() {
     let mut refresh = BaselineRefresh::new();
     for secs in 0..59 {
         assert!(
-            refresh.tick(&store, NOW + f64::from(secs), true, STEP).is_none(),
+            refresh
+                .tick(&store, NOW + f64::from(secs), true, STEP)
+                .is_none(),
             "nothing runs in the first minute"
         );
     }
@@ -515,5 +536,9 @@ fn cost_of_a_full_build() {
 
     let start = Instant::now();
     let maxima = store.daily_memory_maxima("program-007.exe", 0.0).unwrap();
-    println!("daily maxima of one program: {:?} ({} days)", start.elapsed(), maxima.len());
+    println!(
+        "daily maxima of one program: {:?} ({} days)",
+        start.elapsed(),
+        maxima.len()
+    );
 }

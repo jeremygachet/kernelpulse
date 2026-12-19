@@ -2,8 +2,8 @@
 //! alerts that stay within them: wiring of the local analysis, over a leak that grows steadily.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use kernelpulse_collector::run::{Collector, RunContext, SnapshotSource};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};

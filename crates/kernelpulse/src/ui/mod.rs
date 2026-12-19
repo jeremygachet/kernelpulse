@@ -311,7 +311,12 @@ impl App {
         // The thread of the source looks for the collector: a slow or stuck one must not keep
         // the window from opening.
         let source = LiveSource::connecting(LiveLink::for_current_user(), refresh_ms);
-        let collector = Collector::spawn(settings.clone(), cc.egui_ctx.clone(), source);
+        let collector = Collector::spawn(
+            settings.clone(),
+            cc.egui_ctx.clone(),
+            source,
+            db_path.clone(),
+        );
         let mut app = Self::with_parts(
             settings,
             draft,
