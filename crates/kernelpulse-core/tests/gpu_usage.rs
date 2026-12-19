@@ -641,3 +641,49 @@ fn real_counters_figures_and_cost() {
     );
     println!("source: {:?}", detect_source());
 }
+
+// ---------------------------------------------------------------------------------------------
+// A group of processes
+
+fn some(per_process: &[(u32, f32)], partial: bool) -> GpuUsage {
+    GpuUsage {
+        total_pct: 50.0,
+        per_process: Some(per_process.iter().copied().collect()),
+        partial,
+    }
+}
+
+#[test]
+fn a_group_is_the_sum_of_its_members_and_complete_when_the_reading_is() {
+    let usage = some(&[(801, 10.0), (802, 5.0), (1, 30.0)], false);
+    let group = usage.of_group([801, 802, 803]).unwrap();
+    assert!(close(group.pct, 15.0));
+    assert!(!group.partial, "803 is known to be idle");
+}
+
+#[test]
+fn a_group_with_an_unread_member_is_a_lower_bound() {
+    let usage = some(&[(801, 10.0), (802, 5.0)], true);
+    let group = usage.of_group([801, 802, 803]).unwrap();
+    assert!(close(group.pct, 15.0));
+    assert!(group.partial, "803 may use the GPU");
+    assert!(!usage.of_group([801, 802]).unwrap().partial);
+}
+
+#[test]
+fn a_group_with_no_known_member_is_not_measured() {
+    assert_eq!(some(&[(1, 30.0)], true).of_group([801, 802]), None);
+    let total_only = GpuUsage {
+        total_pct: 50.0,
+        per_process: None,
+        partial: false,
+    };
+    assert_eq!(total_only.of_group([801]), None);
+    assert_eq!(some(&[], false).of_group([]), None);
+}
+
+#[test]
+fn a_group_never_exceeds_the_whole_gpu() {
+    let usage = some(&[(1, 70.0), (2, 60.0)], false);
+    assert!(close(usage.of_group([1, 2]).unwrap().pct, 100.0));
+}
