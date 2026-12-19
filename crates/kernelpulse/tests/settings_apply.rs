@@ -72,7 +72,8 @@ fn settle(
     done: impl Fn(&Harness<'static, App>) -> bool,
 ) {
     for _ in 0..300 {
-        h.run();
+        // Whatever comes up asks for a frame or two more.
+        let _ = h.run_ok();
         if done(h) {
             return;
         }
@@ -443,14 +444,10 @@ fn open_journaled(write_time: Duration) -> (Harness<'static, App>, Arc<Journal>)
 /// after the file holds it.
 #[test]
 fn writes_keep_their_order_and_the_collector_comes_after() {
-    let (mut h, journal) = open_journaled(Duration::from_millis(150));
+    let (mut h, journal) = open_journaled(Duration::from_millis(500));
     h.get_by_label("Light").click();
-    let started = std::time::Instant::now();
     h.run();
-    assert!(
-        started.elapsed() < Duration::from_millis(100),
-        "the frame waited for the disk"
-    );
+    assert!(journal.lines().is_empty(), "the frame waited for the disk");
     h.get_by_label("Dark").click();
     h.run();
     settle(&mut h, "the last value is written and told", |_| {
@@ -486,7 +483,8 @@ fn a_failed_write_stays_said_and_can_be_retried() {
     let (mut h, journal) = open_journaled(Duration::ZERO);
     journal.fail_writes.store(true, Ordering::SeqCst);
     h.get_by_label("Light").click();
-    h.run();
+    // The new theme and the line that comes up take a few more frames.
+    let _ = h.run_ok();
     settle(&mut h, "the failure is shown", |h| {
         h.query_by_label("Retry").is_some()
     });
@@ -596,6 +594,8 @@ fn a_drag_after_typing_applies_both() {
     let (mut h, _) = open(UiMode::Advanced);
     type_events_days(&mut h, "90");
     let label = "Anomalies (days)";
+    h.get_by_label(label).scroll_to_me();
+    h.run();
     let start = h.get_by_label(label).rect().center();
     h.hover_at(start);
     h.drag_at(start);

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Key, RichText};
 
 use super::help::SettingsTopic;
-use super::settings_view::SettingsPart;
+use super::settings_view::{SettingsPart, number};
 use super::tour::{steps, tour_anchor_rect};
 use super::{App, icons, local_time, theme, widgets};
 use crate::i18n::tr_key;
@@ -207,15 +207,19 @@ fn duration(
     unit: &'static str,
     label: &egui::Response,
 ) -> bool {
-    let r = ui
-        .add(
-            egui::DragValue::new(value)
+    let before = *value;
+    number(ui, value, |ui, v| {
+        ui.add(
+            egui::DragValue::new(v)
                 .range(1..=3650)
+                .clamp_existing_to_range(false)
                 .suffix(unit)
-                .speed(0.2),
+                // A whole unit an arrow key.
+                .speed(1.0),
         )
-        .labelled_by(label.id);
-    r.changed()
+    })
+    .labelled_by(label.id);
+    *value != before
 }
 
 fn tiers_row(ui: &mut egui::Ui, name: &str, t: &mut Tiers) -> bool {
@@ -350,35 +354,60 @@ pub(super) fn shrunk_values(old: &RetentionPolicy, new: &RetentionPolicy) -> Vec
 /// Wide enough for the title and for one value a line, in both languages.
 const CONFIRM_SHRINK_WIDTH: f32 = 460.0;
 
+/// Space kept around the confirmation, inside the window.
+const CONFIRM_SHRINK_MARGIN: f32 = 16.0;
+
 /// Asks before a shorter retention is applied, with the values that shrink. Returns the answer
-/// once there is one.
+/// once there is one. Modal: the keyboard stays in it, on "Cancel" first.
 pub(super) fn confirm_shrink_window(ctx: &egui::Context, shrunk: &[String]) -> Option<bool> {
     let mut answer = None;
-    egui::Window::new(tr!("retention.shrink.title"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_width(CONFIRM_SHRINK_WIDTH);
-            ui.label(tr!("retention.shrink.text"));
-            for value in shrunk {
-                ui.label(value);
-            }
-            ui.label(tr!("retention.shrink.warning"));
-            ui.horizontal(|ui| {
-                let ok = RichText::new(tr!("retention.shrink.ok"))
-                    .strong()
-                    .color(theme::current(ctx).crit);
-                if ui.button(ok).clicked() {
-                    answer = Some(true);
-                }
-                if ui.button(tr!("retention.confirm.cancel")).clicked()
-                    || ui.input(|i| i.key_pressed(Key::Escape))
-                {
-                    answer = Some(false);
+    let screen = ctx.content_rect();
+    egui::Modal::new(egui::Id::unique("confirm_shrink")).show(ctx, |ui| {
+        let width = CONFIRM_SHRINK_WIDTH.min(screen.width() - 2.0 * CONFIRM_SHRINK_MARGIN);
+        ui.set_width(width);
+        let top = ui.cursor().top();
+        ui.heading(tr!("retention.shrink.title"));
+        ui.label(tr!("retention.shrink.text"));
+        let warning = egui::WidgetText::from(tr!("retention.shrink.warning")).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Wrap),
+            width,
+            egui::TextStyle::Body,
+        );
+        // The list scrolls when the window is short: the warning and the buttons always show.
+        let used = ui.cursor().top() - top
+            + warning.size().y
+            + ui.spacing().interact_size.y
+            + 3.0 * ui.spacing().item_spacing.y
+            + ui.spacing().menu_margin.sum().y;
+        let room = screen.height() - 2.0 * CONFIRM_SHRINK_MARGIN - used;
+        egui::ScrollArea::vertical()
+            .max_height(room.max(ui.text_style_height(&egui::TextStyle::Body)))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for value in shrunk {
+                    ui.label(value);
                 }
             });
+        ui.label(warning);
+        ui.horizontal(|ui| {
+            let ok_text = RichText::new(tr!("retention.shrink.ok"))
+                .strong()
+                .color(theme::current(ctx).crit);
+            let ok = ui.button(ok_text);
+            let cancel = ui.button(tr!("retention.confirm.cancel"));
+            let focused = ui.memory(|m| m.focused());
+            if focused != Some(ok.id) && focused != Some(cancel.id) {
+                cancel.request_focus();
+            }
+            if ok.clicked() {
+                answer = Some(true);
+            }
+            if cancel.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                answer = Some(false);
+            }
         });
+    });
     answer
 }
 
@@ -482,14 +511,17 @@ pub fn show_advanced(app: &mut App, ui: &mut egui::Ui) {
                 ui.end_row();
             }
             let l = ui.label(tr!("retention.max_db"));
-            edited |= ui
-                .add(
-                    egui::DragValue::new(&mut retention.max_db_mb)
+            let before = retention.max_db_mb;
+            number(ui, &mut retention.max_db_mb, |ui, v| {
+                ui.add(
+                    egui::DragValue::new(v)
                         .range(10..=100_000)
+                        .clamp_existing_to_range(false)
                         .speed(5.0),
                 )
-                .labelled_by(l.id)
-                .changed();
+            })
+            .labelled_by(l.id);
+            edited |= retention.max_db_mb != before;
             ui.end_row();
         });
     if edited {
@@ -640,20 +672,22 @@ fn flush_section(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         let label = ui.label(tr!("retention.flush.minutes"));
         let mut minutes = f64::from(draft.flush_interval_secs) / 60.0;
-        let edited = ui
-            .add(
-                egui::DragValue::new(&mut minutes)
+        let before = minutes;
+        number(ui, &mut minutes, |ui, v| {
+            ui.add(
+                egui::DragValue::new(v)
                     .range(
                         f64::from(MIN_FLUSH_INTERVAL_SECS) / 60.0
                             ..=f64::from(MAX_FLUSH_INTERVAL_SECS) / 60.0,
                     )
+                    .clamp_existing_to_range(false)
                     .max_decimals(1)
                     .speed(0.1)
                     .suffix(tr!("retention.flush.unit.min")),
             )
-            .labelled_by(label.id)
-            .changed();
-        if edited {
+        })
+        .labelled_by(label.id);
+        if minutes != before {
             draft.flush_interval_secs = ((minutes * 60.0).round() as u32)
                 .clamp(MIN_FLUSH_INTERVAL_SECS, MAX_FLUSH_INTERVAL_SECS);
             flush_ui.flush_custom = true;

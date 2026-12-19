@@ -150,6 +150,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.responsiveness.balanced", "Équilibré"),
     ("settings.responsiveness.economy", "Économe"),
     ("settings.responsiveness.responsive", "Réactif"),
+    ("settings.retry", "Réessayer"),
     (
         "settings.save_failed",
         "Enregistrement impossible : {error} Vérifiez que le fichier des réglages est accessible en écriture (espace disque, droits d'accès), puis réessayez.",
@@ -169,4 +170,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.thresholds.disk", "Disque"),
     ("settings.thresholds.memory", "Mémoire"),
     ("settings.thresholds.processes", "Processus"),
+    (
+        "settings.unsaved",
+        "Vos modifications ne sont pas encore enregistrées.",
+    ),
 ];

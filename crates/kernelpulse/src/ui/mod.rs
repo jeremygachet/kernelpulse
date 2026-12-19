@@ -16,6 +16,7 @@ pub mod problems_view;
 pub mod process_table;
 mod process_view;
 pub mod retention_view;
+mod settings_save;
 mod settings_view;
 pub mod simple;
 pub mod theme;
@@ -228,10 +229,8 @@ pub struct App {
     applied_theme: Option<(ThemePref, u32)>,
     /// Language of the system, used while the settings do not choose one.
     system_lang: Lang,
-    /// Whether choosing a language writes the settings file (off in tests).
-    persist_language: bool,
-    /// Whether saving the settings writes the settings file (off in tests).
-    persist_settings: bool,
+    /// Writes the settings file and tells the collector, in order, off the interface thread.
+    settings_saver: settings_save::SettingsSaver,
     /// State of the simple mode.
     pub simple: simple::SimpleUi,
     /// Where the identity (publisher, signature, icon) of a program comes from (shared with the
@@ -277,8 +276,7 @@ impl App {
         if let Some(storage) = cc.storage {
             app.restore_state(storage);
         }
-        app.persist_language = true;
-        app.persist_settings = true;
+        app.set_settings_writer(Settings::save);
         app.set_priority_provider(Box::new(SystemPriority));
         app.set_action_runner(Box::new(confirm::SystemActions::new()));
         app.set_identity_provider(Box::new(simple::SystemIdentity));
@@ -389,8 +387,8 @@ impl App {
             problems: problems_view::SignatureChecks::default(),
             applied_theme: None,
             system_lang,
-            persist_language: false,
-            persist_settings: false,
+            // Tests never write the real settings file.
+            settings_saver: settings_save::SettingsSaver::new(Arc::new(|_| Ok(()))),
             simple: simple::SimpleUi::new(),
             // Tests never read the files of the machine; `App::new` installs the system one.
             identity_provider: Arc::new(simple::PlainIdentity),
@@ -444,6 +442,15 @@ impl App {
     }
 
     /// Replaces where the identity of the programs comes from (tests script it).
+    /// Where the settings are written: the settings file in the application, nowhere in tests
+    /// unless they give their own.
+    pub fn set_settings_writer(
+        &mut self,
+        write: impl Fn(&Settings) -> anyhow::Result<()> + Send + Sync + 'static,
+    ) {
+        self.settings_saver = settings_save::SettingsSaver::new(Arc::new(write));
+    }
+
     pub fn set_identity_provider(&mut self, provider: Box<dyn simple::IdentityProvider>) {
         self.identity_provider = Arc::from(provider);
         self.simple
@@ -580,11 +587,7 @@ impl App {
             }
             Err(_) => return,
         };
-        if self.persist_settings
-            && let Err(e) = snapshot.save()
-        {
-            self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
-        }
+        self.settings_saver.save(snapshot, None, false);
     }
 
     /// Language the interface is shown in: the chosen one, otherwise the system's.
@@ -605,11 +608,7 @@ impl App {
             Err(_) => return,
         };
         i18n::set_lang(language.unwrap_or(self.system_lang));
-        if self.persist_language
-            && let Err(e) = snapshot.save()
-        {
-            self.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
-        }
+        self.settings_saver.save(snapshot, None, false);
     }
 
     /// Switches `maintenance` and the write control of the retention section when the source

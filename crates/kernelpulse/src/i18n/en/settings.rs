@@ -129,6 +129,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.responsiveness.balanced", "Balanced"),
     ("settings.responsiveness.economy", "Economy"),
     ("settings.responsiveness.responsive", "Responsive"),
+    ("settings.retry", "Retry"),
     (
         "settings.save_failed",
         "Could not save: {error} Check that the settings file can be written to (free disk space, access rights), then try again.",
@@ -148,4 +149,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("settings.thresholds.disk", "Disk"),
     ("settings.thresholds.memory", "Memory"),
     ("settings.thresholds.processes", "Processes"),
+    ("settings.unsaved", "Your changes are not saved yet."),
 ];

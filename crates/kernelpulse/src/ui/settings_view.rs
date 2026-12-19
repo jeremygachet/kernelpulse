@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use eframe::egui::{self, Id, RichText};
@@ -16,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::ai_view::{KeyState, Notice, error_text, provider_name};
 use super::help::{HelpTopic, SettingsTopic, help_icon};
 use super::local_time::format_local;
+use super::settings_save::Outcome;
 use super::theme::{self, Level, SCALE_MAX, SCALE_MIN};
 use super::{App, Tab, icons, retention_view};
 use crate::i18n::{self, tr_key};
@@ -150,8 +150,6 @@ pub struct SettingsUi {
     edited_field: Option<Id>,
     /// The edit shortens the retention and waits for the answer of the user.
     confirm_shrink: bool,
-    /// The collector being told, on a worker thread, that the settings changed.
-    reload: Option<Receiver<anyhow::Result<()>>>,
 }
 
 impl SettingsUi {
@@ -211,8 +209,39 @@ fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> eg
 
 /// A slider that leaves an out-of-range value of the settings file alone until it is moved:
 /// opening the page must not change a setting.
-fn slider<N: egui::emath::Numeric>(value: &mut N, range: RangeInclusive<N>) -> egui::Slider<'_> {
+fn slider_widget<N: egui::emath::Numeric>(
+    value: &mut N,
+    range: RangeInclusive<N>,
+) -> egui::Slider<'_> {
     egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
+}
+
+/// Adds a [`slider_widget`] through [`number`].
+fn slider<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut N,
+    range: RangeInclusive<N>,
+    logarithmic: bool,
+) -> egui::Response {
+    number(ui, value, |ui, v| {
+        ui.add(slider_widget(v, range).logarithmic(logarithmic))
+    })
+}
+
+/// Adds a number control and writes its value back only when the user changed it. When a
+/// field loses the focus, egui reads its rounded text again and clamps it to the range: going
+/// through the page with Tab must not change a value of the file.
+pub(super) fn number<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut N,
+    add: impl FnOnce(&mut egui::Ui, &mut N) -> egui::Response,
+) -> egui::Response {
+    let mut shown = *value;
+    let r = add(ui, &mut shown);
+    if shown != *value && !r.lost_focus() {
+        *value = shown;
+    }
+    r
 }
 
 /// A grid of [`row`]s.
@@ -308,8 +337,16 @@ fn tomorrow_ts(now: f64) -> f64 {
 /// Applies and saves the edit of the draft once it is over, or asks first when it shortens the
 /// retention. Called at every frame, whatever the tab: leaving the page does not lose an edit.
 pub(super) fn settle(app: &mut App, ctx: &egui::Context) {
-    poll_reload(app);
+    poll_saves(app, ctx);
     if !app.settings_ui.dirty {
+        return;
+    }
+    // Escape in a field gives the previous value back.
+    if !app.settings_ui.confirm_shrink
+        && app.settings_ui.edited_field.is_some()
+        && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    {
+        discard_edit(app, ctx);
         return;
     }
     // Once the question is asked the edit is over: the mouse button and the keys that are down
@@ -326,7 +363,7 @@ pub(super) fn settle(app: &mut App, ctx: &egui::Context) {
         apply(app, ctx);
     } else if app.tour.is_active() {
         // Never a second window over a guided-tour card.
-        restore_retention(app, ctx);
+        discard_edit(app, ctx);
         app.notify(tr!("retention.shrink.tour"), true);
     } else {
         app.retention_ui.dismiss_confirmation();
@@ -336,7 +373,7 @@ pub(super) fn settle(app: &mut App, ctx: &egui::Context) {
         }
         match retention_view::confirm_shrink_window(ctx, &shrunk) {
             Some(true) => apply(app, ctx),
-            Some(false) => restore_retention(app, ctx),
+            Some(false) => discard_edit(app, ctx),
             None => {}
         }
     }
@@ -351,13 +388,15 @@ fn still_editing(app: &App, ctx: &egui::Context) -> bool {
     }
 }
 
-/// Puts the retention in force back in the draft. Anything else that was edited is applied by
-/// the next [`settle`].
-fn restore_retention(app: &mut App, ctx: &egui::Context) {
+/// Puts the settings in force back in the draft: the whole edit is refused, not only its part
+/// that shortens the retention.
+fn discard_edit(app: &mut App, ctx: &egui::Context) {
     if let Ok(live) = app.settings.read() {
-        app.settings_draft.retention = live.retention.clone();
+        app.settings_draft = live.clone();
     }
     app.retention_ui.follow_settings();
+    app.settings_ui.dirty = false;
+    app.settings_ui.edited_field = None;
     app.settings_ui.confirm_shrink = false;
     ctx.request_repaint();
 }
@@ -379,47 +418,45 @@ fn apply(app: &mut App, ctx: &egui::Context) {
     // The theme, the text size and the language show in the next frame.
     ctx.request_repaint();
     i18n::set_lang(app.current_lang());
-    if app.persist_settings
-        && let Err(e) = app.settings_draft.save()
-    {
-        app.notify(tr!("settings.save_failed", error = format!("{e:#}")), true);
-        return;
-    }
-    app.notify(tr!("settings.saved"), false);
-    // The process that writes the history reads the file again. It may take seconds to answer:
-    // never in a frame.
-    let maintenance = app.maintenance.clone();
-    let ctx = ctx.clone();
-    let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let done = maintenance.reload_settings();
-        let failed = done.is_err();
-        let _ = tx.send(done);
-        // A success shows nothing: the next frame, whenever it comes, forgets the receiver.
-        if failed {
-            ctx.request_repaint();
-        }
-    });
-    app.settings_ui.reload = Some(rx);
+    save_live(app);
 }
 
-/// Says when the collector could not be told about the last change.
-fn poll_reload(app: &mut App) {
-    let Some(rx) = &app.settings_ui.reload else {
+/// Writes the settings in force and tells the collector, which reads the file again.
+fn save_live(app: &mut App) {
+    let Ok(live) = app.settings.read().map(|live| live.clone()) else {
         return;
     };
-    let done = match rx.try_recv() {
-        Ok(done) => done,
-        Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("the reload thread stopped")),
-    };
-    app.settings_ui.reload = None;
-    if let Err(e) = done {
-        app.notify(
-            tr!("retention.reload_failed", error = format!("{e:#}")),
-            true,
-        );
+    let collector = app.maintenance.clone();
+    app.settings_saver.save(live, Some(collector), true);
+}
+
+/// Says what became of the writes of the settings.
+fn poll_saves(app: &mut App, ctx: &egui::Context) {
+    for outcome in app.settings_saver.poll(ctx) {
+        match outcome {
+            Outcome::Saved { announce: true } => app.notify(tr!("settings.saved"), false),
+            Outcome::Saved { announce: false } => {}
+            Outcome::SaveFailed(e) => app.notify(tr!("settings.save_failed", error = e), true),
+            Outcome::TellFailed(e) => {
+                app.notify(tr!("retention.reload_failed", error = e), true);
+            }
+        }
     }
+}
+
+/// The settings are not in the file: says so as long as it lasts, with a way to try again.
+fn unsaved_line(app: &mut App, ui: &mut egui::Ui) {
+    if !app.settings_saver.failed {
+        return;
+    }
+    let t = theme::current(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(status_text(&t, Level::Crit, tr!("settings.unsaved")));
+        if ui.button(tr!("settings.retry")).clicked() {
+            save_live(app);
+        }
+    });
+    ui.separator();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -450,6 +487,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| parts_list(app, ui));
             ui.separator();
         }
+        unsaved_line(app, ui);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -462,12 +500,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .settings
         .read()
         .is_ok_and(|live| *live != app.settings_draft);
+    let ctx = ui.ctx();
     if app.settings_ui.dirty && !was_dirty {
-        let ctx = ui.ctx();
-        app.settings_ui.edited_field = ctx
-            .text_edit_focused()
-            .then(|| ctx.memory(|m| m.focused()))
-            .flatten();
+        // A change made with the mouse down is a drag or a click, even while a field has the
+        // focus: it is over when the button is released.
+        let typed = ctx.text_edit_focused() && !ctx.input(|i| i.pointer.any_down());
+        app.settings_ui.edited_field = typed.then(|| ctx.memory(|m| m.focused())).flatten();
+    }
+    // A drag that starts after typing ends the typing: both are applied on release.
+    if let Some(field) = app.settings_ui.edited_field
+        && ctx.dragged_id().is_some_and(|dragged| dragged != field)
+    {
+        app.settings_ui.edited_field = None;
     }
 }
 
@@ -636,18 +680,20 @@ fn appearance(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.end_row();
         row(ui, tr!("settings.text_size"), |ui| {
-            ui.add(
-                slider(&mut d.text_scale, SCALE_MIN..=SCALE_MAX)
-                    .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                    .custom_parser(|text| {
-                        text.trim()
-                            .trim_end_matches('%')
-                            .trim()
-                            .parse::<f64>()
-                            .ok()
-                            .map(|v| v / 100.0)
-                    }),
-            )
+            number(ui, &mut d.text_scale, |ui, v| {
+                ui.add(
+                    slider_widget(v, SCALE_MIN..=SCALE_MAX)
+                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                        .custom_parser(|text| {
+                            text.trim()
+                                .trim_end_matches('%')
+                                .trim()
+                                .parse::<f64>()
+                                .ok()
+                                .map(|v| v / 100.0)
+                        }),
+                )
+            })
         });
     });
 }
@@ -685,20 +731,21 @@ fn collection_advanced(app: &mut App, ui: &mut egui::Ui) {
     grid(ui, "collect", |ui| {
         let mut refresh = d.refresh_ms as f64 / 1000.0;
         row(ui, tr!("settings.refresh"), |ui| {
-            let r = ui.add(slider(&mut refresh, 0.25..=10.0).logarithmic(true));
-            if r.changed() {
+            let before = refresh;
+            let r = slider(ui, &mut refresh, 0.25..=10.0, true);
+            if refresh != before {
                 d.refresh_ms = (refresh * 1000.0).round() as u64;
             }
             r
         });
         row(ui, tr!("settings.memory_window"), |ui| {
-            ui.add(slider(&mut d.memory_window_secs, 60.0..=3600.0))
+            slider(ui, &mut d.memory_window_secs, 60.0..=3600.0, false)
         });
         row(ui, tr!("settings.persist_every"), |ui| {
-            ui.add(slider(&mut d.persist_every_secs, 1.0..=300.0).logarithmic(true))
+            slider(ui, &mut d.persist_every_secs, 1.0..=300.0, true)
         });
         row(ui, tr!("settings.persist_top"), |ui| {
-            ui.add(slider(&mut d.persist_top_n, 5..=200))
+            slider(ui, &mut d.persist_top_n, 5..=200, false)
         });
     });
     if ui.link(tr!("retention.flush.link")).clicked() {
@@ -741,23 +788,23 @@ fn alerts_advanced(app: &mut App, ui: &mut egui::Ui) {
     group(ui, icons::CPU, tr!("settings.thresholds.cpu"));
     grid(ui, "thresholds_cpu", |ui| {
         row(ui, tr!("settings.cpu_pct"), |ui| {
-            ui.add(slider(&mut t.cpu_sustained_pct, range::CPU_PCT))
+            slider(ui, &mut t.cpu_sustained_pct, range::CPU_PCT, false)
         });
         row(ui, tr!("settings.for_at_least"), |ui| {
-            ui.add(slider(&mut t.cpu_sustained_secs, range::SUSTAINED_SECS))
+            slider(ui, &mut t.cpu_sustained_secs, range::SUSTAINED_SECS, false)
         });
     });
 
     group(ui, icons::MEMORY, tr!("settings.thresholds.memory"));
     grid(ui, "thresholds_memory", |ui| {
         row(ui, tr!("settings.mem_warn"), |ui| {
-            ui.add(slider(&mut t.mem_share_warn, range::MEM_SHARE_WARN))
+            slider(ui, &mut t.mem_share_warn, range::MEM_SHARE_WARN, false)
         });
         row(ui, tr!("settings.mem_crit"), |ui| {
-            ui.add(slider(&mut t.mem_share_crit, range::MEM_SHARE_CRIT))
+            slider(ui, &mut t.mem_share_crit, range::MEM_SHARE_CRIT, false)
         });
         row(ui, tr!("settings.leak_window"), |ui| {
-            ui.add(slider(&mut t.leak_window_secs, range::LEAK_WINDOW_SECS))
+            slider(ui, &mut t.leak_window_secs, range::LEAK_WINDOW_SECS, false)
         });
         row(ui, tr!("settings.leak_growth"), |ui| {
             mib_slider(ui, &mut t.leak_min_bytes_per_min, range::LEAK_BYTES_PER_MIN)
@@ -770,7 +817,7 @@ fn alerts_advanced(app: &mut App, ui: &mut egui::Ui) {
             mib_slider(ui, &mut t.io_bps, range::IO_BPS)
         });
         row(ui, tr!("settings.for_at_least"), |ui| {
-            ui.add(slider(&mut t.io_sustained_secs, range::SUSTAINED_SECS))
+            slider(ui, &mut t.io_sustained_secs, range::SUSTAINED_SECS, false)
         });
     });
 
@@ -781,19 +828,21 @@ fn alerts_advanced(app: &mut App, ui: &mut egui::Ui) {
     );
     grid(ui, "thresholds_processes", |ui| {
         row(ui, tr!("settings.stuck"), |ui| {
-            ui.add(slider(&mut t.stuck_secs, range::STUCK_SECS))
+            slider(ui, &mut t.stuck_secs, range::STUCK_SECS, false)
         });
         row(ui, tr!("settings.crash_count"), |ui| {
-            ui.add(slider(&mut t.crash_loop_count, range::CRASH_LOOP_COUNT))
+            slider(ui, &mut t.crash_loop_count, range::CRASH_LOOP_COUNT, false)
         });
         row(ui, tr!("settings.crash_window"), |ui| {
-            ui.add(slider(
+            slider(
+                ui,
                 &mut t.crash_loop_window_secs,
                 range::CRASH_LOOP_WINDOW_SECS,
-            ))
+                false,
+            )
         });
         row(ui, tr!("settings.max_children"), |ui| {
-            ui.add(slider(&mut t.max_children, range::MAX_CHILDREN).logarithmic(true))
+            slider(ui, &mut t.max_children, range::MAX_CHILDREN, true)
         });
     });
 }
@@ -801,9 +850,11 @@ fn alerts_advanced(app: &mut App, ui: &mut egui::Ui) {
 /// A slider in MiB over a value kept in bytes.
 fn mib_slider(ui: &mut egui::Ui, bytes: &mut f64, range: RangeInclusive<f64>) -> egui::Response {
     let mut mib = *bytes / MIB;
-    let r = ui.add(slider(&mut mib, range.start() / MIB..=range.end() / MIB).logarithmic(true));
-    if r.changed() {
-        *bytes = mib * MIB;
+    let before = mib;
+    let r = slider(ui, &mut mib, range.start() / MIB..=range.end() / MIB, true);
+    if mib != before {
+        // Whole bytes: 1.4 MiB is 1468006.4 bytes.
+        *bytes = (mib * MIB).round();
     }
     r
 }
