@@ -274,6 +274,8 @@ pub struct DiagnosticUi {
     last_shown_frame: Option<u64>,
     /// The report was just copied.
     copied: bool,
+    /// The background tasks of the collector.
+    pub jobs: super::jobs_view::JobsPanel,
 }
 
 impl Default for DiagnosticUi {
@@ -285,6 +287,7 @@ impl Default for DiagnosticUi {
             job: None,
             last_shown_frame: None,
             copied: false,
+            jobs: super::jobs_view::JobsPanel::default(),
         }
     }
 }
@@ -1012,6 +1015,8 @@ pub fn show(
                 TableTopic::DiagCollector,
             );
             collector_section(ui, input);
+
+            super::jobs_view::show(ui, &mut state.jobs);
 
             section(
                 ui,

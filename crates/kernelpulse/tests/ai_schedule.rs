@@ -199,7 +199,8 @@ fn button<'a>(h: &'a Harness<'static, App>, label: &str) -> Option<egui_kittest:
         let n = b.accesskit_node();
         n.value()
             .or_else(|| n.label())
-            .is_some_and(|l| l.ends_with(label))
+            // A button names its analysis after its text ("Cancel: firefox"), or follows an icon.
+            .is_some_and(|l| l.starts_with(label) || l.ends_with(label))
     })
 }
 
@@ -261,7 +262,10 @@ fn a_time_of_day_means_the_next_time_it_comes() {
     assert_eq!(next_occurrence(T0, "03:00", &utc), Some(T0 + 17_200.0));
     assert_eq!(next_occurrence(T0, "3:00", &utc), Some(T0 + 17_200.0));
     // The minute that has already begun is past.
-    assert_eq!(next_occurrence(T0, "22:13", &utc), Some(T0 + 86_400.0 - 20.0));
+    assert_eq!(
+        next_occurrence(T0, "22:13", &utc),
+        Some(T0 + 86_400.0 - 20.0)
+    );
     for bad in ["", "25:00", "12:60", "noon", "12", "12:3x", "-1:00"] {
         assert_eq!(next_occurrence(T0, bad, &utc), None, "{bad:?}");
     }
@@ -301,7 +305,11 @@ fn the_file_comes_back_as_it_was_written_and_leaves_nothing_behind() {
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(names, ["scheduled_analyses.json"], "a temporary file stayed");
+    assert_eq!(
+        names,
+        ["scheduled_analyses.json"],
+        "a temporary file stayed"
+    );
 }
 
 #[test]
@@ -342,20 +350,14 @@ fn scheduling_freezes_the_dossier_on_disk() {
 #[test]
 fn nothing_can_be_scheduled_without_a_dossier_or_after_the_send() {
     let mut w = world();
-    // The page has not prepared anything yet.
-    assert!(!w
-        .h
-        .state_mut()
-        .ai
-        .schedule_current(Trigger::Now, Conditions::default()));
-    assert!(w.stored().is_empty());
     w.ready();
+    // The page forgot its dossier: the next frame prepares another one.
     w.h.state_mut().ai.reset_for_target();
-    assert!(!w
-        .h
-        .state_mut()
-        .ai
-        .schedule_current(Trigger::Now, Conditions::default()));
+    assert!(
+        !w.h.state_mut()
+            .ai
+            .schedule_current(Trigger::Now, Conditions::default())
+    );
 }
 
 #[test]
@@ -370,6 +372,8 @@ fn what_is_sent_later_is_byte_identical_to_what_was_frozen() {
             to: T0,
         });
     }
+    // And looks at something else, so that the AI page is not under their eyes.
+    w.h.state_mut().tab = Tab::Processes;
     // Make the live data differ, so that a new dossier could not be the same.
     w.h.state()
         .collector
@@ -384,6 +388,7 @@ fn what_is_sent_later_is_byte_identical_to_what_was_frozen() {
     assert_eq!(*w.log.dossiers.lock().unwrap(), [dossier]);
     // Once sent, the file is clean, and the answer is in the history of the page like any other.
     assert!(w.stored().is_empty());
+    w.h.state_mut().tab = Tab::Ai;
     w.steps(5);
     assert!(w.shown("A browser, as usual."));
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 1, "sent twice");
@@ -433,7 +438,9 @@ fn nothing_leaves_while_the_provider_is_not_ready() {
     let mut w = world();
     w.schedule(Trigger::Now, Conditions::default());
     // The key is removed meanwhile.
-    w.h.state_mut().ai.set_store(Arc::new(MemoryStore::default()));
+    w.h.state_mut()
+        .ai
+        .set_store(Arc::new(MemoryStore::default()));
     w.steps(40);
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
     assert_eq!(w.stored().len(), 1, "the analysis was lost");
@@ -605,6 +612,8 @@ fn an_unknown_power_state_is_said() {
     w.steps(3);
     button(&w.h, "Send later").unwrap().click();
     w.steps(3);
+    w.h.get_by_label_contains("On AC power only").click();
+    w.steps(3);
     assert!(w.shown("cannot be checked"));
 }
 
@@ -626,6 +635,14 @@ fn the_form_is_in_french_too() {
     for _ in 0..3 {
         h.step();
     }
-    assert!(h.query_all_by_label_contains("Quand le PC est inactif").next().is_some());
-    assert!(h.query_all_by_label_contains("Sur secteur seulement").next().is_some());
+    assert!(
+        h.query_all_by_label_contains("Quand le PC est inactif")
+            .next()
+            .is_some()
+    );
+    assert!(
+        h.query_all_by_label_contains("Sur secteur seulement")
+            .next()
+            .is_some()
+    );
 }

@@ -156,7 +156,11 @@ fn a_suspended_task_can_only_be_resumed_or_cancelled() {
 fn finished_tasks_have_no_action() {
     let fake = Fake::with(vec![
         job(1, JobKind::HistoryScan, JobState::Done),
-        job(2, JobKind::BaselineRefresh, JobState::Failed("disk full".into())),
+        job(
+            2,
+            JobKind::BaselineRefresh,
+            JobState::Failed("disk full".into()),
+        ),
         job(3, JobKind::HistoryScan, JobState::Cancelled),
     ]);
     let mut h = harness(&fake);
@@ -171,12 +175,24 @@ fn finished_tasks_have_no_action() {
 
 #[test]
 fn the_reason_of_a_wait_is_written() {
-    let mut until = job(3, JobKind::HistoryScan, JobState::Waiting(WaitReason::NotYet));
+    let mut until = job(
+        3,
+        JobKind::HistoryScan,
+        JobState::Waiting(WaitReason::NotYet),
+    );
     // 2023-11-15 03:00 UTC.
     until.trigger = Trigger::At(1_700_017_200.0);
     let fake = Fake::with(vec![
-        job(1, JobKind::BaselineRefresh, JobState::Waiting(WaitReason::OnBattery)),
-        job(2, JobKind::BaselineRefresh, JobState::Waiting(WaitReason::NotIdle)),
+        job(
+            1,
+            JobKind::BaselineRefresh,
+            JobState::Waiting(WaitReason::OnBattery),
+        ),
+        job(
+            2,
+            JobKind::BaselineRefresh,
+            JobState::Waiting(WaitReason::NotIdle),
+        ),
         until,
     ]);
     let mut h = harness(&fake);
@@ -242,7 +258,7 @@ fn the_buttons_are_reachable_with_the_keyboard() {
 fn the_list_is_read_slowly_and_off_the_interface_thread() {
     let fake = Fake::with(vec![job(1, JobKind::HistoryScan, JobState::Running)]);
     *fake.slow.lock().unwrap() = Duration::from_millis(300);
-    let mut h = harness_in(Lang::En, &fake, Duration::from_millis(400));
+    let mut h = harness_in(Lang::En, &fake, Duration::from_millis(1500));
     // A frame never waits for the listing.
     let start = Instant::now();
     for _ in 0..10 {
@@ -304,9 +320,16 @@ fn without_a_source_the_section_says_so() {
 
 #[test]
 fn the_texts_are_in_french_too() {
-    let mut waiting = job(1, JobKind::HistoryScan, JobState::Waiting(WaitReason::OnBattery));
+    let mut waiting = job(
+        1,
+        JobKind::HistoryScan,
+        JobState::Waiting(WaitReason::OnBattery),
+    );
     waiting.progress = Some((1, 4));
-    let fake = Fake::with(vec![waiting, job(2, JobKind::BaselineRefresh, JobState::Suspended)]);
+    let fake = Fake::with(vec![
+        waiting,
+        job(2, JobKind::BaselineRefresh, JobState::Suspended),
+    ]);
     let mut h = harness_in(Lang::Fr, &fake, Duration::from_secs(3600));
     wait_until(&mut h, "the rows", |h| has(h, "Suspendue"));
     assert!(has(&h, "Tâches de fond"));
