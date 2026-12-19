@@ -192,3 +192,63 @@ fn a_given_up_file_is_tried_again_well_before_a_minute() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// The machine's access sources: counts the readings, and panics (or not).
+struct Sources {
+    reads: std::sync::atomic::AtomicUsize,
+    panics: bool,
+}
+
+impl FileInfoProvider for Sources {
+    fn read(&self, _: &Path) -> FileInfo {
+        FileInfo::default()
+    }
+
+    fn access_sources(&self) -> AccessSources {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.panics {
+            panic!("scripted failure");
+        }
+        let s = Source::Complete;
+        AccessSources {
+            connections: s,
+            camera: s,
+            microphone: s,
+            location: s,
+        }
+    }
+
+    fn open_location(&self, _: &Path) -> Option<Receiver<bool>> {
+        None
+    }
+
+    fn show_properties(&self, _: &Path) -> Option<Receiver<bool>> {
+        None
+    }
+
+    fn has_properties(&self) -> bool {
+        false
+    }
+}
+
+/// Asks for the sources on every frame for `span`; the number of readings the provider did.
+fn frames_asking_sources(cache: &mut FileCache, provider: &Sources, span: Duration) -> usize {
+    let ctx = egui::Context::default();
+    let start = Instant::now();
+    while start.elapsed() < span {
+        cache.access_sources(&ctx, false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    provider.reads.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn a_failing_sources_reading_is_not_retried_on_every_frame() {
+    let provider = Arc::new(Sources {
+        reads: Default::default(),
+        panics: true,
+    });
+    let mut cache = FileCache::new(provider.clone());
+    let reads = frames_asking_sources(&mut cache, &provider, Duration::from_millis(500));
+    assert_eq!(reads, 1, "one reading, then a pause before the next");
+}
