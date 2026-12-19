@@ -255,6 +255,18 @@ pub fn engine_shares(prev: &EngineTimes, cur: &EngineTimes) -> Vec<(String, f64)
         .collect()
 }
 
+/// The GPU use between two readings of the counters. An instance without a share (new, or whose
+/// time went back) leaves its process unknown for this cycle: the reading is then partial, so
+/// that `GpuUsage::of` does not call that process idle.
+pub fn engine_reading(prev: &EngineTimes, cur: &EngineTimes) -> Option<GpuUsage> {
+    let shares = engine_shares(prev, cur);
+    let complete = shares.len() == cur.busy.len();
+    engine_usage(&shares).map(|usage| GpuUsage {
+        partial: !complete,
+        ..usage
+    })
+}
+
 /// What the name of a "GPU Engine" counter instance says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineInstance<'a> {
@@ -503,7 +515,7 @@ mod imp {
     use std::collections::BTreeMap;
 
     use super::{
-        EngineTimes, GpuReader, GpuSource, RETRY_SECS, adapter_luid, engine_shares, engine_usage,
+        EngineTimes, GpuReader, GpuSource, RETRY_SECS, adapter_luid, engine_reading, engine_usage,
         parse_engine_times,
     };
     use crate::model::GpuUsage;
@@ -556,7 +568,7 @@ mod imp {
                 return None;
             };
             let prev = self.prev.replace(cur)?;
-            engine_usage(&engine_shares(&prev, self.prev.as_ref()?))
+            engine_reading(&prev, self.prev.as_ref()?)
         }
     }
 
