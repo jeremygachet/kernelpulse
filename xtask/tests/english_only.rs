@@ -305,6 +305,27 @@ fn every_french_accent_is_detected() {
 }
 
 #[test]
+fn std_byte_order_methods_are_not_french() {
+    // `from_le_bytes` splits into the words "from", "le", "bytes", and "le" is French.
+    for name in [
+        "u32::from_le_bytes(b)",
+        "x.to_le_bytes()",
+        "u16::from_be_bytes(b)",
+        "x.to_be_bytes()",
+        "u64::from_ne_bytes(b)",
+        "x.to_ne_bytes()",
+        "u32::from_le(x)",
+        "x.to_be()",
+    ] {
+        assert!(french_problem(name).is_none(), "{name}");
+    }
+    // Only those names: the same word anywhere else still counts.
+    assert!(french_problem("// open le fichier").is_some());
+    assert!(french_problem("le_value").is_some());
+    assert!(french_problem("from_le_bytes le").is_some());
+}
+
+#[test]
 fn escaped_quote_char_literal_does_not_desynchronise_the_scanner() {
     // CR67: after the char literal '\'' the scanner used to read the closing quote as the start
     // of a new literal and swallowed the following comment into a string.
