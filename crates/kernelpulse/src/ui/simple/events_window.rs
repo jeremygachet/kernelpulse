@@ -1,6 +1,7 @@
 //! Window "Events" of the simple mode: the recorded starts, stops and alerts of one program. The
 //! history is read once, on a worker thread, when the window opens.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -22,8 +23,9 @@ const LINE_HEIGHT: f32 = 24.0;
 /// What is shown on one line.
 #[derive(Debug, Clone, PartialEq)]
 enum What {
-    Started,
-    Stopped,
+    /// The PID is kept: it tells a start seen live from the same start once recorded.
+    Started(i64),
+    Stopped(i64),
     /// Kind and message, as recorded.
     Alert(String, String),
 }
@@ -53,9 +55,10 @@ impl EventsWindow {
         let live = live
             .iter()
             .map(|e| {
+                let pid = i64::from(e.pid);
                 let what = match e.kind {
-                    ProcEventKind::Started => What::Started,
-                    ProcEventKind::Exited => What::Stopped,
+                    ProcEventKind::Started => What::Started(pid),
+                    ProcEventKind::Exited => What::Stopped(pid),
                 };
                 (e.ts, what)
             })
@@ -128,8 +131,8 @@ impl EventsWindow {
 
 fn line(ui: &mut egui::Ui, ts: f64, what: &What) {
     let (icon, word, detail) = match what {
-        What::Started => (icons::PLAY, tr!("simple.events.started"), None),
-        What::Stopped => (icons::STOP, tr!("simple.events.stopped"), None),
+        What::Started(_) => (icons::PLAY, tr!("simple.events.started"), None),
+        What::Stopped(_) => (icons::STOP, tr!("simple.events.stopped"), None),
         What::Alert(kind, message) => (
             icons::WARNING,
             tr_dynamic(kind).unwrap_or(kind.as_str()),
@@ -166,9 +169,9 @@ fn read(db_path: &Path, name: &str, since: f64) -> Result<Lines, String> {
         (
             e.ts,
             if started {
-                What::Started
+                What::Started(e.pid)
             } else {
-                What::Stopped
+                What::Stopped(e.pid)
             },
         )
     });
@@ -179,14 +182,49 @@ fn read(db_path: &Path, name: &str, since: f64) -> Result<Lines, String> {
     Ok(events.chain(anomalies).collect())
 }
 
+/// Whether `what` is a start (`true`) or a stop (`false`) of a process, and which one.
+fn change(what: &What) -> Option<(i64, bool)> {
+    match what {
+        What::Started(pid) => Some((*pid, true)),
+        What::Stopped(pid) => Some((*pid, false)),
+        What::Alert(..) => None,
+    }
+}
+
 /// The recorded lines and the ones seen since the last recorded start or stop, newest first.
+///
+/// A live line is left out when the history already says the same about its process: the last
+/// thing recorded for that PID is the same start or stop (the history may have dated it at
+/// another snapshot than the one the interface saw it in). A PID that stopped and started again
+/// has a different last thing, so its new start is kept.
 fn merge(mut stored: Lines, live: &[(f64, What)]) -> Lines {
     let written = stored
         .iter()
         .filter(|(_, what)| !matches!(what, What::Alert(..)))
         .map(|(ts, _)| *ts)
         .fold(f64::NEG_INFINITY, f64::max);
-    stored.extend(live.iter().filter(|(ts, _)| *ts > written).cloned());
+    // The last start or stop of each PID, recorded first and then seen live.
+    let mut last: HashMap<i64, (f64, bool)> = HashMap::new();
+    let note = |last: &mut HashMap<i64, (f64, bool)>, ts: f64, what: &What| {
+        if let Some((pid, started)) = change(what)
+            && last.get(&pid).is_none_or(|(at, _)| ts >= *at)
+        {
+            last.insert(pid, (ts, started));
+        }
+    };
+    for (ts, what) in &stored {
+        note(&mut last, *ts, what);
+    }
+    let mut fresh: Vec<&(f64, What)> = live.iter().filter(|(ts, _)| *ts > written).collect();
+    fresh.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (ts, what) in fresh {
+        let repeated = change(what)
+            .is_some_and(|(pid, started)| last.get(&pid).is_some_and(|(_, was)| *was == started));
+        if !repeated {
+            note(&mut last, *ts, what);
+            stored.push((*ts, what.clone()));
+        }
+    }
     stored.sort_by(|a, b| b.0.total_cmp(&a.0));
     stored.truncate(MAX_LINES);
     stored
@@ -200,23 +238,50 @@ mod tests {
     fn what_is_not_written_yet_is_added_once() {
         let alert = What::Alert("spike".into(), "text".into());
         let stored = vec![
-            (10.0, What::Started),
-            (20.0, What::Stopped),
+            (10.0, What::Started(7)),
+            (20.0, What::Stopped(7)),
             (35.0, alert.clone()),
         ];
         let live = [
-            (20.0, What::Stopped),
-            (30.0, What::Started),
-            (40.0, What::Stopped),
+            (20.0, What::Stopped(7)),
+            (30.0, What::Started(8)),
+            (40.0, What::Stopped(8)),
         ];
         assert_eq!(
             merge(stored, &live),
             [
-                (40.0, What::Stopped),
+                (40.0, What::Stopped(8)),
                 (35.0, alert),
-                (30.0, What::Started),
-                (20.0, What::Stopped),
-                (10.0, What::Started),
+                (30.0, What::Started(8)),
+                (20.0, What::Stopped(7)),
+                (10.0, What::Started(7)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_start_the_history_dated_differently_is_not_shown_twice() {
+        let stored = vec![(100.0, What::Started(7))];
+        let live = [(400.0, What::Started(7))];
+        assert_eq!(merge(stored, &live), [(100.0, What::Started(7))]);
+    }
+
+    #[test]
+    fn a_pid_that_started_again_is_a_new_start() {
+        let stored = vec![(100.0, What::Started(7)), (200.0, What::Stopped(7))];
+        let live = [
+            (300.0, What::Started(7)),
+            (400.0, What::Stopped(7)),
+            (500.0, What::Started(7)),
+        ];
+        assert_eq!(
+            merge(stored, &live),
+            [
+                (500.0, What::Started(7)),
+                (400.0, What::Stopped(7)),
+                (300.0, What::Started(7)),
+                (200.0, What::Stopped(7)),
+                (100.0, What::Started(7)),
             ]
         );
     }
