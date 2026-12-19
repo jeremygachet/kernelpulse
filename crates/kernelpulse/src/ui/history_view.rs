@@ -297,6 +297,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
         tour_anchor(ui, steps::ANCHOR_HISTORY);
+        // Before the error: another window is the way out of a reading that failed.
+        if app.period.show(ui, &env, &live) {
+            app.tab = Tab::Settings;
+        }
         if let Some(e) = h.plots_error.as_ref().or(h.lists_error.as_ref()) {
             ui.label(
                 RichText::new(format!(
@@ -307,9 +311,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .color(theme::current(ui.ctx()).crit),
             );
             return;
-        }
-        if app.period.show(ui, &env, &live) {
-            app.tab = Tab::Settings;
         }
         let reading = [&h.plots_shown, &h.lists_shown].contains(&&Shown::Reading);
         app.period.note(
