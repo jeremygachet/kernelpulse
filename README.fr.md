@@ -27,7 +27,7 @@
 | **Stockage** | Base SQLite locale (mode WAL) ; rien ne quitte votre machine sauf si vous envoyez vous-même une analyse IA |
 | **Programmes** | `kernelpulse` (interface graphique) et `kernelpulse-collector` (petit collecteur d'arrière-plan sans fenêtre) |
 | **Langues de l'interface** | Anglais et français |
-| **État** | Pré-version (lot 1). Aucun binaire publié pour l'instant : compilation depuis les sources |
+| **État** | Pré-version (lots 1 et 2). Aucun binaire publié pour l'instant : compilation depuis les sources, puis installation avec les scripts |
 | **Budgets de ressources** | Collecteur : CPU < 0,5 %, RSS < 25 Mo, écritures < 520 Mo/jour (fixé d'abord à 50, révisé après mesure : voir la FAQ ci-dessous). Interface : CPU < 2 %, RSS < 80 Mo. **Pas encore tenus sous Linux** (voir [Quelle charge CPU et RAM ?](#quelle-charge-cpu-et-ram-)) |
 | **CI** | Aucune : chaque compilation et chaque contrôle s'exécute en local, sous Linux et sous Windows |
 
@@ -35,15 +35,16 @@
 
 ### Deux modes
 
-- **Mode Simple** : une frise chronologique, une ligne par application avec une fiche en langage clair (ce que c'est, son éditeur, son impact) et un fil d'alertes.
+- **Mode Simple** : une frise chronologique, une liste triable avec une ligne par application (petites courbes, connexions, icônes caméra / microphone / localisation, un menu de ligne pour tuer, changer la priorité ou voir les événements), une fiche en langage clair (ce que c'est, son éditeur, son impact, son fichier) et un fil d'alertes.
 - **Mode Avancé** : la vue complète façon htop, avec jauges CPU par cœur, mémoire, swap, charge moyenne, durée de fonctionnement et tableau de processus triable.
 - Choisi au premier lancement, modifiable en un clic.
 
 ### Surveillance et historique
 
-- **Tableau des processus** (Avancé) : PID, utilisateur, nice, état, CPU, mémoire, threads, E/S disque, durée, commande ; filtre incrémental ; vue en arbre parent/enfant.
-- **Frise chronologique** : courbes interactives du CPU, de la mémoire, du disque et du réseau sur la même période ; sélection d'un instant ou zoom sur une plage ; l'infobulle nomme l'application à l'origine d'un pic.
-- **Collecteur sans fenêtre** : échantillonne toutes les 5 s par défaut, enregistre l'historique, détecte les problèmes et envoie les notifications de bureau. Il peut démarrer avec votre session.
+- **Tableau des processus** (Avancé) : PID, utilisateur, nice, état, CPU, GPU, mémoire, threads, E/S disque, durée, commande ; filtre incrémental ; vue en arbre parent/enfant ; regroupement par programme en option.
+- **GPU, connexions, caméra / microphone / localisation** : utilisation du GPU par processus (Windows et Linux ; un tiret quand le système ne donne aucune valeur, en direct seulement, pas dans l'historique), nombre de connexions par programme (pas un débit) et accès à la caméra, au microphone et à la localisation vus. Ce que chaque source peut et ne peut pas voir est dans le [guide d'utilisation](docs/USER-GUIDE.fr.md) et dans l'onglet Diagnostic.
+- **Frise chronologique et période affichée** : courbes interactives du CPU, de la mémoire, du disque et du réseau sur une période commune à toute l'interface (5 min, 1 h, 3 h, 1 jour, 3 jours, 14 jours, 30 jours), avec une bande d'aperçu pour déplacer et redimensionner la fenêtre ; sélection d'un instant ou zoom sur une plage ; l'infobulle nomme l'application à l'origine d'un pic.
+- **Collecteur sans fenêtre** : échantillonne toutes les 5 s par défaut, enregistre l'historique, détecte les problèmes et envoie les notifications de bureau. Il peut démarrer avec votre session ; quand il ne tourne pas, l'interface le dit, donne l'heure du dernier enregistrement et propose un bouton **Démarrer le collecteur**.
 - **Historique SQLite** : courbes système, plus gros consommateurs, courbe d'un programme, journal des démarrages et arrêts, anomalies passées.
 - **Rétention** : par type de donnée, avec des préréglages (Léger, Standard, Long terme) ou des durées personnalisées, agrégation progressive (brut, par minute, par heure) et plafond de taille.
 
@@ -52,12 +53,13 @@
 - **Identification conviviale des applications** : les programmes système connus et les applications installées sont nommés en langage clair, avec leur éditeur et un badge (Vérifié, Empaqueté, Non signé, Inconnu).
 - **Alerte nouvelle application** : un programme vu pour la première fois sur cette machine est signalé, avec la suggestion de l'analyser avec votre antivirus.
 - **Alerte usurpation** : un nom de programme système connu qui s'exécute depuis le mauvais emplacement ou est signé par le mauvais éditeur est signalé.
-- **Détection de problèmes** : CPU soutenu, mémoire excessive, fuite mémoire (régression linéaire), zombie, E/S bloquées (état D), tempête d'E/S, boucle de plantage, explosion de processus enfants. Seuils réglables.
+- **Détection de problèmes** : CPU soutenu, mémoire excessive, fuite mémoire (régression linéaire), zombie, E/S bloquées (état D), tempête d'E/S, boucle de plantage, explosion de processus enfants. Seuils réglables ; « Ignorer » sur une alerte groupée ne retire que ce programme du groupe.
 - **Notifications de bureau** pour les problèmes critiques et les avertissements du collecteur : au plus une par programme toutes les 15 minutes, sans jamais contenir de ligne de commande, désactivables.
 
 ### Onglet Diagnostic et actions
 
-- **Onglet Diagnostic** : inventaire matériel (processeurs, mémoire), activité (CPU, mémoire, disques, réseau), métriques que ce système peut fournir, santé du collecteur et de la base d'historique, état du fournisseur d'IA et rapport copiable.
+- **Onglet Diagnostic** (mode Avancé) : inventaire matériel (processeurs, mémoire, disques, cartes réseau, graphique), activité (CPU, mémoire, disques, réseau), métriques que ce système peut fournir et pourquoi il ne le peut pas le cas échéant, santé du collecteur et de la base d'historique, état du fournisseur d'IA et rapport copiable.
+- **Réglages** : chaque changement s'applique et est enregistré tout de suite (pas de bouton Enregistrer) ; des choix simples (Réactivité, Sensibilité des alertes) avec les valeurs détaillées sous « Réglages avancés » ; raccourcir une durée de rétention demande confirmation ; « Rétablir les valeurs par défaut » par carte.
 - **Actions** : terminer, tuer, interrompre, recharger (SIGHUP), suspendre et reprendre ; changement de priorité (`nice` sous Linux, classe de priorité sous Windows) ; un arbre de processus entier ou toutes les instances d'un programme. Chaque action demande confirmation (nom à saisir pour les programmes protégés), et la cible est revérifiée pour ne jamais atteindre un PID réutilisé.
 - **Interface** : anglais et français, thème sombre, clair ou système, taille de texte réglable.
 
@@ -104,6 +106,8 @@ cargo build --release -p kernelpulse -p kernelpulse-collector
 
 Les binaires sont écrits dans `target/release/`. Les prérequis complets, les benchmarks et les commandes Windows sont dans [docs/BUILD.fr.md](docs/BUILD.fr.md).
 
+**Installer et désinstaller** (pour votre utilisateur, sans droits d'administrateur) : `scripts/linux/install.sh` et `uninstall.sh`, ou `scripts\windows\install.ps1` et `uninstall.ps1` (option `--autostart` / `-Autostart` pour lancer le collecteur avec votre session). Relancer le script d'installation met à jour. Désinstaller conserve votre historique, vos réglages et vos clés d'API sauf si vous demandez de les supprimer (`--purge-data` / `-PurgeData`, définitif). Les détails sont dans [docs/BUILD.fr.md](docs/BUILD.fr.md#installer-et-désinstaller).
+
 ## Utilisation
 
 Lancez l'interface :
@@ -112,13 +116,15 @@ Lancez l'interface :
 ./target/release/kernelpulse
 ```
 
-Sans collecteur, l'interface fonctionne seule pour l'affichage, **sans enregistrer d'historique**, et un bandeau le signale. Pour enregistrer l'historique, lancez aussi le collecteur, depuis son emplacement définitif (jamais depuis un dossier temporaire ou de téléchargements) :
+Sans collecteur, l'interface fonctionne seule pour l'affichage, **sans enregistrer d'historique**, et un bandeau le signale, avec un bouton **Démarrer le collecteur** qui lance le `kernelpulse-collector` trouvé dans le même dossier. Pour enregistrer l'historique, lancez aussi le collecteur, depuis son emplacement définitif (jamais depuis un dossier temporaire ou de téléchargements) :
 
 ```bash
 ./target/release/kernelpulse-collector                      # le lancer maintenant
 ./target/release/kernelpulse-collector --install-autostart  # le démarrer avec votre session
 ./target/release/kernelpulse-collector --autostart-status
 ./target/release/kernelpulse-collector --uninstall-autostart
+./target/release/kernelpulse-collector --uninstall           # avant de supprimer les programmes ; ajoutez --purge-data pour supprimer aussi les données
+kernelpulse --delete-api-keys                                # supprime les clés d'API du trousseau
 ```
 
 Le collecteur démarre avec votre session utilisateur, pas comme service système. Le démarrage automatique refuse les emplacements dangereux et enregistre le SHA-256 de l'exécutable : un changement ultérieur est signalé dans l'onglet Diagnostic et par une notification. Les étapes de récupération et les commandes Windows sont dans [docs/BUILD.fr.md](docs/BUILD.fr.md).
@@ -153,9 +159,9 @@ L'analyse est facultative et jamais automatique. Dans les *Réglages*, choisisse
 
 Fonctionnement :
 
-1. Vous préparez un fichier de contexte : identité, ligne de commande avec secrets masqués, arbre de processus, historique et anomalies.
-2. Vous le relisez. Puis vous cliquez sur « Envoyer ». Rien n'est envoyé avant.
-3. Le fournisseur renvoie un diagnostic : identification, diagnostic, risques et actions recommandées.
+1. Vous cliquez sur « Analyser ». KernelPulse prépare un fichier de contexte : identité, ligne de commande avec secrets masqués, arbre de processus, historique et anomalies. Vous pouvez le lire (« Voir ce qui sera envoyé », avec une vue « Texte exact »). Rien n'est envoyé avant votre clic.
+2. Le fournisseur renvoie une fiche courte : en bref, ce que c'est, consommation, points d'attention, que faire, pour aller plus loin.
+3. Vous pouvez poser des questions de suivi dans une conversation (10 par analyse, chacune renvoie le fichier et la conversation ; l'écran affiche une estimation des jetons). « Nouvelle analyse » abandonne la demande en cours.
 
 Le masquage des secrets est fait au mieux : les valeurs comme `--password`, `TOKEN=`, les identifiants dans les URL, les longs jetons, `-H "Authorization: ..."`, `-u user:password` et `-p<motdepasse>` sont masquées, mais un secret sous une forme inhabituelle peut passer, donc relisez le fichier avant l'envoi. Les noms de processus, chemins et arguments sont traités comme des données non fiables : ils sont encadrés et échappés dans le fichier, jamais obéis, et aucun bouton d'action n'est construit à partir d'un rapport d'IA. Les variables `ANTHROPIC_API_KEY` et `GEMINI_API_KEY` ne servent que de repli en lecture seule quand aucune clé n'est stockée.
 
@@ -193,7 +199,7 @@ Sous Ubuntu : oui. KernelPulse est développé et mesuré sur Ubuntu 26.04 (GNOM
 
 ### Existe-t-il un téléchargement ou un installateur ?
 
-Pas encore. Aucun binaire n'est publié ; on compile depuis les sources avec `cargo build --release` (voir [Installation et compilation depuis les sources](#installation-et-compilation-depuis-les-sources)).
+Pas encore de paquet d'installation ni de binaires publiés : on compile depuis les sources avec `cargo build --release`, puis les scripts d'installation copient les deux programmes pour votre utilisateur et savent les retirer proprement (voir [Installation et compilation depuis les sources](#installation-et-compilation-depuis-les-sources)).
 
 ### Quels fournisseurs d'IA sont pris en charge ?
 
@@ -209,14 +215,14 @@ KernelPulse s'exécute avec votre utilisateur, et le démarrage automatique est 
 
 ## Feuille de route et état
 
-KernelPulse est en **pré-version, lot 1**. Réalisé dans le lot 1 : collecteur et interface, historique SQLite avec rétention, onglet Diagnostic, modes Simple et Avancé, frise chronologique, alertes, notifications, fournisseurs d'IA et revue de sécurité.
+KernelPulse est en **pré-version, lots 1 et 2**. Réalisé dans le lot 1 : collecteur et interface, historique SQLite avec rétention, modes Simple et Avancé, frise chronologique, alertes, notifications, fournisseurs d'IA et revue de sécurité. Réalisé dans le lot 2 : l'onglet Diagnostic, la période affichée et la bande d'aperçu, les réglages appliqués tout de suite, la liste et la fiche d'application du mode simple, le GPU, les connexions et la caméra / microphone / localisation par application, la fiche et la conversation IA, le bouton de démarrage du collecteur et la trace d'arrêt, et les scripts d'installation et de désinstallation. Le code Linux du lot 2 a été écrit sur un PC Windows et n'a pas encore été compilé ni exécuté.
 
 Points ouverts avant une première version :
 
 - Tenir les budgets de ressources sous Linux (CPU et écritures du collecteur, CPU et mémoire de l'interface).
 - Valider et mesurer sur une vraie machine Windows ([liste de contrôle](docs/BUILD.fr.md)).
 - Contrôles de sécurité propres à Windows (les quatre constats importants de la [revue de sécurité](docs/security/2026-lot1.fr.md) ont été corrigés après sa rédaction ; les chemins Windows ne sont que vérifiés à la compilation).
-- Lot 2 : export de l'historique vers un outil centralisé.
+- Export de l'historique vers un outil centralisé (pas commencé).
 
 Documents du projet : [fonctionnalités](docs/FEATURES.fr.md), [liste de publication](docs/RELEASE.fr.md), [guide de design](docs/DESIGN-GUIDE.fr.md), [stratégie qualité](docs/QUALITY-STRATEGY.fr.md).
 
