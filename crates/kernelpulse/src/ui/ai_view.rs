@@ -803,11 +803,7 @@ fn prepare_dossier(shared: &Mutex<Shared>, db_path: &Path, subject: &AiSubject) 
             context_alert::build(&AlertInput { alert, system })
         }),
         AiSubject::Machine { from, to } => system_dossier(String::new(), &|system| {
-            context_machine::build(&MachineInput {
-                from: *from,
-                to: *to,
-                system,
-            })
+            context_machine::build(&MachineInput::new(*from, *to, system))
         }),
     }
 }
