@@ -536,3 +536,34 @@ fn a_utf16_file_is_a_fault_that_says_so() {
         assert!(fault.to_string().contains("UTF-16"), "{fault}");
     }
 }
+
+/// The settings in memory come from a read that failed: a file that turned out intact in the
+/// meantime is the user's, and a save that replaces it keeps it, byte for byte.
+#[test]
+fn saving_over_a_file_that_was_never_read_keeps_it_even_when_it_is_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    let mine = Settings {
+        refresh_ms: 2_345,
+        ..Settings::default()
+    };
+    mine.save_to(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    Settings::default()
+        .save_to_replacing_unread(&path)
+        .unwrap();
+    let bad = dir.path().join("settings.json.bad");
+    assert!(std::fs::read(&bad).unwrap() == bytes, "the copy is the file");
+    assert_eq!(Settings::read_from(&path).settings, Settings::default());
+}
+
+#[test]
+fn saving_over_a_file_that_was_never_read_needs_no_copy_of_a_missing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    Settings::default()
+        .save_to_replacing_unread(&path)
+        .unwrap();
+    assert!(path.exists());
+    assert!(!dir.path().join("settings.json.bad").exists());
+}
