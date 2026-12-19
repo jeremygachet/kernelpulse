@@ -211,3 +211,71 @@ fn the_target_is_the_subject_that_was_opened() {
     ui.ai.open(AiSubject::Program("a".into()));
     assert_eq!(ui.ai.target, Some(AiSubject::Program("a".into())));
 }
+
+/// A history with one busy program in the last hour before the fixture's present, and one alert.
+fn history_db() -> std::path::PathBuf {
+    use kernelpulse_core::analyzer::{Anomaly, Severity};
+    use kernelpulse_core::history::store::Store;
+    let path = common::temp_db_path();
+    let mut store = Store::open(&path).expect("database");
+    for t in 0..20 {
+        let mut snap = common::fixture_snapshot();
+        snap.system.ts = common::FIXTURE_TS - 1800.0 + f64::from(t) * 30.0;
+        for p in &mut snap.processes {
+            if p.name == "firefox" {
+                p.cpu = 90.0;
+            }
+        }
+        store.record_snapshot(&snap, 5).expect("snapshot");
+    }
+    store
+        .record_anomalies(&[Anomaly {
+            pid: 801,
+            name: "firefox".into(),
+            kind: AnomalyKind::MemoryHog,
+            severity: Severity::Warning,
+            message: "m".into(),
+            since: common::FIXTURE_TS - 600.0,
+        }])
+        .expect("anomaly");
+    path
+}
+
+#[test]
+fn the_machine_dossier_is_made_from_the_history_of_the_period() {
+    let mut settings = common::test_settings(None);
+    settings.language = Some(Lang::En);
+    let mut app = App::new_for_test(settings, common::fixture_snapshot(), history_db());
+    app.tab = Tab::Ai;
+    app.ai.open(AiSubject::Machine {
+        from: common::FIXTURE_TS - 3600.0,
+        to: common::FIXTURE_TS,
+    });
+    let mut h = common::harness(app);
+    settle(&mut h);
+    let text = dossier(&h);
+    assert!(text.contains("## System over the period"), "{text}");
+    assert!(text.contains("## Biggest consumers"), "{text}");
+    assert!(text.contains("firefox"), "{text}");
+    assert!(text.contains("Excessive memory"), "{text}");
+    // Dates are local, each with its offset: `2023-11-14 22:13 +00:00`.
+    let from = text
+        .lines()
+        .find_map(|l| l.strip_prefix("- From: "))
+        .expect("the start of the period");
+    let (date, offset) = from.rsplit_once(' ').expect("an offset");
+    assert_eq!(date.len(), "2023-11-14 22:13".len(), "{from}");
+    assert!(
+        offset.len() == 6 && (offset.starts_with('+') || offset.starts_with('-')),
+        "{from}"
+    );
+}
+
+#[test]
+fn a_machine_dossier_without_a_database_says_the_history_is_missing() {
+    let (app, _) = app_on(machine(), Lang::En);
+    let mut h = common::harness(app);
+    settle(&mut h);
+    let text = dossier(&h);
+    assert!(text.contains("- History: not available"), "{text}");
+}

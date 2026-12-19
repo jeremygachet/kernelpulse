@@ -197,11 +197,7 @@ fn an_unknown_alert_kind_is_fenced_as_data() {
 #[test]
 fn the_machine_dossier_gives_the_period() {
     let sys = system();
-    let text = context_machine::build(&MachineInput {
-        from: 1_700_000_000.0,
-        to: 1_700_003_600.0,
-        system: &sys,
-    });
+    let text = context_machine::build(&MachineInput::new(1_700_000_000.0, 1_700_003_600.0, &sys));
     assert!(text.starts_with("# Machine report dossier"), "{text}");
     assert!(text.contains("2023-11-14 22:13"), "{text}");
     assert!(text.contains("2023-11-14 23:13"), "{text}");
