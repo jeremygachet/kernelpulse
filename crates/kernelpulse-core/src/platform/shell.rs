@@ -93,7 +93,8 @@ pub fn open_location(file: &Path) -> Option<Receiver<bool>> {
 }
 
 /// Shows the properties window of the system for `file` (Windows only), off the calling thread:
-/// the answer comes when the window is closed, or at once when it could not be shown.
+/// the answer comes once the shell has taken the request (about a second), not when the window
+/// is closed: the window lives on a thread the shell creates in our process.
 pub fn show_properties(file: &Path) -> Option<Receiver<bool>> {
     launch(file, imp::show_properties)
 }
@@ -267,8 +268,8 @@ mod imp {
         // SAFETY: the structure is plain data for which all-zero is "nothing set".
         let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        // No error window of the shell, and the call lives as long as the property sheet: the
-        // sheet needs the thread that opened it.
+        // No error window of the shell. NOASYNC makes the call return after the shell has started
+        // the sheet (about a second); the window then lives on a shell thread of this process.
         info.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
         info.lpVerb = verb.as_ptr();
         info.lpFile = path.as_ptr();
@@ -471,13 +472,33 @@ mod imp {
         let Some(folder) = file.parent().filter(|p| !p.as_os_str().is_empty()) else {
             return false;
         };
-        std::process::Command::new("xdg-open")
+        let Ok(mut child) = std::process::Command::new("xdg-open")
             .arg(folder)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+            .spawn()
+        else {
+            return false;
+        };
+        // An opener that stays in the foreground must not hold the single launch for long: after
+        // a few seconds it is taken as started and left to a thread that reaps it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Ok(None) => {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                    return true;
+                }
+                Err(_) => return false,
+            }
+        }
     }
 
     pub fn show_properties(_file: &Path) -> bool {

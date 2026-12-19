@@ -97,8 +97,8 @@ fn a_read_lands_from_the_worker() {
 #[test]
 fn a_hung_read_is_given_up_and_the_next_file_still_reads() {
     let ctx = egui::Context::default();
-    let provider = Scripted::new(Duration::from_secs(3));
-    let mut cache = FileCache::with_timeout(provider, Duration::from_millis(100));
+    let provider = Scripted::new(Duration::from_secs(6));
+    let mut cache = FileCache::with_timeout(provider, Duration::from_millis(1000));
     cache.info(&ctx, false, "/x/hang1");
     let state = wait_for(&mut cache, &ctx, "/x/hang1", |s| {
         *s == FileState::Unreadable
@@ -129,8 +129,8 @@ fn a_panicking_read_is_unreadable_and_the_cache_goes_on() {
 #[test]
 fn abandoned_workers_are_bounded() {
     let ctx = egui::Context::default();
-    let provider = Scripted::new(Duration::from_secs(3));
-    let mut cache = FileCache::with_timeout(provider.clone(), Duration::from_millis(50));
+    let provider = Scripted::new(Duration::from_secs(6));
+    let mut cache = FileCache::with_timeout(provider.clone(), Duration::from_millis(400));
     for i in 0..5 {
         let exe = format!("/x/hang{i}");
         cache.info(&ctx, false, &exe);
@@ -139,4 +139,54 @@ fn abandoned_workers_are_bounded() {
     // Three threads at most were ever started for the five hung reads.
     let started = provider.reads.lock().unwrap().len();
     assert!(started <= 3, "{started} reads were started");
+}
+
+#[test]
+fn a_file_waiting_behind_a_hung_one_is_not_blamed_for_it() {
+    let ctx = egui::Context::default();
+    let provider = Scripted::new(Duration::from_secs(6));
+    // Generous: the machine may be loaded by other builds.
+    let mut cache = FileCache::with_timeout(provider.clone(), Duration::from_millis(1500));
+    cache.info(&ctx, false, "/x/hang1");
+    // The worker has taken the hung file.
+    let start = Instant::now();
+    while !provider.reads.lock().unwrap().iter().any(|r| r == "hang1") {
+        assert!(start.elapsed() < Duration::from_secs(10), "never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The second file is selected while the first still hangs.
+    assert_eq!(cache.info(&ctx, false, "/x/ok"), FileState::Loading);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        cache.info(&ctx, false, "/x/ok"),
+        FileState::Loading,
+        "waiting is not unreadable"
+    );
+    // Once the hung file is given up the waiting one is read by a new worker.
+    let state = wait_for(&mut cache, &ctx, "/x/ok", |s| *s != FileState::Loading);
+    assert!(matches!(state, FileState::Ready(_)), "{state:?}");
+    assert_eq!(cache.info(&ctx, false, "/x/hang1"), FileState::Unreadable);
+}
+
+#[test]
+fn a_given_up_file_is_tried_again_well_before_a_minute() {
+    let ctx = egui::Context::default();
+    let provider = Scripted::new(Duration::ZERO);
+    let mut cache = FileCache::with_timeout(provider.clone(), Duration::from_millis(300));
+    cache.info(&ctx, false, "/x/panic1");
+    wait_for(&mut cache, &ctx, "/x/panic1", |s| *s == FileState::Unreadable);
+    let start = Instant::now();
+    while provider
+        .reads
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| *r == "panic1")
+        .count()
+        < 2
+    {
+        cache.info(&ctx, false, "/x/panic1");
+        assert!(start.elapsed() < Duration::from_secs(20), "never retried");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

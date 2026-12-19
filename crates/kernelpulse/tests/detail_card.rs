@@ -580,3 +580,31 @@ fn french_says_in_use_the_same_way_for_every_kind() {
         texts(&h)
     );
 }
+
+#[test]
+fn unknown_sources_are_not_measured_rather_than_nothing_seen() {
+    let mut snapshot = snapshot();
+    snapshot.extras.access = Some(vec![]);
+    let rows = build_rows(&snapshot.processes, &snapshot.system, OWN_PID);
+    let row = rows.iter().find(|r| r.name == "firefox").expect("firefox").clone();
+    let identity = Plain.identify(Path::new(FIREFOX_EXE), Lang::En);
+    let measures = CardMeasures::new(&snapshot, &row);
+    let h = Harness::builder()
+        .with_size(egui::vec2(400.0, 1600.0))
+        .build_ui(move |ui| {
+            i18n::set_lang(Lang::En);
+            let facts = CardFacts {
+                measures: &measures,
+                file: &FileState::Loading,
+                sources: None,
+                launch_failed: false,
+                can_show_properties: false,
+            };
+            app_card::show(ui, &row, &identity, Lang::En, &facts);
+        });
+    let all: Vec<String> = h
+        .query_all_by_label_contains("Camera")
+        .map(|n| text_of(&n))
+        .collect();
+    assert!(all.iter().any(|t| t == "Camera: Not measured"), "{all:?}");
+}
