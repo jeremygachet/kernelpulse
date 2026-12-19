@@ -65,6 +65,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Boucle de crash : terminaisons rapides",
     ),
     ("settings.crash_window", "… dans une fenêtre de (s)"),
+    (
+        "settings.file_unreadable",
+        "Le fichier des réglages n'a pas pu être lu ({error}) : les réglages par défaut sont affichés. Rien n'est enregistré par-dessus tant que vous ne changez pas un réglage ici ; l'ancien fichier est alors conservé sous le nom settings.json.bad.",
+    ),
     ("settings.for_at_least", "… pendant au moins (s)"),
     ("settings.io_rate", "Tempête d'I/O : débit (Mio/s)"),
     ("settings.language", "Langue"),

@@ -96,6 +96,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "retention.reload_failed",
         "Paramètres enregistrés, mais le processus qui écrit l'historique n'a pas pu être prévenu : {error} Relancez le collecteur pour qu'il prenne en compte les nouveaux réglages.",
     ),
+    (
+        "retention.settings_unread",
+        "Rien n'a été supprimé : le fichier des réglages n'a pas pu être lu, les durées qu'il contient sont donc inconnues. Corrigez-le ou relancez sa lecture dans les réglages.",
+    ),
     ("retention.shrink.anomalies", "Anomalies"),
     ("retention.shrink.events", "Événements"),
     ("retention.shrink.max_db", "Plafond de taille"),

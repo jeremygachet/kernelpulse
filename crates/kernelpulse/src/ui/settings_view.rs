@@ -446,6 +446,10 @@ fn save_live(app: &mut App) {
 /// Says what became of the writes of the settings.
 fn poll_saves(app: &mut App, ctx: &egui::Context) {
     for outcome in app.settings_saver.poll(ctx) {
+        // The file now holds settings that were written on purpose.
+        if matches!(outcome, Outcome::Saved { .. }) {
+            app.set_settings_fault(None);
+        }
         match outcome {
             Outcome::Saved { announce: true } => app.notify(tr!("settings.saved"), false),
             Outcome::Saved { announce: false } => {}
@@ -455,6 +459,41 @@ fn poll_saves(app: &mut App, ctx: &egui::Context) {
             }
         }
     }
+}
+
+/// The settings file exists but could not be read: says so as long as it lasts, with a way to
+/// read it again. What is shown is the defaults, and nothing is saved over the file by itself.
+fn unreadable_line(app: &mut App, ui: &mut egui::Ui) {
+    let Some(fault) = app.settings_fault() else {
+        return;
+    };
+    let t = theme::current(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(status_text(
+            &t,
+            Level::Crit,
+            &tr!("settings.file_unreadable", error = fault.to_string()),
+        ));
+        if ui.button(tr!("settings.retry")).clicked() {
+            read_again(app);
+        }
+    });
+    ui.separator();
+}
+
+/// Reads the settings file again. What it holds is adopted, even in part (the invalid fields
+/// are the defaults): it is closer to the user's than what is shown. The warning stays while
+/// the file is still not right.
+fn read_again(app: &mut App) {
+    let read = (app.settings_reader)();
+    app.set_settings_fault(read.fault);
+    if let Ok(mut live) = app.settings.write() {
+        *live = read.settings.clone();
+    }
+    app.settings_draft = read.settings;
+    i18n::set_lang(app.current_lang());
+    app.retention_ui.follow_settings();
+    app.settings_ui.dirty = false;
 }
 
 /// The settings are not in the file: says so as long as it lasts, with a way to try again.
@@ -500,6 +539,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| parts_list(app, ui));
             ui.separator();
         }
+        unreadable_line(app, ui);
         unsaved_line(app, ui);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

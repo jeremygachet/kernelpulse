@@ -1213,7 +1213,7 @@ fn a_damaged_file_survives_the_interface_until_the_user_saves() {
     let mut h = common::settings_harness(app);
     h.run();
 
-    h.state_mut().set_language(Some(Lang::Fr));
+    h.state_mut().set_language(Some(Lang::En));
     for _ in 0..5 {
         h.run();
         std::thread::sleep(Duration::from_millis(10));
