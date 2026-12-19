@@ -1068,6 +1068,28 @@ fn a_single_day_of_programs_is_not_called_days() {
     }
 }
 
+#[test]
+fn a_history_that_cannot_be_read_leaves_the_period_to_change() {
+    // A directory where the database should be: the reading fails.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    std::fs::create_dir(&db).unwrap();
+    let mut h = common::harness(app(&db, UiMode::Advanced, Tab::History, light));
+    settle(&mut h, |h| has_label(h, "Cannot open the history"));
+    h.get_by_label("Displayed period").click();
+    h.run();
+    h.get_by_label("30 days").click();
+    h.run();
+    assert_eq!(
+        h.state()
+            .period
+            .window(&env(h.state(), Period::Hour))
+            .span(),
+        30.0 * DAY,
+        "the window can be changed to get out of the error"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // The texts of the interface
 
