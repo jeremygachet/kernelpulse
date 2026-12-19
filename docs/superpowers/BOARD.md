@@ -281,15 +281,15 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 1 |
+| Backlog | 0 |
 | Prêt | 0 |
 | En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 13 |
+| Fusionné | 14 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 13 / 14**
+**Fusionné : 14 / 14**
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
@@ -305,7 +305,7 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 | E9 | Fiche détail du mode simple | Sonnet | M | E0 | Fusionné | lot2-E9-detail-sheet | ..446f8ae | 2026-12-19 03:36 | Relecture 2 : approuvée. Mineur : pas de délai avant de relancer la lecture des sources |
 | E10 | Période affichée, commune aux deux modes | Opus | M | E0 | Fusionné | lot2-E10-period | ..10a4a08 | 2026-12-19 | Relecture 2 : approuvée (heure d'été, chevauchement, lectures pendant le glissement corrigés) |
 | E11 | Installation et désinstallation propres | Opus | M | E0 | Fusionné | lot2-E11-uninstall | 84c7ed5..e93349a | 2026-12-18 23:04 | 2 relectures. Deux détails mineurs à venir sur la même branche |
-| E12 | Documentation transverse, revue d'ensemble, build et installation | Opus | M | E1 à E11, E13 | Backlog | lot2-E12-docs | — | 2026-12-18 17:45 | — |
+| E12 | Documentation transverse, revue d'ensemble, build et installation | Sonnet | M | E1 à E11, E13 | Fusionné | lot2-E12-docs | ..2c54dfd | 2026-12-19 | Documentation et aide intégrée (FR/EN) ; revue d'ensemble en 3 parties, puis 3 tours de correctifs (fichier de réglages illisible, GPU partiel, Fermer sur KernelPulse, textes) |
 | E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | Fusionné | lot2-E13-diagnostic-tab | ..57415ee | 2026-12-19 | Relecture 2 : approuvée. Barre du haut sur deux lignes |
 
 ## À planifier
@@ -678,3 +678,4 @@ Le plus récent en dernier.
 - 2026-12-18 23:04 — Lot 2 : E1 (4f8b811) et E11 (24a808c) fusionnées ; premières relectures rendues pour toutes les tâches écrites sauf E8
 - 2026-12-19 03:36 — Lot 2 : E2, E3, E5, E6, E7, E9 fusionnées dans lot1 (clippy strict du projet entier propre). E8 en correction, E10 en relecture, E4 et E13 en correction. Les agents de code passent sur Sonnet à la demande de l'utilisateur
 - 2026-12-19 — Lot 2 : E4, E8, E10, E13 fusionnées dans lot1 (10a4a08), clippy strict du projet entier propre. Restent : retouches mineures, E12 (documentation), revue d'ensemble, push, build, installation. Rien n'est poussé ni installé
+- 2026-12-19 — Lot 2 terminé : 14 / 14 fusionnées (ba680e9), clippy strict propre, suite complète = uniquement les échecs connus de Windows ; poussé (lot1 et master) ; construit en release et installé sur ce PC (collecteur relancé, démarrage automatique et réglages intacts). Restent hors lot : courbes grisées pendant le glissement de la bande, jointure par numéro de processus réutilisé, marqueur de build dans le script d'installation, captures Linux à réenregistrer, code Linux non compilé ici
