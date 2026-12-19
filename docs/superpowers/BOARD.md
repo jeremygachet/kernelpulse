@@ -283,30 +283,30 @@ Plan : [lot 2](plans/2026-12-18-lot2.md). Les 15 évolutions de la section « À
 |---|---|
 | Backlog | 1 |
 | Prêt | 0 |
-| En cours (agent) | 8 |
-| En revue (agent neuf) | 4 |
-| Fusionné | 1 |
+| En cours (agent) | 7 |
+| En revue (agent neuf) | 3 |
+| Fusionné | 3 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 1 / 14**
+**Fusionné : 3 / 14**
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
 | E0 | Contrat partagé : mesures facultatives d'un relevé (GPU, connexions, accès), protocole 3 | Contrôleur | S | — | Fusionné | lot2-E0-contract | — | 2026-12-18 17:45 | — |
-| E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | En cours (agent) | lot2-E1-ignore | — | 2026-12-18 22:55 | Relecture 2 : une course annulait la mémoire de 60 s ; correction en cours |
+| E1 | « Ignorer à l'avenir » : l'alerte ne réapparaît plus, groupes compris | Sonnet | S | E0 | Fusionné | lot2-E1-ignore | c86fdfd..050fad6 | 2026-12-18 23:04 | 3 relectures. Deux détails mineurs à venir sur la même branche |
 | E2 | Arrêts du collecteur : trace et relance depuis l'interface | Opus | M | E0 | En cours (agent) | lot2-E2-collector-stop | — | 2026-12-18 19:20 | Relecture 1 : 1 constat important (le collecteur hérite des canaux de l'interface), 6 mineurs ; correction en cours |
-| E3 | Analyse IA : un clic, fiche courte, conversation, rendu | Opus | L | E0 | En revue (agent neuf) | lot2-E3-ai-chat | — | 2026-12-18 22:55 | Écrite ; relecture en cours. Aucun fournisseur réel appelé |
-| E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | En revue (agent neuf) | lot2-E4-settings | — | 2026-12-18 22:55 | Écrite ; relecture en cours |
+| E3 | Analyse IA : un clic, fiche courte, conversation, rendu | Opus | L | E0 | En cours (agent) | lot2-E3-ai-chat | — | 2026-12-18 23:04 | Relecture 1 : 1 critique (plantage sur certains espaces d'une réponse), 1 important, 3 mineurs ; correction en cours |
+| E4 | Réglages : application immédiate, présentation, simple et avancé | Opus | L | E0 | En cours (agent) | lot2-E4-settings | — | 2026-12-18 23:04 | Relecture 1 : 4 importants, 5 mineurs ; correction en cours |
 | E5 | Vue avancée : clics, valeurs des groupes, affichage du GPU | Sonnet | M | E0 | En cours (agent) | lot2-E5-advanced-table | — | 2026-12-18 22:15 | Relecture 1 : 2 constats importants, 5 mineurs ; correction en cours |
-| E6 | Mesure du GPU | Opus | M | E0 | En cours (agent) | lot2-E6-gpu | — | 2026-12-18 22:15 | Relecture 1 : 2 constats importants, 2 mineurs ; correction en cours. Contrat changé (d1a2cd5) : `per_process` facultatif |
-| E7 | Mesure des accès et des connexions (M9, D3) | Opus | M | E0 | En cours (agent) | lot2-E7-access | — | 2026-12-18 22:55 | Relecture 1 : 4 constats importants, 6 mineurs ; correction en cours |
-| E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Opus | L | E0 | En cours (agent) | lot2-E8-simple-list | — | 2026-12-18 17:45 | — |
-| E9 | Fiche détail du mode simple | Sonnet | M | E0 | En cours (agent) | lot2-E9-detail-sheet | — | 2026-12-18 22:55 | Relecture 1 : 3 constats importants, 9 mineurs ; correction en cours |
+| E6 | Mesure du GPU | Opus | M | E0 | En cours (agent) | lot2-E6-gpu | — | 2026-12-18 23:04 | Relecture 2 : partie Windows validée ; reste le cas Linux sans droits et l'espacement après un relevé lent |
+| E7 | Mesure des accès et des connexions (M9, D3) | Opus | M | E0 | En revue (agent neuf) | lot2-E7-access | — | 2026-12-18 23:04 | Corrigée ; relecture 2 en cours |
+| E8 | Liste du mode simple : en-têtes, tri, « Tuer », aperçu, menu, clics, icônes | Opus | L | E0 | En revue (agent neuf) | lot2-E8-simple-list | — | 2026-12-18 23:04 | Écrite ; relecture en cours |
+| E9 | Fiche détail du mode simple | Sonnet | M | E0 | En revue (agent neuf) | lot2-E9-detail-sheet | — | 2026-12-18 23:04 | Corrigée (12 points) ; relecture 2 en cours |
 | E10 | Période affichée, commune aux deux modes | Opus | M | E0 | En cours (agent) | lot2-E10-period | — | 2026-12-18 17:45 | — |
-| E11 | Installation et désinstallation propres | Opus | M | E0 | En revue (agent neuf) | lot2-E11-uninstall | — | 2026-12-18 22:55 | Corrigée (remise en place complète en cas d'échec) ; relecture 2 en cours. Scripts Linux : 52 contrôles réussis sous Ubuntu (WSL) |
+| E11 | Installation et désinstallation propres | Opus | M | E0 | Fusionné | lot2-E11-uninstall | 84c7ed5..e93349a | 2026-12-18 23:04 | 2 relectures. Deux détails mineurs à venir sur la même branche |
 | E12 | Documentation transverse, revue d'ensemble, build et installation | Opus | M | E1 à E11, E13 | Backlog | lot2-E12-docs | — | 2026-12-18 17:45 | — |
-| E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | En revue (agent neuf) | lot2-E13-diagnostic-tab | — | 2026-12-18 22:55 | Écrite ; relecture en cours. Barre du haut : onglets superposés sous 1 100 px, à corriger |
+| E13 | Ouvrir l'écran Diagnostic depuis l'interface (écrit en T15, jamais relié à un onglet) | Opus | M | E6 | En cours (agent) | lot2-E13-diagnostic-tab | — | 2026-12-18 23:04 | Relecture 1 : 6 importants, 4 mineurs, dont la barre du haut sur deux lignes ; correction en cours |
 
 ## À planifier
 
@@ -675,3 +675,4 @@ Le plus récent en dernier.
 - 2026-12-18 19:20 — Lot 2 interrompu par la limite d'utilisation. Reprise : envoyer les corrections de E5 et E6 (notes du tableau), recevoir celles de E1, E2, E11 et les faire relire, relecture de E7, rapports de E3, E4, E8, E9, E10, E13 ; puis fusions, E12, push, build et installation. Rien n'est poussé ni installé
 - 2026-12-18 22:15 — Lot 2 repris : les 12 agents continuent où ils s'étaient arrêtés ; corrections de E5 et E6 envoyées ; contrat GPU précisé (d1a2cd5)
 - 2026-12-18 22:55 — Lot 2 : E3, E4, E13 écrites, en revue ; E11 corrigée, seconde relecture ; clippy strict passe sous Windows sur `lot1` (9b85d7c)
+- 2026-12-18 23:04 — Lot 2 : E1 (4f8b811) et E11 (24a808c) fusionnées ; premières relectures rendues pour toutes les tâches écrites sauf E8

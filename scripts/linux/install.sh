@@ -70,6 +70,7 @@ lost=
 finish() {
     code=$?
     trap - EXIT
+    trap '' INT TERM HUP
     set +e
     [ "$stage" != replacing ] || each_file undo
     # Once complete the .old files go; after a failure, the .new ones.
@@ -80,7 +81,11 @@ finish() {
     if [ -n "$restart" ] && [ -z "$(running "$collector")" ]; then
         detach=setsid
         command -v setsid >/dev/null || detach=nohup
-        "$detach" "$bin/$collector" >/dev/null 2>&1 </dev/null &
+        (
+            # The collector must not inherit the ignored signals.
+            trap - INT TERM HUP
+            exec "$detach" "$bin/$collector"
+        ) >/dev/null 2>&1 </dev/null &
         pid=$!
         sleep 1
         # Still running, or ended without an error.
@@ -146,6 +151,8 @@ each_file replace || die "a file could not be replaced"
 echo "copied and checked: $bin/$app, $bin/$collector"
 echo "menu entry: $desktop"
 
+# From here a signal waits: the recorded hash and the program in place must agree.
+trap '' INT TERM HUP
 # Last: it changes nothing when it fails. The recorded hash has to follow the program, but
 # whether it starts with the session is the choice of the user.
 if [ -n "$autostart" ]; then

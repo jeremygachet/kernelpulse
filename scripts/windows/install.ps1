@@ -68,6 +68,20 @@ function Write-Entry([string]$Key, [hashtable]$Values) {
     }
 }
 
+function Get-InstalledCollector {
+    Get-InstalledProcess $InstallDir | Where-Object { $_.ProcessName -eq 'kernelpulse-collector' }
+}
+
+# The last step: it changes nothing when it fails. The recorded hash has to follow the program, but
+# whether it starts with the session is the choice of the user.
+function Register-Collector {
+    $argument = '--refresh-autostart'
+    if ($Autostart) { $argument = '--install-autostart' }
+    $result = Invoke-Program $collector $argument
+    if ($result.ExitCode -ne 0) { throw "the automatic start could not be set: $($result.Output)" }
+    Write-Host $result.Output
+}
+
 # Puts everything back as it was before the programs were stopped. Goes on after a failure, and
 # returns what could not be restored.
 function Undo-Installation {
@@ -105,7 +119,8 @@ function Undo-Installation {
     }
 }
 
-# Nothing is written / files waiting beside the old ones / being replaced / complete.
+# Nothing is written / files waiting beside the old ones / being replaced / all in place, but the
+# automatic start / complete.
 $stage = 'checking'
 $restart = $false
 $before = $null
@@ -141,7 +156,7 @@ try {
     $collector = Join-Path $InstallDir $CollectorName
     $interface = Join-Path $InstallDir $InterfaceName
     $shortcutPath = Join-Path $ShortcutDir "$AppName.lnk"
-    $restart = @(Get-InstalledProcess $InstallDir | Where-Object { $_.ProcessName -eq 'kernelpulse-collector' }).Count -gt 0
+    $restart = [bool](Get-InstalledCollector)
     Repair-InstallDir $InstallDir
     if (Test-Path -LiteralPath $collector) {
         $before = 'the previous version'
@@ -198,22 +213,33 @@ try {
         NoRepair = 1
     }
     Write-Host "installed apps: $AppName $version"
-
-    # Last: it changes nothing when it fails. The recorded hash has to follow the program, but
-    # whether it starts with the session is the choice of the user.
-    $argument = '--refresh-autostart'
-    if ($Autostart) { $argument = '--install-autostart' }
-    $result = Invoke-Program $collector $argument
-    if ($result.ExitCode -ne 0) { throw "the automatic start could not be set: $($result.Output)" }
-    Write-Host $result.Output
+    $stage = 'registering'
+    Register-Collector
     $stage = 'complete'
 } catch {
     $problem = "$_"
 } finally {
-    # Also runs after Ctrl+C.
+    # Also runs after Ctrl+C. Another one would end it halfway: until the end it is only a key.
+    $console = $false
+    try {
+        [Console]::TreatControlCAsInput = $true
+        $console = $true
+    } catch {
+        # No keyboard, so no Ctrl+C.
+        $console = $false
+    }
+    if (-not $problem -and $stage -eq 'registering') {
+        # Interrupted when the hash may already be the new one: go on rather than back.
+        try {
+            Register-Collector
+            $stage = 'complete'
+        } catch {
+            $problem = "$_"
+        }
+    }
     if (-not $problem -and $stage -ne 'complete') { $problem = 'interrupted' }
     $lost = @()
-    if ($stage -eq 'replacing') { $lost = @(Undo-Installation) }
+    if ($stage -in 'replacing', 'registering') { $lost = @(Undo-Installation) }
     if ($stage -ne 'checking') {
         # On success the .old files go; after a failure, the .new ones.
         try {
@@ -225,8 +251,14 @@ try {
     }
     if ($restart) {
         try {
-            if (-not (Get-InstalledProcess $InstallDir | Where-Object { $_.ProcessName -eq 'kernelpulse-collector' })) {
-                Start-Process -FilePath $collector -WorkingDirectory $InstallDir
+            if (-not (Get-InstalledCollector)) {
+                $process = Start-Process -FilePath $collector -WorkingDirectory $InstallDir -PassThru
+                # Without the handle, the exit code is lost.
+                [void]$process.Handle
+                # It also ends when another one is faster: fine if that one is ours.
+                if ($process.WaitForExit(2000) -and -not (Get-InstalledCollector)) {
+                    throw "it ended at once with code $($process.ExitCode)"
+                }
                 Write-Host 'collector started again'
             }
         } catch {
@@ -249,6 +281,7 @@ try {
         }
     }
     if ($stopped) { Write-Host $stopped }
+    if ($console) { [Console]::TreatControlCAsInput = $false }
 }
 if ($problem -or $stopped) { exit 1 }
 exit 0
