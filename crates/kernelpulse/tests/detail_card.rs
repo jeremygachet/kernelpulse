@@ -203,6 +203,7 @@ fn measured_values_are_summed_over_the_instances() {
         s.extras.gpu = Some(GpuUsage {
             total_pct: 40.0,
             per_process: Some([(801, 10.0), (802, 5.0), (1, 30.0)].into()),
+            partial: false,
         });
         s.extras.connections = Some([(801, 3), (803, 4), (1, 50)].into());
         s.extras.access = Some(vec![
@@ -414,6 +415,7 @@ fn a_gpu_total_without_per_process_figures_is_not_measured() {
         s.extras.gpu = Some(GpuUsage {
             total_pct: 40.0,
             per_process: None,
+            partial: false,
         });
     });
     let h = open_card(app);
