@@ -154,6 +154,60 @@ fn nothing_overlaps_in_the_smallest_window_with_the_side_panel() {
     }
 }
 
+/// The simple mode in a window of `width`, text at `scale`, in `lang`, the side panel open.
+fn narrow_app(lang: Lang, scale: f32, width: f32, card: bool) -> Harness<'static, App> {
+    let mut app = simple_app();
+    app.settings.write().expect("settings").text_scale = scale;
+    app.settings_draft.text_scale = scale;
+    app.set_language(Some(lang));
+    if card {
+        app.simple.selected = Some("cargo".into());
+    }
+    let mut harness = run(app);
+    harness.set_size(egui::vec2(width, 1400.0));
+    harness.run();
+    harness
+}
+
+#[test]
+fn the_buttons_of_a_row_stay_out_of_the_side_panel() {
+    for (lang, kill, menu, alerts) in [
+        (Lang::En, "Kill cargo", "Actions for cargo", "Alerts"),
+        (Lang::Fr, "Tuer cargo", "Actions pour cargo", "Alertes"),
+    ] {
+        for scale in [1.0, 1.25, 1.5] {
+            for width in [900.0, 1000.0, 1200.0] {
+                for card in [false, true] {
+                    let mut harness = narrow_app(lang, scale, width, card);
+                    let panel = harness
+                        .query_all_by(|n| n.value().is_some_and(|v| v == alerts) || n.label().is_some_and(|l| l == alerts))
+                        .map(|n| n.rect().min.x)
+                        .fold(f32::MAX, f32::min)
+                        // The text of the panel is inset from its edge.
+                        - 8.0;
+                    let button = |harness: &Harness<'static, App>, prefix: &str| {
+                        harness
+                            .query_all_by_role(Role::Button)
+                            .find(|n| starts_with(n, prefix))
+                            .unwrap_or_else(|| panic!("{prefix} on screen"))
+                            .rect()
+                    };
+                    let (kill, menu) = (button(&harness, kill), button(&harness, menu));
+                    let case = format!("{lang:?} x{scale}, {width} px, card {card}");
+                    assert!(
+                        kill.max.x <= panel && menu.max.x <= panel,
+                        "{case}: buttons end at {} / {}, the panel starts at {panel}",
+                        kill.max.x,
+                        menu.max.x
+                    );
+                    click_at(&mut harness, kill.center(), egui::PointerButton::Primary);
+                    assert!(harness.state().pending.is_some(), "{case}: Kill answers");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_badge_without_its_word_still_says_it() {
     let mut harness = run(simple_app());
