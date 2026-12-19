@@ -147,6 +147,8 @@ impl Rig {
             maintenance_log: ctx.maintenance_log.clone(),
             flush: ctx.flush.clone(),
             startup_warnings: ctx.startup_warnings.clone(),
+            settings_fault: ctx.settings_fault.clone(),
+            settings_reader: ctx.settings_reader.clone(),
         };
         let mut collector = Collector::new(ctx, db.clone(), source);
         collector.disable_executable_watch();

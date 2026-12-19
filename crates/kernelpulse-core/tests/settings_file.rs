@@ -2,11 +2,12 @@
 //! left half written, and the retention policy read from it is clamped (CR45, CR52).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use kernelpulse_core::config::{
     MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS, MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N,
     MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS, MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS,
-    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings,
+    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings, SettingsFault, SettingsRead, read_with_retries,
 };
 use kernelpulse_core::retention::{RetentionPolicy, estimate_db_bytes};
 
@@ -326,4 +327,180 @@ fn a_snooze_that_is_not_a_finite_number_is_dropped() {
     }
     .clamped();
     assert_eq!(s.notifications_snoozed_until, None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// A settings file that exists but cannot be trusted is a fault, not the defaults: the retention
+// read from it decides what the collector deletes.
+
+fn fault_of(bytes: &[u8]) -> (SettingsRead, PathBuf, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(&path, bytes).unwrap();
+    (Settings::read_from(&path), path, dir)
+}
+
+#[test]
+fn a_file_that_is_not_json_is_a_fault_that_hides_the_retention() {
+    let (read, path, _dir) = fault_of(b"{ this is not json");
+    assert_eq!(read.settings, Settings::default());
+    let fault = read.fault.expect("the damaged file is reported");
+    assert!(fault.retention_unknown());
+    assert!(!fault.to_string().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), b"{ this is not json");
+}
+
+#[test]
+fn a_file_with_invalid_text_is_a_fault_that_hides_the_retention() {
+    let bytes = b"{\"refresh_ms\": 500, \"language\": \"\xff\xfe\"}";
+    let (read, path, _dir) = fault_of(bytes);
+    assert!(read.fault.is_some_and(|f| f.retention_unknown()));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn an_invalid_retention_is_a_fault_that_hides_the_retention() {
+    let (read, _path, _dir) =
+        fault_of(br#"{"refresh_ms": 500, "retention": {"system": "forever"}}"#);
+    assert_eq!(read.settings.refresh_ms, 500, "the other fields are kept");
+    assert!(read.fault.is_some_and(|f| f.retention_unknown()));
+}
+
+#[test]
+fn another_invalid_field_is_a_fault_that_leaves_the_retention_known() {
+    let (read, _path, _dir) = fault_of(br#"{"refresh_ms": 500, "theme": "Blue"}"#);
+    let fault = read.fault.expect("the invalid field is reported");
+    assert!(!fault.retention_unknown());
+    assert!(fault.to_string().contains("theme"), "{fault}");
+}
+
+#[test]
+fn a_missing_or_valid_file_is_no_fault() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    assert_eq!(Settings::read_from(&path).fault, None);
+    Settings {
+        refresh_ms: 750,
+        ..Settings::default()
+    }
+    .save_to(&path)
+    .unwrap();
+    let read = Settings::read_from(&path);
+    assert_eq!(read.fault, None);
+    assert_eq!(read.settings.refresh_ms, 750);
+}
+
+/// A file another program holds open without sharing (an antivirus at logon) cannot be read:
+/// that is not an absent file.
+#[cfg(windows)]
+#[test]
+fn a_file_locked_by_another_program_is_a_fault() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    Settings::default().save_to(&path).unwrap();
+    let _held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let read = Settings::read_from(&path);
+    assert!(read.fault.is_some_and(|f| f.retention_unknown()));
+}
+
+#[test]
+fn reading_is_tried_again_while_the_retention_is_unknown() {
+    let calls = std::cell::Cell::new(0);
+    let pauses = std::cell::RefCell::new(Vec::new());
+    let read = read_with_retries(
+        &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                SettingsRead {
+                    settings: Settings::default(),
+                    fault: Some(SettingsFault::Unreadable("locked".into())),
+                }
+            } else {
+                SettingsRead::default()
+            }
+        },
+        5,
+        Duration::from_millis(700),
+        &|d| pauses.borrow_mut().push(d),
+    );
+    assert_eq!(read.fault, None);
+    assert_eq!(calls.get(), 3);
+    assert_eq!(*pauses.borrow(), vec![Duration::from_millis(700); 2]);
+}
+
+#[test]
+fn reading_gives_up_after_the_attempts_and_says_why() {
+    let calls = std::cell::Cell::new(0);
+    let read = read_with_retries(
+        &|| {
+            calls.set(calls.get() + 1);
+            SettingsRead {
+                settings: Settings::default(),
+                fault: Some(SettingsFault::Damaged("bad".into())),
+            }
+        },
+        4,
+        Duration::ZERO,
+        &|_| {},
+    );
+    assert_eq!(calls.get(), 4);
+    assert!(read.fault.is_some_and(|f| f.retention_unknown()));
+}
+
+#[test]
+fn a_fault_that_leaves_the_retention_known_is_not_tried_again() {
+    let calls = std::cell::Cell::new(0);
+    let read = read_with_retries(
+        &|| {
+            calls.set(calls.get() + 1);
+            SettingsRead {
+                settings: Settings::default(),
+                fault: Some(SettingsFault::Fields(vec!["theme".into()])),
+            }
+        },
+        4,
+        Duration::ZERO,
+        &|_| {},
+    );
+    assert_eq!(calls.get(), 1);
+    assert!(read.fault.is_some());
+}
+
+#[test]
+fn saving_over_a_damaged_file_keeps_it_as_bad() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    let damaged = br#"{"refresh_ms": 500, "retention": {"system": "forever"}}"#;
+    std::fs::write(&path, damaged).unwrap();
+    Settings::default().save_to(&path).unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("settings.json.bad")).unwrap(),
+        damaged
+    );
+    assert_eq!(Settings::read_from(&path).fault, None);
+}
+
+#[test]
+fn saving_is_refused_when_the_damaged_file_cannot_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    std::fs::write(&path, b"{ this is not json").unwrap();
+    // A folder where the copy must go: it cannot be written.
+    std::fs::create_dir(dir.path().join("settings.json.bad")).unwrap();
+    assert!(Settings::default().save_to(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{ this is not json");
+}
+
+#[test]
+fn saving_over_a_good_file_leaves_no_bad_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    Settings::default().save_to(&path).unwrap();
+    Settings::default().save_to(&path).unwrap();
+    assert!(!dir.path().join("settings.json.bad").exists());
 }
