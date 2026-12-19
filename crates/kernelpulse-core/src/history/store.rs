@@ -105,6 +105,63 @@ impl IncidentData {
             gap_secs,
         )
     }
+
+    /// The incidents and their alerts, newest first, `max_shown` of them at most. Meant to be
+    /// built once per reading, off the interface thread: a frame only draws the result.
+    /// Information alerts are left out unless `show_info`.
+    pub fn list(&self, show_info: bool, gap_secs: f64, max_shown: usize) -> IncidentList {
+        use crate::analyzer::Severity;
+        use crate::insights::incidents::severity_of;
+        let kept: Vec<StoredAnomaly> = self
+            .anomalies
+            .iter()
+            .filter(|a| show_info || severity_of(&a.severity) != Severity::Info)
+            .cloned()
+            .collect();
+        let parents = |name: &str| self.parents.get(name).cloned();
+        let incidents = crate::insights::incidents::group(&kept, &parents, gap_secs);
+        IncidentList {
+            alerts: kept.len(),
+            total: incidents.len(),
+            shown: incidents
+                .into_iter()
+                .rev()
+                .take(max_shown)
+                .map(|incident| {
+                    let alerts = kept
+                        .iter()
+                        .filter(|a| {
+                            a.ts >= incident.from
+                                && a.ts <= incident.to
+                                && incident.programs.contains(&a.name)
+                        })
+                        .cloned()
+                        .collect();
+                    ListedIncident { incident, alerts }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// An incident with the alerts it groups, ready to be drawn.
+#[derive(Debug, Clone)]
+pub struct ListedIncident {
+    pub incident: crate::insights::Incident,
+    /// Newest first. The alerts of programs the incident does not list (it lists ten at most)
+    /// are not here: compare with `incident.alerts`.
+    pub alerts: Vec<StoredAnomaly>,
+}
+
+/// The incidents of a period as the view draws them (see [`IncidentData::list`]).
+#[derive(Debug, Clone, Default)]
+pub struct IncidentList {
+    /// Alerts grouped (after the choice about information alerts).
+    pub alerts: usize,
+    /// Incidents found, shown or not.
+    pub total: usize,
+    /// The newest incidents first, at most the cap given to `list`.
+    pub shown: Vec<ListedIncident>,
 }
 
 /// Past anomalies of one program and kind, counted (see [`Store::recent_anomalies_grouped`]).

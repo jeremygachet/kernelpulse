@@ -1,6 +1,7 @@
 //! "By incident" view of the Problems tab: the alerts of the last day grouped into incidents
 //! (local statistics, see `kernelpulse_core::insights::incidents`). The history is read and
-//! grouped on a worker thread, never in a frame; the list is redrawn from what it returned.
+//! grouped on a worker thread, never in a frame: it returns the two lists the chip of the tab
+//! switches between, and a frame only draws the one that is chosen.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -12,7 +13,7 @@ use super::local_time::format_local;
 use super::theme::{self, Level};
 use crate::tr;
 use kernelpulse_core::analyzer::Severity;
-use kernelpulse_core::history::store::{IncidentData, Store, StoredAnomaly};
+use kernelpulse_core::history::store::{IncidentList, Store, StoredAnomaly};
 use kernelpulse_core::insights::Incident;
 use kernelpulse_core::insights::incidents::{DEFAULT_GAP_SECS, kind_of, severity_of};
 use kernelpulse_core::model::now_ts;
@@ -26,13 +27,19 @@ const MAX_SHOWN: usize = 200;
 /// What was read is read again after this long while the view is open.
 const REFRESH: Duration = Duration::from_secs(30);
 
-type Answer = Result<IncidentData, String>;
+/// What a reading gives: the incidents with and without the information alerts.
+struct Lists {
+    with_info: IncidentList,
+    without_info: IncidentList,
+}
+
+type Answer = Result<Lists, String>;
 
 /// State of the "By incident" view: the choice, and the last reading of the history.
 #[derive(Default)]
 pub struct IncidentsUi {
     by_incident: bool,
-    read: Option<(Instant, IncidentData)>,
+    read: Option<(Instant, Lists)>,
     error: Option<String>,
     pending: Option<Receiver<Answer>>,
 }
@@ -71,9 +78,13 @@ impl IncidentsUi {
 fn read(db_path: &Path) -> Answer {
     let now = now_ts();
     let store = Store::open_read_only(db_path).map_err(|e| format!("{e:#}"))?;
-    store
+    let data = store
         .incident_data((now - PERIOD_SECS, now), MAX_ALERTS)
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(Lists {
+        with_info: data.list(true, DEFAULT_GAP_SECS, MAX_SHOWN),
+        without_info: data.list(false, DEFAULT_GAP_SECS, MAX_SHOWN),
+    })
 }
 
 /// The choice between the two groupings, drawn above the list. Returns whether the incidents are
@@ -151,15 +162,6 @@ fn header_text(i: &Incident) -> String {
     text
 }
 
-/// The alerts an incident groups, newest first. The ones of programs the incident does not list
-/// (it lists ten at most) are not found: the caller says how many are missing.
-fn alerts_of<'a>(data: &'a IncidentData, i: &Incident) -> Vec<&'a StoredAnomaly> {
-    data.anomalies
-        .iter()
-        .filter(|a| a.ts >= i.from && a.ts <= i.to && i.programs.contains(&a.name))
-        .collect()
-}
-
 /// Draws the incidents of the last day. `show_info` is the choice of the "info alerts" chip of
 /// the tab: information alerts are left out of the grouping unless it is on.
 pub fn show_incidents(ui: &mut egui::Ui, state: &mut IncidentsUi, db_path: &Path, show_info: bool) {
@@ -174,38 +176,32 @@ pub fn show_incidents(ui: &mut egui::Ui, state: &mut IncidentsUi, db_path: &Path
         ui.label(text);
         return;
     };
-    let kept = IncidentData {
-        anomalies: data
-            .anomalies
-            .iter()
-            .filter(|a| show_info || severity_of(&a.severity) != Severity::Info)
-            .cloned()
-            .collect(),
-        parents: data.parents.clone(),
+    let list = if show_info {
+        &data.with_info
+    } else {
+        &data.without_info
     };
-    let incidents = kept.incidents(DEFAULT_GAP_SECS);
-    if incidents.is_empty() {
+    if list.total == 0 {
         ui.label(tr!("insights.incidents.none"));
         return;
     }
-    ui.label(RichText::new(counter_text(kept.anomalies.len(), incidents.len())).strong());
+    ui.label(RichText::new(counter_text(list.alerts, list.total)).strong());
     ui.label(RichText::new(tr!("insights.incidents.period")).weak());
-    if incidents.len() > MAX_SHOWN {
+    if list.total > MAX_SHOWN {
         ui.label(tr!("insights.incidents.truncated", n = MAX_SHOWN));
     }
     let t = theme::current(ui.ctx());
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // Newest first: the grouping gives the oldest first.
-            for (n, i) in incidents.iter().rev().take(MAX_SHOWN).enumerate() {
-                let alerts = alerts_of(&kept, i);
+            for (n, listed) in list.shown.iter().enumerate() {
+                let (i, alerts) = (&listed.incident, &listed.alerts);
                 let header =
                     RichText::new(header_text(i)).color(level_of(i.max_severity).color(&t));
                 egui::CollapsingHeader::new(header)
                     .id_salt(("incident", n, i.from.to_bits()))
                     .show(ui, |ui| {
-                        for a in &alerts {
+                        for a in alerts {
                             ui.label(alert_line(a));
                         }
                         let missing = i.alerts.saturating_sub(alerts.len());
