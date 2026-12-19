@@ -485,7 +485,6 @@ impl App {
         self.action_runner = runner;
     }
 
-    /// Replaces where the identity of the programs comes from (tests script it).
     /// Where the settings are written: the settings file in the application, nowhere in tests
     /// unless they give their own.
     pub fn set_settings_writer(
@@ -495,6 +494,7 @@ impl App {
         self.settings_saver = settings_save::SettingsSaver::new(Arc::new(write));
     }
 
+    /// Replaces where the identity of the programs comes from (tests script it).
     pub fn set_identity_provider(&mut self, provider: Box<dyn simple::IdentityProvider>) {
         self.identity_provider = Arc::from(provider);
         self.simple
