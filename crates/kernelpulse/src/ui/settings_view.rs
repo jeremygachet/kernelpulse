@@ -230,7 +230,9 @@ fn slider<N: egui::emath::Numeric>(
 
 /// Adds a number control and writes its value back only when the user changed it. When a
 /// field loses the focus, egui reads its rounded text again and clamps it to the range: going
-/// through the page with Tab must not change a value of the file.
+/// through the page with Tab must not change a value of the file. A frame that edits the text
+/// as well (the last key and the Enter that ends the edit, in one slow frame) is a real
+/// change.
 pub(super) fn number<N: egui::emath::Numeric>(
     ui: &mut egui::Ui,
     value: &mut N,
@@ -238,10 +240,21 @@ pub(super) fn number<N: egui::emath::Numeric>(
 ) -> egui::Response {
     let mut shown = *value;
     let r = add(ui, &mut shown);
-    if shown != *value && !r.lost_focus() {
+    if shown != *value && (!r.lost_focus() || ui.input(|i| i.events.iter().any(edits_text))) {
         *value = shown;
     }
     r
+}
+
+/// Whether the event types, pastes, cuts or deletes text.
+fn edits_text(event: &egui::Event) -> bool {
+    match event {
+        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut => true,
+        egui::Event::Key { key, pressed, .. } => {
+            *pressed && matches!(key, egui::Key::Backspace | egui::Key::Delete)
+        }
+        _ => false,
+    }
 }
 
 /// A grid of [`row`]s.
