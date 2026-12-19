@@ -77,6 +77,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("help_table.column.cpu.title", "Colonne CPU"),
     (
+        "help_table.column.gpu.body",
+        "La part du processeur graphique (GPU) que le processus utilise à l'instant, pour son moteur le plus occupé. 100 % signifie que ce moteur est pleinement utilisé.\n\nUn tiret signifie que l'ordinateur ne fournit aucune mesure du GPU, ce qui n'est pas la même chose que 0 %. Pour un programme à plusieurs instances, la valeur est leur somme.",
+    ),
+    ("help_table.column.gpu.title", "Colonne GPU"),
+    (
         "help_table.column.mem.body",
         "La mémoire (RAM) que le processus occupe à l'instant : sa taille résidente.\n\nElle diffère de la taille virtuelle du panneau de détail, qui compte de l'espace d'adressage qui ne sera peut-être jamais utilisé.",
     ),

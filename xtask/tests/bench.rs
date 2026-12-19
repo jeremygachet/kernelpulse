@@ -4,6 +4,7 @@
 #[path = "../src/bench.rs"]
 mod bench;
 
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use bench::{
     BenchReport, BenchSample, Target, bench_profile_settings_json, budget_for, check_budget,
     elapsed_secs, executable_from_cargo_messages, exited_early, is_display_server,

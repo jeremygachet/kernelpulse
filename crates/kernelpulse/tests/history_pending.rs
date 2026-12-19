@@ -520,8 +520,10 @@ fn replaced_collector_helper_process() {
 }
 
 /// Kills the helper process when the test ends, whatever happens.
+#[cfg(target_os = "linux")]
 struct KillOnDrop(std::process::Child);
 
+#[cfg(target_os = "linux")]
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -529,6 +531,7 @@ impl Drop for KillOnDrop {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn wait_for_file(path: &Path, limit: Duration) -> bool {
     let start = std::time::Instant::now();
     while start.elapsed() < limit {
