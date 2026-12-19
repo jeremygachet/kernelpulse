@@ -1156,45 +1156,58 @@ fn painted_texts(harness: &Harness<'static, App>) -> Vec<(String, bool)> {
 
 #[test]
 fn a_high_value_is_never_cut_short() {
+    // The wide window shows every column; the narrower ones keep the card open beside the list,
+    // where the value-only columns of the disk and the memory are the tightest.
+    let widths = [2600.0, 1000.0, 1100.0, 1200.0, 1300.0, 1400.0, 1500.0];
     for scale in [1.0, 1.25, 1.5] {
-        for (lang, disk, memory) in [(Lang::En, "123.4", "3.8"), (Lang::Fr, "123,4", "3,8")] {
-            let app = simple_app();
-            {
-                let mut settings = app.settings.write().expect("settings");
-                settings.text_scale = scale;
-                settings.language = Some(lang);
-            }
-            let mut app = app;
-            app.settings_draft.text_scale = scale;
-            app.set_language(Some(lang));
-            {
-                let mut shared = app.collector.shared.lock().expect("shared");
-                for p in &mut shared.snapshot.processes {
-                    if p.name == "cargo" {
-                        p.read_bps = 123.4 * 1_048_576.0;
-                        p.write_bps = 0.0;
-                        p.mem = 3 * 1_073_741_824 + 900_000_000;
+        for (lang, disk, memory) in [(Lang::En, "123.4", "20.4"), (Lang::Fr, "123,4", "20,4")] {
+            for width in widths {
+                let app = simple_app();
+                {
+                    let mut settings = app.settings.write().expect("settings");
+                    settings.text_scale = scale;
+                    settings.language = Some(lang);
+                }
+                let mut app = app;
+                app.settings_draft.text_scale = scale;
+                app.set_language(Some(lang));
+                {
+                    let mut shared = app.collector.shared.lock().expect("shared");
+                    // 1,020.4 MiB is the longest memory figure, and 10 % of a small machine.
+                    shared.snapshot.system.mem_total = 4 * 1_073_741_824;
+                    for p in &mut shared.snapshot.processes {
+                        if p.name == "cargo" {
+                            p.read_bps = 123.4 * 1_048_576.0;
+                            p.write_bps = 0.0;
+                            p.mem = 1_070_000_000;
+                        }
                     }
                 }
-            }
-            app.simple.sort = ListSort {
-                column: ListColumn::Disk,
-                desc: true,
-            };
-            let mut harness = run(app);
-            harness.set_size(egui::vec2(2600.0, 1000.0));
-            harness.run();
-            let shown = painted_texts(&harness);
-            for value in [disk, memory] {
-                let cut: Vec<_> = shown
-                    .iter()
-                    .filter(|(text, elided)| *elided && text.contains(value))
-                    .collect();
-                assert!(cut.is_empty(), "{value} cut at {scale}, {lang:?}: {cut:?}");
-                assert!(
-                    shown.iter().any(|(text, _)| text.contains(value)),
-                    "{value} is painted at {scale}, {lang:?}"
-                );
+                app.simple.sort = ListSort {
+                    column: ListColumn::Disk,
+                    desc: true,
+                };
+                app.simple.selected = Some("cargo".into());
+                let mut harness = run(app);
+                harness.set_size(egui::vec2(width, 1000.0));
+                harness.run();
+                let shown = painted_texts(&harness);
+                for value in [disk, memory] {
+                    let cut: Vec<_> = shown
+                        .iter()
+                        .filter(|(text, elided)| *elided && text.contains(value))
+                        .collect();
+                    assert!(
+                        cut.is_empty(),
+                        "{value} cut at {scale}, {lang:?}, {width} px: {cut:?}"
+                    );
+                    if width == 2600.0 {
+                        assert!(
+                            shown.iter().any(|(text, _)| text.contains(value)),
+                            "{value} is painted at {scale}, {lang:?}"
+                        );
+                    }
+                }
             }
         }
     }
