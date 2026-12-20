@@ -316,15 +316,15 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 
 | Statut | Nombre |
 |---|---|
-| Backlog | 1 |
+| Backlog | 0 |
 | Prêt | 0 |
-| En cours (agent) | 2 |
+| En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 9 |
+| Fusionné | 17 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 9 / 12**
+**Fusionné : 17 / 17** (P0 à P12 et correctifs Q1 à Q4)
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
@@ -337,9 +337,14 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 | P6 | Tâches suspendables : machine à états, énergie, collecteur | Sonnet high | L | P0 | Fusionné | lot3-P6-jobs-core | 70c18c1..a1ccc94 | 2026-12-19 | Relecture high 1 : approuvée (3 mineurs) |
 | P7 | Tâches : écrans, analyses IA différées | Sonnet medium | M | P0 | Fusionné | lot3-P7-jobs-ui | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (3 mineurs, dont envoi différé à corriger) |
 | P8 | Modèle et effort par type d'analyse | Sonnet medium | M | P0 | Fusionné | lot3-P8-model-effort | 70c18c1..a1ccc94 | 2026-12-19 | Relecture 1 : approuvée (1 mineur) |
-| P9 | Documentation transverse, revue d'ensemble | Sonnet low | M | P1 à P8 | Backlog | — | — | 2026-12-19 | — |
-| P10 | Intégration : habituel, incidents et énergie reliés aux dossiers IA, à l'hôte de tâches et aux analyses différées | Sonnet high | M | P1 à P8 | En cours (agent) | lot3-P10-integration | a1ccc94.. | 2026-12-19 | Relecture high |
-| P11 | Correctifs mineurs des relectures de P1 à P8 | Sonnet medium | M | P1 à P8 | En cours (agent) | lot3-P11-minor-fixes | a1ccc94.. | 2026-12-19 | — |
+| P9 | Documentation transverse, revue d'ensemble | Sonnet low | M | P1 à P8 | Fusionné | — | — | 2026-12-20 | — |
+| P10 | Intégration : habituel, incidents et énergie reliés aux dossiers IA, à l'hôte de tâches et aux analyses différées | Sonnet high | M | P1 à P8 | Fusionné | lot3-P10-integration | a1ccc94.. | 2026-12-20 | Relecture high |
+| P11 | Correctifs mineurs des relectures de P1 à P8 | Sonnet medium | M | P1 à P8 | Fusionné | lot3-P11-minor-fixes | a1ccc94.. | 2026-12-20 | — |
+| P12 | Réglages : interrupteurs de l'analyse locale (habituel, tri) dans les Réglages | Sonnet medium | S | P1 | Fusionné | lot3-P12-settings | — | 2026-12-20 | Fusion aa36d1b |
+| Q1 | Dossiers : masquage des données personnelles, vérité des mesures absentes, modèle par fournisseur | Sonnet high | L | revue d'ensemble | Fusionné | lot3-Q1-dossier-privacy | aa36d1b.. | 2026-12-20 | Relecture high : approuvée (5 mineurs repris par Q4) |
+| Q2 | Analyses différées : consentement, fichier abîmé, deux interfaces, coût par image | Sonnet high | L | revue d'ensemble | Fusionné | lot3-Q2-schedule-safety | aa36d1b.. | 2026-12-20 | Relecture high : approuvée (3 mineurs repris par Q4) |
+| Q3 | Mémoire du calcul local, alertes abaissées visibles, noms accessibles, documentation exacte | Sonnet high | L | revue d'ensemble | Fusionné | lot3-Q3-insights-ui | aa36d1b.. | 2026-12-20 | Relecture medium : approuvée |
+| Q4 | Finitions : dossier machine masqué, comptes d'autres utilisateurs, doublons, légendes, messages catalogués ; vérification complète | Sonnet high | M | Q1 à Q3 | Fusionné | lot3-Q4-final-fixes | 5457656..7e15620 | 2026-12-20 | Vérification complète : seuls échecs connus + 2 tests sensibles à la charge (relancés seuls : passent) |
 
 ## À planifier
 
@@ -724,3 +729,4 @@ Le plus récent en dernier.
 - 2026-12-19 — P1 à P8 : Prêt → En cours (agent) (lancées en parallèle, Sonnet, effort par tâche). À prévoir après leur fusion : tâche P10 d'intégration (valeurs habituelles et incidents dans les dossiers IA, BaselineRefresh dans l'hôte de tâches, énergie dans les analyses différées)
 - 2026-12-19 — P1 à P8 : En cours → Fusionné dans lot1 (a1ccc94 ; conflits de P2, P4, P5 résolus en gardant les deux côtés ; clippy strict propre ; un test du mode simple à mettre à jour). Reste : P10 (intégration) et correctifs mineurs, puis P9 (documentation)
 - 2026-12-19 — P10 (intégration) et P11 (correctifs mineurs) ajoutées et lancées (Sonnet) ; P9 (documentation) après leur fusion
+- 2026-12-20 — Lot 3 : P9 à P12 fusionnées ; trois relectures d'ensemble (vie privée, ressources, produit) ont demandé des changements → Q1 à Q3 puis Q4 (finitions et vérification complète) fusionnées dans lot1 (7e15620). Rien de poussé ni installé.
