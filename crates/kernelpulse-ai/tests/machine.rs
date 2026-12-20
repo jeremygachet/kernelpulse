@@ -576,11 +576,12 @@ fn incidents_not_computed_and_none_found_are_told_apart() {
     quiet.alert_groups.clear();
     quiet.alert_group_total = 0;
     quiet.alerts = 0;
-    let mut i = input(&sys, Some(&quiet));
     // Not computed: the stored alerts stand in, and the dossier says it did not group them.
-    let text = context_machine::build(&i);
+    let busy = facts();
+    let text = context_machine::build(&input(&sys, Some(&busy)));
     assert!(text.contains("Incidents: not computed"), "{text}");
-    assert!(!text.contains("none found"), "{text}");
+    assert!(!text.contains("Incidents: none found"), "{text}");
+    let mut i = input(&sys, Some(&quiet));
     // Computed, nothing found: said as such, never as "not computed".
     i.incidents = Some(Vec::new());
     let text = context_machine::build(&i);
@@ -606,7 +607,8 @@ fn with_the_local_analysis_off_the_dossier_says_so_and_never_says_zero() {
     ] {
         assert!(text.contains(what), "{what}\n{text}");
     }
-    assert!(!text.contains("none found"), "{text}");
+    assert!(!text.contains("Incidents: none found"), "{text}");
+    assert!(!text.contains("usual range: none found"), "{text}");
     assert!(!text.contains("No alert was lowered"), "{text}");
     // The alerts the history stored are still given, by program and kind.
     assert!(text.contains("15 alerts in 2 groups"), "{text}");
@@ -670,10 +672,11 @@ fn the_programs_most_above_their_usual_range_come_first_and_never_more_than_five
     for out in ["calm.exe", "young.exe", "unknown.exe"] {
         assert!(!names.contains(&out), "{out} in {names:?}");
     }
-    assert!(found.iter().all(|(_, d)| matches!(
-        d,
-        Deviation::Above { .. } | Deviation::FarAbove { .. }
-    )));
+    assert!(
+        found
+            .iter()
+            .all(|(_, d)| matches!(d, Deviation::Above { .. } | Deviation::FarAbove { .. }))
+    );
 }
 
 #[test]

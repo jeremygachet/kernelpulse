@@ -9,12 +9,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kernelpulse::ui::App;
+use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::Store;
+use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::insights::{BaselineSet, UsualRange};
 use kernelpulse_core::model::now_ts;
+use kernelpulse_core::retention::{Preset, RetentionPolicy};
 
 const MIB: u64 = 1 << 20;
 const DAY: f64 = 86_400.0;
@@ -42,27 +44,38 @@ fn usual(minutes: u32, cpu_p95: f32, mem_p95_mib: u64) -> UsualRange {
     }
 }
 
-/// One minute row of `name` a day for five days ending today, the memory growing 100 MiB a day.
+/// One sample of `name` a day for five days ending today, the memory growing 100 MiB a day,
+/// rolled up into minute rows.
 fn grow(db: &Path, name: &str) {
-    let conn = rusqlite::Connection::open(db).unwrap();
+    let mut store = Store::open(db).unwrap();
     let today = (now_ts() / DAY).floor() * DAY;
-    for k in 0..5_i64 {
-        conn.execute(
-            "INSERT INTO process_minute (ts, name, n, avg_cpu, max_cpu, avg_mem, max_mem, \
-             avg_read_bps, max_read_bps, avg_write_bps, max_write_bps, instances) \
-             VALUES (?1, ?2, 2, 1.0, 1.0, ?3, ?3, 0, 0, 0, 0, 1)",
-            rusqlite::params![
-                (today - (4 - k) as f64 * DAY) as i64 + 3_600,
-                name,
-                ((500 + 100 * k) as u64 * MIB) as f64
-            ],
+    for k in 0..5_u64 {
+        let row = ProcessRow {
+            pid: 10,
+            name: name.into(),
+            cpu: 1.0,
+            mem: (500 + 100 * k) * MIB,
+            read_bps: 0.0,
+            write_bps: 0.0,
+        };
+        let ts = today - (4 - k) as f64 * DAY + 3_600.0;
+        store.record_process_rows(ts, &[row]).unwrap();
+    }
+    store
+        .maintenance(
+            now_ts() + 3.0 * 3_600.0,
+            &RetentionPolicy::preset(Preset::Light),
         )
         .unwrap();
-    }
 }
 
 fn alert(name: &str) -> Anomaly {
-    anomaly(name, AnomalyKind::MemoryLeak, Severity::Warning, FROM + 100.0)
+    anomaly(
+        name,
+        AnomalyKind::MemoryLeak,
+        Severity::Warning,
+        FROM + 100.0,
+    )
 }
 
 fn anomaly(name: &str, kind: AnomalyKind, severity: Severity, since: f64) -> Anomaly {
@@ -84,6 +97,7 @@ fn dossier(db: &Path, subject: AiSubject, enabled: bool, set: Option<BaselineSet
     if let Some(set) = set {
         app.collector.baseline.set(Arc::new(set));
     }
+    app.tab = Tab::Ai;
     app.ai.open(subject);
     let mut h = common::harness(app);
     for _ in 0..40 {
@@ -179,12 +193,37 @@ fn the_machine_dossier_carries_incidents_deviations_and_what_the_triage_lowered(
     let mut store = Store::open(&db).unwrap();
     store
         .record_anomalies(&[
-            anomaly("worker", AnomalyKind::MemoryLeak, Severity::Info, FROM + 100.0),
-            anomaly("worker", AnomalyKind::SustainedCpu, Severity::Info, FROM + 200.0),
-            anomaly("worker", AnomalyKind::MemoryLeak, Severity::Warning, FROM + 250.0),
-            anomaly("svc", AnomalyKind::CrashLoop, Severity::Critical, FROM + 3_000.0),
+            anomaly(
+                "worker",
+                AnomalyKind::MemoryLeak,
+                Severity::Info,
+                FROM + 100.0,
+            ),
+            anomaly(
+                "worker",
+                AnomalyKind::SustainedCpu,
+                Severity::Info,
+                FROM + 200.0,
+            ),
+            anomaly(
+                "worker",
+                AnomalyKind::MemoryLeak,
+                Severity::Warning,
+                FROM + 250.0,
+            ),
+            anomaly(
+                "svc",
+                AnomalyKind::CrashLoop,
+                Severity::Critical,
+                FROM + 3_000.0,
+            ),
             // A critical alert is never lowered, and a leak outside the period is not counted.
-            anomaly("late", AnomalyKind::MemoryLeak, Severity::Info, FROM + 90_000.0),
+            anomaly(
+                "late",
+                AnomalyKind::MemoryLeak,
+                Severity::Info,
+                FROM + 90_000.0,
+            ),
         ])
         .unwrap();
     drop(store);
@@ -228,7 +267,9 @@ fn the_machine_dossier_with_the_analysis_off_says_it_is_off() {
         "{text}"
     );
     assert!(
-        text.contains("Alerts lowered by the triage: not computed (the local analysis is switched off)"),
+        text.contains(
+            "Alerts lowered by the triage: not computed (the local analysis is switched off)"
+        ),
         "{text}"
     );
     assert!(
@@ -251,5 +292,50 @@ fn without_any_history_the_machine_dossier_computes_nothing() {
     assert!(
         text.contains("Alerts lowered by the triage: not computed"),
         "{text}"
+    );
+}
+
+/// Cost of the local analysis a machine dossier adds, on the largest period it reads: 5 000
+/// alerts of 288 programs. Not a check: `cargo test -p kernelpulse --test ai_local_analysis
+/// --release -- --ignored --nocapture measure` prints what the report quotes.
+#[test]
+#[ignore = "measurement"]
+fn measure_the_cost_of_the_incidents_of_a_dossier() {
+    use kernelpulse_core::insights::incidents::DEFAULT_GAP_SECS;
+    use std::time::Instant;
+    let (_dir, db) = empty_history();
+    let mut store = Store::open(&db).unwrap();
+    let kinds = [
+        AnomalyKind::MemoryLeak,
+        AnomalyKind::SustainedCpu,
+        AnomalyKind::CrashLoop,
+    ];
+    let alerts: Vec<Anomaly> = (0..5_000_u32)
+        .map(|n| {
+            anomaly(
+                &format!("program-{:03}.exe", (n * 7) % 288),
+                kinds[(n % 3) as usize],
+                if n % 5 == 0 {
+                    Severity::Info
+                } else {
+                    Severity::Warning
+                },
+                FROM + f64::from(n) * 17.0,
+            )
+        })
+        .collect();
+    store.record_anomalies(&alerts).unwrap();
+    drop(store);
+    let started = Instant::now();
+    let store = Store::open_read_only(&db).unwrap();
+    let data = store.incident_data((FROM, FROM + 86_400.0), 5_000).unwrap();
+    let read = started.elapsed();
+    let grouped = Instant::now();
+    let incidents = data.incidents(DEFAULT_GAP_SECS);
+    let lowered = data.lowered_count();
+    println!(
+        "5 000 alerts: read {read:?}, grouping {:?} ({} incidents, {lowered} lowered)",
+        grouped.elapsed(),
+        incidents.len()
     );
 }

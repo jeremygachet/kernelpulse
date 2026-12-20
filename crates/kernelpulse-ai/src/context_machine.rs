@@ -7,15 +7,16 @@
 //! figure the local analysis did not compute is said not to be computed, never left out as if it
 //! were zero. Dates are local, each with the offset it had then.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use jiff::tz::TimeZone;
 use kernelpulse_core::analyzer::{AnomalyKind, Severity};
 use kernelpulse_core::history::store::GroupedAnomaly;
 use kernelpulse_core::history::summary::{PeriodFacts, ProgramUse};
-use kernelpulse_core::insights::{Deviation, Incident, Trend};
+use kernelpulse_core::insights::{BaselineSet, Deviation, Incident, Trend, compare};
 use kernelpulse_core::lang::Lang;
-use kernelpulse_core::model::{SystemStats, fmt_bytes, fmt_duration};
+use kernelpulse_core::model::{ProcInfo, SystemStats, fmt_bytes, fmt_duration};
 
 use crate::context::{BLOCK_CLOSE, BLOCK_OPEN, sanitize, stored_kind_en, write_system};
 
@@ -50,15 +51,19 @@ pub struct MachineInput<'a> {
     pub zone: TimeZone,
     /// What the history says of the period; `None` when it could not be read.
     pub facts: Option<&'a PeriodFacts>,
-    /// The incidents of the period. Empty while the grouping is not computed: the dossier then
-    /// lists the stored alerts by program and kind.
-    pub incidents: Vec<Incident>,
+    /// The incidents of the period; `None` when the grouping is not computed (the dossier then
+    /// lists the stored alerts by program and kind), `Some` of an empty list when it was and
+    /// found none.
+    pub incidents: Option<Vec<Incident>>,
     /// Programs against their usual range, in any order; only those above it are listed.
     pub deviations: Vec<(String, Deviation)>,
     /// Memory trends, in any order.
     pub trends: Vec<(String, Trend)>,
     /// Alerts the triage lowered from Warning to Info in the period; `None` when not computed.
     pub lowered_alerts: Option<usize>,
+    /// The local analysis is switched off: what it gives is said not to be computed because of
+    /// that, and an empty list is never read as "none found".
+    pub analysis_off: bool,
 }
 
 impl<'a> MachineInput<'a> {
@@ -70,10 +75,11 @@ impl<'a> MachineInput<'a> {
             system,
             zone: TimeZone::UTC,
             facts: None,
-            incidents: Vec::new(),
+            incidents: None,
             deviations: Vec::new(),
             trends: Vec::new(),
             lowered_alerts: None,
+            analysis_off: false,
         }
     }
 }
@@ -271,10 +277,47 @@ fn write_consumers(o: &mut String, facts: &PeriodFacts) {
 
 fn write_alerts(o: &mut String, i: &MachineInput) {
     let _ = writeln!(o, "## Alerts and incidents");
-    if i.incidents.is_empty() {
-        write_alert_groups(o, i);
+    match &i.incidents {
+        None => write_alert_groups(o, i),
+        Some(found) if found.is_empty() => {
+            let _ = writeln!(
+                o,
+                "- Incidents: none found, no alert is recorded in this period."
+            );
+        }
+        Some(found) => {
+            write_found_incidents(o, found, &i.zone);
+        }
+    }
+    match i.lowered_alerts {
+        None => {
+            let _ = writeln!(o, "- Alerts lowered by the triage: {}.\n", not_computed(i));
+        }
+        Some(0) => {
+            let _ = writeln!(o, "- No alert was lowered by the triage.\n");
+        }
+        Some(n) => {
+            let _ = writeln!(
+                o,
+                "- {} lowered from Warning to Info by the triage, because they stay in the usual range of their program.\n",
+                plural(n, "alert was", "alerts were")
+            );
+        }
+    }
+}
+
+/// "not computed", with the reason when it is that the local analysis is switched off.
+fn not_computed(i: &MachineInput) -> &'static str {
+    if i.analysis_off {
+        "not computed (the local analysis is switched off)"
     } else {
-        let mut incidents: Vec<&Incident> = i.incidents.iter().collect();
+        "not computed"
+    }
+}
+
+fn write_found_incidents(o: &mut String, found: &[Incident], zone: &TimeZone) {
+    {
+        let mut incidents: Vec<&Incident> = found.iter().collect();
         incidents.sort_by(|a, b| {
             b.max_severity
                 .cmp(&a.max_severity)
@@ -298,22 +341,7 @@ fn write_alerts(o: &mut String, i: &MachineInput) {
             );
         }
         for inc in incidents {
-            write_incident(o, inc, &i.zone);
-        }
-    }
-    match i.lowered_alerts {
-        None => {
-            let _ = writeln!(o, "- Alerts lowered by the triage: not computed.\n");
-        }
-        Some(0) => {
-            let _ = writeln!(o, "- No alert was lowered by the triage.\n");
-        }
-        Some(n) => {
-            let _ = writeln!(
-                o,
-                "- {} lowered from Warning to Info by the triage, because they stay in the usual range of their program.\n",
-                plural(n, "alert was", "alerts were")
-            );
+            write_incident(o, inc, zone);
         }
     }
 }
@@ -360,17 +388,22 @@ fn write_alert_groups(o: &mut String, i: &MachineInput) {
     let Some(facts) = i.facts else {
         let _ = writeln!(
             o,
-            "- Incidents: not computed, and the history is not available."
+            "- Incidents: {}, and the history is not available.",
+            not_computed(i)
         );
         return;
     };
     if facts.alert_groups.is_empty() {
+        if i.analysis_off {
+            let _ = writeln!(o, "- Incidents: {}.", not_computed(i));
+        }
         let _ = writeln!(o, "- No alert recorded in this period.");
         return;
     }
     let _ = writeln!(
         o,
-        "- Incidents: not computed. {} in {}, listed by program and kind, most severe first:",
+        "- Incidents: {}. {} in {}, listed by program and kind, most severe first:",
+        not_computed(i),
         plural(facts.alerts as usize, "alert", "alerts"),
         plural(facts.alert_group_total, "group", "groups")
     );
@@ -392,29 +425,90 @@ fn write_alert_group(o: &mut String, g: &GroupedAnomaly, zone: &TimeZone) {
     );
 }
 
+/// A deviation that is above the usual range: whether it is far above, and the ratios.
+fn gap(d: &Deviation) -> Option<(bool, f32, f32)> {
+    match *d {
+        Deviation::Above {
+            cpu_ratio,
+            mem_ratio,
+        } => Some((false, cpu_ratio, mem_ratio)),
+        Deviation::FarAbove {
+            cpu_ratio,
+            mem_ratio,
+        } => Some((true, cpu_ratio, mem_ratio)),
+        Deviation::Unknown | Deviation::WithinUsual => None,
+    }
+}
+
+/// The worst gap first: far above before above, then the larger ratio, then by name.
+fn worse(a: (&str, bool, f32, f32), b: (&str, bool, f32, f32)) -> std::cmp::Ordering {
+    b.1.cmp(&a.1)
+        .then(b.2.max(b.3).total_cmp(&a.2.max(a.3)))
+        .then_with(|| a.0.cmp(b.0))
+}
+
+/// What one program uses at this moment, all its instances added.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveUse {
+    pub name: String,
+    /// Processor, % of one core.
+    pub cpu: f32,
+    /// Resident memory, bytes.
+    pub mem: u64,
+    pub instances: u32,
+}
+
+/// The live figures of each program of `processes`.
+pub fn live_use(processes: &[ProcInfo]) -> Vec<LiveUse> {
+    let mut by_name: HashMap<&str, LiveUse> = HashMap::new();
+    for p in processes {
+        let one = by_name.entry(p.name.as_str()).or_insert_with(|| LiveUse {
+            name: p.name.clone(),
+            cpu: 0.0,
+            mem: 0,
+            instances: 0,
+        });
+        one.cpu += p.cpu;
+        one.mem += p.mem;
+        one.instances += 1;
+    }
+    by_name.into_values().collect()
+}
+
+/// The programs most above their usual range right now, worst first, five at most. A program
+/// with no range, or too little history, is not in it.
+pub fn deviations(usual: &BaselineSet, live: &[LiveUse]) -> Vec<(String, Deviation)> {
+    let mut above: Vec<(&str, bool, f32, f32, Deviation)> = live
+        .iter()
+        .filter_map(|l| {
+            let d = compare(usual.get(&l.name)?, l.cpu, l.mem, l.instances);
+            gap(&d).map(|(far, cpu, mem)| (l.name.as_str(), far, cpu, mem, d))
+        })
+        .collect();
+    above.sort_by(|a, b| worse((a.0, a.1, a.2, a.3), (b.0, b.1, b.2, b.3)));
+    above
+        .into_iter()
+        .take(MAX_PROGRAMS)
+        .map(|(name, _, _, _, d)| (name.to_string(), d))
+        .collect()
+}
+
 fn write_deviations(o: &mut String, i: &MachineInput) {
     let _ = writeln!(o, "## Programs above their usual range");
-    // The worst gap first: far above before above, then the larger ratio.
+    if i.analysis_off {
+        let _ = writeln!(
+            o,
+            "- Programs above their usual range: {}.\n",
+            not_computed(i)
+        );
+        return;
+    }
     let mut above: Vec<(&str, bool, f32, f32)> = i
         .deviations
         .iter()
-        .filter_map(|(name, d)| match *d {
-            Deviation::Above {
-                cpu_ratio,
-                mem_ratio,
-            } => Some((name.as_str(), false, cpu_ratio, mem_ratio)),
-            Deviation::FarAbove {
-                cpu_ratio,
-                mem_ratio,
-            } => Some((name.as_str(), true, cpu_ratio, mem_ratio)),
-            Deviation::Unknown | Deviation::WithinUsual => None,
-        })
+        .filter_map(|(name, d)| gap(d).map(|(far, cpu, mem)| (name.as_str(), far, cpu, mem)))
         .collect();
-    above.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then(b.2.max(b.3).total_cmp(&a.2.max(a.3)))
-            .then_with(|| a.0.cmp(b.0))
-    });
+    above.sort_by(|a, b| worse(*a, *b));
     if above.is_empty() {
         let _ = writeln!(
             o,
@@ -435,6 +529,10 @@ fn write_deviations(o: &mut String, i: &MachineInput) {
 
 fn write_trends(o: &mut String, i: &MachineInput) {
     let _ = writeln!(o, "## Memory trends");
+    if i.analysis_off {
+        let _ = writeln!(o, "- Memory trends: {}.\n", not_computed(i));
+        return;
+    }
     if i.trends.is_empty() {
         let _ = writeln!(
             o,

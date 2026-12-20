@@ -46,9 +46,11 @@ use kernelpulse_ai::{
     system_prompt,
 };
 use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind, Settings};
-use kernelpulse_core::history::store::Store;
+use kernelpulse_core::history::store::{IncidentData, Store};
 use kernelpulse_core::history::summary::PeriodFacts;
 use kernelpulse_core::identity::{AppIdentity, Identifier};
+use kernelpulse_core::insights::incidents::DEFAULT_GAP_SECS;
+use kernelpulse_core::insights::{BaselineSet, Trend, compute_trend};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{Pid, ProcInfo, SystemStats, now_ts};
 
@@ -604,12 +606,26 @@ impl AiUi {
     }
 
     /// Starts making the dossier of the target. Nothing is sent.
-    fn prepare(&mut self, ctx: &egui::Context, shared: &Arc<Mutex<Shared>>, db_path: &Path) {
+    /// `usual` is the set of usual ranges the local analysis built, `None` while it is switched
+    /// off.
+    fn prepare(
+        &mut self,
+        ctx: &egui::Context,
+        shared: &Arc<Mutex<Shared>>,
+        db_path: &Path,
+        usual: Option<Arc<BaselineSet>>,
+    ) {
         let Some(subject) = self.target.clone() else {
             return;
         };
         if self.prepare_inline {
-            let dossier = prepare_dossier(shared, db_path, &subject, &self.prepare_cancel);
+            let dossier = prepare_dossier(
+                shared,
+                db_path,
+                &subject,
+                &self.prepare_cancel,
+                usual.as_deref(),
+            );
             self.set_dossier(dossier);
             return;
         }
@@ -617,7 +633,8 @@ impl AiUi {
         let cancel = self.prepare_cancel.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(prepare_dossier(&shared, &db_path, &subject, &cancel));
+            let dossier = prepare_dossier(&shared, &db_path, &subject, &cancel, usual.as_deref());
+            let _ = tx.send(dossier);
             ctx.request_repaint();
         });
         self.preparing = Some(rx);
@@ -820,12 +837,16 @@ pub(super) fn explain_alert_button(ui: &mut egui::Ui) -> bool {
 }
 
 /// Makes the dossier of `subject`, or `None` when it is a process that is gone. Only a process
-/// and the machine need the history; `cancel` stops the reading of the machine's one.
+/// and the machine need the history; `cancel` stops the reading of the machine's one. `usual` is
+/// what the local analysis knows (`None` while it is switched off: the dossiers then say so, and
+/// nothing of it is computed); it runs on the thread that makes the dossier, never on the
+/// interface's and never under the collector lock.
 fn prepare_dossier(
     shared: &Mutex<Shared>,
     db_path: &Path,
     subject: &AiSubject,
     cancel: &AtomicBool,
+    usual: Option<&BaselineSet>,
 ) -> Option<Dossier> {
     let system_dossier = |name: String, build: &dyn Fn(&SystemStats) -> String| {
         // The lock is held only to copy the system figures: the builders of the later tasks read
@@ -841,21 +862,40 @@ fn prepare_dossier(
     };
     match subject {
         AiSubject::Process(pid) => process_dossier(shared, db_path, *pid),
-        AiSubject::Program(name) => program_dossier(shared, db_path, name),
-        AiSubject::Alert(alert) => alert_dossier(shared, db_path, alert),
+        AiSubject::Program(name) => program_dossier(shared, db_path, name, usual),
+        AiSubject::Alert(alert) => alert_dossier(shared, db_path, alert, usual),
         AiSubject::Machine { from, to } => {
             let facts = machine_facts(db_path, (*from, *to), cancel);
+            // The local analysis of the period: the incidents and the alerts the triage
+            // lowered from the history, the programs above their usual range from the live
+            // figures (copied under the lock, compared after it is released).
+            let found = usual.and_then(|_| machine_alerts(db_path, (*from, *to), cancel));
+            let deviations = usual.map(|set| {
+                let live = {
+                    let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    context_machine::live_use(&g.snapshot.processes)
+                };
+                context_machine::deviations(set, &live)
+            });
             system_dossier(String::new(), &|system| {
-                // The incidents, the usual ranges and the trends are given by the local analysis
-                // once it is wired in: until then the dossier says they are not computed.
                 let mut input = MachineInput::new(*from, *to, system);
                 input.zone = jiff::tz::TimeZone::system();
                 input.facts = facts.as_ref();
+                input.analysis_off = usual.is_none();
+                input.incidents = found.as_ref().map(|d| d.incidents(DEFAULT_GAP_SECS));
+                input.lowered_alerts = found.as_ref().map(IncidentData::lowered_count);
+                input.deviations = deviations.clone().unwrap_or_default();
                 context_machine::build(&input)
             })
         }
     }
 }
+
+/// Alerts of the period the machine dossier groups into incidents, the newest first: the same
+/// bound as the Problems page.
+const MACHINE_ALERT_LIMIT: usize = 5_000;
+/// How far back the memory trend of a program looks: its two weeks, and a day of margin.
+const TREND_LOOKBACK_SECS: f64 = 15.0 * 86_400.0;
 
 /// Files of a program whose identity is looked up for its dossier (each is a signature check).
 const IDENTIFIED_FILES: usize = 3;
@@ -864,17 +904,23 @@ const IDENTIFIED_FILES: usize = 3;
 /// of it, and who publishes it. The history is read without the collector lock and the identity
 /// (a signature check, which can be slow) is looked up after the lock is released: the lock is
 /// taken once, to copy the live data.
-fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option<Dossier> {
-    let (past, starts) = if db_path.exists() {
+fn program_dossier(
+    shared: &Mutex<Shared>,
+    db_path: &Path,
+    name: &str,
+    usual: Option<&BaselineSet>,
+) -> Option<Dossier> {
+    let (past, starts, trend) = if db_path.exists() {
         match Store::open_read_only(db_path) {
             Ok(s) => (
                 s.anomalies_for(name, 10).unwrap_or_default(),
                 s.start_count(name, now_ts() - 86_400.0).ok(),
+                usual.and_then(|_| memory_trend(&s, name)),
             ),
-            Err(_) => (Vec::new(), None),
+            Err(_) => (Vec::new(), None, None),
         }
     } else {
-        (Vec::new(), None)
+        (Vec::new(), None, None)
     };
     let (system, extras, instances, parents) = {
         let g = shared.lock().ok()?;
@@ -906,9 +952,9 @@ fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option
         parents,
         starts_24h: starts,
         past_anomalies: past,
-        // The local analysis of the history fills these once it is merged.
-        usual: None,
-        trend: None,
+        usual: usual.and_then(|set| set.get(name)).copied(),
+        trend,
+        analysis_off: usual.is_none(),
         tz: &system_zone(),
     });
     Some(Dossier {
@@ -920,7 +966,12 @@ fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option
 /// Makes the dossier of an alert from the history, which is read read-only and without the
 /// collector lock; the lock is taken once to copy the system figures and count the live
 /// instances of the program.
-fn alert_dossier(shared: &Mutex<Shared>, db_path: &Path, alert: &AlertRef) -> Option<Dossier> {
+fn alert_dossier(
+    shared: &Mutex<Shared>,
+    db_path: &Path,
+    alert: &AlertRef,
+    usual: Option<&BaselineSet>,
+) -> Option<Dossier> {
     let (system, instances) = {
         let g = shared.lock().unwrap_or_else(|e| e.into_inner());
         let live = g.snapshot.processes.iter().filter(|p| p.name == alert.name);
@@ -928,6 +979,8 @@ fn alert_dossier(shared: &Mutex<Shared>, db_path: &Path, alert: &AlertRef) -> Op
     };
     let mut input = AlertInput::new(alert, &system);
     input.private_words = context_alert::private_words(&system, &|key| std::env::var(key).ok());
+    input.usual = usual.and_then(|set| set.get(&alert.name)).copied();
+    input.analysis_off = usual.is_none();
     let store = if db_path.exists() && !alert.name.is_empty() {
         Store::open_read_only(db_path).ok()
     } else {
@@ -968,6 +1021,31 @@ fn alert_dossier(shared: &Mutex<Shared>, db_path: &Path, alert: &AlertRef) -> Op
         name: alert.name.clone(),
         text: context_alert::build(&input),
     })
+}
+
+/// The memory trend of the program over the last two weeks, from the daily maxima of the
+/// roll-ups (a read bounded by the retention, a few hundred rows at most).
+fn memory_trend(store: &Store, name: &str) -> Option<Trend> {
+    let daily = store
+        .daily_memory_maxima(name, now_ts() - TREND_LOOKBACK_SECS)
+        .ok()?;
+    compute_trend(&daily)
+}
+
+/// The newest alerts of `range` with the parent of their program, in one bounded query, read
+/// without the collector lock and without writing; `None` when there is no history, it cannot be
+/// read, or `cancel` was raised.
+fn machine_alerts(db_path: &Path, range: (f64, f64), cancel: &AtomicBool) -> Option<IncidentData> {
+    if !db_path.exists() || cancel.load(Ordering::SeqCst) {
+        return None;
+    }
+    let store = Store::open_read_only(db_path)
+        .inspect_err(|e| log::warn!("cannot open the history for the incidents: {e}"))
+        .ok()?;
+    store
+        .incident_data(range, MACHINE_ALERT_LIMIT)
+        .inspect_err(|e| log::warn!("cannot read the alerts for the incidents: {e}"))
+        .ok()
 }
 
 /// What the history says of `range`, read without the collector lock and without writing; `None`
@@ -1054,7 +1132,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ai.reset_for_target();
     }
     if ai.dossier.is_none() && ai.preparing.is_none() && !ai.gone {
-        ai.prepare(&ctx, &app.collector.shared, &app.db_path);
+        // Nothing of the local analysis is used while it is switched off, even a set built before.
+        let usual = settings
+            .insights
+            .enabled
+            .then(|| app.collector.baseline.get());
+        ai.prepare(&ctx, &app.collector.shared, &app.db_path, usual);
     }
     // Only a process can end; the other subjects are described from the history.
     let alive = match &ai.target {

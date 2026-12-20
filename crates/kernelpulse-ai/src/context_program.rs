@@ -33,6 +33,8 @@ pub struct ProgramInput<'a> {
     /// What is usual for the program; `None` while the local analysis has none.
     pub usual: Option<UsualRange>,
     pub trend: Option<Trend>,
+    /// The local analysis is switched off: the dossier says so, instead of "not available".
+    pub analysis_off: bool,
     /// Zone the dates of the dossier are written in.
     pub tz: &'a TimeZone,
 }
@@ -353,6 +355,17 @@ fn write_measures(o: &mut String, i: &ProgramInput) {
 /// The comparison with what is usual for the program, and the memory trend.
 fn write_usual(o: &mut String, i: &ProgramInput) {
     let _ = writeln!(o, "## Compared with usual (local statistics)");
+    if i.analysis_off {
+        let _ = writeln!(
+            o,
+            "- Usual range: not computed (the local analysis is switched off)"
+        );
+        let _ = writeln!(
+            o,
+            "- Memory trend: not computed (the local analysis is switched off)\n"
+        );
+        return;
+    }
     match &i.usual {
         None => {
             let _ = writeln!(o, "- Usual range: not available");
@@ -715,7 +728,8 @@ mod tests {
             d.contains("- Memory trend: not computed (the local analysis is switched off)"),
             "{d}"
         );
-        assert!(!d.contains("not available"), "{d}");
+        assert!(!d.contains("Usual range: not available"), "{d}");
+        assert!(!d.contains("Memory trend: not available"), "{d}");
     }
 
     #[test]

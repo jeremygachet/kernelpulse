@@ -114,6 +114,21 @@ impl IncidentData {
         )
     }
 
+    /// How many of these alerts the triage lowered to information (see
+    /// [`crate::insights::triage::is_lowered`]: the pair kind and severity is the reason, for
+    /// the stored rows as for the live ones).
+    pub fn lowered_count(&self) -> usize {
+        use crate::insights::incidents::{kind_of, severity_of};
+        self.anomalies
+            .iter()
+            .filter(|a| {
+                kind_of(&a.kind).is_some_and(|kind| {
+                    crate::insights::triage::is_lowered(kind, severity_of(&a.severity))
+                })
+            })
+            .count()
+    }
+
     /// The incidents and their alerts, newest first, `max_shown` of them at most. Meant to be
     /// built once per reading, off the interface thread: a frame only draws the result.
     /// Information alerts are left out unless `show_info`.
