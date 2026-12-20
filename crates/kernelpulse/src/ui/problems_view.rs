@@ -387,13 +387,15 @@ fn stock_inputs(app: &App) -> (Env, Vec<Sample>) {
 
 /// The period selector shared with the other tabs, and the "Take stock" button next to it.
 fn stock_bar(ui: &mut egui::Ui, period: &mut PeriodUi, env: &Env, live: &[Sample]) -> StockBar {
-    let open_retention = period.show(ui, env, live);
+    let mut clicked = false;
+    let open_retention = period.show_with(ui, env, live, |ui| {
+        clicked = ui
+            .add_enabled(env.now > 0.0, egui::Button::new(tr!("ai_report.button")))
+            .on_hover_text(tr!("ai_report.button.hover"))
+            .on_disabled_hover_text(tr!("ai_report.button.hover"))
+            .clicked();
+    });
     let window = period.window(env);
-    let clicked = ui
-        .add_enabled(env.now > 0.0, egui::Button::new(tr!("ai_report.button")))
-        .on_hover_text(tr!("ai_report.button.hover"))
-        .on_disabled_hover_text(tr!("ai_report.button.hover"))
-        .clicked();
     StockBar {
         report: clicked.then(|| window.range()),
         open_retention,
