@@ -6,10 +6,13 @@
 use jiff::tz::{self, TimeZone};
 use kernelpulse_ai::context::{self, ContextInput, private_text, private_words as words_of};
 use kernelpulse_ai::context_alert::{self, AlertInput, Presence};
+use kernelpulse_ai::context_machine::{self, MachineInput};
 use kernelpulse_ai::context_program::{self, ProgramInput};
 use kernelpulse_ai::subject::AlertRef;
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
-use kernelpulse_core::history::store::{StoredAnomaly, StoredEvent, StoredEventCmd};
+use kernelpulse_core::history::store::{GroupedAnomaly, StoredAnomaly, StoredEvent, StoredEventCmd};
+use kernelpulse_core::history::summary::{PeriodFacts, ProgramUse, Sampling};
+use kernelpulse_core::insights::{Deviation, Incident, Trend};
 use kernelpulse_core::identity::{AppIdentity, Signature};
 use kernelpulse_core::model::{ProcInfo, ProcState, SnapshotExtras, SystemStats};
 
@@ -260,4 +263,75 @@ fn the_home_folder_of_a_unix_user_is_private_and_root_is_not() {
     assert!(words_of(&SystemStats::default(), &root).is_empty());
     // Nothing set, nothing private.
     assert!(words_of(&SystemStats::default(), &|_| None).is_empty());
+}
+
+#[test]
+fn the_machine_dossier_hides_every_value_that_names_the_user() {
+    let use_of = |name: &str| ProgramUse {
+        name: name.into(),
+        avg_cpu: 1.0,
+        avg_mem: 1.0,
+        max_cpu: 2.0,
+        max_mem: 2,
+        samples: 10,
+        instances: 1,
+    };
+    let facts = PeriodFacts {
+        top_cpu: vec![use_of(NAME)],
+        top_mem: vec![use_of("D:\\Zo\u{eb} Durand\\docs\\sync.exe")],
+        alert_groups: vec![GroupedAnomaly {
+            name: PARENT.into(),
+            kind: "C:\\Users\\bob\\kind".into(),
+            severity: "\\\\srv\\sev".into(),
+            count: 2,
+            first_ts: T,
+            last_ts: T + 60.0,
+        }],
+        alert_group_total: 1,
+        alerts: 2,
+        most_started: vec![("starter-of-alice.exe".into(), 4)],
+        starts_complete: true,
+        system: None,
+        programs: 2,
+        sampling: Sampling {
+            minute_stride: 1,
+            hour_stride: 1,
+        },
+    };
+    let sys = system();
+    let mut i = MachineInput::new(T, T + 86_400.0, &sys);
+    i.facts = Some(&facts);
+    i.private_words = private();
+    i.deviations = vec![(
+        "above-alice.exe".into(),
+        Deviation::FarAbove {
+            cpu_ratio: 3.0,
+            mem_ratio: 1.0,
+        },
+    )];
+    i.trends = vec![(
+        "growing-alice.exe".into(),
+        Trend {
+            mem_bytes_per_day: 1e9,
+            days: 5,
+            r2: 0.9,
+        },
+    )];
+    // The grouped alerts (incidents not computed), then the incidents.
+    let groups = context_machine::build(&i);
+    assert_no_secret(&groups);
+    i.incidents = Some(vec![Incident {
+        from: T,
+        to: T + 60.0,
+        programs: vec![NAME.into()],
+        kinds: vec![AnomalyKind::CrashLoop],
+        max_severity: Severity::Warning,
+        alerts: 3,
+        cause: Some(format!("restarted by {PARENT} in D:\\Zo\u{eb} Durand")),
+    }]);
+    let incidents = context_machine::build(&i);
+    assert_no_secret(&incidents);
+    // What is not private stays.
+    assert!(incidents.contains("restarted by"), "{incidents}");
+    assert!(incidents.contains("<private>"), "{incidents}");
 }
