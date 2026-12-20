@@ -48,6 +48,17 @@ fn identity() -> AppIdentity {
 
 /// The card of firefox, drawn in `lang` with `usual`; the texts on screen.
 fn card_texts(lang: Lang, usual: Option<UsualRange>, width: f32, scale: f32) -> Vec<String> {
+    card_texts_with(lang, usual, true, width, scale)
+}
+
+/// [`card_texts`], with the usual line shown or not (the local analysis on or off).
+fn card_texts_with(
+    lang: Lang,
+    usual: Option<UsualRange>,
+    show_usual: bool,
+    width: f32,
+    scale: f32,
+) -> Vec<String> {
     let snapshot = common::fixture_snapshot();
     let rows = build_rows(&snapshot.processes, &snapshot.system, u32::MAX);
     let row = rows.into_iter().find(|r| r.name == "firefox").expect("row");
@@ -66,6 +77,7 @@ fn card_texts(lang: Lang, usual: Option<UsualRange>, width: f32, scale: f32) -> 
                 launch_failed: false,
                 can_show_properties: false,
                 usual,
+                show_usual,
             };
             app_card::show(ui, &row, &identity, lang, &facts);
         });
@@ -119,6 +131,18 @@ fn the_card_says_when_there_is_not_enough_history() {
         assert!(!has(&en, "0.2 to 4.6"), "{en:?}");
         let fr = card_texts(Lang::Fr, usual, 400.0, 1.0);
         assert!(has(&fr, "Habituel : pas assez d'historique"), "{fr:?}");
+    }
+}
+
+#[test]
+fn the_card_has_no_usual_line_when_the_local_analysis_is_off() {
+    for lang in [Lang::En, Lang::Fr] {
+        let texts = card_texts_with(lang, Some(range(5_000)), false, 400.0, 1.0);
+        assert!(!has(&texts, "Usual"), "{texts:?}");
+        assert!(!has(&texts, "Habituel"), "{texts:?}");
+        let texts = card_texts_with(lang, None, false, 400.0, 1.0);
+        assert!(!has(&texts, "enough history"), "{texts:?}");
+        assert!(!has(&texts, "assez d'historique"), "{texts:?}");
     }
 }
 
@@ -191,6 +215,25 @@ fn lowered_alerts_are_counted_and_the_info_alerts_say_why() {
         h.run();
         assert_eq!(h.query_all_by_label_contains(marker).count(), 2);
     }
+}
+
+#[test]
+fn the_marker_and_the_header_follow_the_setting_at_once() {
+    let alerts = vec![leak(801, "firefox", Severity::Info)];
+    let mut h = problems(Lang::En, alerts);
+    h.get_by_label("Show info alerts (1)").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Within the usual range of this program")
+            .is_some()
+    );
+    h.state().settings.write().unwrap().insights.enabled = false;
+    h.run();
+    assert!(h.query_by_label_contains("usual range").is_none());
+    assert!(h.query_by_label_contains("lowered").is_none());
+    h.state().settings.write().unwrap().insights.enabled = true;
+    h.run();
+    assert!(h.query_by_label_contains("usual range").is_some());
 }
 
 #[test]
