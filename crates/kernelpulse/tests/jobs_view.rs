@@ -165,12 +165,37 @@ fn finished_tasks_have_no_action() {
         job(3, JobKind::HistoryScan, JobState::Cancelled),
     ]);
     let mut h = harness(&fake);
-    wait_until(&mut h, "the rows", |h| has(h, "disk full"));
+    wait_until(&mut h, "the rows", |h| has(h, "Failed"));
     assert!(has(&h, "Done"));
     assert!(has(&h, "Failed"));
     assert!(has(&h, "Cancelled"));
     for name in ["Suspend", "Resume", "Cancel"] {
         assert!(!enabled(&h, name), "{name} is enabled on a finished task");
+    }
+}
+
+#[test]
+fn a_failure_is_said_in_the_language_of_the_screen_and_the_raw_reason_is_the_hover_detail() {
+    const RAW: &str = "a scheduled analysis runs in the interface, not in the collector";
+    for (lang, sentence) in [
+        (Lang::En, "The task could not finish"),
+        (Lang::Fr, "La tâche n'a pas pu se terminer"),
+    ] {
+        let fake = Fake::with(vec![job(
+            2,
+            JobKind::BaselineRefresh,
+            JobState::Failed(RAW.into()),
+        )]);
+        let mut h = harness_in(lang, &fake, Duration::from_secs(3600));
+        wait_until(&mut h, "the row", |h| has(h, sentence));
+        assert!(
+            !has(&h, "scheduled analysis"),
+            "{lang:?}: the raw text shows"
+        );
+        h.get_by_label_contains(sentence).hover();
+        wait_until(&mut h, "the detail on hover", |h| {
+            has(h, "scheduled analysis")
+        });
     }
 }
 
@@ -225,21 +250,6 @@ fn the_reason_of_a_wait_is_written() {
     wait_until(&mut h, "the rows", |h| has(h, "Waiting for AC power"));
     assert!(has(&h, "Waiting for the PC to be idle"));
     assert!(has(&h, "Waiting until 03:00"));
-}
-
-#[test]
-fn an_analysis_being_sent_is_abandoned_not_suspended() {
-    let fake = Fake::with(vec![job(5, JobKind::ScheduledAnalysis, JobState::Running)]);
-    let mut h = harness(&fake);
-    wait_until(&mut h, "the row", |h| has(h, "Scheduled AI analysis"));
-    assert!(enabled(&h, "Abandon"));
-    assert!(button_named(&h, "Suspend").is_none());
-    assert!(button_named(&h, "Resume").is_none());
-    button_named(&h, "Abandon").unwrap().click();
-    wait_until(&mut h, "the request", |_| {
-        !fake.controls.lock().unwrap().is_empty()
-    });
-    assert_eq!(*fake.controls.lock().unwrap(), [(5, JobAction::Cancel)]);
 }
 
 #[test]
