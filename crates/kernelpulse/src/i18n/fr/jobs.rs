@@ -12,23 +12,39 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("jobs.later.bad_time", "Saisissez une heure comme 03:00."),
     ("jobs.later.button", "Envoyer plus tard"),
     (
+        "jobs.later.button_disabled",
+        "Il n'y a pas encore de dossier à garder, ou il a déjà été envoyé.",
+    ),
+    (
         "jobs.later.button_hint",
         "Garder ce dossier tel quel et l'envoyer plus tard, quand vous le choisissez.",
     ),
     ("jobs.later.cancel", "Annuler"),
     (
         "jobs.later.changed_body",
-        "Le fournisseur a changé depuis la planification : l'envoyer maintenant à {provider} ?",
+        "Ce que vous avez choisi a changé depuis la planification (fournisseur, modèle, effort ou langue) : l'envoyer maintenant à {provider} ?",
     ),
     ("jobs.later.changed_cancel", "Annuler"),
     ("jobs.later.changed_send", "Envoyer"),
     (
         "jobs.later.changed_title",
-        "Le fournisseur n'est pas celui que vous avez vu",
+        "Ce qui sera utilisé n'est pas ce que vous avez vu",
     ),
     ("jobs.later.close", "Fermer"),
     ("jobs.later.confirm", "Planifier"),
     ("jobs.later.discard", "Ne pas l'envoyer"),
+    (
+        "jobs.later.dossier_size",
+        "Le texte qui sera envoyé ({chars} caractères) :",
+    ),
+    (
+        "jobs.later.file_aside",
+        "La liste des analyses planifiées n'a pas pu être lue en entier. Le fichier tel qu'il était est gardé sous le nom {file} ; ce qui a pu être lu est repris.",
+    ),
+    (
+        "jobs.later.file_unreadable",
+        "La liste des analyses planifiées ne peut pas être lue pour le moment. Elle est laissée telle quelle, et rien n'est écrit par-dessus tant qu'elle ne peut pas être lue.",
+    ),
     ("jobs.later.list_title", "Analyses planifiées"),
     (
         "jobs.later.missed_body",
@@ -40,8 +56,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "jobs.later.note",
-        "Le dossier affiché sur cette page est gardé tel quel, et lui seul est envoyé. Il ne part que si KernelPulse est ouvert, une fois réalisé ce que vous choisissez ci-dessous.",
+        "Le dossier affiché sur cette page est gardé tel quel, et lui seul est envoyé. Il ne part que si KernelPulse est ouvert, une fois réalisé ce que vous choisissez ci-dessous. Si KernelPulse a été fermé puis rouvert, il demande avant d'envoyer.",
     ),
+    (
+        "jobs.later.notice_title",
+        "La liste des analyses planifiées",
+    ),
+    ("jobs.later.plan_effort", "{plan}, effort {effort}"),
+    ("jobs.later.plan_lang", "{plan}, langue {language}"),
     (
         "jobs.later.power_unknown",
         "Ce PC ne dit pas s'il est sur secteur : cette condition ne peut pas être vérifiée et ne retiendra pas l'analyse.",
@@ -55,6 +77,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("jobs.later.send_now", "Envoyer maintenant"),
     ("jobs.later.sending", "Envoi en cours"),
+    ("jobs.later.sent_to", "Il sera envoyé à : {plan}"),
     (
         "jobs.later.status_busy",
         "En attente que la page IA soit libre",
@@ -65,11 +88,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("jobs.later.time_hint", "03:00"),
     ("jobs.later.time_label", "Heure (24 h, locale)"),
+    ("jobs.later.too_big", "le dossier dépasse 256 Kio"),
     ("jobs.later.trigger_at", "À une heure"),
     ("jobs.later.trigger_idle", "Quand le PC est inactif"),
     (
         "jobs.later.trigger_now",
         "Dès que les conditions sont réunies",
+    ),
+    (
+        "jobs.later.update_failed",
+        "La liste des analyses planifiées n'a pas pu être mise à jour ({detail}). Réessayez.",
     ),
     ("jobs.state.cancelled", "Annulée"),
     ("jobs.state.done", "Terminée"),

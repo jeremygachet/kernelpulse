@@ -9,23 +9,39 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("jobs.later.bad_time", "Enter a time such as 03:00."),
     ("jobs.later.button", "Send later"),
     (
+        "jobs.later.button_disabled",
+        "There is no dossier to keep yet, or it was already sent.",
+    ),
+    (
         "jobs.later.button_hint",
         "Keep this dossier as it is and send it later, when you choose.",
     ),
     ("jobs.later.cancel", "Cancel"),
     (
         "jobs.later.changed_body",
-        "The provider changed since you scheduled this: send it to {provider} now?",
+        "What you chose changed since you scheduled this (provider, model, effort or language): send it to {provider} now?",
     ),
     ("jobs.later.changed_cancel", "Cancel"),
     ("jobs.later.changed_send", "Send"),
     (
         "jobs.later.changed_title",
-        "The provider is not the one you saw",
+        "What will be used is not what you saw",
     ),
     ("jobs.later.close", "Close"),
     ("jobs.later.confirm", "Schedule"),
     ("jobs.later.discard", "Discard"),
+    (
+        "jobs.later.dossier_size",
+        "The text that will be sent ({chars} characters):",
+    ),
+    (
+        "jobs.later.file_aside",
+        "The list of scheduled analyses could not be fully read. The file as it was is kept as {file}; what could be read is used.",
+    ),
+    (
+        "jobs.later.file_unreadable",
+        "The list of scheduled analyses cannot be read right now. It is left alone, and nothing is written over it until it can be read.",
+    ),
     ("jobs.later.list_title", "Scheduled analyses"),
     (
         "jobs.later.missed_body",
@@ -37,8 +53,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "jobs.later.note",
-        "The dossier shown on this page is kept as it is, and only that dossier is sent. It leaves only while KernelPulse is open, once what you choose below holds.",
+        "The dossier shown on this page is kept as it is, and only that dossier is sent. It leaves only while KernelPulse is open, once what you choose below holds. If KernelPulse was closed and opened again, it asks before sending.",
     ),
+    ("jobs.later.notice_title", "The list of scheduled analyses"),
+    ("jobs.later.plan_effort", "{plan}, effort {effort}"),
+    ("jobs.later.plan_lang", "{plan}, language {language}"),
     (
         "jobs.later.power_unknown",
         "This PC does not say whether it is on AC power: this condition cannot be checked and will not hold the analysis back.",
@@ -52,6 +71,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("jobs.later.send_now", "Send now"),
     ("jobs.later.sending", "Sending"),
+    ("jobs.later.sent_to", "It will be sent to: {plan}"),
     (
         "jobs.later.status_busy",
         "Waiting for the AI page to be free",
@@ -62,9 +82,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("jobs.later.time_hint", "03:00"),
     ("jobs.later.time_label", "Time (24 h, local)"),
+    ("jobs.later.too_big", "the dossier is larger than 256 KiB"),
     ("jobs.later.trigger_at", "At a time"),
     ("jobs.later.trigger_idle", "When the PC is idle"),
     ("jobs.later.trigger_now", "As soon as the conditions hold"),
+    (
+        "jobs.later.update_failed",
+        "The list of scheduled analyses could not be updated ({detail}). Try again.",
+    ),
     ("jobs.state.cancelled", "Cancelled"),
     ("jobs.state.done", "Done"),
     ("jobs.state.failed", "Failed"),

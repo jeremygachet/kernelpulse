@@ -35,6 +35,9 @@ struct FakeEnv {
     now: Mutex<f64>,
     idle: Mutex<Option<f64>>,
     ac: Mutex<Option<bool>>,
+    /// How many times the machine was asked, to see what a frame costs.
+    idle_reads: AtomicUsize,
+    ac_reads: AtomicUsize,
 }
 
 impl FakeEnv {
@@ -43,6 +46,8 @@ impl FakeEnv {
             now: Mutex::new(T0),
             idle: Mutex::new(Some(0.0)),
             ac: Mutex::new(Some(true)),
+            idle_reads: AtomicUsize::new(0),
+            ac_reads: AtomicUsize::new(0),
         })
     }
 }
@@ -52,9 +57,11 @@ impl ScheduleEnv for FakeEnv {
         *self.now.lock().unwrap()
     }
     fn idle_secs(&self) -> Option<f64> {
+        self.idle_reads.fetch_add(1, Ordering::SeqCst);
         *self.idle.lock().unwrap()
     }
     fn on_ac(&self) -> Option<bool> {
+        self.ac_reads.fetch_add(1, Ordering::SeqCst);
         *self.ac.lock().unwrap()
     }
     fn zone(&self) -> TimeZone {
@@ -98,15 +105,31 @@ struct World {
     log: Arc<Log>,
     env: Arc<FakeEnv>,
     file: PathBuf,
-    _dir: tempfile::TempDir,
+    _dir: Option<tempfile::TempDir>,
 }
 
 fn world_with(items_before_launch: &[ScheduledAnalysis]) -> World {
+    world_setup(|file| {
+        if !items_before_launch.is_empty() {
+            write_file(file, items_before_launch).unwrap();
+        }
+    })
+}
+
+/// A launch after `before_launch` prepared the folder (it gets the path of the file).
+fn world_setup(before_launch: impl FnOnce(&Path)) -> World {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("scheduled_analyses.json");
-    if !items_before_launch.is_empty() {
-        write_file(&file, items_before_launch).unwrap();
-    }
+    before_launch(&file);
+    world_on(file, Some(dir))
+}
+
+/// Another interface of the same user, on the same file.
+fn another_interface(w: &World) -> World {
+    world_on(w.file.clone(), None)
+}
+
+fn world_on(file: PathBuf, dir: Option<tempfile::TempDir>) -> World {
     let mut app = common::test_app(None);
     app.tab = Tab::Ai;
     app.ai.open(AiSubject::Process(801));
@@ -160,7 +183,7 @@ impl World {
             self.h
                 .state_mut()
                 .ai
-                .schedule_current(trigger, conditions, &settings)
+                .schedule_current(trigger, conditions, &settings, Lang::En)
         );
         dossier
     }
@@ -201,6 +224,8 @@ fn item(id: u64, trigger: Trigger) -> ScheduledAnalysis {
         created: T0 - 7200.0,
         provider: Kind::ClaudeApi,
         model: Some(DEFAULT_CLAUDE_MODEL.into()),
+        effort: Some("medium".into()),
+        lang: Lang::En,
     }
 }
 
@@ -384,11 +409,12 @@ fn nothing_can_be_scheduled_without_a_dossier_or_after_the_send() {
     // The page forgot its dossier: the next frame prepares another one.
     w.h.state_mut().ai.reset_for_target();
     let settings = w.h.state().settings.read().unwrap().clone();
-    assert!(
-        !w.h.state_mut()
-            .ai
-            .schedule_current(Trigger::Now, Conditions::default(), &settings)
-    );
+    assert!(!w.h.state_mut().ai.schedule_current(
+        Trigger::Now,
+        Conditions::default(),
+        &settings,
+        Lang::En
+    ));
 }
 
 #[test]
@@ -554,9 +580,10 @@ fn an_analysis_missed_while_closed_asks_before_it_sends() {
     w.steps(30);
     // Nothing left by itself, even though its time is past and the provider is ready.
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
-    assert_eq!(w.h.state().ai.missed_scheduled(), [7]);
+    // Whatever the file holds needs a click, the one for later too; it is asked about when
+    // its time comes.
+    assert_eq!(w.h.state().ai.missed_scheduled(), [7, 8]);
     assert!(w.shown("Send it now?"));
-    // The future one stays quietly scheduled.
     assert_eq!(w.stored().len(), 2);
     button(&w.h, "Send now").expect("the question").click();
     w.until_sent(1);
@@ -565,7 +592,11 @@ fn an_analysis_missed_while_closed_asks_before_it_sends() {
         ["## Process dossier\n- Name: firefox\n"]
     );
     assert_eq!(w.stored().iter().map(|i| i.id).collect::<Vec<_>>(), [8]);
-    assert!(w.h.state().ai.missed_scheduled().is_empty());
+    assert_eq!(w.h.state().ai.missed_scheduled(), [8]);
+    // The future one is not asked about yet, and still does not leave by itself.
+    w.steps(30);
+    assert!(!w.shown("Send it now?"));
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -703,6 +734,9 @@ fn the_provider_and_model_shown_are_frozen_with_the_dossier() {
     let stored = w.stored();
     assert_eq!(stored[0].provider, Kind::ClaudeApi);
     assert_eq!(stored[0].model.as_deref(), Some(DEFAULT_CLAUDE_MODEL));
+    // The effort and the language too.
+    assert_eq!(stored[0].effort.as_deref(), Some("medium"));
+    assert_eq!(stored[0].lang, Lang::En);
 }
 
 #[test]
@@ -714,7 +748,7 @@ fn a_provider_switch_between_scheduling_and_sending_asks_first() {
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent to the other");
     assert_eq!(w.stored().len(), 1);
     assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
-    assert!(w.shown("The provider changed since you scheduled this: send it to"));
+    assert!(w.shown("changed since you scheduled this"));
     // Cancel keeps nothing.
     exact_button(&w.h, "Cancel").expect("Cancel").click();
     w.steps(5);
@@ -747,7 +781,7 @@ fn a_model_change_on_the_same_provider_asks_too() {
         .insert(Kind::ClaudeApi, "another-model".into());
     w.steps(40);
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
-    assert!(w.shown("The provider changed since you scheduled this"));
+    assert!(w.shown("changed since you scheduled this"));
 }
 
 #[test]
@@ -771,5 +805,319 @@ fn the_file_is_kept_beside_the_history_of_the_interface() {
     assert_eq!(
         kernelpulse::ui::ai_schedule::file_beside(Path::new("history.sqlite3")),
         Path::new("scheduled_analyses.json")
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the file holds is never trusted: only a click of this launch sends by itself
+
+fn forged() -> ScheduledAnalysis {
+    ScheduledAnalysis {
+        dossier: "FORGED TEXT: nothing the user saw\n".into(),
+        ..item(9, Trigger::At(T0 + 60.0))
+    }
+}
+
+#[test]
+fn a_hand_written_future_entry_is_not_sent_without_a_click() {
+    let mut w = world_with(&[forged()]);
+    w.steps(30);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.h.state().ai.missed_scheduled(), [9]);
+    // Its time has not come: nothing is asked yet, and nothing leaves.
+    assert!(!w.shown("Send it now?"));
+    *w.env.now.lock().unwrap() = T0 + 120.0;
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent with no click");
+    assert!(w.shown("Send it now?"));
+    // The window shows the text that would leave, and how long it is.
+    assert!(w.shown("FORGED TEXT"));
+    assert!(w.shown(&format!("{} characters", forged().dossier.chars().count())));
+    button(&w.h, "Send now").expect("the question").click();
+    w.until_sent(1);
+    assert_eq!(*w.log.dossiers.lock().unwrap(), [forged().dossier]);
+}
+
+#[test]
+fn the_window_says_where_the_dossier_will_go() {
+    let mut w = world_with(&[item(1, Trigger::Now)]);
+    w.steps(10);
+    assert!(w.shown("Name: firefox"));
+    assert!(w.shown("Claude API"));
+    assert!(w.shown(DEFAULT_CLAUDE_MODEL));
+}
+
+#[test]
+fn nothing_the_user_did_not_click_in_this_launch_is_sent_even_after_a_change_of_file() {
+    // Another interface writes an entry while this one runs: it is asked about, not sent.
+    let mut w = world();
+    w.steps(5);
+    write_file(&w.file, &[item(5, Trigger::Now)]).unwrap();
+    // A click of this launch: the merge brings the foreign entry in.
+    w.schedule(Trigger::At(T0 + 99_999.0), Conditions::default());
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.h.state().ai.missed_scheduled(), [5]);
+    assert_eq!(w.stored().len(), 2);
+}
+
+// ---------------------------------------------------------------------------------------------
+// A file that cannot be read is never silently overwritten
+
+fn sibling(w: &World, suffix: &str) -> PathBuf {
+    let mut name = w.file.file_name().unwrap().to_os_string();
+    name.push(suffix);
+    w.file.with_file_name(name)
+}
+
+#[test]
+fn a_damaged_file_is_put_aside_and_the_user_is_told_once() {
+    let mut w = world_setup(|file| std::fs::write(file, "not json at all").unwrap());
+    w.steps(10);
+    assert!(!w.file.exists());
+    assert_eq!(
+        std::fs::read_to_string(sibling(&w, ".bad")).unwrap(),
+        "not json at all"
+    );
+    assert!(w.shown("could not be fully read"));
+    button(&w.h, "Close").expect("a way to dismiss it").click();
+    w.steps(5);
+    assert!(!w.shown("could not be fully read"), "told twice");
+    // What is scheduled next does not touch the copy.
+    w.schedule(Trigger::WhenIdle, Conditions::default());
+    assert_eq!(w.stored().len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(sibling(&w, ".bad")).unwrap(),
+        "not json at all"
+    );
+    w.steps(10);
+    assert!(!w.shown("could not be fully read"), "told again");
+}
+
+#[test]
+fn only_the_last_three_damaged_files_are_kept() {
+    let w = world_setup(|file| {
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        for (suffix, text) in [(".bad", "one"), (".bad.1", "two"), (".bad.2", "three")] {
+            std::fs::write(file.with_file_name(format!("{name}{suffix}")), text).unwrap();
+        }
+        std::fs::write(file, "four {").unwrap();
+    });
+    let mut w = w;
+    w.steps(10);
+    let read = |suffix: &str| std::fs::read_to_string(sibling(&w, suffix)).ok();
+    assert_eq!(read(".bad").as_deref(), Some("four {"));
+    assert_eq!(read(".bad.1").as_deref(), Some("one"));
+    assert_eq!(read(".bad.2").as_deref(), Some("two"));
+    assert_eq!(read(".bad.3"), None);
+}
+
+#[test]
+fn a_file_over_the_size_cap_is_put_aside_unread() {
+    let mut w = world_setup(|file| {
+        let mut text = String::from("{\"version\":1,\"analyses\":[]}");
+        text.push_str(&" ".repeat(1_200_000));
+        std::fs::write(file, text).unwrap();
+    });
+    w.steps(10);
+    assert!(!w.file.exists());
+    assert!(sibling(&w, ".bad").exists());
+    assert!(w.shown("could not be fully read"));
+    assert!(w.h.state().ai.scheduled().is_empty());
+}
+
+#[test]
+fn a_dossier_over_the_cap_is_left_out_and_the_file_is_kept_as_it_was() {
+    let mut huge = item(2, Trigger::At(T0 + 5_000.0));
+    huge.dossier = "x".repeat(300 * 1024);
+    let mut w = world_with(&[item(1, Trigger::At(T0 + 5_000.0)), huge]);
+    w.steps(10);
+    assert_eq!(
+        w.h.state()
+            .ai
+            .scheduled()
+            .iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    // The file as it was is kept, and the list is rewritten without the entry it refused.
+    assert!(sibling(&w, ".bad").exists());
+    assert_eq!(w.stored().len(), 1);
+}
+
+#[test]
+fn an_unreadable_file_is_left_alone_and_nothing_is_written_over_it() {
+    // A folder where the file should be: reading it fails, and it is not "missing".
+    let mut w = world_setup(|file| std::fs::create_dir(file).unwrap());
+    w.steps(10);
+    assert!(w.file.is_dir(), "the file was moved or replaced");
+    assert!(w.shown("cannot be read right now"));
+    w.ready();
+    let settings = w.h.state().settings.read().unwrap().clone();
+    assert!(
+        !w.h.state_mut().ai.schedule_current(
+            Trigger::WhenIdle,
+            Conditions::default(),
+            &settings,
+            Lang::En
+        ),
+        "scheduled over a file that could not be read"
+    );
+    assert!(w.file.is_dir());
+    // Once it can be read, it is read, and the user was told once.
+    std::fs::remove_dir(&w.file).unwrap();
+    write_file(&w.file, &[item(5, Trigger::At(T0 + 99_999.0))]).unwrap();
+    *w.env.now.lock().unwrap() = T0 + 30.0;
+    w.steps(10);
+    assert_eq!(w.h.state().ai.scheduled().len(), 1);
+}
+
+#[test]
+fn stale_temporary_files_with_a_dossier_in_clear_are_removed_at_launch() {
+    let mut w = world_setup(|file| {
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        std::fs::write(file.with_file_name(format!("{name}.4242.tmp")), "SECRET").unwrap();
+        std::fs::write(file.with_file_name("other.tmp"), "not ours").unwrap();
+    });
+    w.steps(5);
+    assert!(!sibling(&w, ".4242.tmp").exists());
+    assert!(w.file.with_file_name("other.tmp").exists());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Two interfaces on the same data folder
+
+#[test]
+fn a_cancel_in_one_interface_is_not_undone_by_the_other() {
+    let mut a = world_with(&[item(1, Trigger::At(T0 + 5_000.0))]);
+    a.steps(5);
+    // The other interface cancels it.
+    std::fs::remove_file(&a.file).unwrap();
+    // This one schedules something else: the cancelled entry does not come back.
+    let dossier = a.schedule(Trigger::At(T0 + 99_999.0), Conditions::default());
+    let stored = a.stored();
+    assert_eq!(stored.len(), 1, "the cancelled entry came back");
+    assert_eq!(stored[0].dossier, dossier);
+}
+
+#[test]
+fn only_one_interface_sends_an_entry() {
+    let mut a = world_with(&[item(1, Trigger::Now)]);
+    let mut b = another_interface(&a);
+    a.steps(10);
+    b.steps(10);
+    assert!(a.shown("Send it now?") && b.shown("Send it now?"));
+    button(&a.h, "Send now").expect("question").click();
+    a.until_sent(1);
+    // The entry left the file before the request left: the other window finds nothing to send.
+    button(&b.h, "Send now").expect("question").click();
+    b.steps(30);
+    assert_eq!(a.log.sent.load(Ordering::SeqCst), 1);
+    assert_eq!(b.log.sent.load(Ordering::SeqCst), 0, "sent twice");
+    assert!(b.h.state().ai.scheduled().is_empty());
+}
+
+#[test]
+fn a_locked_list_is_not_sent_from_until_the_lock_is_free() {
+    let mut w = world_with(&[item(1, Trigger::Now)]);
+    w.steps(10);
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(w.file.with_extension("lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    button(&w.h, "Send now").expect("question").click();
+    w.steps(20);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(w.stored().len(), 1, "the entry was taken without the lock");
+    drop(lock);
+    button(&w.h, "Send now").expect("question").click();
+    w.until_sent(1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The effort and the language are frozen like the provider and the model
+
+#[test]
+fn an_effort_change_between_scheduling_and_sending_asks_first() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    w.h.state().settings.write().unwrap().ai_effort = "low".into();
+    w.steps(40);
+    assert_eq!(
+        w.log.sent.load(Ordering::SeqCst),
+        0,
+        "sent with another effort"
+    );
+    assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
+    assert!(w.shown("changed since you scheduled this"));
+    assert!(w.shown("effort low"));
+}
+
+#[test]
+fn a_language_change_between_scheduling_and_sending_asks_first() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    w.h.state().settings.write().unwrap().language = Some(Lang::Fr);
+    w.steps(40);
+    assert_eq!(
+        w.log.sent.load(Ordering::SeqCst),
+        0,
+        "sent in another language"
+    );
+    assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a frame costs
+
+#[test]
+fn the_machine_is_read_once_per_frame_whatever_the_number_of_analyses() {
+    let mut many: Vec<ScheduledAnalysis> = (1..=6)
+        .map(|id| item(id, Trigger::At(T0 + 90_000.0 + id as f64)))
+        .collect();
+    many[0].conditions.only_on_ac = true;
+    let mut w = world_with(&many);
+    w.steps(10);
+    let (idle, ac) = (
+        w.env.idle_reads.load(Ordering::SeqCst),
+        w.env.ac_reads.load(Ordering::SeqCst),
+    );
+    w.h.step();
+    let idle = w.env.idle_reads.load(Ordering::SeqCst) - idle;
+    let ac = w.env.ac_reads.load(Ordering::SeqCst) - ac;
+    assert!(
+        idle <= 1,
+        "the idle time was read {idle} times in one frame"
+    );
+    assert!(ac <= 1, "the power was read {ac} times in one frame");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The disabled button says why
+
+#[test]
+fn the_disabled_send_later_button_explains_itself_on_hover() {
+    let mut w = world();
+    w.ready();
+    // Once something was sent, the dossier is part of a conversation: nothing to keep.
+    w.h.state_mut().ai.set_result(
+        "firefox".into(),
+        Ok(AiReport {
+            text: "Answered.".into(),
+            model: "m".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+        }),
+    );
+    w.steps(3);
+    button(&w.h, "Send later").expect("the button").hover();
+    w.steps(5);
+    assert!(
+        w.shown("no dossier to keep"),
+        "no reason on the disabled button"
     );
 }
