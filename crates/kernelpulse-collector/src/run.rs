@@ -22,10 +22,12 @@ use kernelpulse_core::history::known_exe::ExeWatcher;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
 use kernelpulse_core::history::{History, gap_threshold};
-use kernelpulse_core::insights::BaselineRefresh;
+use kernelpulse_core::insights::{
+    BaselineSet, SharedBaseline, baseline_schedule, baseline_work_factory,
+};
 use kernelpulse_core::ipc::server::{IpcServer, MaintenanceLog, PendingSource, ServerConfig};
 use kernelpulse_core::ipc::{CollectorStatus, LiveState};
-use kernelpulse_core::jobs::{Environment, JobHost, JobKind, WorkFactory};
+use kernelpulse_core::jobs::{Environment, JobHost, JobKind, Recurring, WorkFactory};
 use kernelpulse_core::model::{Pid, ProcEvent, Snapshot, now_ts};
 use kernelpulse_core::platform::shutdown::{StopReason, stop_reason};
 use kernelpulse_core::sampler::Sampler;
@@ -181,9 +183,6 @@ const FIRST_MAINTENANCE_DELAY_SECS: f64 = 60.0;
 /// The roll-ups and the purge work by the minute and the hour, and the views read every tier,
 /// so running them more often only spreads the same writes over more transactions.
 const MAINTENANCE_EVERY_SECS: f64 = 3_600.0;
-/// Work given to the build of the usual ranges in one cycle: a few of these a build, each well
-/// under the 50 ms the collector may keep the thread for.
-const BASELINE_STEP: Duration = Duration::from_millis(25);
 /// A database that could not be opened is tried again this often.
 const STORE_RETRY_SECS: f64 = 60.0;
 /// A maintenance held back because the settings file cannot be read is tried again this often.
@@ -322,8 +321,11 @@ pub struct Collector {
     source: Box<dyn SnapshotSource>,
     history: History,
     analyzer: Analyzer,
-    /// The build of the usual ranges the analyzer compares the alerts with.
-    baseline: BaselineRefresh,
+    /// The usual ranges the analyzer compares the alerts with: the task of the job host that
+    /// rebuilds them replaces the set when it is done.
+    baseline: SharedBaseline,
+    /// When the host creates that task.
+    baseline_task: Recurring,
     exe_watcher: ExeWatcher,
     watch_executables_enabled: bool,
     notifications: Notifications,
@@ -362,13 +364,19 @@ impl Collector {
     pub fn new(ctx: RunContext, db_path: PathBuf, source: impl SnapshotSource + 'static) -> Self {
         let window = read_lock(&ctx.settings).memory_window_secs;
         let flusher = Flusher::new(ctx.flush.clone());
-        let jobs = JobDriver::new(ctx.jobs.clone());
+        let mut jobs = JobDriver::new(ctx.jobs.clone());
+        let baseline = SharedBaseline::default();
+        jobs.register(
+            JobKind::BaselineRefresh,
+            baseline_work_factory(db_path.clone(), baseline.clone()),
+        );
         let mut collector = Self {
             ctx,
             source: Box::new(source),
             history: History::new(window),
             analyzer: Analyzer::new(),
-            baseline: BaselineRefresh::new(),
+            baseline,
+            baseline_task: baseline_schedule(),
             exe_watcher: ExeWatcher::system(),
             watch_executables_enabled: true,
             notifications: Notifications::system(),
@@ -690,16 +698,23 @@ impl Collector {
         step
     }
 
-    /// Gives the usual ranges a step of their build (at most once an hour, a step a cycle) and
-    /// hands the finished set to the analyzer. Nothing runs while the local analysis is off.
+    /// Has the host create the task that rebuilds the usual ranges when it is due (about once
+    /// an hour; the job host runs it, a step at a time), and hands the analyzer the set the last
+    /// finished build left. Nothing is created while the local analysis is off.
     fn refresh_usual(&mut self, ts: f64) {
-        let enabled = read_lock(&self.ctx.settings).insights.enabled;
-        let Some(store) = self.store.as_ref() else {
-            return;
-        };
-        if let Some(set) = self.baseline.tick(store, ts, enabled, BASELINE_STEP) {
-            self.analyzer.set_usual(Arc::new(set));
+        if self.store.is_some() {
+            let enabled = read_lock(&self.ctx.settings).insights.enabled;
+            self.baseline_task.tick(&self.ctx.jobs, ts, enabled);
         }
+        let set = self.baseline.get();
+        if !Arc::ptr_eq(&set, self.analyzer.usual()) {
+            self.analyzer.set_usual(set);
+        }
+    }
+
+    /// The usual ranges the analyzer works with.
+    pub fn usual(&self) -> Arc<BaselineSet> {
+        self.analyzer.usual().clone()
     }
 
     /// Applies the write triggers of the end of a cycle ("Write now", maintenance about to

@@ -1,61 +1,77 @@
-//! When and how the collector rebuilds the usual ranges: one build an hour at most, a few
-//! milliseconds of work per cycle, and the set it has is replaced only by a finished build.
+//! The rebuild of the usual ranges as a task of the job host: it is created about once an hour,
+//! shows in the list of background tasks, can be suspended, obeys the conditions, and the set the
+//! analyzers read is replaced only by a build that is done.
 
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::baseline::{BaselineBuilder, BaselineSet, StepOutcome};
+use anyhow::Result;
+
+use super::baseline::{BaselineBuilder, SharedBaseline, StepOutcome as BuildOutcome};
 use crate::history::store::Store;
+use crate::jobs::{JobKind, JobWork, Recurring, StepOutcome, WorkFactory};
 
-/// First build this long after the start, not during the startup burst.
+/// First task this long after the start, not during the startup burst.
 const FIRST_BUILD_DELAY_SECS: f64 = 60.0;
-/// A build starts at most this often.
+/// A task is created at most this often.
 const BUILD_EVERY_SECS: f64 = 3_600.0;
+/// Work given to the build in one step: a few of these a build, each well under the 50 ms the
+/// collector may keep the thread for.
+const BUILD_STEP: Duration = Duration::from_millis(25);
 
-/// The build of the usual ranges the collector keeps going, a step per cycle.
-#[derive(Debug, Default)]
-pub struct BaselineRefresh {
-    builder: Option<BaselineBuilder>,
-    /// Time (Unix seconds) from which the next build may start.
-    next_start: Option<f64>,
+/// When the host creates the task that rebuilds the usual ranges.
+pub fn baseline_schedule() -> Recurring {
+    Recurring::new(
+        JobKind::BaselineRefresh,
+        FIRST_BUILD_DELAY_SECS,
+        BUILD_EVERY_SECS,
+    )
 }
 
-impl BaselineRefresh {
-    pub fn new() -> Self {
-        Self::default()
+/// The work of the task: one build of the usual ranges, read from its own read-only view of the
+/// history. A build is cheap to start again, so its resume point is only a note.
+pub struct BaselineWork {
+    store: Store,
+    builder: BaselineBuilder,
+    target: SharedBaseline,
+    steps: u32,
+}
+
+impl BaselineWork {
+    pub fn new(store: Store, target: SharedBaseline) -> Self {
+        Self {
+            store,
+            builder: BaselineBuilder::new(),
+            target,
+            steps: 0,
+        }
+    }
+}
+
+impl JobWork for BaselineWork {
+    fn step(&mut self, budget: Duration) -> Result<StepOutcome> {
+        self.steps += 1;
+        match self.builder.step(&self.store, budget.min(BUILD_STEP))? {
+            BuildOutcome::More => Ok(StepOutcome::More { progress: None }),
+            BuildOutcome::Done => {
+                let set = std::mem::take(&mut self.builder).finish();
+                self.target.set(Arc::new(set));
+                Ok(StepOutcome::Done)
+            }
+        }
     }
 
-    /// One cycle: starts a build when one is due, gives it a step of at most `budget`, and
-    /// returns the set when that step finished it. Nothing runs, and a build under way is
-    /// dropped, while the analysis is off (`enabled` false). A build that fails is dropped and
-    /// the previous set stays: the next one starts an hour after the failed one did.
-    pub fn tick(
-        &mut self,
-        store: &Store,
-        now: f64,
-        enabled: bool,
-        budget: Duration,
-    ) -> Option<BaselineSet> {
-        if !enabled {
-            *self = Self::default();
-            return None;
-        }
-        if self.builder.is_none() {
-            let due = *self.next_start.get_or_insert(now + FIRST_BUILD_DELAY_SECS);
-            if now < due {
-                return None;
-            }
-            self.builder = Some(BaselineBuilder::new());
-            self.next_start = Some(now + BUILD_EVERY_SECS);
-        }
-        let builder = self.builder.as_mut()?;
-        match builder.step(store, budget) {
-            Ok(StepOutcome::More) => None,
-            Ok(StepOutcome::Done) => self.builder.take().map(BaselineBuilder::finish),
-            Err(e) => {
-                log::warn!("the usual ranges could not be built: {e:#}");
-                self.builder = None;
-                None
-            }
-        }
+    fn checkpoint(&self) -> String {
+        format!("step {}", self.steps)
     }
+}
+
+/// The factory of the work of the task, for the registry of the host: whatever the resume point
+/// says, the build starts again from the beginning.
+pub fn baseline_work_factory(db_path: PathBuf, target: SharedBaseline) -> WorkFactory {
+    Box::new(move |_checkpoint| {
+        let store = Store::open_read_only(&db_path)?;
+        Ok(Box::new(BaselineWork::new(store, target.clone())))
+    })
 }

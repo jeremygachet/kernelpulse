@@ -10,10 +10,10 @@ use kernelpulse_core::insights::{
     BaselineBuilder, BaselineSet, BaselineWork, Deviation, MIN_RELIABLE_MINUTES, SharedBaseline,
     StepOutcome, baseline_schedule, baseline_work_factory, compare, compute_trend,
 };
+use kernelpulse_core::ipc::server::JobsAccess;
 use kernelpulse_core::jobs::{
     Conditions, JobAction, JobHost, JobKind, JobState, JobWork, StepOutcome as JobStep, Trigger,
 };
-use kernelpulse_core::ipc::server::JobsAccess;
 
 const MIB: u64 = 1 << 20;
 const DAY: i64 = 86_400;
@@ -431,7 +431,10 @@ fn the_work_builds_a_step_at_a_time_and_swaps_the_set_only_when_done() {
     assert!(steps > 1, "the build was spread over steps");
     let set = target.get();
     assert_eq!(set.get("prog-00").unwrap().minutes, 1_500);
-    assert!(set.get("old").is_none(), "the finished set replaces the old one");
+    assert!(
+        set.get("old").is_none(),
+        "the finished set replaces the old one"
+    );
 }
 
 #[test]
@@ -442,7 +445,11 @@ fn a_step_never_works_longer_than_the_budget_of_a_build_step() {
     // The collector hands out 50 ms; a build step takes 25 ms of them at most.
     let started = Instant::now();
     work.step(Duration::from_secs(60)).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
     assert!(
         work.step(Duration::from_secs(60)).is_ok(),
         "a step goes on from where the last one stopped"
@@ -458,7 +465,10 @@ fn the_checkpoint_is_a_short_text_and_a_resumed_work_starts_again() {
     let mut work = factory("").unwrap();
     work.step(Duration::ZERO).unwrap();
     let checkpoint = work.checkpoint();
-    assert!(!checkpoint.is_empty() && checkpoint.len() < 40, "{checkpoint}");
+    assert!(
+        !checkpoint.is_empty() && checkpoint.len() < 40,
+        "{checkpoint}"
+    );
     // After a restart the builder is rebuilt from scratch whatever the checkpoint says, and it
     // finishes with the same numbers.
     let mut again = factory(&checkpoint).unwrap();
@@ -521,13 +531,17 @@ fn the_host_creates_the_refresh_a_minute_after_the_start_then_once_an_hour() {
     for secs in (61..3_660).step_by(7) {
         assert_eq!(every.tick(&host, NOW + f64::from(secs), true), None);
     }
-    assert!(every.tick(&host, NOW + 3_660.0, true).is_some(), "an hour on");
+    assert!(
+        every.tick(&host, NOW + 3_660.0, true).is_some(),
+        "an hour on"
+    );
 }
 
 #[test]
 fn a_refresh_that_is_still_there_is_not_made_twice() {
     let host = JobHost::new();
     let mut every = baseline_schedule();
+    assert_eq!(every.tick(&host, NOW, true), None);
     let first = every.tick(&host, NOW + 60.0, true).unwrap();
     // The user suspended it: it is not over, so the hour passes without a second one.
     host.control(first, JobAction::Suspend).unwrap();

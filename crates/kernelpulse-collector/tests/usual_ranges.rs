@@ -207,7 +207,10 @@ fn a_suspended_refresh_leaves_the_set_alone_until_it_goes_on() {
         assert!(!collector.advance_jobs(), "a suspended task does not step");
     }
     assert_eq!(host.list()[0].state, JobState::Suspended);
-    assert!(collector.usual().is_empty(), "no set before the end of a build");
+    assert!(
+        collector.usual().is_empty(),
+        "no set before the end of a build"
+    );
     host.control(id, JobAction::Resume).unwrap();
     while collector.advance_jobs() {}
     collector.cycle();
@@ -226,4 +229,75 @@ fn no_refresh_is_created_while_the_analysis_is_off() {
     let (collector, host) = collector_after(&db, settings, 40);
     assert!(host.list().is_empty(), "{:?}", host.list());
     assert!(collector.usual().is_empty());
+}
+
+/// Cost of the refresh in the collector. Not a check: `cargo test -p kernelpulse-collector --test
+/// usual_ranges --release -- --ignored --nocapture measure` prints what the report quotes.
+#[test]
+#[ignore = "measurement"]
+fn measure_the_cost_of_the_refresh() {
+    use kernelpulse_core::ipc::server::JobsAccess;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    // About five days of the real database: 288 programs, 115 000 minute rows.
+    drop(Store::open(&db).expect("creates the schema"));
+    let mut conn = rusqlite::Connection::open(&db).unwrap();
+    let tx = conn.transaction().unwrap();
+    for m in 0..7_200_i64 {
+        for p in (0..288_i64).filter(|p| (m + p) % 18 == 0) {
+            tx.execute(
+                "INSERT INTO process_minute (ts, name, n, avg_cpu, max_cpu, avg_mem, max_mem, \
+                 avg_read_bps, max_read_bps, avg_write_bps, max_write_bps, instances) \
+                 VALUES (?1, ?2, 2, ?3, ?3, ?4, ?4, 0, 0, 0, 0, 1)",
+                rusqlite::params![
+                    BASE_WALL as i64 - 86_400 * 5 + m * 60,
+                    format!("program-{p:03}.exe"),
+                    0.1 + ((m * 31 + p * 17) % 100) as f64 / 10.0,
+                    ((100 + (m * 7 + p) % 400) as u64 * MIB) as f64
+                ],
+            )
+            .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    drop(conn);
+
+    // An idle turn of the loop: the cycle without a task due, and the turn of the host.
+    let ctx = RunContext::new(Settings::default(), vec![]);
+    let cycle = Arc::new(AtomicU64::new(0));
+    let mut collector = Collector::new(ctx, db.clone(), Leaker { cycle });
+    collector.disable_executable_watch();
+    let turns = 200_000u32;
+    let started = Instant::now();
+    for _ in 0..turns {
+        collector.advance_jobs();
+    }
+    println!(
+        "idle turn of the host: {:?} (4 a second)",
+        started.elapsed() / turns
+    );
+
+    // The task itself, on the rhythm of the real loop: a turn, then a slice of sleep.
+    let host = collector.jobs();
+    for _ in 0..13 {
+        collector.cycle();
+    }
+    let (mut busy, mut worst, mut turns) = (Duration::ZERO, Duration::ZERO, 0u32);
+    let started = Instant::now();
+    while host.list()[0].state != kernelpulse_core::jobs::JobState::Done {
+        let turn = Instant::now();
+        collector.advance_jobs();
+        let took = turn.elapsed();
+        busy += took;
+        worst = worst.max(took);
+        turns += 1;
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let wall = started.elapsed();
+    println!(
+        "one refresh: {wall:.1?} wall in {turns} turns, {busy:.1?} busy ({:.1} % of one core \
+         while it runs), longest turn {worst:?}",
+        busy.as_secs_f64() / wall.as_secs_f64() * 100.0
+    );
 }
