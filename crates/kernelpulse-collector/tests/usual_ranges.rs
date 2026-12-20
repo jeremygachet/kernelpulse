@@ -278,6 +278,32 @@ fn measure_the_cost_of_the_refresh() {
         started.elapsed() / turns
     );
 
+    // What a cycle gained over the old tick: asking the schedule (nothing due) and the shared
+    // handle for the set.
+    let host = kernelpulse_core::jobs::JobHost::new();
+    let mut every = kernelpulse_core::insights::baseline_schedule();
+    let shared = kernelpulse_core::insights::SharedBaseline::default();
+    let held = shared.get();
+    let loops = 1_000_000u32;
+    let started = Instant::now();
+    let mut same = 0u32;
+    for n in 0..loops {
+        every.tick(&host, BASE_WALL + f64::from(n % 50) * 0.001, true);
+        same += u32::from(Arc::ptr_eq(&shared.get(), &held));
+    }
+    println!(
+        "schedule and shared set, per cycle: {:?} ({same})",
+        started.elapsed() / loops
+    );
+    let started = Instant::now();
+    for _ in 0..2_000 {
+        collector.cycle();
+    }
+    println!(
+        "a whole cycle of the fixture source, nothing due: {:?}",
+        started.elapsed() / 2_000
+    );
+
     // The task itself, on the rhythm of the real loop: a turn, then a slice of sleep.
     let host = collector.jobs();
     for _ in 0..13 {
