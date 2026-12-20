@@ -29,8 +29,8 @@ use super::live::Shared;
 use super::theme::{self, Level};
 use super::tour::{steps, tour_anchor};
 use super::widgets::{fmt_num, markdown};
-use super::{App, ai_schedule, icons};
-use crate::i18n::tr_dynamic;
+use super::{App, ai_schedule, icons, local_time};
+use crate::i18n::{self, tr_dynamic};
 use crate::tr;
 use kernelpulse_ai::context::{
     self, ContextInput, Segment, build, private_words, segments, system_measured, system_zone,
@@ -825,7 +825,9 @@ fn subject_label(subject: &AiSubject, name: &str) -> String {
             kind = tr_dynamic(&alert.kind).unwrap_or(&alert.kind),
             name = name
         ),
-        AiSubject::Machine { .. } => tr!("ai_report.label").to_string(),
+        AiSubject::Machine { from, to } => {
+            local_time::period_label(*from, *to, &jiff::tz::TimeZone::system(), i18n::lang())
+        }
     }
 }
 
@@ -1235,7 +1237,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ai.answers.is_empty() {
                 let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
-                let label = format!("{} {}", icons::SPARKLE, tr!("ai.analyze", name = name));
+                // A report has no program name: its label says the period, after a colon.
+                let verb = match ai.prepared_for {
+                    Some(AiSubject::Machine { .. }) => tr!("ai_report.analyze", label = name),
+                    _ => tr!("ai.analyze", name = name),
+                };
+                let label = format!("{} {verb}", icons::SPARKLE);
                 let button = egui::Button::new(RichText::new(label).strong().color(t.on_accent))
                     .fill(t.accent);
                 send |= ui

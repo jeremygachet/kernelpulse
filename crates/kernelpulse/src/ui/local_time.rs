@@ -21,6 +21,58 @@ pub fn format_in(ts: f64, zone: &TimeZone, pattern: &str) -> String {
         .unwrap_or_default()
 }
 
+const MONTHS_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const MONTHS_FR: [&str; 12] = [
+    "janv.",
+    "f\u{e9}vr.",
+    "mars",
+    "avr.",
+    "mai",
+    "juin",
+    "juil.",
+    "ao\u{fb}t",
+    "sept.",
+    "oct.",
+    "nov.",
+    "d\u{e9}c.",
+];
+
+/// The period `from` to `to` (Unix seconds) as a label that reads after a verb or a colon
+/// (`report of 14 Dec - 19 Dec`), in the dates of `zone`: the day and the month, with the year
+/// when the period does not stay in one year, and the hours when it stays in one day. Empty
+/// dates for a time no calendar can hold.
+pub fn period_label(from: f64, to: f64, zone: &TimeZone, lang: Lang) -> String {
+    let template = |key: &str| crate::i18n::lookup(lang, key).unwrap_or_default();
+    let at = |ts: f64| Timestamp::from_second(ts.floor() as i64).map(|t| zone.to_datetime(t));
+    let (Ok(a), Ok(b)) = (at(from), at(to)) else {
+        let none = [("from", String::new()), ("to", String::new())];
+        return crate::i18n::format_template(template("ai_report.label"), &none);
+    };
+    let months = match lang {
+        Lang::En => MONTHS_EN,
+        Lang::Fr => MONTHS_FR,
+    };
+    let day = |d: jiff::civil::DateTime, year: bool| {
+        let text = format!("{} {}", d.day(), months[usize::from(d.month() as u8) - 1]);
+        if year {
+            format!("{text} {}", d.year())
+        } else {
+            text
+        }
+    };
+    let hour = |d: jiff::civil::DateTime| format!("{:02}:{:02}", d.hour(), d.minute());
+    if a.date() == b.date() {
+        let args = [("day", day(a, false)), ("from", hour(a)), ("to", hour(b))];
+        crate::i18n::format_template(template("ai_report.label_day"), &args)
+    } else {
+        let year = a.year() != b.year();
+        let args = [("from", day(a, year)), ("to", day(b, year))];
+        crate::i18n::format_template(template("ai_report.label"), &args)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
