@@ -33,7 +33,8 @@ use super::{App, ai_schedule, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
 use kernelpulse_ai::context::{
-    self, ContextInput, Segment, build, private_words, segments, system_zone, transcript,
+    self, ContextInput, Segment, build, private_words, segments, system_measured, system_zone,
+    transcript,
 };
 use kernelpulse_ai::context_alert::{self, AlertInput, Presence};
 use kernelpulse_ai::context_machine::{self, MachineInput};
@@ -970,10 +971,11 @@ fn alert_dossier(
     alert: &AlertRef,
     usual: Option<&BaselineSet>,
 ) -> Option<Dossier> {
-    let (system, instances) = {
+    let (system, instances, no_snapshot) = {
         let g = shared.lock().unwrap_or_else(|e| e.into_inner());
         let live = g.snapshot.processes.iter().filter(|p| p.name == alert.name);
-        (g.snapshot.system.clone(), live.count())
+        let empty = g.snapshot.processes.is_empty() && !system_measured(&g.snapshot.system);
+        (g.snapshot.system.clone(), live.count(), empty)
     };
     let mut input = AlertInput::new(alert, &system);
     input.private_words = private_words(&system, &|key| std::env::var(key).ok());
@@ -1002,6 +1004,9 @@ fn alert_dossier(
     }
     input.presence = if instances > 0 {
         Presence::Running { instances }
+    } else if no_snapshot {
+        // Before the first live sample nothing is running because nothing was looked at.
+        Presence::Unknown
     } else {
         // The newest event of the program tells when it went, when it was an exit.
         let last = store.as_ref().and_then(|s| {

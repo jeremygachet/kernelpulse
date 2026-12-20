@@ -277,7 +277,14 @@ fn line_for(p: &ProcInfo, words: &[String]) -> String {
     )
 }
 
-/// The "System" section every dossier opens with.
+/// Whether the figures of `s` come from a live sample. Before the first one the system is
+/// `SystemStats::default()`: no time and no memory, which is not a machine with none.
+pub fn system_measured(s: &SystemStats) -> bool {
+    s.ts > 0.0 && s.mem_total > 0
+}
+
+/// The "System" section every dossier opens with. Without a live sample it says so and prints no
+/// figure: a zero nobody measured must not read as a measure.
 pub(crate) fn write_system(o: &mut String, s: &SystemStats) {
     let _ = writeln!(o, "## System");
     let os = if s.os_name.is_empty() {
@@ -286,6 +293,10 @@ pub(crate) fn write_system(o: &mut String, s: &SystemStats) {
         &s.os_name
     };
     let _ = writeln!(o, "- OS: {}", untrusted_block("os_name", os));
+    if !system_measured(s) {
+        let _ = writeln!(o, "- System: not measured (no live sample yet)\n");
+        return;
+    }
     let _ = writeln!(o, "- Logical cores: {}", s.per_core.len());
     let _ = writeln!(o, "- Global CPU: {:.1} %", s.cpu_total);
     let _ = writeln!(

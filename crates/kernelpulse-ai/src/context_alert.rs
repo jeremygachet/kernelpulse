@@ -62,6 +62,9 @@ pub enum Presence {
     Running { instances: usize },
     /// None is running; the last exit the history holds, when it holds one.
     Gone { last_exit: Option<f64> },
+    /// There is no live sample yet (no process, no system figure): nothing says whether the
+    /// program runs.
+    Unknown,
 }
 
 /// What the dossier of an alert is made from.
@@ -165,6 +168,12 @@ pub fn build(i: &AlertInput) -> String {
         }
         Presence::Gone { last_exit: None } => {
             let _ = writeln!(o, "- Now: no longer running; no exit recorded");
+        }
+        Presence::Unknown => {
+            let _ = writeln!(
+                o,
+                "- Now: not known whether the program is running (no live sample yet)"
+            );
         }
     }
     let _ = writeln!(o);

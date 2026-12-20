@@ -11,7 +11,7 @@ use kernelpulse_core::model::{AccessKind, ProcInfo, SnapshotExtras, SystemStats}
 
 use crate::context::{
     command_line_block, fmt_bytes_en, private_block, stored_kind_en, stored_severity_en,
-    when_local, write_system,
+    system_measured, when_local, write_system,
 };
 
 /// What the dossier of a program is made from.
@@ -138,7 +138,12 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
         private_block("program_name", i.name, words)
     );
     write_identities(&mut o, i);
-    let _ = writeln!(o, "- Instances running: {}", i.instances.len());
+    if i.instances.is_empty() && !system_measured(i.system) {
+        // No process and no sample: the list is not empty, it is not there yet.
+        let _ = writeln!(o, "- Instances running: not known");
+    } else {
+        let _ = writeln!(o, "- Instances running: {}", i.instances.len());
+    }
     if !i.instances.is_empty() {
         write_instances(&mut o, i, detail);
         write_measures(&mut o, i);
@@ -868,7 +873,12 @@ mod tests {
 
     #[test]
     fn a_program_that_is_not_running_says_so() {
-        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let sys = SystemStats {
+            ts: 1.0,
+            mem_total: 1 << 30,
+            ..SystemStats::default()
+        };
+        let (extras, tz) = (SnapshotExtras::default(), tz());
         let d = build(&input(&[], &sys, &extras, &tz));
         assert!(d.contains("- Instances running: 0"), "{d}");
         assert!(!d.contains("Total memory"), "{d}");

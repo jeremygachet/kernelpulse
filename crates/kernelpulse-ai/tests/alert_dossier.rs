@@ -21,6 +21,7 @@ const HOUR: f64 = 3_600.0;
 
 fn system() -> SystemStats {
     SystemStats {
+        ts: 1_700_000_000.0,
         os_name: "TestOS 1.0".into(),
         host_name: "ALICE-LAPTOP".into(),
         mem_total: 16 << 30,
