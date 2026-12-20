@@ -377,10 +377,12 @@ impl Store {
     /// alerts there are.
     fn alert_groups(&self, range: (f64, f64)) -> Result<(Vec<GroupedAnomaly>, u64)> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT name, kind, COUNT(*), MIN(ts), MAX(ts), MAX(CASE severity
-                 WHEN 'problems.severity.critical' THEN 2
-                 WHEN 'problems.severity.warning' THEN 1 ELSE 0 END)
-             FROM anomalies WHERE ts >= ?1 AND ts <= ?2 GROUP BY name, kind",
+            "SELECT name, kind, COUNT(*), MIN(ts), MAX(ts), MAX(severity)
+             FROM (SELECT name, kind, ts, MAX(CASE severity
+                     WHEN 'problems.severity.critical' THEN 2
+                     WHEN 'problems.severity.warning' THEN 1 ELSE 0 END) AS severity
+                 FROM anomalies WHERE ts >= ?1 AND ts <= ?2 GROUP BY name, kind, ts, pid)
+             GROUP BY name, kind",
         )?;
         let groups: Vec<GroupedAnomaly> = stmt
             .query_map(params![range.0, range.1], |r| {

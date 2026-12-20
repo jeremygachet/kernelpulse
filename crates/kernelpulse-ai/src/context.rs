@@ -9,6 +9,7 @@
 //! the program's own template. The questions of the user are the one trusted input: they are never
 //! part of the dossier, which stays the same for a whole conversation.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr};
 
@@ -17,6 +18,7 @@ use kernelpulse_core::analyzer::Anomaly;
 use kernelpulse_core::analyzer::{AnomalyKind, Severity};
 use kernelpulse_core::history::ProcSeries;
 use kernelpulse_core::history::store::StoredAnomaly;
+use kernelpulse_core::insights::incidents::severity_of;
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{
     ProcInfo, ProcState, SystemStats, fmt_bytes, fmt_duration, fmt_rate,
@@ -481,7 +483,7 @@ pub fn build(i: &ContextInput) -> String {
             private_block("anomaly_message", &a.message, words)
         );
     }
-    for a in i.past_anomalies.iter().take(10) {
+    for a in one_row_per_alert(&i.past_anomalies).into_iter().take(10) {
         let when = when_local(a.ts, i.tz);
         let _ = writeln!(
             o,
@@ -492,6 +494,28 @@ pub fn build(i: &ContextInput) -> String {
         );
     }
     o
+}
+
+/// The stored alerts with each alert once, in the order they came. The triage can lower an alert
+/// and a later escalation write it again: two rows with the same time, process and kind, of which
+/// the highest severity stands.
+pub(crate) fn one_row_per_alert(rows: &[StoredAnomaly]) -> Vec<&StoredAnomaly> {
+    let mut out: Vec<&StoredAnomaly> = Vec::with_capacity(rows.len());
+    let mut at: HashMap<(u64, i64, &str), usize> = HashMap::new();
+    for row in rows {
+        match at.get(&(row.ts.to_bits(), row.pid, row.kind.as_str())) {
+            Some(&i) => {
+                if severity_of(&row.severity) > severity_of(&out[i].severity) {
+                    out[i] = row;
+                }
+            }
+            None => {
+                at.insert((row.ts.to_bits(), row.pid, row.kind.as_str()), out.len());
+                out.push(row);
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------

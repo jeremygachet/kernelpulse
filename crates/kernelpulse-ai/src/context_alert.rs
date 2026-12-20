@@ -23,7 +23,8 @@ use kernelpulse_core::model::{SystemStats, fmt_bytes};
 use kernelpulse_core::redact::redact_for_storage;
 
 use crate::context::{
-    private_text, stored_kind_en, stored_severity_en, untrusted_block, write_system,
+    one_row_per_alert, private_text, stored_kind_en, stored_severity_en, untrusted_block,
+    write_system,
 };
 use crate::subject::AlertRef;
 
@@ -387,9 +388,8 @@ fn is_the_alert(row: &StoredAnomaly, alert: &AlertRef) -> bool {
 fn write_neighbours(o: &mut String, i: &AlertInput, cx: &Cx) {
     let a = i.alert;
     let (from, to) = neighbour_window(a.ts);
-    let mut near: Vec<&StoredAnomaly> = i
-        .neighbours
-        .iter()
+    let mut near: Vec<&StoredAnomaly> = one_row_per_alert(&i.neighbours)
+        .into_iter()
         .filter(|n| n.ts >= from && n.ts <= to)
         .filter(|n| !is_the_alert(n, a))
         .collect();

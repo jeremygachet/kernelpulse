@@ -10,8 +10,8 @@ use kernelpulse_core::insights::{Deviation, MIN_RELIABLE_MINUTES, Trend, UsualRa
 use kernelpulse_core::model::{AccessKind, ProcInfo, SnapshotExtras, SystemStats};
 
 use crate::context::{
-    command_line_block, fmt_bytes_en, private_block, stored_kind_en, stored_severity_en,
-    system_measured, when_local, write_system,
+    command_line_block, fmt_bytes_en, one_row_per_alert, private_block, stored_kind_en,
+    stored_severity_en, system_measured, when_local, write_system,
 };
 
 /// What the dossier of a program is made from.
@@ -182,10 +182,11 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
         let _ = writeln!(o);
     }
     let _ = writeln!(o, "## Past anomalies (heuristics)");
-    if i.past_anomalies.is_empty() {
+    let past = one_row_per_alert(&i.past_anomalies);
+    if past.is_empty() {
         let _ = writeln!(o, "- None");
     }
-    for a in i.past_anomalies.iter().take(detail.anomalies) {
+    for a in past.iter().take(detail.anomalies) {
         let _ = writeln!(
             o,
             "- [{}] {} - {}: {}",
@@ -195,8 +196,8 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
             private_block("anomaly_message", &a.message, words)
         );
     }
-    let hidden = i.past_anomalies.len().saturating_sub(detail.anomalies);
-    if hidden > 0 && !i.past_anomalies.is_empty() {
+    let hidden = past.len().saturating_sub(detail.anomalies);
+    if hidden > 0 {
         let _ = writeln!(o, "- {hidden} more not listed");
     }
     o
