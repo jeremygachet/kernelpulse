@@ -1,0 +1,36 @@
+// Windows resources of kernelpulse.exe: the icon (the first icon of the file, so the one Explorer,
+// the taskbar and the Start menu show) and the version information.
+// The linker takes the compiled kernelpulse.res (see build.rs). Rebuild it after changing this
+// file, the icon or the version of the workspace, from the repository root:
+//   "C:/Program Files/LLVM/bin/llvm-rc.exe" /no-preprocess /FO crates/kernelpulse/assets/kernelpulse.res crates/kernelpulse/assets/kernelpulse.rc
+// (a test refuses a .res that does not carry the version of Cargo.toml.)
+
+1 ICON "kernelpulse.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEFLAGSMASK 0x3f
+FILEFLAGS 0
+FILEOS 0x40004
+FILETYPE 1
+FILESUBTYPE 0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "KernelPulse"
+      VALUE "FileDescription", "KernelPulse"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "InternalName", "kernelpulse"
+      VALUE "OriginalFilename", "kernelpulse.exe"
+      VALUE "ProductName", "KernelPulse"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04b0
+  END
+END

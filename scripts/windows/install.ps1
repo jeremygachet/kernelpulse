@@ -192,6 +192,9 @@ try {
     $shortcut.TargetPath = $interface
     $shortcut.WorkingDirectory = $InstallDir
     $shortcut.Description = 'KernelPulse process monitor'
+    # The logo is the first icon of the interface: also set here so that the shortcut keeps it
+    # whatever Windows caches.
+    $shortcut.IconLocation = "$interface,0"
     $shortcut.Save()
     Write-Host "shortcut: $shortcutPath"
 
@@ -203,7 +206,7 @@ try {
     Write-Entry $key @{
         DisplayName = $AppName
         DisplayVersion = $version
-        DisplayIcon = $interface
+        DisplayIcon = "$interface,0"
         Publisher = $AppName
         InstallLocation = $InstallDir
         UninstallString = "$uninstall -Pause"

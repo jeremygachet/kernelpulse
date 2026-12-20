@@ -23,8 +23,11 @@ fn the_logo_is_a_rounded_ink_square_crossed_by_the_pulse_line() {
     assert_eq!(pixel(&icon, 128, 6), [0x0F, 0x14, 0x19, 0xFF]);
     // The flat part of the trace, left of the first spike, is Pulse (#2DD4BF).
     assert_eq!(pixel(&icon, 40, 143), [0x2D, 0xD4, 0xBF, 0xFF]);
-    let distinct: std::collections::HashSet<[u8; 4]> =
-        icon.rgba.chunks_exact(4).map(|p| p.try_into().unwrap()).collect();
+    let distinct: std::collections::HashSet<[u8; 4]> = icon
+        .rgba
+        .chunks_exact(4)
+        .map(|p| p.try_into().unwrap())
+        .collect();
     assert!(distinct.len() > 2, "antialiased edges, not a flat image");
 }
 

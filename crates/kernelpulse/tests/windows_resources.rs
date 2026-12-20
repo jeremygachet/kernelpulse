@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 
 fn crate_dir(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates folder").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates folder")
+        .join(name)
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> usize {
@@ -27,10 +30,19 @@ fn the_ico_holds_every_size_of_the_logo() {
         let (length, offset) = (u32_at(&ico, at + 8), u32_at(&ico, at + 12));
         assert_eq!(ico[at], ico[at + 1], "square");
         assert_eq!(u16_at(&ico, at + 6), 32, "32 bits per pixel");
-        let data = ico.get(offset..offset + length).expect("the image is inside the file");
+        let data = ico
+            .get(offset..offset + length)
+            .expect("the image is inside the file");
         if size >= 48 {
-            assert_eq!(&data[..8], b"\x89PNG\r\n\x1a\n", "{size} px is PNG-compressed");
-            assert_eq!(u32::from_be_bytes(data[16..20].try_into().unwrap()) as usize, size);
+            assert_eq!(
+                &data[..8],
+                b"\x89PNG\r\n\x1a\n",
+                "{size} px is PNG-compressed"
+            );
+            assert_eq!(
+                u32::from_be_bytes(data[16..20].try_into().unwrap()) as usize,
+                size
+            );
         } else {
             assert_eq!(u32_at(data, 0), 40, "{size} px is a BMP with its header");
             assert_eq!(u32_at(data, 4), size);
@@ -64,11 +76,23 @@ fn both_programs_embed_the_icon_and_the_version_of_the_workspace() {
         let types = resource_types(&bytes);
         // The empty resource that opens every .res, 7 icons, their group, the version.
         assert_eq!(types.iter().filter(|t| **t == 3).count(), 7, "{res}: icons");
-        assert_eq!(types.iter().filter(|t| **t == 14).count(), 1, "{res}: icon group");
-        assert_eq!(types.iter().filter(|t| **t == 16).count(), 1, "{res}: version info");
-        let utf16 = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        assert_eq!(
+            types.iter().filter(|t| **t == 14).count(),
+            1,
+            "{res}: icon group"
+        );
+        assert_eq!(
+            types.iter().filter(|t| **t == 16).count(),
+            1,
+            "{res}: version info"
+        );
+        let utf16 =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
         let contains = |needle: Vec<u8>| bytes.windows(needle.len()).any(|w| w == needle);
-        assert!(contains(utf16(env!("CARGO_PKG_VERSION"))), "{res} carries the version, rebuild it");
+        assert!(
+            contains(utf16(env!("CARGO_PKG_VERSION"))),
+            "{res} carries the version, rebuild it"
+        );
         assert!(contains(utf16("ProductName")) && contains(utf16("KernelPulse")));
     }
 }
@@ -80,8 +104,14 @@ fn the_build_scripts_link_the_resources_on_windows_msvc_only() {
         ("kernelpulse-collector", "kernelpulse-collector.res"),
     ] {
         let script = std::fs::read_to_string(crate_dir(krate).join("build.rs")).expect("build.rs");
-        assert!(script.contains(&format!("assets/{res}")), "{krate} names its .res");
-        assert!(script.contains("rustc-link-arg-bins"), "{krate} links it into the binaries");
+        assert!(
+            script.contains(&format!("assets/{res}")),
+            "{krate} names its .res"
+        );
+        assert!(
+            script.contains("rustc-link-arg-bins"),
+            "{krate} links it into the binaries"
+        );
         assert!(script.contains("CARGO_CFG_TARGET_OS") && script.contains("\"windows\""));
         assert!(script.contains("CARGO_CFG_TARGET_ENV") && script.contains("\"msvc\""));
         assert!(script.contains("rerun-if-changed"));

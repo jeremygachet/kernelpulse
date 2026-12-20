@@ -21,6 +21,12 @@ typography, charts); the skill's database could not be loaded.*
 - **Logo:** rounded square (22 % radius) on *Ink* background `#0F1419`, crossed by a pulse line
   (electrocardiogram trace: flat, high peak, dip, medium peak, flat) in *Pulse* `#2DD4BF`, 2.5 px stroke at
   48 px. Versions: colour, light monochrome, dark monochrome; minimum size 16 px (the trace simplifies to a single peak).
+- **Where the logo lives (colour version, H13):** `scripts/generate-icons.py` draws it from the values above
+  (Python standard library only) and writes `crates/kernelpulse/assets/kernelpulse.ico` (16 to 256 px) and
+  `assets/icon-256.png` (window icon); change the drawing there and run `python scripts/generate-icons.py`.
+  The `.ico` goes into both executables as a Windows resource (`assets/*.rc`, compiled to `.res` with
+  `llvm-rc`, linked by each crate's `build.rs`; command in the `.rc`), the shortcut and the "Installed apps"
+  entry point at the icon of the installed `kernelpulse.exe`.
 - **Logotype:** "Kernel" in regular weight in the text colour + "Pulse" in semi-bold in the *Pulse* colour.
 - **Tone:** direct, reassuring, no jargon in simple mode ("Firefox has been slowing your PC for 10 min"),
   precise in advanced mode ("firefox · 62.4 % CPU · 1.2 GiB").

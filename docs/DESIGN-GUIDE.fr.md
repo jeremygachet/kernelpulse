@@ -22,6 +22,13 @@ typographie, graphiques) ; la base de données du skill n'a pas pu être chargé
   d'électrocardiogramme : plat, pic haut, creux, pic moyen, plat) en *Pulse* `#2DD4BF`, trait 2,5 px à
   48 px. Versions : couleur, monochrome clair, monochrome sombre ; taille minimale 16 px (le tracé se
   simplifie à un seul pic).
+- **Où vit le logo (version couleur, H13) :** `scripts/generate-icons.py` le dessine à partir des valeurs
+  ci-dessus (bibliothèque standard de Python seule) et écrit `crates/kernelpulse/assets/kernelpulse.ico`
+  (16 à 256 px) et `assets/icon-256.png` (icône de fenêtre) ; pour changer le dessin, le modifier là et lancer
+  `python scripts/generate-icons.py`. L'`.ico` entre dans les deux exécutables comme ressource Windows
+  (`assets/*.rc`, compilés en `.res` avec `llvm-rc`, liés par le `build.rs` de chaque crate ; commande dans le
+  `.rc`), le raccourci et l'entrée « Applications installées » pointent sur l'icône de `kernelpulse.exe`
+  installé.
 - **Logotype :** « Kernel » en graisse normale couleur texte + « Pulse » en demi-gras couleur *Pulse*.
 - **Ton :** direct, rassurant, sans jargon en mode simple (« Firefox ralentit votre PC depuis 10 min »),
   précis en mode avancé (« firefox · 62,4 % CPU · 1,2 Gio »).

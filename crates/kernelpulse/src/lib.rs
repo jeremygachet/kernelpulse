@@ -7,3 +7,4 @@
 pub mod cli;
 pub mod i18n;
 pub mod ui;
+pub mod window_icon;

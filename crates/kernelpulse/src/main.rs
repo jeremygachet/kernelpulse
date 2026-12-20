@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use kernelpulse::cli::{self, Parsed};
 use kernelpulse::ui;
+use kernelpulse::window_icon;
 use kernelpulse_ai::keys::KeyringStore;
 use kernelpulse_core::platform::console::attach_parent_console;
 
@@ -55,11 +56,15 @@ fn run() -> eframe::Result<()> {
     )
     .init();
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("KernelPulse")
+        .with_inner_size([1360.0, 860.0])
+        .with_min_inner_size([900.0, 560.0]);
+    if let Some(icon) = window_icon::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("KernelPulse")
-            .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([900.0, 560.0]),
+        viewport,
         // Explicit, so that the renderer does not depend on which `eframe` features other
         // crates of the build happen to enable (the tests enable wgpu).
         renderer: renderer(),
