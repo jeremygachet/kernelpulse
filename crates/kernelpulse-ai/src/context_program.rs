@@ -140,7 +140,8 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
         private_block("program_name", i.name, words)
     );
     write_identities(&mut o, i);
-    if i.instances.is_empty() && !system_measured(i.system) {
+    let no_sample = i.instances.is_empty() && !system_measured(i.system);
+    if no_sample {
         // No process and no sample: the list is not empty, it is not there yet.
         let _ = writeln!(o, "- Instances running: not known");
     } else {
@@ -161,7 +162,9 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
             let _ = writeln!(o, "- Starts over 24 h: not available");
         }
     }
-    if i.parents.is_empty() {
+    if no_sample {
+        let _ = writeln!(o, "- Started by: not known\n");
+    } else if i.parents.is_empty() {
         let _ = writeln!(o, "- Started by: no other program\n");
     } else {
         for (name, n) in i.parents.iter().take(LISTED_PARENTS) {
