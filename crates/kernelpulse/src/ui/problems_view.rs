@@ -387,13 +387,15 @@ fn stock_inputs(app: &App) -> (Env, Vec<Sample>) {
 
 /// The period selector shared with the other tabs, and the "Take stock" button next to it.
 fn stock_bar(ui: &mut egui::Ui, period: &mut PeriodUi, env: &Env, live: &[Sample]) -> StockBar {
-    let open_retention = period.show(ui, env, live);
+    let mut clicked = false;
+    let open_retention = period.show_with(ui, env, live, |ui| {
+        clicked = ui
+            .add_enabled(env.now > 0.0, egui::Button::new(tr!("ai_report.button")))
+            .on_hover_text(tr!("ai_report.button.hover"))
+            .on_disabled_hover_text(tr!("ai_report.button.hover"))
+            .clicked();
+    });
     let window = period.window(env);
-    let clicked = ui
-        .add_enabled(env.now > 0.0, egui::Button::new(tr!("ai_report.button")))
-        .on_hover_text(tr!("ai_report.button.hover"))
-        .on_disabled_hover_text(tr!("ai_report.button.hover"))
-        .clicked();
     StockBar {
         report: clicked.then(|| window.range()),
         open_retention,
@@ -481,9 +483,13 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         let show_info = info_chip(ui, "problems_show_info", info_count);
         lowered_note(
             ui,
-            rows.iter()
-                .filter(|r| r.anomaly.is_lowered_by_triage())
-                .count(),
+            if insights_on {
+                rows.iter()
+                    .filter(|r| r.anomaly.is_lowered_by_triage())
+                    .count()
+            } else {
+                0
+            },
         );
         if incidents_view::grouping_toggle(ui, incidents, insights_on) {
             incidents_view::show_incidents(ui, incidents, &db_path, show_info);
@@ -557,7 +563,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                             .is_none_or(|e| !checks.is_verified(ui_ctx, &provider, e, lang)),
                         _ => false,
                     };
-                    let lowered = a.is_lowered_by_triage();
+                    let lowered = insights_on && a.is_lowered_by_triage();
                     let lines = 1
                         + usize::from(scan_hint)
                         + usize::from(span.count > 1)

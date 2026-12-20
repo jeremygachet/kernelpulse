@@ -217,26 +217,93 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
     out
 }
 
-/// Whether `before` ends with a Windows drive written for a `/Users/` path: `C:` or `/mnt/c`.
+/// Whether `before` ends with a Windows drive written for a `/Users/` path: `C:`, `/mnt/c`, the
+/// cygwin `/cygdrive/c` and the git-bash `/c`.
 fn is_windows_drive_prefix(before: &str) -> bool {
     let b = before.as_bytes();
     let letter = |i: usize| b.get(i).is_some_and(u8::is_ascii_alphabetic);
     match b.len() {
         0 | 1 => false,
         n if b[n - 1] == b':' => letter(n - 2),
-        n => letter(n - 1) && before[..n - 1].ends_with("/mnt/"),
+        n if letter(n - 1) && b[n - 2] == b'/' => {
+            let before_slash = &before[..n - 2];
+            before_slash.ends_with("/mnt")
+                || before_slash.ends_with("/cygdrive")
+                // `/c` that opens a word, not a folder named `c` inside a longer path.
+                || before_slash
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-')))
+        }
+        _ => false,
     }
+}
+
+/// Where the user name ends in `tail` (the text after `/Users/` on a Windows drive written with
+/// forward slashes) when the profile folder is not a known one: at the next slash or quote, and at
+/// whitespace unless the name is followed by a slash with no whitespace before it (`Alice
+/// Martin/work`), which makes it one name.
+fn forward_slash_name_end(tail: &str) -> usize {
+    let stop = tail.find(['/', '"', '\'']);
+    let space = tail.find(char::is_whitespace);
+    match (stop, space) {
+        (None, None) => tail.len(),
+        (Some(s), None) => s,
+        (None, Some(w)) => w,
+        (Some(s), Some(w)) if w > s => s,
+        (Some(s), Some(w)) => {
+            if tail[..s].ends_with(char::is_whitespace) || !tail[s..].starts_with('/') {
+                w
+            } else {
+                s
+            }
+        }
+    }
+}
+
+/// The names of the current user's profile folder and account, which are masked whole when they
+/// appear after a `Users` or `home` folder, even with a space in them.
+fn own_profile_names() -> Vec<String> {
+    let folder = |var: &str| {
+        std::env::var(var).ok().and_then(|path| {
+            path.rsplit(['/', '\\'])
+                .find(|part| !part.is_empty())
+                .map(str::to_string)
+        })
+    };
+    let mut names: Vec<String> = ["USERPROFILE", "HOME"]
+        .iter()
+        .filter_map(|v| folder(v))
+        .chain(
+            ["USERNAME", "USER"]
+                .iter()
+                .filter_map(|v| std::env::var(v).ok()),
+        )
+        .filter(|n| !n.is_empty())
+        .collect();
+    names.dedup();
+    names
 }
 
 /// Masks the user name in every personal path found in `text`: `/home/alice/...`,
 /// `/Users/alice/...` and `<drive>:\Users\alice\...` (any drive, any letter case on Windows),
 /// whether the path is the whole text or sits inside it (`--config=/home/alice/x`,
-/// `file:///home/alice/x`, `-Dpath=C:\Users\alice`).
+/// `file:///home/alice/x`, `-Dpath=C:\Users\alice`), and the git-bash and cygwin forms
+/// `/c/Users/alice` and `/cygdrive/c/Users/alice`. The profile folder and account name of the
+/// current user are masked whole, spaces included.
 pub fn redact_home(text: &str) -> String {
+    let own = own_profile_names();
+    let own: Vec<&str> = own.iter().map(String::as_str).collect();
+    redact_home_for(text, &own)
+}
+
+/// [`redact_home`] with the names of the profile folders to mask whole given (tests; the
+/// current user's otherwise).
+pub fn redact_home_for(text: &str, known: &[&str]) -> String {
     /// Marker, separator that ends the user name, and whether the marker ignores letter case.
     const MARKERS: [(&str, char, bool); 3] = [
         ("/home/", '/', false),
-        ("/Users/", '/', false),
+        ("/users/", '/', true),
         ("\\users\\", '\\', true),
     ];
     let find = |hay: &str, marker: &str, ignore_case: bool| {
@@ -247,6 +314,9 @@ pub fn redact_home(text: &str) -> String {
         } else {
             hay.find(marker)
         }
+    };
+    let ends_a_word = |c: Option<char>, sep: char| {
+        c.is_none_or(|c| c == sep || c == '"' || c == '\'' || c.is_whitespace())
     };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -259,16 +329,39 @@ pub fn redact_home(text: &str) -> String {
             out.push_str(rest);
             return out;
         };
+        let drive = sep == '/' && is_windows_drive_prefix(&rest[..at]);
+        // `/users/` in lowercase is a profile folder only on a Windows drive.
+        if sep == '/' && &rest[at..at + marker_len] == "/users/" && !drive {
+            out.push_str(&rest[..at + marker_len]);
+            rest = &rest[at + marker_len..];
+            continue;
+        }
         let (head, tail) = rest.split_at(at + marker_len);
         out.push_str(head);
         out.push_str("<user>");
+        // A profile folder the machine told us about is masked whole, whatever it holds.
+        let known_len = known
+            .iter()
+            .copied()
+            .filter(|k| !k.is_empty())
+            .filter(|k| tail.is_char_boundary(k.len()) && tail.len() >= k.len())
+            .filter(|k| tail[..k.len()].eq_ignore_ascii_case(k))
+            .filter(|k| ends_a_word(tail[k.len()..].chars().next(), sep))
+            .map(|k| k.len())
+            .max();
         // A Windows user name may contain spaces; a Unix one never does. On a Windows drive
-        // written with forward slashes (`C:/Users/..`, `/mnt/c/Users/..`) the name still ends
-        // at the next slash.
-        let spaced = sep == '\\' || is_windows_drive_prefix(&rest[..at]);
-        let end = tail
-            .find(|c: char| c == sep || c == '"' || c == '\'' || (!spaced && c.is_whitespace()))
-            .unwrap_or(tail.len());
+        // written with forward slashes (`C:/Users/..`, `/mnt/c/Users/..`, `/c/Users/..`) the
+        // name ends at the next slash, or at whitespace when no slash follows it.
+        let end = known_len.unwrap_or_else(|| {
+            if sep == '\\' {
+                tail.find(['\\', '"', '\'']).unwrap_or(tail.len())
+            } else if drive {
+                forward_slash_name_end(tail)
+            } else {
+                tail.find(|c: char| c == sep || c == '"' || c == '\'' || c.is_whitespace())
+                    .unwrap_or(tail.len())
+            }
+        });
         rest = &tail[end..];
     }
 }
@@ -522,6 +615,82 @@ mod tests {
         );
         assert_eq!(redact_home("/Users/alice bob"), "/Users/<user> bob");
         assert_eq!(redact_home("/opt/users/x"), "/opt/users/x");
+    }
+
+    #[test]
+    fn a_forward_slash_windows_path_ends_the_name_where_the_name_ends() {
+        // No known profile: the name stops at whitespace when no slash follows it.
+        assert_eq!(
+            redact_home_for("git -C C:/Users/alice status", &[]),
+            "git -C C:/Users/<user> status"
+        );
+        assert_eq!(
+            redact_home_for("git -C c:/users/alice status", &[]),
+            "git -C c:/users/<user> status"
+        );
+        assert_eq!(
+            redact_home_for("cd C:/Users/alice/src && ls", &[]),
+            "cd C:/Users/<user>/src && ls"
+        );
+        // A name with a space followed by a slash is one name.
+        assert_eq!(
+            redact_home_for("\"C:/Users/Alice Martin/x\"", &[]),
+            "\"C:/Users/<user>/x\""
+        );
+        // A lowercase folder of that name that is not on a Windows drive is not a profile.
+        assert_eq!(redact_home_for("/opt/users/alice", &[]), "/opt/users/alice");
+    }
+
+    #[test]
+    fn git_bash_and_cygwin_drives_are_masked_like_backslash_paths() {
+        for (text, masked) in [
+            ("/c/Users/alice/x", "/c/Users/<user>/x"),
+            ("/d/Users/alice", "/d/Users/<user>"),
+            ("ls /c/Users/alice status", "ls /c/Users/<user> status"),
+            ("/c/Users/Alice Martin/work", "/c/Users/<user>/work"),
+            ("/cygdrive/c/Users/alice/x", "/cygdrive/c/Users/<user>/x"),
+            (
+                "/cygdrive/c/Users/Alice Martin/work",
+                "/cygdrive/c/Users/<user>/work",
+            ),
+            ("--f=/c/users/alice/x", "--f=/c/users/<user>/x"),
+        ] {
+            assert_eq!(redact_home_for(text, &[]), masked, "{text}");
+        }
+        // `/c` inside a longer path is a folder, not a drive: the name stops at whitespace.
+        assert_eq!(
+            redact_home_for("/x/c/Users/alice bob", &[]),
+            "/x/c/Users/<user> bob"
+        );
+    }
+
+    #[test]
+    fn a_known_profile_folder_is_masked_whole_even_with_a_space() {
+        // The profile folder differs from USERNAME and holds a space.
+        let known = ["Jean Dupont"];
+        for (text, masked) in [
+            (
+                "git -C C:/Users/Jean Dupont status",
+                "git -C C:/Users/<user> status",
+            ),
+            ("/c/Users/jean dupont", "/c/Users/<user>"),
+            ("C:\\Users\\Jean Dupont\\x", "C:\\Users\\<user>\\x"),
+            ("'C:/Users/Jean Dupont'", "'C:/Users/<user>'"),
+            (
+                "/cygdrive/c/Users/Jean Dupont/x",
+                "/cygdrive/c/Users/<user>/x",
+            ),
+        ] {
+            assert_eq!(redact_home_for(text, &known), masked, "{text}");
+        }
+        // A longer name that merely starts like it is not cut short.
+        assert_eq!(
+            redact_home_for("C:/Users/Jean Dupontel/x", &known),
+            "C:/Users/<user>/x"
+        );
+        // Masking twice changes nothing.
+        let once = redact_home_for("git -C C:/Users/Jean Dupont status", &known);
+        assert_eq!(redact_home_for(&once, &known), once);
     }
 
     #[test]

@@ -857,9 +857,6 @@ fn prepare_dossier(
     }
 }
 
-/// Files of a program whose identity is looked up for its dossier (each is a signature check).
-const IDENTIFIED_FILES: usize = 3;
-
 /// Makes the dossier of the program `name`: every instance that runs now, what the history knows
 /// of it, and who publishes it. The history is read without the collector lock and the identity
 /// (a signature check, which can be slow) is looked up after the lock is released: the lock is
@@ -889,12 +886,12 @@ fn program_dossier(shared: &Mutex<Shared>, db_path: &Path, name: &str) -> Option
             parents,
         )
     };
-    // One identity per distinct file, at most `IDENTIFIED_FILES`: a look-alike that runs next to
+    // One identity per distinct file, at most `IDENTIFIED_FILES` of it: a look-alike that runs next to
     // the genuine program must not borrow its signature.
     let refs: Vec<&ProcInfo> = instances.iter().collect();
     let identities: Vec<AppIdentity> = context_program::distinct_exes(&refs)
         .into_iter()
-        .take(IDENTIFIED_FILES)
+        .take(context_program::IDENTIFIED_FILES)
         .map(|exe| Identifier::system().identify(Path::new(exe), Lang::En))
         .collect();
     let text = context_program::build(&ProgramInput {
@@ -1185,7 +1182,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(tr!("ai.preparing"));
             }
         });
-        ai_schedule::show(ui, ai);
+        ai_schedule::show(ui, ai, &settings);
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

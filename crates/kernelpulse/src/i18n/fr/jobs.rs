@@ -16,6 +16,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Garder ce dossier tel quel et l'envoyer plus tard, quand vous le choisissez.",
     ),
     ("jobs.later.cancel", "Annuler"),
+    (
+        "jobs.later.changed_body",
+        "Le fournisseur a changé depuis la planification : l'envoyer maintenant à {provider} ?",
+    ),
+    ("jobs.later.changed_cancel", "Annuler"),
+    ("jobs.later.changed_send", "Envoyer"),
+    (
+        "jobs.later.changed_title",
+        "Le fournisseur n'est pas celui que vous avez vu",
+    ),
     ("jobs.later.close", "Fermer"),
     ("jobs.later.confirm", "Planifier"),
     ("jobs.later.discard", "Ne pas l'envoyer"),
@@ -83,6 +93,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "jobs.view.unavailable",
         "Impossible de lire les tâches de fond : {detail}",
+    ),
+    (
+        "jobs.view.unchecked_both",
+        "Ce PC n'indique ni quand il est inactif ni s'il est sur batterie : ces conditions ne peuvent pas être vérifiées et ne retiennent rien.",
+    ),
+    (
+        "jobs.view.unchecked_idle",
+        "Ce PC n'indique pas quand il est inactif : cette condition ne peut pas être vérifiée et ne retient rien.",
+    ),
+    (
+        "jobs.view.unchecked_power",
+        "Ce PC n'indique pas s'il est sur batterie : cette condition ne peut pas être vérifiée et ne retient rien.",
     ),
     ("jobs.view.wait_ac", "En attente du secteur"),
     ("jobs.view.wait_idle", "En attente d'un PC inactif"),

@@ -13,6 +13,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Keep this dossier as it is and send it later, when you choose.",
     ),
     ("jobs.later.cancel", "Cancel"),
+    (
+        "jobs.later.changed_body",
+        "The provider changed since you scheduled this: send it to {provider} now?",
+    ),
+    ("jobs.later.changed_cancel", "Cancel"),
+    ("jobs.later.changed_send", "Send"),
+    (
+        "jobs.later.changed_title",
+        "The provider is not the one you saw",
+    ),
     ("jobs.later.close", "Close"),
     ("jobs.later.confirm", "Schedule"),
     ("jobs.later.discard", "Discard"),
@@ -77,6 +87,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "jobs.view.unavailable",
         "The background tasks cannot be read: {detail}",
+    ),
+    (
+        "jobs.view.unchecked_both",
+        "This PC does not say when it is idle nor whether it is on battery: these conditions cannot be checked and hold nothing back.",
+    ),
+    (
+        "jobs.view.unchecked_idle",
+        "This PC does not say when it is idle: this condition cannot be checked and holds nothing back.",
+    ),
+    (
+        "jobs.view.unchecked_power",
+        "This PC does not say whether it is on battery: this condition cannot be checked and holds nothing back.",
     ),
     ("jobs.view.wait_ac", "Waiting for AC power"),
     ("jobs.view.wait_idle", "Waiting for the PC to be idle"),

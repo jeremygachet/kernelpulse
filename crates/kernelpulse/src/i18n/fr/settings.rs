@@ -11,6 +11,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "settings.ai_cli_missing",
         "Claude Code CLI : non installé. Installez-le pour utiliser ce fournisseur.",
     ),
+    (
+        "settings.ai_cli_model_note",
+        "Claude Code choisit son modèle lui-même : il n'y a pas de modèle à régler ici.",
+    ),
     ("settings.ai_effort", "Effort de raisonnement"),
     ("settings.ai_key", "Clé API"),
     ("settings.ai_key_delete", "Supprimer"),

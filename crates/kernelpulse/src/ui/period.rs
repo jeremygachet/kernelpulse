@@ -1147,15 +1147,29 @@ impl PeriodUi {
     /// Draws the list of periods and the overview band. Returns true when the user asked for the
     /// retention settings.
     pub fn show(&mut self, ui: &mut egui::Ui, env: &Env, live: &[Sample]) -> bool {
+        self.show_with(ui, env, live, |_| {})
+    }
+
+    /// [`PeriodUi::show`], with `extra` drawn right after the list of periods, on the same row
+    /// (it wraps with the controls when the panel is narrow).
+    pub fn show_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &Env,
+        live: &[Sample],
+        extra: impl FnOnce(&mut egui::Ui),
+    ) -> bool {
         self.refresh_overview(ui.ctx(), env, live);
         if !self.fits_one_line(ui) {
-            let open_retention = ui.horizontal_wrapped(|ui| self.controls(ui, env)).inner;
+            let open_retention = ui
+                .horizontal_wrapped(|ui| self.controls(ui, env, extra))
+                .inner;
             self.overview_band(ui, env);
             return open_retention;
         }
         ui.horizontal(|ui| {
             let left = ui.cursor().min.x;
-            let open_retention = self.controls(ui, env);
+            let open_retention = self.controls(ui, env, extra);
             let key = controls_key(ui);
             let taken = ui.cursor().min.x - left;
             let width = match self.controls_width {
@@ -1186,8 +1200,14 @@ impl PeriodUi {
 
     /// The list of periods, the way back to now, and what is displayed. Returns true when the
     /// user asked for the retention settings.
-    fn controls(&mut self, ui: &mut egui::Ui, env: &Env) -> bool {
+    fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &Env,
+        extra: impl FnOnce(&mut egui::Ui),
+    ) -> bool {
         let open_retention = self.list(ui, env);
+        extra(ui);
         let window = self.window(env);
         ui.add_enabled_ui(!window.live, |ui| {
             let back = tr!("period.back_to_now");

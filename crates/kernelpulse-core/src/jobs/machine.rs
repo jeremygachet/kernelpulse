@@ -2,6 +2,8 @@
 //! It reads the machine only through an [`Environment`] handed to it, so that every transition
 //! is tested with a made-up clock, idle time and power source.
 
+use serde::{Deserialize, Serialize};
+
 use crate::jobs::{Conditions, JobAction, JobInfo, JobState, Trigger, WaitReason};
 
 /// The PC counts as idle after this long without keyboard or mouse input.
@@ -65,7 +67,7 @@ pub enum Event {
 }
 
 /// The sources a task depends on that cannot be read now: the task runs anyway, and says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct UnknownSources {
     pub idle: bool,
     pub power: bool,

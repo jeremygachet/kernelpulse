@@ -628,6 +628,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         launch_failed,
                         can_show_properties: app.simple.files.provider().has_properties(),
                         usual: app.collector.baseline.get().get(&row.name).copied(),
+                        show_usual: app.settings.read().is_ok_and(|s| s.insights.enabled),
                     };
                     card_action =
                         app_card::show(ui, row, &identity, lang, &facts).map(|a| (a, row.clone()));

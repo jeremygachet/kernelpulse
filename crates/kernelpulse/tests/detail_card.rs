@@ -358,6 +358,7 @@ fn sheet_fits_the_narrowest_side_panel() {
                     launch_failed: true,
                     can_show_properties: true,
                     usual: None,
+                    show_usual: true,
                 };
                 app_card::show(ui, &row, &identity, lang, &facts);
             });
@@ -665,6 +666,7 @@ fn unknown_sources_are_not_measured_rather_than_nothing_seen() {
                 launch_failed: false,
                 can_show_properties: false,
                 usual: None,
+                show_usual: true,
             };
             app_card::show(ui, &row, &identity, Lang::En, &facts);
         });

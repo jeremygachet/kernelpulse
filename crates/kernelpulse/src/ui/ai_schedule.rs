@@ -3,7 +3,9 @@
 //!
 //! The user chooses when (as soon as the conditions hold, when the PC is idle, at a time) and
 //! whether it needs AC power. What is kept is the dossier the page showed, as it was: that exact
-//! text, and no other, is sent, so the click on "Schedule" is the consent for it. The
+//! text, and no other, is sent, so the click on "Schedule" is the consent for it, and so are the
+//! provider and the model the page showed: if they differ when the time comes, the interface asks
+//! before sending to another provider. The
 //! analysis lives in `scheduled_analyses.json` and is sent by the interface itself, only while
 //! it is open and what was chosen holds; the collector never sees it. An analysis that was left
 //! over from an earlier launch (its time came while the interface was closed) is never sent
@@ -18,11 +20,12 @@ use eframe::egui::{self, RichText};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
-use super::ai_view::AiUi;
+use super::ai_view::{AiUi, provider_name};
 use super::{App, Tab, icons, jobs_view, local_time, theme};
 use crate::tr;
+use kernelpulse_ai::factory;
 use kernelpulse_ai::subject::{AiSubject, AlertRef};
-use kernelpulse_core::config::{self, Settings};
+use kernelpulse_core::config::{ProviderKind, Settings};
 use kernelpulse_core::diag::activity::IDLE_THRESHOLD_SECS;
 use kernelpulse_core::jobs::{Conditions, Trigger, WaitReason};
 use kernelpulse_core::lang::Lang;
@@ -33,6 +36,12 @@ use kernelpulse_core::platform::idle::idle_seconds;
 const FILE_NAME: &str = "scheduled_analyses.json";
 /// How often the conditions are looked at while something is scheduled.
 const TICK: Duration = Duration::from_secs(5);
+/// Where the file of an interface whose history is `db_path` lives: beside it, in the same data
+/// folder as the other files of the interface (and so wherever a test puts them).
+pub fn file_beside(db_path: &Path) -> PathBuf {
+    db_path.with_file_name(FILE_NAME)
+}
+
 /// Format of the file, for a later change of it.
 const FILE_VERSION: u64 = 1;
 
@@ -87,6 +96,30 @@ pub struct ScheduledAnalysis {
     pub conditions: Conditions,
     /// When it was scheduled (Unix seconds).
     pub created: f64,
+    /// The provider the page showed when the user chose "Send later".
+    pub provider: ProviderKind,
+    /// The model the page showed, when the provider has one the program sets.
+    pub model: Option<String>,
+}
+
+/// The provider and model a request about `subject` uses with `settings`.
+fn plan_of(settings: &Settings, subject: &AiSubject) -> (ProviderKind, Option<String>) {
+    let plan = factory::call_plan(settings, subject.kind());
+    (settings.ai_provider, plan.model)
+}
+
+/// Whether sending `item` with `settings` would use another provider or model than the user saw.
+fn plan_changed(item: &ScheduledAnalysis, settings: &Settings) -> bool {
+    plan_of(settings, &item.subject) != (item.provider, item.model.clone())
+}
+
+/// The provider (and model) `settings` would use for `subject`, as one phrase.
+fn plan_text(settings: &Settings, subject: &AiSubject) -> String {
+    let (provider, model) = plan_of(settings, subject);
+    match model {
+        Some(model) => format!("{} ({model})", provider_name(provider)),
+        None => provider_name(provider).to_string(),
+    }
 }
 
 /// Whether a scheduled analysis may leave now.
@@ -188,6 +221,8 @@ fn item_to_json(item: &ScheduledAnalysis) -> Value {
         "trigger": item.trigger,
         "conditions": item.conditions,
         "created": item.created,
+        "provider": item.provider,
+        "model": item.model,
     })
 }
 
@@ -201,6 +236,8 @@ fn item_from_json(value: &Value) -> Option<ScheduledAnalysis> {
         trigger: serde_json::from_value(value.get("trigger")?.clone()).ok()?,
         conditions: serde_json::from_value(value.get("conditions")?.clone()).ok()?,
         created: value.get("created")?.as_f64()?,
+        provider: serde_json::from_value(value.get("provider")?.clone()).ok()?,
+        model: value.get("model")?.as_str().map(str::to_string),
     })
 }
 
@@ -295,8 +332,11 @@ pub struct Schedule {
     items: Vec<ScheduledAnalysis>,
     /// The file was read.
     loaded: bool,
-    /// Left over from an earlier launch: they wait for a click.
+    /// Waiting for a click: left over from an earlier launch, or about to go to another
+    /// provider than the user saw.
     missed: Vec<u64>,
+    /// The ones of `missed` whose provider or model changed since they were scheduled.
+    changed: Vec<u64>,
     /// The provider can be asked (as of the last look).
     ready: bool,
     /// The one whose request is in flight.
@@ -307,11 +347,10 @@ pub struct Schedule {
 }
 
 impl Default for Schedule {
+    /// In memory only: the application points it at its data folder with
+    /// [`AiUi::keep_schedule_beside`].
     fn default() -> Self {
-        Self::new(
-            Some(config::data_dir().join(FILE_NAME)),
-            Arc::new(SystemEnv),
-        )
+        Self::new(None, Arc::new(SystemEnv))
     }
 }
 
@@ -323,6 +362,7 @@ impl Schedule {
             items: Vec::new(),
             loaded: false,
             missed: Vec::new(),
+            changed: Vec::new(),
             ready: false,
             sending: None,
             form: Form::default(),
@@ -350,9 +390,9 @@ impl Schedule {
             .items
             .iter()
             .filter(|i| match i.trigger {
-                Trigger::Now => true,
+                // The machine being idle at launch is no consent: it asks like the others.
+                Trigger::Now | Trigger::WhenIdle => true,
                 Trigger::At(at) => at <= now,
-                Trigger::WhenIdle => false,
             })
             .map(|i| i.id)
             .collect();
@@ -381,6 +421,7 @@ impl Schedule {
     fn remove(&mut self, id: u64) -> Option<ScheduledAnalysis> {
         let at = self.items.iter().position(|i| i.id == id)?;
         self.missed.retain(|m| *m != id);
+        self.changed.retain(|m| *m != id);
         let item = self.items.remove(at);
         self.save_logged();
         Some(item)
@@ -406,6 +447,11 @@ impl AiUi {
         self.schedule = Schedule::new(Some(path), env);
     }
 
+    /// Keeps the scheduled analyses in the data folder of the history `db_path`.
+    pub(super) fn keep_schedule_beside(&mut self, db_path: &Path) {
+        self.schedule = Schedule::new(Some(file_beside(db_path)), Arc::new(SystemEnv));
+    }
+
     /// The analyses waiting to be sent.
     pub fn scheduled(&self) -> &[ScheduledAnalysis] {
         &self.schedule.items
@@ -419,11 +465,17 @@ impl AiUi {
     /// Schedules the dossier the page shows, as it is. False when there is none to schedule (not
     /// ready yet, or something was sent already: the dossier is then part of a conversation), or
     /// when it could not be saved.
-    pub fn schedule_current(&mut self, trigger: Trigger, conditions: Conditions) -> bool {
+    pub fn schedule_current(
+        &mut self,
+        trigger: Trigger,
+        conditions: Conditions,
+        settings: &Settings,
+    ) -> bool {
         self.schedule.load();
         let Some((subject, name, who, dossier)) = self.frozen_dossier() else {
             return false;
         };
+        let (provider, model) = plan_of(settings, &subject);
         let item = ScheduledAnalysis {
             id: self.schedule.next_id(),
             subject,
@@ -433,6 +485,8 @@ impl AiUi {
             trigger,
             conditions,
             created: self.schedule.env.now(),
+            provider,
+            model,
         };
         self.schedule.items.push(item);
         match self.schedule.save() {
@@ -485,7 +539,12 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     if ai.schedule.items.is_empty() && ai.schedule.sending.is_none() {
         return;
     }
-    let provider = app.settings.read().ok().map(|s| s.ai_provider);
+    let settings: Settings = app
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| Settings::default());
+    let provider = Some(settings.ai_provider);
     let ai = &mut app.ai;
     ctx.request_repaint_after(TICK);
     if ai.schedule.sending.is_some() {
@@ -500,6 +559,31 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         .unwrap_or(false);
     ai.schedule.ready = ready;
 
+    // What waits for a click, or is due, is not sent to another provider than the user saw.
+    let schedule = &mut ai.schedule;
+    let to_ask: Vec<u64> = schedule
+        .items
+        .iter()
+        .filter(|i| {
+            let due = schedule.missed.contains(&i.id)
+                || gate(
+                    i,
+                    schedule.env.now(),
+                    schedule.env.idle_secs(),
+                    schedule.env.on_ac(),
+                ) == Gate::Go;
+            due && plan_changed(i, &settings)
+        })
+        .map(|i| i.id)
+        .collect();
+    for id in to_ask {
+        if !schedule.changed.contains(&id) {
+            schedule.changed.push(id);
+        }
+        if !schedule.missed.contains(&id) {
+            schedule.missed.push(id);
+        }
+    }
     if let Some(due) = ai.schedule.next_due().cloned()
         && ready
         && ai.page_can_take(&due, on_ai_tab)
@@ -508,7 +592,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         return;
     }
     if let Some(id) = app.ai.schedule.missed.first().copied() {
-        missed_window(app, ctx, id, ready, on_ai_tab, lang);
+        missed_window(app, ctx, id, ready, on_ai_tab, lang, &settings);
     }
 }
 
@@ -534,11 +618,14 @@ fn missed_window(
     ready: bool,
     on_ai_tab: bool,
     lang: Lang,
+    settings: &Settings,
 ) {
     let Some(item) = app.ai.schedule.items.iter().find(|i| i.id == id).cloned() else {
         app.ai.schedule.missed.retain(|m| *m != id);
+        app.ai.schedule.changed.retain(|m| *m != id);
         return;
     };
+    let changed = app.ai.schedule.changed.contains(&id);
     let zone = app.ai.schedule.env.zone();
     let when = match item.trigger {
         Trigger::At(at) => local_time::format_in(at, &zone, "%Y-%m-%d %H:%M"),
@@ -546,18 +633,32 @@ fn missed_window(
     };
     let can_take = app.ai.page_can_take(&item, on_ai_tab);
     let (mut send_now, mut discard) = (false, false);
-    egui::Window::new(tr!("jobs.later.missed_title"))
+    let title = if changed {
+        tr!("jobs.later.changed_title")
+    } else {
+        tr!("jobs.later.missed_title")
+    };
+    egui::Window::new(title)
         .id(egui::Id::unique("scheduled_analysis_missed"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.add(
-                egui::Label::new(tr!("jobs.later.missed_body", who = &item.who, when = &when))
-                    .wrap(),
-            );
+            let body = if changed {
+                tr!(
+                    "jobs.later.changed_body",
+                    provider = plan_text(settings, &item.subject)
+                )
+            } else {
+                tr!("jobs.later.missed_body", who = &item.who, when = &when)
+            };
+            ui.add(egui::Label::new(body).wrap());
             ui.horizontal(|ui| {
-                let button = egui::Button::new(tr!("jobs.later.send_now"));
+                let button = egui::Button::new(if changed {
+                    tr!("jobs.later.changed_send")
+                } else {
+                    tr!("jobs.later.send_now")
+                });
                 let why = if ready {
                     tr!("jobs.later.status_busy")
                 } else {
@@ -567,11 +668,18 @@ fn missed_window(
                     .add_enabled(ready && can_take, button)
                     .on_disabled_hover_text(why)
                     .clicked();
-                discard = ui.button(tr!("jobs.later.discard")).clicked();
+                discard = ui
+                    .button(if changed {
+                        tr!("jobs.later.changed_cancel")
+                    } else {
+                        tr!("jobs.later.discard")
+                    })
+                    .clicked();
             });
         });
     if send_now {
         app.ai.schedule.missed.retain(|m| *m != id);
+        app.ai.schedule.changed.retain(|m| *m != id);
         send(app, ctx, id, lang);
     } else if discard {
         app.ai.schedule.remove(id);
@@ -603,7 +711,7 @@ fn row_button(ui: &mut egui::Ui, label: &str, who: &str) -> bool {
 }
 
 /// Draws the scheduling controls of the AI page: "Send later", and the analyses put off.
-pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi) {
+pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi, settings: &Settings) {
     ai.schedule.load();
     let env = ai.schedule.env.clone();
     let zone = env.zone();
@@ -693,7 +801,7 @@ pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi) {
 
     match event {
         Some(Event::Schedule(trigger, conditions)) => {
-            if ai.schedule_current(trigger, conditions) {
+            if ai.schedule_current(trigger, conditions, settings) {
                 ai.schedule.form.open = false;
             }
         }

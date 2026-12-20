@@ -17,7 +17,7 @@ use kernelpulse_core::ipc::{
     CollectorStatus, FlushReport, MaintenanceReport, PROTO_VERSION, PendingInfo, Request, Response,
 };
 use kernelpulse_core::jobs::{
-    Conditions, JobAction, JobInfo, JobKind, JobState, Trigger, WaitReason,
+    Conditions, JobAction, JobInfo, JobKind, JobState, Trigger, UnknownSources, WaitReason,
 };
 use kernelpulse_core::lang::{Lang, lang_from_locale};
 use kernelpulse_core::model::{
@@ -265,6 +265,10 @@ fn ipc_messages_roundtrip_postcard_v4() {
         },
         created: 1_700_000_000.0,
         updated: 1_700_000_030.5,
+        unchecked: UnknownSources {
+            idle: true,
+            power: false,
+        },
     };
     let requests = vec![
         Request::Jobs,

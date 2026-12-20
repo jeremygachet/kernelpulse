@@ -456,10 +456,25 @@ fn explain_with_ai_opens_the_ai_tab_on_the_application() {
     harness.run();
     let state = harness.state();
     assert_eq!(state.tab, Tab::Ai);
-    let Some(AiSubject::Process(target)) = state.ai.target else {
-        panic!("an AI target on a process, got {:?}", state.ai.target);
-    };
-    assert!([801, 802, 803].contains(&target));
+    // Firefox runs as three processes: it is explained as a program (task P3).
+    assert_eq!(
+        state.ai.target,
+        Some(AiSubject::Program("firefox".to_string()))
+    );
+}
+
+#[test]
+fn explain_with_ai_on_a_single_process_card_opens_that_process() {
+    let mut harness = run(default_app(verified()));
+    harness.get_by_role_and_label(Role::Button, "rustc").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Explain with AI")
+        .click();
+    harness.run();
+    let state = harness.state();
+    assert_eq!(state.tab, Tab::Ai);
+    assert_eq!(state.ai.target, Some(AiSubject::Process(961)));
 }
 
 // ---------------------------------------------------------------------------------------------

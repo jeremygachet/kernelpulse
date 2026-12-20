@@ -146,6 +146,8 @@ pub struct CardFacts<'a> {
     pub can_show_properties: bool,
     /// What is usual for the program, when the history has it.
     pub usual: Option<UsualRange>,
+    /// The local analysis is on: the usual line is shown. Off, nothing about it is.
+    pub show_usual: bool,
 }
 
 /// The line that says what the program usually uses, or that the history is too short to say.
@@ -408,8 +410,10 @@ pub fn show(
             .small()
             .weak(),
     );
-    ui.add_space(2.0);
-    ui.label(usual_text(facts.usual.as_ref()));
+    if facts.show_usual {
+        ui.add_space(2.0);
+        ui.label(usual_text(facts.usual.as_ref()));
+    }
 
     ui.separator();
     ui.strong(tr!("simple.card.section.about"));

@@ -22,6 +22,7 @@ use kernelpulse::ui::{App, Tab};
 use kernelpulse_ai::keys::{MemoryStore, SecretStore};
 use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_ai::{AiProvider, AiReport, ProviderKind, Turn};
+use kernelpulse_core::config::{DEFAULT_CLAUDE_MODEL, ProviderKind as Kind};
 use kernelpulse_core::jobs::{Conditions, Trigger, WaitReason};
 use kernelpulse_core::lang::Lang;
 
@@ -111,6 +112,7 @@ fn world_with(items_before_launch: &[ScheduledAnalysis]) -> World {
     app.ai.open(AiSubject::Process(801));
     let store = Arc::new(MemoryStore::default());
     store.set(ProviderKind::ClaudeApi, "sk-test").unwrap();
+    store.set(ProviderKind::GeminiApi, "gm-test").unwrap();
     app.ai.set_store(store);
     let log = Arc::new(Log::default());
     let l = log.clone();
@@ -153,7 +155,13 @@ impl World {
 
     fn schedule(&mut self, trigger: Trigger, conditions: Conditions) -> String {
         let dossier = self.ready();
-        assert!(self.h.state_mut().ai.schedule_current(trigger, conditions));
+        let settings = self.h.state().settings.read().unwrap().clone();
+        assert!(
+            self.h
+                .state_mut()
+                .ai
+                .schedule_current(trigger, conditions, &settings)
+        );
         dossier
     }
 
@@ -191,7 +199,16 @@ fn item(id: u64, trigger: Trigger) -> ScheduledAnalysis {
         trigger,
         conditions: Conditions::default(),
         created: T0 - 7200.0,
+        provider: Kind::ClaudeApi,
+        model: Some(DEFAULT_CLAUDE_MODEL.into()),
     }
+}
+
+fn exact_button<'a>(h: &'a Harness<'static, App>, label: &str) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role(Role::Button).find(|b| {
+        let n = b.accesskit_node();
+        n.value().or_else(|| n.label()).as_deref() == Some(label)
+    })
 }
 
 fn button<'a>(h: &'a Harness<'static, App>, label: &str) -> Option<egui_kittest::Node<'a>> {
@@ -353,10 +370,11 @@ fn nothing_can_be_scheduled_without_a_dossier_or_after_the_send() {
     w.ready();
     // The page forgot its dossier: the next frame prepares another one.
     w.h.state_mut().ai.reset_for_target();
+    let settings = w.h.state().settings.read().unwrap().clone();
     assert!(
         !w.h.state_mut()
             .ai
-            .schedule_current(Trigger::Now, Conditions::default())
+            .schedule_current(Trigger::Now, Conditions::default(), &settings)
     );
 }
 
@@ -549,6 +567,17 @@ fn a_missed_analysis_can_be_discarded() {
 }
 
 #[test]
+fn an_idle_analysis_left_by_a_previous_launch_is_asked_about() {
+    // The machine happens to be idle at launch: it still asks first.
+    let mut w = world_with(&[item(3, Trigger::WhenIdle)]);
+    idle_for(&w, 900.0);
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent silently");
+    assert_eq!(w.h.state().ai.missed_scheduled(), [3]);
+    assert!(w.shown("Send it now?"));
+}
+
+#[test]
 fn a_missed_analysis_is_never_sent_silently() {
     // Whatever the trigger, a request left over from an earlier launch asks first.
     let mut w = world_with(&[item(1, Trigger::Now), item(2, Trigger::At(T0 - 1.0))]);
@@ -644,5 +673,90 @@ fn the_form_is_in_french_too() {
         h.query_all_by_label_contains("Sur secteur seulement")
             .next()
             .is_some()
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The provider the user saw is the one that is used
+
+fn switch_provider(w: &World, provider: Kind) {
+    w.h.state().settings.write().unwrap().ai_provider = provider;
+}
+
+#[test]
+fn the_provider_and_model_shown_are_frozen_with_the_dossier() {
+    let mut w = world();
+    w.schedule(Trigger::WhenIdle, Conditions::default());
+    let stored = w.stored();
+    assert_eq!(stored[0].provider, Kind::ClaudeApi);
+    assert_eq!(stored[0].model.as_deref(), Some(DEFAULT_CLAUDE_MODEL));
+}
+
+#[test]
+fn a_provider_switch_between_scheduling_and_sending_asks_first() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    switch_provider(&w, Kind::GeminiApi);
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent to the other");
+    assert_eq!(w.stored().len(), 1);
+    assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
+    assert!(w.shown("The provider changed since you scheduled this: send it to"));
+    // Cancel keeps nothing.
+    exact_button(&w.h, "Cancel").expect("Cancel").click();
+    w.steps(5);
+    assert!(w.stored().is_empty());
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn confirming_a_changed_provider_sends_with_the_new_one() {
+    let mut w = world();
+    let dossier = w.schedule(Trigger::Now, Conditions::default());
+    switch_provider(&w, Kind::GeminiApi);
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    exact_button(&w.h, "Send").expect("Send").click();
+    w.until_sent(1);
+    assert_eq!(*w.log.dossiers.lock().unwrap(), [dossier]);
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn a_model_change_on_the_same_provider_asks_too() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    w.h.state()
+        .settings
+        .write()
+        .unwrap()
+        .ai_models
+        .insert(Kind::ClaudeApi, "another-model".into());
+    w.steps(40);
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    assert!(w.shown("The provider changed since you scheduled this"));
+}
+
+#[test]
+fn the_same_provider_and_model_send_without_asking() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    w.until_sent(1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where the file lives
+
+#[test]
+fn the_file_is_kept_beside_the_history_of_the_interface() {
+    let db = Path::new("/data/kp").join("history.sqlite3");
+    assert_eq!(
+        kernelpulse::ui::ai_schedule::file_beside(&db),
+        Path::new("/data/kp").join("scheduled_analyses.json")
+    );
+    // A bare file name keeps it in the current folder, never somewhere else.
+    assert_eq!(
+        kernelpulse::ui::ai_schedule::file_beside(Path::new("history.sqlite3")),
+        Path::new("scheduled_analyses.json")
     );
 }

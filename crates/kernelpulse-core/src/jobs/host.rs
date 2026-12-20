@@ -30,6 +30,13 @@ const SOFT_WRITE_EVERY: Duration = Duration::from_secs(5);
 
 /// Why a task of a kind with no work cannot run.
 pub const NO_WORKER: &str = "no worker for this kind";
+/// What a task that failed says: the detail goes to the log (it can hold paths), never to the
+/// list, which the interface shows and the file keeps.
+pub const STEP_FAILED: &str = "the task failed; the details are in the log";
+/// What a task that panicked says.
+pub const PANICKED: &str = "the task stopped unexpectedly; the details are in the log";
+/// A failing write of the list is tried again at most this often.
+const WRITE_RETRY_EVERY: Duration = Duration::from_secs(30);
 /// Why the host refuses a scheduled analysis.
 pub const GUI_ONLY: &str = "a scheduled analysis runs in the interface, not in the collector";
 
@@ -51,6 +58,8 @@ struct Inner {
     last_write: Option<Instant>,
     /// The last write failed (said once in the log until one works).
     failing: bool,
+    /// When the last write failed.
+    last_failure: Option<Instant>,
 }
 
 /// The tasks of the collector, shared with the IPC threads.
@@ -83,6 +92,7 @@ impl JobHost {
                 dirty: Dirty::Clean,
                 last_write: None,
                 failing: false,
+                last_failure: None,
             }),
         }
     }
@@ -150,8 +160,22 @@ impl JobHost {
     /// progress; `force` writes whatever is waiting. A failure keeps the change for the next
     /// call.
     pub fn persist(&self, force: bool) {
+        self.persist_at(force, Instant::now());
+    }
+
+    /// [`JobHost::persist`] with the clock given (tests).
+    fn persist_at(&self, force: bool, now: Instant) {
         let (path, text, was) = {
             let mut inner = self.lock();
+            // A write that failed waits before it is tried again, even for a state change:
+            // the disk is not asked every turn of the loop.
+            if !force
+                && inner
+                    .last_failure
+                    .is_some_and(|at| now.saturating_duration_since(at) < WRITE_RETRY_EVERY)
+            {
+                return;
+            }
             let due = match inner.dirty {
                 Dirty::Clean => false,
                 Dirty::Hard => true,
@@ -159,7 +183,7 @@ impl JobHost {
                     force
                         || inner
                             .last_write
-                            .is_none_or(|at| at.elapsed() >= SOFT_WRITE_EVERY)
+                            .is_none_or(|at| now.saturating_duration_since(at) >= SOFT_WRITE_EVERY)
                 }
             };
             let Some(path) = inner.path.clone().filter(|_| due && inner.writable) else {
@@ -173,13 +197,15 @@ impl JobHost {
         let mut inner = self.lock();
         match outcome {
             Ok(()) => {
-                inner.last_write = Some(Instant::now());
+                inner.last_write = Some(now);
+                inner.last_failure = None;
                 if std::mem::replace(&mut inner.failing, false) {
                     log::info!("{} is written again", path.display());
                 }
             }
             Err(e) => {
                 inner.dirty = inner.dirty.max(was);
+                inner.last_failure = Some(now);
                 if !std::mem::replace(&mut inner.failing, true) {
                     log::warn!("cannot write {}: {e}", path.display());
                 }
@@ -214,6 +240,11 @@ impl JobHost {
             }
             let rules = Rules::of(&record.info);
             let was_running = record.info.state == JobState::Running;
+            let unknown = unknown_sources(&rules, env);
+            if unknown != record.info.unchecked {
+                record.info.unchecked = unknown;
+                inner.dirty = inner.dirty.max(Dirty::Soft);
+            }
             let mut state = next(&record.info.state, &rules, &Event::Tick, env);
             if state == JobState::Running {
                 if running.is_some() {
@@ -225,7 +256,6 @@ impl JobHost {
                         kind: record.info.kind,
                         checkpoint: record.checkpoint.clone(),
                     });
-                    let unknown = unknown_sources(&rules, env);
                     if !was_running && (unknown.idle || unknown.power) {
                         log::info!(
                             "task {} runs although the {} cannot be read on this machine",
@@ -386,6 +416,11 @@ impl JobsAccess for JobHost {
     }
 }
 
+/// Says in the log why a task failed, with the folders of the user's profile masked.
+fn log_failure(id: u64, detail: &str) {
+    log::warn!("task {id} failed: {}", crate::redact::redact_home(detail));
+}
+
 /// Runs the tasks, a step at a time, on the thread that calls [`JobRunner::advance`].
 pub struct JobRunner {
     host: Arc<JobHost>,
@@ -448,7 +483,10 @@ impl JobRunner {
             self.active = None;
             match self.registry.create(plan.kind, &plan.checkpoint) {
                 None => self.host.fail(plan.id, NO_WORKER, env.now),
-                Some(Err(e)) => self.host.fail(plan.id, &format!("{e:#}"), env.now),
+                Some(Err(e)) => {
+                    log_failure(plan.id, &format!("{e:#}"));
+                    self.host.fail(plan.id, STEP_FAILED, env.now);
+                }
                 Some(Ok(work)) => {
                     self.active = Some(Active { id: plan.id, work });
                 }
@@ -473,17 +511,21 @@ impl JobRunner {
             );
         }
         let (outcome, checkpoint) = match stepped {
-            Ok((outcome, checkpoint)) => (outcome.map_err(|e| format!("{e:#}")), checkpoint),
+            Ok((outcome, checkpoint)) => (
+                outcome.map_err(|e| {
+                    log_failure(plan.id, &format!("{e:#}"));
+                    STEP_FAILED.to_string()
+                }),
+                checkpoint,
+            ),
             Err(panic) => {
                 let what = panic
                     .downcast_ref::<&str>()
                     .map(|s| s.to_string())
                     .or_else(|| panic.downcast_ref::<String>().cloned())
                     .unwrap_or_default();
-                (
-                    Err(format!("the task panicked: {what}")),
-                    plan.checkpoint.clone(),
-                )
+                log_failure(plan.id, &format!("panicked: {what}"));
+                (Err(PANICKED.to_string()), plan.checkpoint.clone())
             }
         };
         if !self
@@ -508,7 +550,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::jobs::WaitReason;
+    use crate::jobs::{UnknownSources, WaitReason};
 
     const NOW: f64 = 1_700_000_000.0;
     const BUDGET: Duration = Duration::from_millis(50);
@@ -696,10 +738,10 @@ mod tests {
             )
             .unwrap();
         turn(&mut runner, quiet());
-        assert_eq!(state(&host, a), JobState::Failed("disk is full".into()));
+        assert_eq!(state(&host, a), JobState::Failed(STEP_FAILED.into()));
         turn(&mut runner, quiet());
         match state(&host, b) {
-            JobState::Failed(reason) => assert!(reason.contains("bug in the work"), "{reason}"),
+            JobState::Failed(reason) => assert_eq!(reason, PANICKED),
             other => panic!("{other:?}"),
         }
     }
@@ -715,7 +757,108 @@ mod tests {
         let mut runner = JobRunner::new(host.clone(), registry);
         let id = submit(&host, Trigger::Now, Conditions::default());
         turn(&mut runner, quiet());
-        assert_eq!(state(&host, id), JobState::Failed("bad checkpoint".into()));
+        assert_eq!(state(&host, id), JobState::Failed(STEP_FAILED.into()));
+    }
+
+    #[test]
+    fn a_failure_never_carries_a_path_or_a_panic_payload() {
+        struct Leaky(bool);
+        impl JobWork for Leaky {
+            fn step(&mut self, _b: Duration) -> anyhow::Result<StepOutcome> {
+                if self.0 {
+                    panic!("broke at C:\\Users\\alice\\history.sqlite3");
+                }
+                Err(anyhow::anyhow!("no such file")
+                    .context("cannot open /home/alice/.local/share/history.sqlite3"))
+            }
+            fn checkpoint(&self) -> String {
+                String::new()
+            }
+        }
+        let host = Arc::new(JobHost::new());
+        let mut registry = WorkRegistry::default();
+        registry.register(
+            JobKind::HistoryScan,
+            Box::new(|_| Ok(Box::new(Leaky(false)))),
+        );
+        registry.register(
+            JobKind::BaselineRefresh,
+            Box::new(|_| Ok(Box::new(Leaky(true)))),
+        );
+        let mut runner = JobRunner::new(host.clone(), registry);
+        submit(&host, Trigger::Now, Conditions::default());
+        host.submit(
+            JobKind::BaselineRefresh,
+            Trigger::Now,
+            Conditions::default(),
+            NOW,
+        )
+        .unwrap();
+        turn(&mut runner, quiet());
+        turn(&mut runner, quiet());
+        for job in host.list() {
+            match job.state {
+                JobState::Failed(reason) => {
+                    assert!(
+                        !reason.contains("alice") && !reason.contains("history"),
+                        "{reason}"
+                    );
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_write_is_not_retried_more_than_once_in_thirty_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jobs.json");
+        let host = JobHost::new();
+        host.attach(path.clone(), NOW);
+        // A folder where the temporary file goes: every write fails until it is removed.
+        let blocker = dir.path().join("jobs.json.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+        let t0 = Instant::now();
+        host.persist_at(false, t0);
+        assert!(host.lock().failing, "the first attempt happened and failed");
+        std::fs::remove_dir(&blocker).unwrap();
+        host.persist_at(false, t0 + Duration::from_secs(10));
+        host.persist_at(false, t0 + Duration::from_secs(29));
+        assert!(!path.exists(), "retried within 30 s");
+        host.persist_at(false, t0 + Duration::from_secs(31));
+        assert!(path.is_file(), "not retried after 30 s");
+        assert!(!host.lock().failing);
+        // A write that works again is not held back.
+        host.submit(
+            JobKind::HistoryScan,
+            Trigger::Now,
+            Conditions::default(),
+            NOW,
+        )
+        .unwrap();
+        host.persist_at(false, t0 + Duration::from_secs(32));
+        assert_eq!(store::open(&path).store.records.len(), 1);
+    }
+
+    #[test]
+    fn a_condition_on_a_source_nobody_can_read_is_reported() {
+        let (host, mut runner, _) = setup(10, 4);
+        let id = submit(
+            &host,
+            Trigger::WhenIdle,
+            Conditions {
+                only_on_ac: true,
+                only_if_idle: false,
+            },
+        );
+        turn(&mut runner, at(NOW, None, None));
+        let info = host.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(info.state, JobState::Running);
+        assert!(info.unchecked.idle && info.unchecked.power, "{info:?}");
+        // The machine can tell now: nothing is unchecked any more.
+        turn(&mut runner, at(NOW, Some(600.0), Some(false)));
+        let info = host.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(info.unchecked, UnknownSources::default());
     }
 
     #[test]

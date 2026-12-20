@@ -442,6 +442,8 @@ impl App {
         let mut retention_ui = retention_view::RetentionUi::default();
         retention_ui.write_control = write_control_for(link.as_ref());
         let notice_seen = settings.read().is_ok_and(|s| s.not_antivirus_notice_seen);
+        let mut ai = ai_view::AiUi::default();
+        ai.keep_schedule_beside(&db_path);
         Self {
             settings,
             collector,
@@ -467,7 +469,7 @@ impl App {
             status: None,
             period: period::PeriodUi::default(),
             history: history_view::HistoryUi::default(),
-            ai: ai_view::AiUi::default(),
+            ai,
             // Tests never read the machine; `App::new` installs the system reader.
             diagnostic: diagnostic_source::DiagnosticTab::default(),
             top_bar: TopBar::default(),

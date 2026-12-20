@@ -20,7 +20,9 @@ use crate::i18n::tr_dynamic;
 use crate::tr;
 use kernelpulse_core::ipc::client::IpcClient;
 use kernelpulse_core::ipc::{Request, Response};
-use kernelpulse_core::jobs::{JobAction, JobInfo, JobKind, JobState, Trigger, WaitReason};
+use kernelpulse_core::jobs::{
+    JobAction, JobInfo, JobKind, JobState, Trigger, UnknownSources, WaitReason,
+};
 
 /// How often the collector is asked while the section is drawn.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -284,6 +286,16 @@ pub(super) fn wait_text(reason: WaitReason, trigger: Trigger, zone: &TimeZone) -
     }
 }
 
+/// What cannot be checked for a task, when something cannot: the condition holds nothing back.
+fn unchecked_text(unchecked: UnknownSources) -> Option<String> {
+    match (unchecked.idle, unchecked.power) {
+        (false, false) => None,
+        (true, false) => Some(tr!("jobs.view.unchecked_idle").to_string()),
+        (false, true) => Some(tr!("jobs.view.unchecked_power").to_string()),
+        (true, true) => Some(tr!("jobs.view.unchecked_both").to_string()),
+    }
+}
+
 fn progress_text(done: u64, total: u64) -> String {
     let percent = (done * 100).checked_div(total).unwrap_or(0);
     tr!(
@@ -370,6 +382,9 @@ pub fn show(ui: &mut egui::Ui, panel: &mut JobsPanel) {
             }
             if let JobState::Failed(reason) = &job.state {
                 ui.label(RichText::new(reason).weak());
+            }
+            if let Some(note) = unchecked_text(job.unchecked) {
+                ui.label(RichText::new(note).weak());
             }
             // A request already sent to the AI provider cannot be paused, only given up.
             if job.kind == JobKind::ScheduledAnalysis && job.state == JobState::Running {

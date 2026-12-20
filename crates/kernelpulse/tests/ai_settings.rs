@@ -413,6 +413,29 @@ fn cli_path_is_shown_when_detected() {
     assert!(harness.query_by_label_contains("not installed").is_none());
 }
 
+/// Claude Code chooses its own model: the model fields would change nothing, so they are not
+/// offered, and one line says why.
+#[test]
+fn claude_code_has_no_model_fields_and_says_why() {
+    let (app, _) = settings_app();
+    {
+        let mut live = app.settings.write().unwrap();
+        live.ui_mode = Some(kernelpulse_core::config::UiMode::Advanced);
+        live.ai_provider = ProviderKind::ClaudeCodeCli;
+    }
+    let mut harness = common::harness(app);
+    show_ai_section(&mut harness);
+    harness.get_by_label_contains("chooses its own model");
+    for label in [
+        "Model",
+        "Model for sheets",
+        "Model for alert explanations",
+        "Model for reports on the machine",
+    ] {
+        assert!(harness.query_by_label(label).is_none(), "{label}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Fake provider
 
