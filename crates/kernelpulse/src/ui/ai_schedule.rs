@@ -166,6 +166,29 @@ fn plan_text(plan: &Plan) -> String {
     tr!("jobs.later.plan_lang", plan = text, language = language)
 }
 
+/// Why the list could not be changed: a sentence of the catalogue for the page, and the words of
+/// the system for the hover and the log.
+#[derive(Debug, Clone)]
+struct Failure {
+    text: String,
+    detail: String,
+}
+
+impl Failure {
+    fn of(e: &io::Error) -> Self {
+        log::warn!("the list of scheduled analyses cannot be changed: {e}");
+        let text = match e.kind() {
+            io::ErrorKind::WouldBlock => tr!("jobs.later.list_busy"),
+            io::ErrorKind::InvalidInput => tr!("jobs.later.list_too_big"),
+            _ => tr!("jobs.later.list_unavailable"),
+        };
+        Self {
+            text: text.to_string(),
+            detail: e.to_string(),
+        }
+    }
+}
+
 /// Whether a scheduled analysis may leave now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
@@ -311,9 +334,11 @@ pub struct Schedule {
     sending: Option<ScheduledAnalysis>,
     form: Form,
     /// Why the last analysis could not be saved.
-    problem: Option<String>,
+    problem: Option<Failure>,
     /// Why the list could not be changed (a cancel, a discard).
-    update_problem: Option<String>,
+    update_problem: Option<Failure>,
+    /// The last try to take an analysis out of the list failed (it is tried again by itself).
+    claim_failed: bool,
     /// What the file did, until the user has read it.
     notice: Option<Notice>,
     /// The user was told the file cannot be read (once, not at every try).
@@ -348,6 +373,7 @@ impl Schedule {
             form: Form::default(),
             problem: None,
             update_problem: None,
+            claim_failed: false,
             notice: None,
             told_unreadable: false,
             load_retry_at: None,
@@ -474,10 +500,12 @@ impl Schedule {
         match taken {
             Ok(item) => {
                 self.update_problem = None;
+                self.claim_failed = false;
                 item
             }
             Err(e) => {
                 log::warn!("a scheduled analysis cannot be taken out of the file: {e}");
+                self.claim_failed = true;
                 self.claim_retry_at = Some(self.env.now() + TICK.as_secs_f64());
                 None
             }
@@ -491,7 +519,7 @@ impl Schedule {
         };
         self.update_problem = match self.with_file(|items| items.retain(|i| *i != expected)) {
             Ok(()) => None,
-            Err(e) => Some(e.to_string()),
+            Err(e) => Some(Failure::of(&e)),
         };
     }
 
@@ -557,7 +585,11 @@ impl AiUi {
             return false;
         };
         if dossier.len() > MAX_DOSSIER_BYTES {
-            self.schedule.problem = Some(tr!("jobs.later.too_big").to_string());
+            let text = tr!("jobs.later.too_big").to_string();
+            self.schedule.problem = Some(Failure {
+                detail: text.clone(),
+                text,
+            });
             return false;
         }
         let plan = plan_of(settings, &subject, lang);
@@ -589,7 +621,7 @@ impl AiUi {
                 true
             }
             Err(e) => {
-                self.schedule.problem = Some(e.to_string());
+                self.schedule.problem = Some(Failure::of(&e));
                 false
             }
         }
@@ -793,6 +825,8 @@ fn missed_window(
     };
     let can_take = app.ai.page_can_take(&item, on_ai_tab);
     let plan = plan_text(&plan_of(settings, &item.subject, lang));
+    let was = plan_text(&item.plan());
+    let claim_failed = app.ai.schedule.claim_failed;
     let (mut send_now, mut discard) = (false, false);
     let title = if changed {
         tr!("jobs.later.changed_title")
@@ -812,8 +846,13 @@ fn missed_window(
                 tr!("jobs.later.missed_body", who = &item.who, when = &when)
             };
             ui.add(egui::Label::new(body).wrap());
-            if !changed {
+            if changed {
+                ui.add(egui::Label::new(tr!("jobs.later.changed_was", plan = &was)).wrap());
+            } else {
                 ui.add(egui::Label::new(tr!("jobs.later.sent_to", plan = &plan)).wrap());
+            }
+            if claim_failed {
+                ui.add(egui::Label::new(tr!("jobs.later.claim_failed")).wrap());
             }
             ui.add(
                 egui::Label::new(RichText::new(tr!(
@@ -937,10 +976,11 @@ pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi, settings: &Settings) {
                     RichText::new(format!(
                         "{} {}",
                         theme::Level::Warn.icon(),
-                        tr!("jobs.later.save_failed", detail = problem)
+                        tr!("jobs.later.save_failed", detail = &problem.text)
                     ))
                     .color(t.warn),
-                );
+                )
+                .on_hover_text(&problem.detail);
             }
             ui.horizontal(|ui| {
                 if ui.button(tr!("jobs.later.confirm")).clicked() {
@@ -998,7 +1038,8 @@ fn list(ui: &mut egui::Ui, ai: &AiUi, zone: &TimeZone, event: &mut Option<Event>
         .reading
         .unwrap_or_else(|| Reading::of(&*schedule.env));
     if let Some(problem) = &schedule.update_problem {
-        ui.label(RichText::new(tr!("jobs.later.update_failed", detail = problem)).weak());
+        ui.label(RichText::new(tr!("jobs.later.update_failed", detail = &problem.text)).weak())
+            .on_hover_text(&problem.detail);
     }
     if let Some(item) = &schedule.sending {
         ui.horizontal_wrapped(|ui| {

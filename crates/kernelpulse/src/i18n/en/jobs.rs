@@ -27,6 +27,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "jobs.later.changed_title",
         "What will be used is not what you saw",
     ),
+    ("jobs.later.changed_was", "When you scheduled it: {plan}."),
+    (
+        "jobs.later.claim_failed",
+        "Another window is using the list or it cannot be read: try again in a few seconds.",
+    ),
     ("jobs.later.close", "Close"),
     ("jobs.later.confirm", "Schedule"),
     ("jobs.later.discard", "Discard"),
@@ -42,7 +47,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "jobs.later.file_unreadable",
         "The list of scheduled analyses cannot be read right now. It is left alone, and nothing is written over it until it can be read.",
     ),
+    (
+        "jobs.later.list_busy",
+        "another window of KernelPulse is using the list",
+    ),
     ("jobs.later.list_title", "Scheduled analyses"),
+    (
+        "jobs.later.list_too_big",
+        "the list would be larger than 1 MiB",
+    ),
+    (
+        "jobs.later.list_unavailable",
+        "the list cannot be read or written",
+    ),
     (
         "jobs.later.missed_body",
         "“{who}” was scheduled for {when}, but KernelPulse was closed. Send it now?",

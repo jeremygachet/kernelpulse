@@ -30,6 +30,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "jobs.later.changed_title",
         "Ce qui sera utilisé n'est pas ce que vous avez vu",
     ),
+    (
+        "jobs.later.changed_was",
+        "Quand vous l'avez planifiée : {plan}.",
+    ),
+    (
+        "jobs.later.claim_failed",
+        "Une autre fenêtre utilise la liste ou elle ne peut pas être lue : réessayez dans quelques secondes.",
+    ),
     ("jobs.later.close", "Fermer"),
     ("jobs.later.confirm", "Planifier"),
     ("jobs.later.discard", "Ne pas l'envoyer"),
@@ -45,7 +53,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "jobs.later.file_unreadable",
         "La liste des analyses planifiées ne peut pas être lue pour le moment. Elle est laissée telle quelle, et rien n'est écrit par-dessus tant qu'elle ne peut pas être lue.",
     ),
+    (
+        "jobs.later.list_busy",
+        "une autre fenêtre de KernelPulse utilise la liste",
+    ),
     ("jobs.later.list_title", "Analyses planifiées"),
+    ("jobs.later.list_too_big", "la liste dépasserait 1 Mio"),
+    (
+        "jobs.later.list_unavailable",
+        "la liste ne peut pas être lue ou écrite",
+    ),
     (
         "jobs.later.missed_body",
         "« {who} » était prévue pour {when}, mais KernelPulse était fermé. L'envoyer maintenant ?",
