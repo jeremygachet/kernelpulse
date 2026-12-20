@@ -13,6 +13,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Keep this dossier as it is and send it later, when you choose.",
     ),
     ("jobs.later.cancel", "Cancel"),
+    (
+        "jobs.later.changed_body",
+        "The provider changed since you scheduled this: send it to {provider} now?",
+    ),
+    ("jobs.later.changed_cancel", "Cancel"),
+    ("jobs.later.changed_send", "Send"),
+    (
+        "jobs.later.changed_title",
+        "The provider is not the one you saw",
+    ),
     ("jobs.later.close", "Close"),
     ("jobs.later.confirm", "Schedule"),
     ("jobs.later.discard", "Discard"),

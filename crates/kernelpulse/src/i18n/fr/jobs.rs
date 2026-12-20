@@ -16,6 +16,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Garder ce dossier tel quel et l'envoyer plus tard, quand vous le choisissez.",
     ),
     ("jobs.later.cancel", "Annuler"),
+    (
+        "jobs.later.changed_body",
+        "Le fournisseur a changé depuis la planification : l'envoyer maintenant à {provider} ?",
+    ),
+    ("jobs.later.changed_cancel", "Annuler"),
+    ("jobs.later.changed_send", "Envoyer"),
+    (
+        "jobs.later.changed_title",
+        "Le fournisseur n'est pas celui que vous avez vu",
+    ),
     ("jobs.later.close", "Fermer"),
     ("jobs.later.confirm", "Planifier"),
     ("jobs.later.discard", "Ne pas l'envoyer"),

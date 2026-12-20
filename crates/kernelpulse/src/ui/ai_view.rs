@@ -1185,7 +1185,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(tr!("ai.preparing"));
             }
         });
-        ai_schedule::show(ui, ai);
+        ai_schedule::show(ui, ai, &settings);
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
