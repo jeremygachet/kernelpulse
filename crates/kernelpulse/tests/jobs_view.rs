@@ -15,7 +15,7 @@ use kernelpulse::i18n;
 use kernelpulse::ui::jobs_view::{JobSource, JobsPanel, show};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::jobs::{
-    Conditions, JobAction, JobInfo, JobKind, JobState, Trigger, WaitReason,
+    Conditions, JobAction, JobInfo, JobKind, JobState, Trigger, UnknownSources, WaitReason,
 };
 use kernelpulse_core::lang::Lang;
 
@@ -31,6 +31,7 @@ fn job(id: u64, kind: JobKind, state: JobState) -> JobInfo {
         conditions: Conditions::default(),
         created: T0,
         updated: T0,
+        unchecked: UnknownSources::default(),
     }
 }
 
@@ -170,6 +171,31 @@ fn finished_tasks_have_no_action() {
     assert!(has(&h, "Cancelled"));
     for name in ["Suspend", "Resume", "Cancel"] {
         assert!(!enabled(&h, name), "{name} is enabled on a finished task");
+    }
+}
+
+#[test]
+fn a_condition_that_cannot_be_checked_is_said() {
+    let mut idle = job(1, JobKind::HistoryScan, JobState::Running);
+    idle.unchecked = UnknownSources {
+        idle: true,
+        power: false,
+    };
+    let mut both = job(2, JobKind::BaselineRefresh, JobState::Running);
+    both.unchecked = UnknownSources {
+        idle: true,
+        power: true,
+    };
+    let plain = job(3, JobKind::BaselineRefresh, JobState::Suspended);
+    for (lang, idle_text, power_text) in [
+        (Lang::En, "when it is idle", "whether it is on battery"),
+        (Lang::Fr, "quand il est inactif", "s'il est sur batterie"),
+    ] {
+        let fake = Fake::with(vec![idle.clone(), both.clone(), plain.clone()]);
+        let mut h = harness_in(lang, &fake, Duration::from_secs(3600));
+        wait_until(&mut h, "the rows", |h| has(h, idle_text));
+        assert_eq!(h.query_all_by_label_contains(idle_text).count(), 2);
+        assert_eq!(h.query_all_by_label_contains(power_text).count(), 1);
     }
 }
 

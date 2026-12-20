@@ -199,6 +199,7 @@ fn infos() -> Vec<JobInfo> {
             },
             created: 1_700_000_000.0,
             updated: 1_700_000_060.25,
+            unchecked: Default::default(),
         })
         .collect()
 }

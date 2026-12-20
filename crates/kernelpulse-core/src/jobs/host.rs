@@ -696,10 +696,10 @@ mod tests {
             )
             .unwrap();
         turn(&mut runner, quiet());
-        assert_eq!(state(&host, a), JobState::Failed("disk is full".into()));
+        assert_eq!(state(&host, a), JobState::Failed(STEP_FAILED.into()));
         turn(&mut runner, quiet());
         match state(&host, b) {
-            JobState::Failed(reason) => assert!(reason.contains("bug in the work"), "{reason}"),
+            JobState::Failed(reason) => assert_eq!(reason, PANICKED),
             other => panic!("{other:?}"),
         }
     }
@@ -715,7 +715,97 @@ mod tests {
         let mut runner = JobRunner::new(host.clone(), registry);
         let id = submit(&host, Trigger::Now, Conditions::default());
         turn(&mut runner, quiet());
-        assert_eq!(state(&host, id), JobState::Failed("bad checkpoint".into()));
+        assert_eq!(state(&host, id), JobState::Failed(STEP_FAILED.into()));
+    }
+
+    #[test]
+    fn a_failure_never_carries_a_path_or_a_panic_payload() {
+        struct Leaky(bool);
+        impl JobWork for Leaky {
+            fn step(&mut self, _b: Duration) -> anyhow::Result<StepOutcome> {
+                if self.0 {
+                    panic!("broke at C:\\Users\\alice\\history.sqlite3");
+                }
+                Err(anyhow::anyhow!("no such file")
+                    .context("cannot open /home/alice/.local/share/history.sqlite3"))
+            }
+            fn checkpoint(&self) -> String {
+                String::new()
+            }
+        }
+        let host = Arc::new(JobHost::new());
+        let mut registry = WorkRegistry::default();
+        registry.register(JobKind::HistoryScan, Box::new(|_| Ok(Box::new(Leaky(false)))));
+        registry.register(
+            JobKind::BaselineRefresh,
+            Box::new(|_| Ok(Box::new(Leaky(true)))),
+        );
+        let mut runner = JobRunner::new(host.clone(), registry);
+        submit(&host, Trigger::Now, Conditions::default());
+        host.submit(
+            JobKind::BaselineRefresh,
+            Trigger::Now,
+            Conditions::default(),
+            NOW,
+        )
+        .unwrap();
+        turn(&mut runner, quiet());
+        turn(&mut runner, quiet());
+        for job in host.list() {
+            match job.state {
+                JobState::Failed(reason) => {
+                    assert!(!reason.contains("alice") && !reason.contains("history"), "{reason}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failing_write_is_not_retried_more_than_once_in_thirty_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jobs.json");
+        let host = JobHost::new();
+        host.attach(path.clone(), NOW);
+        // A folder where the temporary file goes: every write fails until it is removed.
+        let blocker = dir.path().join("jobs.json.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+        let t0 = Instant::now();
+        host.persist_at(false, t0);
+        assert!(host.lock().failing, "the first attempt happened and failed");
+        std::fs::remove_dir(&blocker).unwrap();
+        host.persist_at(false, t0 + Duration::from_secs(10));
+        host.persist_at(false, t0 + Duration::from_secs(29));
+        assert!(!path.exists(), "retried within 30 s");
+        host.persist_at(false, t0 + Duration::from_secs(31));
+        assert!(path.is_file(), "not retried after 30 s");
+        assert!(!host.lock().failing);
+        // A write that works again is not held back.
+        host.submit(JobKind::HistoryScan, Trigger::Now, Conditions::default(), NOW)
+            .unwrap();
+        host.persist_at(false, t0 + Duration::from_secs(32));
+        assert_eq!(store::open(&path).store.records.len(), 1);
+    }
+
+    #[test]
+    fn a_condition_on_a_source_nobody_can_read_is_reported() {
+        let (host, mut runner, _) = setup(10, 4);
+        let id = submit(
+            &host,
+            Trigger::WhenIdle,
+            Conditions {
+                only_on_ac: true,
+                only_if_idle: false,
+            },
+        );
+        turn(&mut runner, at(NOW, None, None));
+        let info = host.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(info.state, JobState::Running);
+        assert!(info.unchecked.idle && info.unchecked.power, "{info:?}");
+        // The machine can tell now: nothing is unchecked any more.
+        turn(&mut runner, at(NOW, Some(600.0), Some(false)));
+        let info = host.list().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(info.unchecked, UnknownSources::default());
     }
 
     #[test]
