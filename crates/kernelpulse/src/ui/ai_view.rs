@@ -896,6 +896,7 @@ fn prepare_dossier(
 const MACHINE_ALERT_LIMIT: usize = 5_000;
 /// How far back the memory trend of a program looks: its two weeks, and a day of margin.
 const TREND_LOOKBACK_SECS: f64 = 15.0 * 86_400.0;
+
 /// Makes the dossier of the program `name`: every instance that runs now, what the history knows
 /// of it, and who publishes it. The history is read without the collector lock and the identity
 /// (a signature check, which can be slow) is looked up after the lock is released: the lock is
