@@ -78,8 +78,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("jobs.state.scheduled", "Planifiée"),
     ("jobs.state.suspended", "Suspendue"),
     ("jobs.state.waiting", "En attente"),
-    ("jobs.view.abandon", "Abandonner"),
     ("jobs.view.cancel", "Annuler"),
+    ("jobs.view.failed", "La tâche n'a pas pu se terminer"),
     (
         "jobs.view.no_collector",
         "Les tâches de fond demandent le collecteur, qui n'est pas connecté.",

@@ -209,7 +209,7 @@ pub(super) fn info_chip(ui: &mut egui::Ui, id: &'static str, count: usize) -> bo
 
 /// The line that counts the alerts the triage lowered to information, and says why they are
 /// information. Drawn when there is one.
-fn lowered_note(ui: &mut egui::Ui, count: usize) {
+pub(super) fn lowered_note(ui: &mut egui::Ui, count: usize) {
     if count == 0 {
         return;
     }
@@ -633,8 +633,9 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                                         ));
                                     }
                                 }
-                                if explain_alert_button(ui) {
-                                    explain = Some(alert_ref(a));
+                                let alert = alert_ref(a);
+                                if explain_alert_button(ui, &alert) {
+                                    explain = Some(alert);
                                 }
                                 ignore_button(ui, exe.as_ref(), a.kind, &mut ignore);
                                 help_icon(ui, HelpTopic::Table(TableTopic::Ignore));

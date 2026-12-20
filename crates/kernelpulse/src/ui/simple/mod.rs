@@ -634,7 +634,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         app_card::show(ui, row, &identity, lang, &facts).map(|a| (a, row.clone()));
                     ui.separator();
                 }
-                let feed = ui.scope(|ui| alerts_feed::show(ui, &alerts));
+                let triage_notes = app.settings.read().is_ok_and(|s| s.insights.enabled);
+                let feed = ui.scope(|ui| alerts_feed::show(ui, &alerts, triage_notes));
                 tour_anchor_rect(ui, steps::ANCHOR_ALERTS, feed.response.rect);
                 feed_action = feed.inner;
             });

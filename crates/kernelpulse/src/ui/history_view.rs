@@ -33,6 +33,7 @@ use crate::i18n::tr_dynamic;
 use crate::tr;
 use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_core::history::store::{StoredAnomaly, StoredEvent, TopConsumer};
+use kernelpulse_core::insights::triage;
 use kernelpulse_core::ipc::PendingRows;
 use kernelpulse_core::model::now_ts;
 
@@ -274,6 +275,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         })
         .unwrap_or_default();
     let db_path = app.db_path.clone();
+    let insights_on = app.settings.read().is_ok_and(|s| s.insights.enabled);
     let env = Env::new(app, Period::Hour, now_ts(), mem_total);
     let window = app.period.window(&env);
     let advice = app.collector_start.advice();
@@ -578,12 +580,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.label(&a.name);
                             });
                             row.col(|ui| {
-                                if explain_alert_button(ui) {
-                                    explain = Some(alert_ref(a));
+                                let alert = alert_ref(a);
+                                if explain_alert_button(ui, &alert) {
+                                    explain = Some(alert);
                                 }
                             });
                             row.col(|ui| {
-                                ui.label(&a.message);
+                                ui.horizontal(|ui| {
+                                    // An information alert that the triage lowered says why.
+                                    if insights_on
+                                        && triage::is_lowered_stored(&a.kind, &a.severity)
+                                    {
+                                        ui.label(
+                                            RichText::new(tr!("insights.within_usual")).weak(),
+                                        );
+                                    }
+                                    ui.label(&a.message);
+                                });
                             });
                         });
                     });

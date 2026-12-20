@@ -27,7 +27,8 @@ pub enum JobKind {
     BaselineRefresh,
     /// First pass over the whole history, for the memory trends.
     HistoryScan,
-    /// An AI analysis put off by the user: it keeps the dossier the user saw.
+    /// An AI analysis put off by the user: it keeps the dossier the user saw. It runs in the
+    /// interface, which keeps its own list: the job host refuses it, and it is not in the Diagnostic tab.
     ScheduledAnalysis,
 }
 

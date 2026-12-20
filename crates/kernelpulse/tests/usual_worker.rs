@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use kernelpulse::ui::live::{
-    USUAL_START_DELAY, build_usual, pause_after, spawn_baseline_worker, spawn_baseline_worker_after,
+    USUAL_START_DELAY, build_usual, pause_after, spawn_baseline_worker_after,
 };
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;

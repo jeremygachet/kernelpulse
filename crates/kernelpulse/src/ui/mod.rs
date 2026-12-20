@@ -1242,7 +1242,7 @@ impl eframe::App for App {
         theme::paint_focus_ring(&ctx);
         ai_schedule::tick(self, &ctx);
         // The AI analysis thread does not know the egui context: keep refreshing while it runs.
-        if self.ai.is_running() {
+        if self.ai.is_waiting() {
             self.collector
                 .visible
                 .request_repaint_after(&ctx, std::time::Duration::from_millis(250));

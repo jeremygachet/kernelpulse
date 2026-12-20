@@ -50,6 +50,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("insights.usual.days.many", "{n} days"),
     ("insights.usual.days.one", "1 day"),
     (
+        "insights.usual.hint",
+        "Worked out from the history of this PC only. The history keeps the biggest consumers of each period (by default the 30 by processor and the 30 by memory), so the minutes counted here are the ones this program was among them: the range describes the program when it is among the heaviest. At least 240 of those minutes are needed.",
+    ),
+    (
         "insights.usual.line",
         "Usual: processor {cpu_from} to {cpu_to} % of one core, memory {mem_from} to {mem_to}, over {days}",
     ),

@@ -1,6 +1,8 @@
 //! "Background tasks" section of the Diagnostic tab: what the collector runs for the lot 3
-//! functions (updating the usual ranges, scanning the history, scheduled analyses), with the
-//! state of each, and the buttons to suspend, resume or cancel it.
+//! functions (updating the usual ranges, scanning the history), with the state of each, and the
+//! buttons to suspend, resume or cancel it. A task can only be suspended, resumed or cancelled
+//! here, not put off. The analyses put off ("Send later") are not tasks of the collector: they
+//! run in the interface and are listed on the AI page.
 //!
 //! The collector is asked rarely (every few seconds), and only while the section is drawn: the
 //! panel has no thread of its own, a frame starts the request and a worker thread waits for the
@@ -20,9 +22,7 @@ use crate::i18n::tr_dynamic;
 use crate::tr;
 use kernelpulse_core::ipc::client::IpcClient;
 use kernelpulse_core::ipc::{Request, Response};
-use kernelpulse_core::jobs::{
-    JobAction, JobInfo, JobKind, JobState, Trigger, UnknownSources, WaitReason,
-};
+use kernelpulse_core::jobs::{JobAction, JobInfo, JobState, Trigger, UnknownSources, WaitReason};
 
 /// How often the collector is asked while the section is drawn.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -381,17 +381,12 @@ pub fn show(ui: &mut egui::Ui, panel: &mut JobsPanel) {
                 ui.label(RichText::new(wait_text(reason, job.trigger, &panel.zone)).weak());
             }
             if let JobState::Failed(reason) = &job.state {
-                ui.label(RichText::new(reason).weak());
+                // The reason comes from the collector in English: it stays as the hover detail.
+                ui.label(RichText::new(tr!("jobs.view.failed")).weak())
+                    .on_hover_text(reason);
             }
             if let Some(note) = unchecked_text(job.unchecked) {
                 ui.label(RichText::new(note).weak());
-            }
-            // A request already sent to the AI provider cannot be paused, only given up.
-            if job.kind == JobKind::ScheduledAnalysis && job.state == JobState::Running {
-                if action_button(ui, !busy, tr!("jobs.view.abandon"), kind) {
-                    clicked = Some((job.id, JobAction::Cancel));
-                }
-                return;
             }
             if action_button(ui, can.suspend && !busy, tr!("jobs.view.suspend"), kind) {
                 clicked = Some((job.id, JobAction::Suspend));

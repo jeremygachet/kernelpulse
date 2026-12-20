@@ -157,7 +157,7 @@ fn the_simple_feed_follows_the_switch_of_the_local_analysis() {
     assert!(h.query_by_label_contains("usual range").is_none());
     assert!(h.query_by_label_contains("lowered").is_none());
     // The alert itself is still there.
-    assert!(h.query_by_label_contains("firefox").is_some());
+    assert!(h.query_all_by_label_contains("firefox").count() >= 1);
     h.state().settings.write().unwrap().insights.enabled = true;
     h.run();
     assert!(h.query_by_label_contains(WITHIN).is_some());

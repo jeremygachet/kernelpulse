@@ -435,6 +435,12 @@ impl AiUi {
         self.running.is_some()
     }
 
+    /// Whether a request is out, or an abandoned one still counts its seconds on the page: the
+    /// page is repainted a few times a second meanwhile.
+    pub(super) fn is_waiting(&self) -> bool {
+        self.running.is_some() || self.abandoned.is_some()
+    }
+
     /// Whether a keyring, network or PATH job is in flight.
     pub(super) fn busy(&self) -> bool {
         self.job.is_some()
@@ -830,10 +836,23 @@ fn subject_label(subject: &AiSubject, name: &str) -> String {
 
 /// The "Explain this alert" button, the same on every list of alerts. It is there for every
 /// alert, also one without a process or whose process is gone: the dossier comes from the history.
-pub(super) fn explain_alert_button(ui: &mut egui::Ui) -> bool {
-    ui.small_button(tr!("ai_alert.explain"))
-        .on_hover_text(tr!("ai_alert.explain_hint"))
-        .clicked()
+/// Its accessible name says which alert it is about (program, kind, time), as the buttons of the
+/// background tasks do, so that a screen reader can tell the buttons of a list apart.
+pub(super) fn explain_alert_button(ui: &mut egui::Ui, alert: &AlertRef) -> bool {
+    let label = tr!("ai_alert.explain");
+    let response = ui
+        .small_button(label)
+        .on_hover_text(tr!("ai_alert.explain_hint"));
+    let name = format!(
+        "{label}: {}, {}, {}",
+        alert.name,
+        tr_dynamic(&alert.kind).unwrap_or(&alert.kind),
+        super::local_time::format_local(alert.ts, "%d/%m %H:%M:%S")
+    );
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(name);
+    });
+    response.clicked()
 }
 
 /// Makes the dossier of `subject`, or `None` when it is a process that is gone. Only a process
@@ -1256,13 +1275,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 send = false;
                 ui.ctx().request_repaint();
             }
+            // A still icon, not a spinner: a spinner asks for a frame every time it is drawn, and
+            // the application already repaints a few times a second while a request is out.
             if let Some(wait) = &wait {
-                ui.spinner();
-                ui.label(wait);
+                ui.label(format!("{} {wait}", icons::CIRCLE_NOTCH));
             }
             if ai.preparing.is_some() {
-                ui.spinner();
-                ui.label(tr!("ai.preparing"));
+                ui.label(format!("{} {}", icons::CIRCLE_NOTCH, tr!("ai.preparing")));
             }
         });
         ai_schedule::show(ui, ai, &settings);
@@ -1376,10 +1395,11 @@ fn conversation(ui: &mut egui::Ui, ai: &mut AiUi) {
         if let Some(question) = &running.question {
             question_line(ui, question, scroll);
         }
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(tr!("ai.running", n = running.started.elapsed().as_secs()));
-        });
+        ui.label(format!(
+            "{} {}",
+            icons::CIRCLE_NOTCH,
+            tr!("ai.running", n = running.started.elapsed().as_secs())
+        ));
     }
     if let Some(e) = &ai.error {
         ui.separator();

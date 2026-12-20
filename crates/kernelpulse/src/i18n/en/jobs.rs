@@ -72,8 +72,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("jobs.state.scheduled", "Scheduled"),
     ("jobs.state.suspended", "Suspended"),
     ("jobs.state.waiting", "Waiting"),
-    ("jobs.view.abandon", "Abandon"),
     ("jobs.view.cancel", "Cancel"),
+    ("jobs.view.failed", "The task could not finish"),
     (
         "jobs.view.no_collector",
         "Background tasks need the collector, which is not connected.",
