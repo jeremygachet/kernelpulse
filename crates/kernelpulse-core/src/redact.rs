@@ -694,6 +694,58 @@ mod tests {
     }
 
     #[test]
+    fn a_json_escaped_windows_path_hides_the_name() {
+        assert_eq!(
+            redact_home_for(r"C:\\Users\\bob\\x", &[]),
+            r"C:\\Users\\<user>\\x"
+        );
+        // Escaped twice, as a path inside a JSON string inside a JSON string.
+        assert_eq!(
+            redact_home_for(r"C:\\\\Users\\\\bob\\\\x", &[]),
+            r"C:\\\\Users\\\\<user>\\\\x"
+        );
+        // In a document: the name ends at the closing quote too.
+        assert_eq!(
+            redact_home_for(r#"{"exe":"C:\\Users\\bob","pid":4}"#, &[]),
+            r#"{"exe":"C:\\Users\\<user>","pid":4}"#
+        );
+        // A known profile folder is hidden whole in the escaped form as well.
+        assert_eq!(
+            redact_home_for(r"C:\\Users\\Zoe Durand\\x", &["Zoe Durand"]),
+            r"C:\\Users\\<user>\\x"
+        );
+        // And again is the same.
+        let once = redact_home_for(r"C:\\Users\\bob\\x", &[]);
+        assert_eq!(redact_home_for(&once, &[]), once);
+    }
+
+    #[test]
+    fn an_apostrophe_is_part_of_a_windows_profile_name() {
+        assert_eq!(
+            redact_home_for(r"C:\Users\O'Brien\x", &[]),
+            r"C:\Users\<user>\x"
+        );
+        assert_eq!(
+            redact_home_for(r#"node "C:\Users\O'Brien\x.js""#, &[]),
+            r#"node "C:\Users\<user>\x.js""#
+        );
+        assert_eq!(
+            redact_home_for("C:/Users/O'Brien/x", &[]),
+            "C:/Users/<user>/x"
+        );
+        assert_eq!(redact_home_for("/home/o'brien/x", &[]), "/home/<user>/x");
+        // A quote around a path still ends the name.
+        assert_eq!(
+            redact_home_for(r"'C:\Users\alice' 'D:\x'", &[]),
+            r"'C:\Users\<user>' 'D:\x'"
+        );
+        assert_eq!(
+            redact_home_for("--p='/home/alice' --q=1", &[]),
+            "--p='/home/<user>' --q=1"
+        );
+    }
+
+    #[test]
     fn home_redaction_is_idempotent() {
         for s in ["/home/alice/x", "--a=/home/alice", "C:\\Users\\Bob\\x"] {
             let once = redact_home(s);
