@@ -666,6 +666,17 @@ fn insights_are_written_back_with_the_file() {
 }
 
 #[test]
+fn both_insights_switches_off_survive_a_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(&dir);
+    let mut s = Settings::default();
+    s.insights.enabled = false;
+    s.insights.triage = false;
+    s.save_to(&path).unwrap();
+    assert_eq!(Settings::load_from(&path).insights, s.insights);
+}
+
+#[test]
 fn damaged_insights_fall_back_without_losing_other_fields() {
     let dir = tempfile::tempdir().unwrap();
     let path = settings_path(&dir);

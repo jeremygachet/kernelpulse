@@ -83,6 +83,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Le fichier des réglages n'a pas pu être lu ({error}) : les réglages par défaut sont affichés. Rien n'est enregistré par-dessus tant que vous ne changez pas un réglage ici ; l'ancien fichier est alors conservé sous le nom settings.json.bad.",
     ),
     ("settings.for_at_least", "… pendant au moins (s)"),
+    (
+        "settings.insights.enabled",
+        "Apprendre ce qui est habituel pour chaque programme",
+    ),
+    (
+        "settings.insights.enabled.help",
+        "KernelPulse calcule ce qui est habituel pour chaque programme à partir de l'historique de ce PC seulement ; rien ne quitte votre PC.",
+    ),
+    (
+        "settings.insights.triage",
+        "Abaisser les alertes qui restent dans la plage habituelle",
+    ),
+    (
+        "settings.insights.triage.help",
+        "Une alerte de mémoire ou de processeur qui reste dans la plage habituelle de son programme est affichée comme information, calculée sur ce PC seulement ; rien ne quitte votre PC.",
+    ),
+    (
+        "settings.insights.triage.needs_analysis",
+        "Activez « Apprendre ce qui est habituel pour chaque programme » pour l'utiliser.",
+    ),
     ("settings.io_rate", "Tempête d'I/O : débit (Mio/s)"),
     ("settings.language", "Langue"),
     ("settings.language.auto", "Automatique (système)"),

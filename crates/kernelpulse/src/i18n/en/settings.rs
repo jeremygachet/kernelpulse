@@ -77,6 +77,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The settings file could not be read ({error}), so the default settings are shown. Nothing is saved over the file until you change a setting here; the old file is then kept as settings.json.bad.",
     ),
     ("settings.for_at_least", "… for at least (s)"),
+    (
+        "settings.insights.enabled",
+        "Learn what is usual for each program",
+    ),
+    (
+        "settings.insights.enabled.help",
+        "KernelPulse works out what is usual for each program from the history on this PC only; nothing leaves your PC.",
+    ),
+    (
+        "settings.insights.triage",
+        "Lower alerts that stay within the usual range",
+    ),
+    (
+        "settings.insights.triage.help",
+        "A memory or processor alert that stays within the usual range of its program is shown as information, computed on this PC only; nothing leaves your PC.",
+    ),
+    (
+        "settings.insights.triage.needs_analysis",
+        "Turn on \"Learn what is usual for each program\" to use this.",
+    ),
     ("settings.io_rate", "I/O storm: throughput (MiB/s)"),
     ("settings.language", "Language"),
     ("settings.language.auto", "Automatic (system)"),
