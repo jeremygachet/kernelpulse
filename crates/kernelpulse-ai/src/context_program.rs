@@ -37,6 +37,9 @@ pub struct ProgramInput<'a> {
     pub tz: &'a TimeZone,
 }
 
+/// Files of a program whose identity is looked up for its dossier (each is a signature check).
+pub const IDENTIFIED_FILES: usize = 3;
+
 /// Longest dossier, in characters: about 3 000 tokens at four characters each.
 const MAX_CHARS: usize = 12_000;
 /// Instances listed one by one, the heaviest first.
@@ -178,10 +181,12 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
 /// Identity of the program: one block for one file, one per file (and a warning) for several.
 fn write_identities(o: &mut String, i: &ProgramInput) {
     let files = distinct_exes(&i.instances).len();
-    if files > 1 {
+    // Each file has its own block below; the warning is for the files that have none.
+    if files > IDENTIFIED_FILES {
         let _ = writeln!(
             o,
-            "- Warning: the instances run from {files} different files; the identity of each is given separately, none stands for the whole program"
+            "- Warning: the instances run from {files} different files; only {} are identified below, none stands for the whole program",
+            i.identities.len()
         );
     }
     for (n, id) in i.identities.iter().enumerate() {
@@ -321,9 +326,16 @@ fn write_measures(o: &mut String, i: &ProgramInput) {
         }
         Some(all) => {
             let exes = distinct_exes(&i.instances);
+            // An instance without a file cannot be matched with the records: for it, nothing was
+            // seen does not mean nothing happened.
+            let unmatched = i.instances.iter().filter(|p| p.exe.is_none()).count();
+            let unmatched_note = match unmatched {
+                0 => String::new(),
+                1 => "not measured for 1 instance".to_string(),
+                n => format!("not measured for {n} instances"),
+            };
             if exes.is_empty() {
-                // Without a file there is nothing to match the records with: not "nothing seen".
-                let _ = writeln!(o, "- Camera, microphone, location: not measured");
+                let _ = writeln!(o, "- Camera, microphone, location: {unmatched_note}");
                 return;
             }
             let mut kinds: Vec<&str> = exes
@@ -337,14 +349,24 @@ fn write_measures(o: &mut String, i: &ProgramInput) {
                 .collect();
             kinds.sort_unstable();
             kinds.dedup();
-            if kinds.is_empty() {
-                let _ = writeln!(o, "- Camera, microphone, location: no recent use");
+            let seen = if kinds.is_empty() {
+                "no recent use".to_string()
             } else {
-                let _ = writeln!(
-                    o,
-                    "- Camera, microphone, location: recent use of {}",
-                    kinds.join(", ")
-                );
+                format!("recent use of {}", kinds.join(", "))
+            };
+            match (kinds.is_empty(), unmatched) {
+                (_, 0) => {
+                    let _ = writeln!(o, "- Camera, microphone, location: {seen}");
+                }
+                (true, _) => {
+                    let _ = writeln!(o, "- Camera, microphone, location: {unmatched_note}");
+                }
+                (false, _) => {
+                    let _ = writeln!(
+                        o,
+                        "- Camera, microphone, location: {seen}; {unmatched_note}"
+                    );
+                }
             }
         }
     }
@@ -584,6 +606,39 @@ mod tests {
     }
 
     #[test]
+    fn access_of_some_instances_without_a_file_is_never_called_no_recent_use() {
+        let mut unknown = proc_(2, 5, 1.0);
+        unknown.exe = None;
+        let mut other = proc_(3, 5, 1.0);
+        other.exe = None;
+        let (sys, tz) = (SystemStats::default(), tz());
+        let none = SnapshotExtras {
+            access: Some(vec![]),
+            ..SnapshotExtras::default()
+        };
+        let procs = vec![proc_(1, 10, 1.0), unknown.clone()];
+        let d = build(&input(&procs, &sys, &none, &tz));
+        assert!(
+            d.contains("- Camera, microphone, location: not measured for 1 instance\n"),
+            "{d}"
+        );
+        assert!(!d.contains("no recent use"), "{d}");
+        let procs = vec![proc_(1, 10, 1.0), unknown, other];
+        let d = build(&input(&procs, &sys, &none, &tz));
+        assert!(d.contains("not measured for 2 instances"), "{d}");
+        // What was seen for the instances that have a file is still said.
+        let seen = SnapshotExtras {
+            access: Some(vec![access("C:\\Users\\alice\\chrome.exe")]),
+            ..SnapshotExtras::default()
+        };
+        let d = build(&input(&procs, &sys, &seen, &tz));
+        assert!(
+            d.contains("recent use of camera; not measured for 2 instances"),
+            "{d}"
+        );
+    }
+
+    #[test]
     fn access_is_matched_by_the_full_path_of_each_file() {
         let procs = vec![proc_(1, 10, 1.0)];
         let (sys, tz) = (SystemStats::default(), tz());
@@ -662,10 +717,25 @@ mod tests {
         let mut i = input(&procs, &sys, &extras, &tz);
         i.identities = vec![&fake, &genuine];
         let d = build(&i);
-        assert!(d.contains("run from 2 different files"), "{d}");
+        // Two files, both identified: each has its own block, and nothing is left out to warn of.
+        assert!(!d.contains("Warning"), "{d}");
         assert!(d.contains("- File 1:"), "{d}");
         assert!(d.contains("- File 2:"), "{d}");
         assert!(d.contains("Signature: none (unsigned)"), "{d}");
+        // More files than are identified: the warning says how many were.
+        let mut many = vec![proc_(1, 10, 1.0)];
+        for n in 2..=5 {
+            let mut p = proc_(n, 5, 1.0);
+            p.exe = Some(format!("C:\\Temp\\{n}\\chrome.exe"));
+            many.push(p);
+        }
+        let mut i = input(&many, &sys, &extras, &tz);
+        i.identities = vec![&fake, &genuine, &fake];
+        let d = build(&i);
+        assert!(
+            d.contains("run from 5 different files; only 3 are identified"),
+            "{d}"
+        );
         // One file: no such line.
         let single = vec![proc_(1, 10, 1.0), proc_(2, 5, 1.0)];
         let d = build(&input(&single, &sys, &extras, &tz));
