@@ -44,7 +44,8 @@ impl GeminiProvider {
     fn post(&self, body: &Value) -> Result<Value> {
         let url = format!(
             "{}/v1beta/models/{}:generateContent",
-            self.base_url, self.model
+            self.base_url,
+            path_segment(&self.model)
         );
         http::post_json(
             &self.agent,
@@ -59,6 +60,20 @@ impl GeminiProvider {
             },
         )
     }
+}
+
+/// `value` as one segment of a URL path: everything but the unreserved characters is percent
+/// encoded, so that a model typed by the user cannot add a segment, a query or a fragment.
+fn path_segment(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Extracts the text and metadata of a `generateContent` response.

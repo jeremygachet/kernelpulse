@@ -33,15 +33,13 @@ pub fn request_limit(kind: ProviderKind) -> Option<Duration> {
     }
 }
 
-/// The settings as they apply to a request of `kind`: the model chosen for that kind, when there
-/// is one, replaces the model of the selected provider.
+/// The settings as they apply to a request of `kind`: the model chosen for that kind with the
+/// selected provider, when there is one, replaces the model of that provider.
 pub fn for_kind(settings: &Settings, kind: AnalysisKind) -> Settings {
     let mut settings = settings.clone();
     let own = settings
-        .ai_kind_models
-        .get(kind.key())
-        .map(|m| m.trim().to_string())
-        .filter(|m| !m.is_empty());
+        .kind_model(settings.ai_provider, kind.key())
+        .map(str::to_string);
     if let Some(model) = own {
         settings.ai_models.insert(settings.ai_provider, model);
     }
