@@ -899,12 +899,9 @@ fn apply_card_action(app: &mut App, action: CardAction, row: &AppRow) {
         }
         CardAction::Close => {}
         CardAction::Explain => {
-            // A program of several processes is explained as a whole; a single one by its dossier.
-            app.ai.open(if row.instances > 1 {
-                AiSubject::Program(row.name.clone())
-            } else {
-                AiSubject::Process(row.rep_pid)
-            });
+            // A card is a program, also with one process: only the dossier of the program has
+            // the usual range and the trend.
+            app.ai.open(AiSubject::Program(row.name.clone()));
             app.tab = Tab::Ai;
         }
         CardAction::OpenLocation | CardAction::Properties => {
