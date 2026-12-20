@@ -14,7 +14,7 @@ pub mod store;
 pub mod work;
 
 pub use host::{JOB_STEP_BUDGET, JobHost, JobRunner};
-pub use machine::{Environment, Event, Rules, next};
+pub use machine::{Environment, Event, Rules, UnknownSources, next};
 pub use store::{JobRecord, JobStore};
 pub use work::{JobWork, StepOutcome, WorkFactory, WorkRegistry};
 
@@ -123,6 +123,10 @@ pub struct JobInfo {
     /// When it was created and last changed (Unix seconds).
     pub created: f64,
     pub updated: f64,
+    /// The conditions of the task that this machine cannot check (the idle time, the power
+    /// source): they hold nothing back, and the interface says so.
+    #[serde(default)]
+    pub unchecked: UnknownSources,
 }
 
 /// What the user asks of a task.

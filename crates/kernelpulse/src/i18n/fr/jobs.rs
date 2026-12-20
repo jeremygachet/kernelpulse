@@ -94,6 +94,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "jobs.view.unavailable",
         "Impossible de lire les tâches de fond : {detail}",
     ),
+    (
+        "jobs.view.unchecked_both",
+        "Ce PC n'indique ni quand il est inactif ni s'il est sur batterie : ces conditions ne peuvent pas être vérifiées et ne retiennent rien.",
+    ),
+    (
+        "jobs.view.unchecked_idle",
+        "Ce PC n'indique pas quand il est inactif : cette condition ne peut pas être vérifiée et ne retient rien.",
+    ),
+    (
+        "jobs.view.unchecked_power",
+        "Ce PC n'indique pas s'il est sur batterie : cette condition ne peut pas être vérifiée et ne retient rien.",
+    ),
     ("jobs.view.wait_ac", "En attente du secteur"),
     ("jobs.view.wait_idle", "En attente d'un PC inactif"),
     ("jobs.view.wait_until", "En attente jusqu'à {time}"),

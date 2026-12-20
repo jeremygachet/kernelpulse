@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::jobs::machine::is_over;
-use crate::jobs::{Conditions, JobInfo, JobKind, JobState, Trigger};
+use crate::jobs::{Conditions, JobInfo, JobKind, JobState, Trigger, UnknownSources};
 
 /// Name of the file, in the data folder of the collector.
 pub const FILE_NAME: &str = "jobs.json";
@@ -69,6 +69,7 @@ impl JobStore {
                 conditions,
                 created: now,
                 updated: now,
+                unchecked: UnknownSources::default(),
             },
             checkpoint: String::new(),
         });
