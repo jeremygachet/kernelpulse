@@ -1200,7 +1200,12 @@ impl PeriodUi {
 
     /// The list of periods, the way back to now, and what is displayed. Returns true when the
     /// user asked for the retention settings.
-    fn controls(&mut self, ui: &mut egui::Ui, env: &Env, extra: impl FnOnce(&mut egui::Ui)) -> bool {
+    fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        env: &Env,
+        extra: impl FnOnce(&mut egui::Ui),
+    ) -> bool {
         let open_retention = self.list(ui, env);
         extra(ui);
         let window = self.window(env);

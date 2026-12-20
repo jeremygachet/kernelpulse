@@ -466,9 +466,7 @@ fn explain_with_ai_opens_the_ai_tab_on_the_application() {
 #[test]
 fn explain_with_ai_on_a_single_process_card_opens_that_process() {
     let mut harness = run(default_app(verified()));
-    harness
-        .get_by_role_and_label(Role::Button, "rustc")
-        .click();
+    harness.get_by_role_and_label(Role::Button, "rustc").click();
     harness.run();
     harness
         .get_by_role_and_label(Role::Button, "Explain with AI")

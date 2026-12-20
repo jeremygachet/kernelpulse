@@ -777,7 +777,10 @@ mod tests {
         }
         let host = Arc::new(JobHost::new());
         let mut registry = WorkRegistry::default();
-        registry.register(JobKind::HistoryScan, Box::new(|_| Ok(Box::new(Leaky(false)))));
+        registry.register(
+            JobKind::HistoryScan,
+            Box::new(|_| Ok(Box::new(Leaky(false)))),
+        );
         registry.register(
             JobKind::BaselineRefresh,
             Box::new(|_| Ok(Box::new(Leaky(true)))),
@@ -796,7 +799,10 @@ mod tests {
         for job in host.list() {
             match job.state {
                 JobState::Failed(reason) => {
-                    assert!(!reason.contains("alice") && !reason.contains("history"), "{reason}");
+                    assert!(
+                        !reason.contains("alice") && !reason.contains("history"),
+                        "{reason}"
+                    );
                 }
                 other => panic!("{other:?}"),
             }
@@ -823,8 +829,13 @@ mod tests {
         assert!(path.is_file(), "not retried after 30 s");
         assert!(!host.lock().failing);
         // A write that works again is not held back.
-        host.submit(JobKind::HistoryScan, Trigger::Now, Conditions::default(), NOW)
-            .unwrap();
+        host.submit(
+            JobKind::HistoryScan,
+            Trigger::Now,
+            Conditions::default(),
+            NOW,
+        )
+        .unwrap();
         host.persist_at(false, t0 + Duration::from_secs(32));
         assert_eq!(store::open(&path).store.records.len(), 1);
     }

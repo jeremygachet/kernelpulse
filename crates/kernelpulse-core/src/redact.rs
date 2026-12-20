@@ -274,7 +274,11 @@ fn own_profile_names() -> Vec<String> {
     let mut names: Vec<String> = ["USERPROFILE", "HOME"]
         .iter()
         .filter_map(|v| folder(v))
-        .chain(["USERNAME", "USER"].iter().filter_map(|v| std::env::var(v).ok()))
+        .chain(
+            ["USERNAME", "USER"]
+                .iter()
+                .filter_map(|v| std::env::var(v).ok()),
+        )
         .filter(|n| !n.is_empty())
         .collect();
     names.dedup();
@@ -672,7 +676,10 @@ mod tests {
             ("/c/Users/jean dupont", "/c/Users/<user>"),
             ("C:\\Users\\Jean Dupont\\x", "C:\\Users\\<user>\\x"),
             ("'C:/Users/Jean Dupont'", "'C:/Users/<user>'"),
-            ("/cygdrive/c/Users/Jean Dupont/x", "/cygdrive/c/Users/<user>/x"),
+            (
+                "/cygdrive/c/Users/Jean Dupont/x",
+                "/cygdrive/c/Users/<user>/x",
+            ),
         ] {
             assert_eq!(redact_home_for(text, &known), masked, "{text}");
         }

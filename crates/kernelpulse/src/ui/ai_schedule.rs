@@ -566,8 +566,12 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         .iter()
         .filter(|i| {
             let due = schedule.missed.contains(&i.id)
-                || gate(i, schedule.env.now(), schedule.env.idle_secs(), schedule.env.on_ac())
-                    == Gate::Go;
+                || gate(
+                    i,
+                    schedule.env.now(),
+                    schedule.env.idle_secs(),
+                    schedule.env.on_ac(),
+                ) == Gate::Go;
             due && plan_changed(i, &settings)
         })
         .map(|i| i.id)

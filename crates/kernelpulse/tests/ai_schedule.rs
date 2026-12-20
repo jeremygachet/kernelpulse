@@ -371,11 +371,11 @@ fn nothing_can_be_scheduled_without_a_dossier_or_after_the_send() {
     // The page forgot its dossier: the next frame prepares another one.
     w.h.state_mut().ai.reset_for_target();
     let settings = w.h.state().settings.read().unwrap().clone();
-    assert!(!w.h.state_mut().ai.schedule_current(
-        Trigger::Now,
-        Conditions::default(),
-        &settings
-    ));
+    assert!(
+        !w.h.state_mut()
+            .ai
+            .schedule_current(Trigger::Now, Conditions::default(), &settings)
+    );
 }
 
 #[test]
