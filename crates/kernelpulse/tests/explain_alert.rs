@@ -13,7 +13,7 @@ use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::lang::Lang;
-use kernelpulse_core::model::{ProcEvent, ProcEventKind, now_ts};
+use kernelpulse_core::model::{ProcEvent, ProcEventKind, Snapshot, now_ts};
 
 type H = Harness<'static, App>;
 
@@ -261,4 +261,39 @@ fn without_a_database_the_dossier_still_names_the_alert() {
     let text = h.state().ai.dossier().expect("a dossier").to_string();
     assert!(text.contains("Probable memory leak"), "{text}");
     assert!(text.contains("no exit recorded"), "{text}");
+}
+
+/// The first dossier of a session, before any live sample: the snapshot has no process and no
+/// figure, and the dossier does not say that the program stopped.
+fn empty_app(db: std::path::PathBuf) -> App {
+    let mut settings = common::test_settings(None);
+    settings.language = Some(Lang::En);
+    App::new_for_test(settings, Snapshot::default(), db)
+}
+
+#[test]
+fn before_the_first_live_sample_the_alert_dossier_does_not_say_the_program_stopped() {
+    let mut app = empty_app(common::temp_db_path());
+    open_alert(&mut app, "gone.exe", now_ts());
+    let mut h = common::harness(app);
+    settle(&mut h);
+    let text = h.state().ai.dossier().expect("a dossier").to_string();
+    assert!(text.contains("System: not measured"), "{text}");
+    assert!(
+        text.contains("not known whether the program is running"),
+        "{text}"
+    );
+    assert!(!text.contains("no longer running"), "{text}");
+}
+
+#[test]
+fn before_the_first_live_sample_the_program_dossier_does_not_count_zero_instances() {
+    let mut app = empty_app(common::temp_db_path());
+    app.tab = Tab::Ai;
+    app.ai.open(AiSubject::Program("firefox".into()));
+    let mut h = common::harness(app);
+    settle(&mut h);
+    let text = h.state().ai.dossier().expect("a dossier").to_string();
+    assert!(text.contains("System: not measured"), "{text}");
+    assert!(text.contains("- Instances running: not known"), "{text}");
 }
