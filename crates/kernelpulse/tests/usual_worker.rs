@@ -85,3 +85,18 @@ fn the_worker_builds_nothing_while_the_analysis_is_off() {
     std::thread::sleep(Duration::from_millis(1_500));
     assert!(shared.get().is_empty());
 }
+
+#[test]
+fn the_worker_starts_building_when_the_analysis_is_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = history(dir.path(), 300);
+    let shared = SharedBaseline::default();
+    let mut settings = Settings::default();
+    settings.insights.enabled = false;
+    let settings = Arc::new(RwLock::new(settings));
+    spawn_baseline_worker(db, settings.clone(), shared.clone());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(shared.get().is_empty());
+    settings.write().unwrap().insights.enabled = true;
+    assert!(wait_for(&shared), "the worker did not notice the switch");
+}

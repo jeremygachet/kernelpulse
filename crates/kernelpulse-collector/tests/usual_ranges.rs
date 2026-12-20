@@ -231,6 +231,28 @@ fn no_refresh_is_created_while_the_analysis_is_off() {
     assert!(collector.usual().is_empty());
 }
 
+#[test]
+fn the_refresh_starts_when_the_analysis_is_switched_on_while_running() {
+    use kernelpulse_core::ipc::server::JobsAccess;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 1_500);
+    let mut settings = Settings::default();
+    settings.insights.enabled = false;
+    let ctx = RunContext::new(settings, vec![]);
+    let live_settings = ctx.settings.clone();
+    let cycle = Arc::new(AtomicU64::new(0));
+    let mut collector = Collector::new(ctx, db, Leaker { cycle });
+    collector.disable_executable_watch();
+    run_cycles(&mut collector, 40);
+    let host = collector.jobs();
+    assert!(host.list().is_empty());
+    live_settings.write().unwrap().insights.enabled = true;
+    run_cycles(&mut collector, 10);
+    assert_eq!(host.list().len(), 1, "{:?}", host.list());
+    assert!(collector.usual().get("leaker").is_some());
+}
+
 /// Cost of the refresh in the collector. Not a check: `cargo test -p kernelpulse-collector --test
 /// usual_ranges --release -- --ignored --nocapture measure` prints what the report quotes.
 #[test]

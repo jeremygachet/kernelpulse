@@ -259,3 +259,29 @@ fn an_information_alert_of_another_kind_is_not_called_lowered() {
     h.run();
     assert!(h.query_by_label_contains("usual range").is_none());
 }
+
+/// Clicks a switch on the Settings page, then comes back to the Problems tab.
+fn click_in_settings(h: &mut Harness<'static, App>, label: &str) {
+    h.state_mut().tab = Tab::Settings;
+    h.run();
+    h.get_by_label(label).click();
+    h.run();
+    h.state_mut().tab = Tab::Problems;
+    h.run();
+}
+
+#[test]
+fn the_analysis_switch_hides_the_lowered_header_and_the_usual_line_and_keeps_the_alerts() {
+    let mut h = problems(Lang::En, vec![leak(801, "firefox", Severity::Info)]);
+    h.get_by_label_contains("1 alert lowered");
+    click_in_settings(&mut h, "Learn what is usual for each program");
+    assert!(!h.state().settings.read().unwrap().insights.enabled);
+    assert!(h.query_by_label_contains("lowered").is_none());
+    // The alert itself is still there, without the reason of the triage.
+    h.get_by_label_contains("Show info alerts").click();
+    h.run();
+    assert!(h.query_all_by_label_contains("firefox").count() >= 1);
+    assert!(h.query_by_label_contains("usual range").is_none());
+    click_in_settings(&mut h, "Learn what is usual for each program");
+    h.get_by_label_contains("1 alert lowered");
+}

@@ -299,6 +299,14 @@ fn every_setting_of_the_page_applies_without_another_click() {
             Do::Click("Snooze for 1 hour"),
         ),
         ("notifications", Do::Click("Show desktop notifications")),
+        (
+            "insights.triage",
+            Do::Click("Lower alerts that stay within the usual range"),
+        ),
+        (
+            "insights.enabled",
+            Do::Click("Learn what is usual for each program"),
+        ),
         ("ai_models.claude_api", Do::Type("Model", "-test")),
         ("ai_effort", Do::Pick("Reasoning effort", "max")),
         ("ai_provider", Do::Click("Gemini API")),
@@ -310,8 +318,6 @@ fn every_setting_of_the_page_applies_without_another_click() {
         "background_interval_ms",
         "flush_max_rows",
         "ignore",
-        "insights.enabled",
-        "insights.triage",
         "not_antivirus_notice_seen",
         "persist_process_secs",
         "tutorial.offer",
@@ -1414,4 +1420,50 @@ fn the_file_is_not_read_at_every_frame_while_a_confirmation_is_open() {
         "{} reads",
         reads.load(Ordering::SeqCst)
     );
+}
+
+#[test]
+fn the_triage_switch_is_greyed_out_and_explained_while_the_analysis_is_off() {
+    let usual = "Learn what is usual for each program";
+    let triage = "Lower alerts that stay within the usual range";
+    let (mut h, runner) = open(UiMode::Advanced);
+    assert!(is_on(&h.get_by_label(usual)) && is_on(&h.get_by_label(triage)));
+    assert!(h.query_by_label_contains("Turn on \"Learn").is_none());
+    h.get_by_label(usual).click();
+    h.run();
+    assert!(!live(&h).insights.enabled);
+    assert!(live(&h).insights.triage, "the triage choice is kept");
+    h.get_by_label_contains("Turn on \"Learn");
+    // Greyed out: a click does nothing.
+    h.get_by_label(triage).click();
+    h.run();
+    assert!(live(&h).insights.triage);
+    settle(&mut h, "the collector is told", |_| {
+        runner.reloads.load(Ordering::SeqCst) >= 1
+    });
+    h.get_by_label(usual).click();
+    h.run();
+    assert!(live(&h).insights.enabled);
+    assert!(h.query_by_label_contains("Turn on \"Learn").is_none());
+}
+
+#[test]
+fn simple_mode_offers_the_analysis_switch_only() {
+    let (h, _) = open(UiMode::Simple);
+    h.get_by_label("Learn what is usual for each program");
+    assert!(
+        h.query_by_label("Lower alerts that stay within the usual range")
+            .is_none()
+    );
+    h.get_by_label_contains("nothing leaves your PC");
+}
+
+#[test]
+fn the_switches_are_named_and_explained_in_french() {
+    let mut settings = common::test_settings(None);
+    settings.language = Some(Lang::Fr);
+    let (h, _) = open_with(settings, common::WINDOW_SIZE);
+    h.get_by_label("Apprendre ce qui est habituel pour chaque programme");
+    h.get_by_label("Abaisser les alertes qui restent dans la plage habituelle");
+    assert_eq!(h.query_all_by_label_contains("rien ne quitte votre PC").count(), 2);
 }
