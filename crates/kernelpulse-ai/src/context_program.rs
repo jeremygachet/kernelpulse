@@ -10,7 +10,7 @@ use kernelpulse_core::insights::{Deviation, MIN_RELIABLE_MINUTES, Trend, UsualRa
 use kernelpulse_core::model::{AccessKind, ProcInfo, SnapshotExtras, SystemStats};
 
 use crate::context::{
-    command_line_block, fmt_bytes_en, stored_kind_en, stored_severity_en, untrusted_block,
+    command_line_block, fmt_bytes_en, private_block, stored_kind_en, stored_severity_en,
     when_local, write_system,
 };
 
@@ -37,6 +37,9 @@ pub struct ProgramInput<'a> {
     pub analysis_off: bool,
     /// Zone the dates of the dossier are written in.
     pub tz: &'a TimeZone,
+    /// Words that name the user and this computer ([`crate::context::private_words`]): replaced
+    /// wherever they appear in a value copied from the computer.
+    pub private_words: Vec<String>,
 }
 
 /// Files of a program whose identity is looked up for its dossier (each is a signature check).
@@ -127,8 +130,13 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "# Program dossier\n");
     write_system(&mut o, i.system);
+    let words = &i.private_words;
     let _ = writeln!(o, "## Program");
-    let _ = writeln!(o, "- Name: {}", untrusted_block("program_name", i.name));
+    let _ = writeln!(
+        o,
+        "- Name: {}",
+        private_block("program_name", i.name, words)
+    );
     write_identities(&mut o, i);
     let _ = writeln!(o, "- Instances running: {}", i.instances.len());
     if !i.instances.is_empty() {
@@ -153,7 +161,7 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
             let _ = writeln!(
                 o,
                 "- Started by: {} ({n} instance{})",
-                untrusted_block("parent_name", name),
+                private_block("parent_name", name, words),
                 if *n == 1 { "" } else { "s" }
             );
         }
@@ -170,7 +178,7 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
             when_local(a.ts, i.tz),
             stored_severity_en(&a.severity),
             stored_kind_en(&a.kind),
-            untrusted_block("anomaly_message", &a.message)
+            private_block("anomaly_message", &a.message, words)
         );
     }
     let hidden = i.past_anomalies.len().saturating_sub(detail.anomalies);
@@ -195,20 +203,20 @@ fn write_identities(o: &mut String, i: &ProgramInput) {
         if files > 1 {
             let _ = writeln!(o, "- File {}:", n + 1);
         }
-        write_identity(o, id);
+        write_identity(o, id, &i.private_words);
     }
 }
 
 /// Publisher and signature, as what the system can say (never a verdict).
-fn write_identity(o: &mut String, id: &AppIdentity) {
+fn write_identity(o: &mut String, id: &AppIdentity, words: &[String]) {
     let _ = writeln!(
         o,
         "- Display name: {}",
-        untrusted_block("display_name", &id.display_name)
+        private_block("display_name", &id.display_name, words)
     );
     match &id.publisher {
         Some(p) => {
-            let _ = writeln!(o, "- Publisher: {}", untrusted_block("publisher", p));
+            let _ = writeln!(o, "- Publisher: {}", private_block("publisher", p, words));
         }
         None => {
             let _ = writeln!(o, "- Publisher: unknown");
@@ -219,7 +227,7 @@ fn write_identity(o: &mut String, id: &AppIdentity) {
             let _ = writeln!(
                 o,
                 "- Signature: verified, signer {}",
-                untrusted_block("signer", signer)
+                private_block("signer", signer, words)
             );
         }
         Signature::Unsigned => {
@@ -229,7 +237,7 @@ fn write_identity(o: &mut String, id: &AppIdentity) {
             let _ = writeln!(
                 o,
                 "- Signature: installed by a package manager ({})",
-                untrusted_block("package_manager", manager)
+                private_block("package_manager", manager, words)
             );
         }
         Signature::Unknown => {
@@ -240,7 +248,7 @@ fn write_identity(o: &mut String, id: &AppIdentity) {
         let _ = writeln!(
             o,
             "- Warning: the name is the one of the system program {}, but its path or signer is not",
-            untrusted_block("claimed_name", &imp.claimed)
+            private_block("claimed_name", &imp.claimed, words)
         );
     }
 }
@@ -272,7 +280,11 @@ fn write_instances(o: &mut String, i: &ProgramInput, detail: Detail) {
             fmt_bytes_en(p.mem)
         );
         if detail.command_lines {
-            let _ = write!(o, ", command line {}", command_line_block(p));
+            let _ = write!(
+                o,
+                ", command line {}",
+                command_line_block(p, &i.private_words)
+            );
         }
         let _ = writeln!(o);
     }
@@ -515,6 +527,7 @@ mod tests {
             trend: None,
             analysis_off: false,
             tz,
+            private_words: Vec::new(),
         }
     }
 

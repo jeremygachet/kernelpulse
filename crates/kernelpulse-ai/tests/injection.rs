@@ -71,6 +71,7 @@ fn dossier(name: &str, arg: &str, anomaly_message: &str) -> String {
         active_anomalies: vec![&anomaly],
         past_anomalies: vec![past],
         starts_24h: Some(3),
+        private_words: Vec::new(),
     })
 }
 

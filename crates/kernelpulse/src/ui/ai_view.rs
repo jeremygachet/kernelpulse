@@ -33,7 +33,7 @@ use super::{App, ai_schedule, icons};
 use crate::i18n::tr_dynamic;
 use crate::tr;
 use kernelpulse_ai::context::{
-    self, ContextInput, Segment, build, segments, system_zone, transcript,
+    self, ContextInput, Segment, build, private_words, segments, system_zone, transcript,
 };
 use kernelpulse_ai::context_alert::{self, AlertInput, Presence};
 use kernelpulse_ai::context_machine::{self, MachineInput};
@@ -953,6 +953,7 @@ fn program_dossier(
         trend,
         analysis_off: usual.is_none(),
         tz: &system_zone(),
+        private_words: private_words(&system, &|key| std::env::var(key).ok()),
     });
     Some(Dossier {
         name: name.to_string(),
@@ -975,8 +976,7 @@ fn alert_dossier(
         (g.snapshot.system.clone(), live.count())
     };
     let mut input = AlertInput::new(alert, &system);
-    input.private_words =
-        kernelpulse_ai::context::private_words(&system, &|key| std::env::var(key).ok());
+    input.private_words = private_words(&system, &|key| std::env::var(key).ok());
     input.usual = usual.and_then(|set| set.get(&alert.name)).copied();
     input.analysis_off = usual.is_none();
     let store = if db_path.exists() && !alert.name.is_empty() {
@@ -1099,6 +1099,7 @@ fn process_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<D
         active_anomalies: g.analyzer.for_pid(pid).collect(),
         past_anomalies: past,
         starts_24h: starts,
+        private_words: private_words(&g.snapshot.system, &|key| std::env::var(key).ok()),
     });
     Some(Dossier { name, text })
 }

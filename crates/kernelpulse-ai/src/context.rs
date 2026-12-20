@@ -239,24 +239,26 @@ pub struct ContextInput<'a> {
     pub past_anomalies: Vec<StoredAnomaly>,
     /// Number of starts of the program over the last 24 h (persistent history).
     pub starts_24h: Option<i64>,
+    /// Words that name the user and this computer ([`private_words`]): they are replaced
+    /// wherever they appear in a value copied from the computer.
+    pub private_words: Vec<String>,
 }
 
-fn safe_path(p: &str) -> String {
-    redact_home(p)
+/// A value copied from the computer as a data block: personal folders, host names and the
+/// private words replaced ([`private_text`]) before the value is flattened, cut and fenced, so
+/// that the cut cannot leave half a name.
+pub(crate) fn private_block(kind: &str, value: &str, words: &[String]) -> String {
+    untrusted_block(kind, &private_text(value, words))
 }
 
-/// The command line with secrets and home directories masked, as one string.
-fn command_line(p: &ProcInfo) -> String {
-    redact_args(&p.cmd)
-        .into_iter()
-        .map(|a| safe_path(&a))
-        .collect::<Vec<_>>()
-        .join(" ")
+/// The command line with secrets masked first, then everything private replaced, as one string.
+fn command_line(p: &ProcInfo, words: &[String]) -> String {
+    private_text(&redact_args(&p.cmd).join(" "), words)
 }
 
 /// The command line as a data block, or a fixed word when there is none.
-pub(crate) fn command_line_block(p: &ProcInfo) -> String {
-    let cmd = command_line(p);
+pub(crate) fn command_line_block(p: &ProcInfo, words: &[String]) -> String {
+    let cmd = command_line(p, words);
     if cmd.is_empty() {
         "unknown".into()
     } else {
@@ -264,14 +266,14 @@ pub(crate) fn command_line_block(p: &ProcInfo) -> String {
     }
 }
 
-fn line_for(p: &ProcInfo) -> String {
+fn line_for(p: &ProcInfo, words: &[String]) -> String {
     format!(
         "PID {}, name {}, CPU {:.1} %, memory {}, command line {}",
         p.pid,
-        untrusted_block("process_name", &p.name),
+        private_block("process_name", &p.name, words),
         p.cpu,
         fmt_bytes_en(p.mem),
-        command_line_block(p)
+        command_line_block(p, words)
     )
 }
 
@@ -337,19 +339,24 @@ pub fn build(i: &ContextInput) -> String {
     let s = i.system;
 
     let _ = writeln!(o, "## Identity");
-    let _ = writeln!(o, "- Name: {}", untrusted_block("process_name", &p.name));
+    let words = &i.private_words;
+    let _ = writeln!(
+        o,
+        "- Name: {}",
+        private_block("process_name", &p.name, words)
+    );
     let _ = writeln!(
         o,
         "- Executable: {}",
         p.exe.as_deref().map_or_else(
             || "unknown".to_string(),
-            |e| untrusted_block("executable_path", &safe_path(e))
+            |e| private_block("executable_path", e, words)
         )
     );
     let _ = writeln!(
         o,
         "- Command line (secrets masked): {}",
-        command_line_block(p)
+        command_line_block(p, words)
     );
     // Only the system accounts are named; any other user name stays private.
     let user = match p.user.as_deref() {
@@ -438,7 +445,7 @@ pub fn build(i: &ContextInput) -> String {
     let _ = writeln!(o, "## Process tree");
     match i.parent {
         Some(pp) => {
-            let _ = writeln!(o, "- Parent: {}", line_for(pp));
+            let _ = writeln!(o, "- Parent: {}", line_for(pp, words));
         }
         None => {
             let _ = writeln!(o, "- Parent: none or not accessible (PPID {:?})", p.ppid);
@@ -446,7 +453,7 @@ pub fn build(i: &ContextInput) -> String {
     }
     let _ = writeln!(o, "- Direct children: {}", i.children.len());
     for c in i.children.iter().take(15) {
-        let _ = writeln!(o, "  - {}", line_for(c));
+        let _ = writeln!(o, "  - {}", line_for(c, words));
     }
     let _ = writeln!(o);
 
@@ -460,7 +467,7 @@ pub fn build(i: &ContextInput) -> String {
             "- [active] {} - {}: {}",
             severity_label_en(a.severity),
             kind_label_en(a.kind),
-            untrusted_block("anomaly_message", &a.message)
+            private_block("anomaly_message", &a.message, words)
         );
     }
     for a in i.past_anomalies.iter().take(10) {
@@ -470,7 +477,7 @@ pub fn build(i: &ContextInput) -> String {
             "- [past {when}] {} - {}: {}",
             stored_severity_en(&a.severity),
             stored_kind_en(&a.kind),
-            untrusted_block("anomaly_message", &a.message)
+            private_block("anomaly_message", &a.message, words)
         );
     }
     o
@@ -656,7 +663,7 @@ fn hide_user_at_host(s: &str) -> String {
             if !user.is_empty()
                 && !host.is_empty()
                 && !host.contains('@')
-                && !is_version_like(host)
+                && (!is_version_like(host) || is_address(host))
                 && !user.contains("://") =>
         {
             format!("{prefix}<user>@<host>")
@@ -672,16 +679,30 @@ fn hide_address(s: &str) -> String {
         None => ("", s),
     };
     let bare = body.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')'));
-    if bare.parse::<IpAddr>().is_ok() || bare.parse::<SocketAddr>().is_ok() {
+    if is_address(bare) {
         format!("{prefix}<host>")
     } else {
         s.to_string()
     }
 }
 
+/// A network address, with or without a port (`10.0.0.5` is one, `1.2.3` is a version).
+fn is_address(s: &str) -> bool {
+    s.parse::<IpAddr>().is_ok() || s.parse::<SocketAddr>().is_ok()
+}
+
 /// The words that name the user and this computer, read from the environment (injected) and the
-/// system figures. The accounts every machine has (`root`, `SYSTEM`) are not private.
+/// system figures: the account, the domain, the host, and the name of the profile folder (which
+/// can have a space, differ from the account and sit anywhere, not only under `Users`). The
+/// accounts every machine has (`root`, `SYSTEM`) are not private.
 pub fn private_words(system: &SystemStats, env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let folder = |var: &str| {
+        env(var).and_then(|path| {
+            path.rsplit(['/', '\\'])
+                .find(|part| !part.is_empty())
+                .map(str::to_string)
+        })
+    };
     let mut words: Vec<String> = [
         "USERNAME",
         "USER",
@@ -692,9 +713,12 @@ pub fn private_words(system: &SystemStats, env: &dyn Fn(&str) -> Option<String>)
     ]
     .iter()
     .filter_map(|k| env(k))
+    .chain(["USERPROFILE", "HOME"].iter().filter_map(|k| folder(k)))
     .chain([system.host_name.clone()])
     .map(|w| w.trim().to_string())
-    .filter(|w| !w.eq_ignore_ascii_case("root") && !w.eq_ignore_ascii_case("system"))
+    .filter(|w| {
+        !w.is_empty() && !w.eq_ignore_ascii_case("root") && !w.eq_ignore_ascii_case("system")
+    })
     .collect();
     words.sort();
     words.dedup();
@@ -747,6 +771,7 @@ mod tests {
             active_anomalies: vec![],
             past_anomalies: past,
             starts_24h: None,
+            private_words: Vec::new(),
         }
     }
 
