@@ -33,6 +33,8 @@ pub struct ProgramInput<'a> {
     /// What is usual for the program; `None` while the local analysis has none.
     pub usual: Option<UsualRange>,
     pub trend: Option<Trend>,
+    /// The local analysis is switched off: the dossier says so, instead of "not available".
+    pub analysis_off: bool,
     /// Zone the dates of the dossier are written in.
     pub tz: &'a TimeZone,
 }
@@ -375,6 +377,17 @@ fn write_measures(o: &mut String, i: &ProgramInput) {
 /// The comparison with what is usual for the program, and the memory trend.
 fn write_usual(o: &mut String, i: &ProgramInput) {
     let _ = writeln!(o, "## Compared with usual (local statistics)");
+    if i.analysis_off {
+        let _ = writeln!(
+            o,
+            "- Usual range: not computed (the local analysis is switched off)"
+        );
+        let _ = writeln!(
+            o,
+            "- Memory trend: not computed (the local analysis is switched off)\n"
+        );
+        return;
+    }
     match &i.usual {
         None => {
             let _ = writeln!(o, "- Usual range: not available");
@@ -500,6 +513,7 @@ mod tests {
             past_anomalies: vec![],
             usual: None,
             trend: None,
+            analysis_off: false,
             tz,
         }
     }
@@ -767,6 +781,25 @@ mod tests {
         i.usual = Some(short);
         let d = build(&i);
         assert!(d.contains("not enough history"), "{d}");
+    }
+
+    #[test]
+    fn with_the_local_analysis_off_the_dossier_says_so_and_not_that_nothing_is_available() {
+        let procs = vec![proc_(1, 2000, 50.0)];
+        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let mut i = input(&procs, &sys, &extras, &tz);
+        i.analysis_off = true;
+        let d = build(&i);
+        assert!(
+            d.contains("- Usual range: not computed (the local analysis is switched off)"),
+            "{d}"
+        );
+        assert!(
+            d.contains("- Memory trend: not computed (the local analysis is switched off)"),
+            "{d}"
+        );
+        assert!(!d.contains("Usual range: not available"), "{d}");
+        assert!(!d.contains("Memory trend: not available"), "{d}");
     }
 
     #[test]

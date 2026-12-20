@@ -156,6 +156,15 @@ impl JobHost {
             .any(|r| !is_over(&r.info.state))
     }
 
+    /// True while a task of `kind` is not over (a suspended one counts).
+    pub fn has_live_job(&self, kind: JobKind) -> bool {
+        self.lock()
+            .store
+            .records
+            .iter()
+            .any(|r| r.info.kind == kind && !is_over(&r.info.state))
+    }
+
     /// Writes the list when it changed: at once for a state, at most every few seconds for
     /// progress; `force` writes whatever is waiting. A failure keeps the change for the next
     /// call.

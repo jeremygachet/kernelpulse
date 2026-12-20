@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::usage::DailyMax;
 use kernelpulse_core::insights::{
-    BaselineBuilder, BaselineRefresh, BaselineSet, Deviation, MIN_RELIABLE_MINUTES, SharedBaseline,
-    StepOutcome, compare, compute_trend,
+    BaselineBuilder, BaselineSet, BaselineWork, Deviation, MIN_RELIABLE_MINUTES, SharedBaseline,
+    StepOutcome, baseline_schedule, baseline_work_factory, compare, compute_trend,
+};
+use kernelpulse_core::ipc::server::JobsAccess;
+use kernelpulse_core::jobs::{
+    Conditions, JobAction, JobHost, JobKind, JobState, JobWork, StepOutcome as JobStep, Trigger,
 };
 
 const MIB: u64 = 1 << 20;
@@ -396,96 +400,167 @@ fn seeded_range() -> &'static kernelpulse_core::insights::UsualRange {
 const NOW: f64 = 1_800_000_000.0;
 const STEP: Duration = Duration::from_millis(25);
 
-/// Ticks until a set comes out, one second apart; returns it with the time it came out.
-fn run_to_the_end(
-    refresh: &mut BaselineRefresh,
-    store: &Store,
-    mut now: f64,
-    enabled: bool,
-) -> (Option<BaselineSet>, f64) {
-    for _ in 0..10_000 {
-        if let Some(set) = refresh.tick(store, now, enabled, Duration::ZERO) {
-            return (Some(set), now);
-        }
-        now += 1.0;
-        if now > NOW + 100_000.0 {
-            break;
+/// Steps of `work` with no time at all per step, until it is done: how many it took.
+fn run_work(work: &mut BaselineWork) -> anyhow::Result<u32> {
+    for steps in 1..10_000 {
+        if work.step(Duration::ZERO)? == JobStep::Done {
+            return Ok(steps);
         }
     }
-    (None, now)
+    panic!("the work never ended");
 }
 
 #[test]
-fn the_refresh_waits_for_the_startup_burst_then_builds_a_step_at_a_time() {
+fn the_work_builds_a_step_at_a_time_and_swaps_the_set_only_when_done() {
     let (dir, store) = store();
     crowd(&db(&dir));
-    let mut refresh = BaselineRefresh::new();
-    for secs in 0..59 {
-        assert!(
-            refresh
-                .tick(&store, NOW + f64::from(secs), true, STEP)
-                .is_none(),
-            "nothing runs in the first minute"
-        );
-    }
-    // With no time at all per step, the build takes many cycles and only the last one answers.
-    let (set, at) = run_to_the_end(&mut refresh, &store, NOW + 60.0, true);
-    let set = set.expect("a finished set");
-    assert!(at > NOW + 70.0, "the build was spread over cycles: {at}");
+    let target = SharedBaseline::default();
+    let old = std::sync::Arc::new(BaselineSet::from_ranges([(
+        "old".to_string(),
+        *seeded_range(),
+    )]));
+    target.set(old.clone());
+    let mut work = BaselineWork::new(store, target.clone());
+    // Each step reads one chunk at least; the set in use stays the old one until the last.
+    assert!(matches!(
+        work.step(Duration::ZERO).unwrap(),
+        JobStep::More { .. }
+    ));
+    assert!(std::sync::Arc::ptr_eq(&target.get(), &old));
+    let steps = run_work(&mut work).unwrap();
+    assert!(steps > 1, "the build was spread over steps");
+    let set = target.get();
     assert_eq!(set.get("prog-00").unwrap().minutes, 1_500);
+    assert!(
+        set.get("old").is_none(),
+        "the finished set replaces the old one"
+    );
 }
 
 #[test]
-fn the_refresh_starts_a_build_once_an_hour_at_most() {
+fn a_step_never_works_longer_than_the_budget_of_a_build_step() {
     let (dir, store) = store();
     crowd(&db(&dir));
-    let mut refresh = BaselineRefresh::new();
-    assert!(refresh.tick(&store, NOW, true, STEP).is_none());
-    let (first, at) = run_to_the_end(&mut refresh, &store, NOW + 60.0, true);
-    assert!(first.is_some());
-    // Within the hour that followed the start of the first build nothing is built again.
-    for secs in 0..3_000 {
-        assert!(
-            refresh
-                .tick(&store, at + f64::from(secs), true, Duration::from_secs(1))
-                .is_none()
-        );
-    }
-    let (second, _) = run_to_the_end(&mut refresh, &store, NOW + 60.0 + 3_600.0, true);
-    assert!(second.is_some(), "a build an hour after the first started");
+    let mut work = BaselineWork::new(store, SharedBaseline::default());
+    // The collector hands out 50 ms; a build step takes 25 ms of them at most.
+    let started = Instant::now();
+    work.step(Duration::from_secs(60)).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        work.step(Duration::from_secs(60)).is_ok(),
+        "a step goes on from where the last one stopped"
+    );
 }
 
 #[test]
-fn nothing_runs_while_the_analysis_is_off() {
-    let (dir, store) = store();
+fn the_checkpoint_is_a_short_text_and_a_resumed_work_starts_again() {
+    let (dir, _store) = store();
     crowd(&db(&dir));
-    let mut refresh = BaselineRefresh::new();
-    for secs in (0..20_000).step_by(100) {
-        assert!(
-            refresh
-                .tick(&store, NOW + f64::from(secs), false, Duration::from_secs(1))
-                .is_none()
-        );
-    }
-    // Switched on, it starts as at launch: after the first minute.
-    assert!(refresh.tick(&store, NOW + 30_000.0, true, STEP).is_none());
-    let (set, _) = run_to_the_end(&mut refresh, &store, NOW + 30_060.0, true);
-    assert!(set.is_some());
+    let target = SharedBaseline::default();
+    let factory = baseline_work_factory(db(&dir), target.clone());
+    let mut work = factory("").unwrap();
+    work.step(Duration::ZERO).unwrap();
+    let checkpoint = work.checkpoint();
+    assert!(
+        !checkpoint.is_empty() && checkpoint.len() < 40,
+        "{checkpoint}"
+    );
+    // After a restart the builder is rebuilt from scratch whatever the checkpoint says, and it
+    // finishes with the same numbers.
+    let mut again = factory(&checkpoint).unwrap();
+    while again.step(Duration::ZERO).unwrap() != JobStep::Done {}
+    assert_eq!(target.get().get("prog-00").unwrap().minutes, 1_500);
 }
 
 #[test]
-fn a_build_that_fails_leaves_the_previous_set_to_the_caller() {
+fn a_work_on_a_history_that_cannot_be_opened_fails_to_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let factory = baseline_work_factory(dir.path().join("none.sqlite3"), SharedBaseline::default());
+    assert!(factory("").is_err());
+}
+
+#[test]
+fn a_build_that_fails_leaves_the_previous_set_in_place() {
     let (dir, store) = store();
     crowd(&db(&dir));
-    let mut refresh = BaselineRefresh::new();
-    assert!(refresh.tick(&store, NOW, true, STEP).is_none());
-    // The history table goes away under the build: the step fails, no set comes out.
+    let target = SharedBaseline::default();
+    let old = std::sync::Arc::new(BaselineSet::from_ranges([(
+        "old".to_string(),
+        *seeded_range(),
+    )]));
+    target.set(old.clone());
+    let mut work = BaselineWork::new(store, target.clone());
+    // The history table goes away under the build: the step fails, the set is not touched.
     rusqlite::Connection::open(db(&dir))
         .unwrap()
         .execute("DROP TABLE process_minute", [])
         .unwrap();
-    let (set, _) = run_to_the_end(&mut refresh, &store, NOW + 60.0, true);
-    assert!(set.is_none());
+    assert!(run_work(&mut work).is_err());
+    assert!(std::sync::Arc::ptr_eq(&target.get(), &old));
+}
+
+// ---- The hourly task made by the host ----
+
+fn live(host: &JobHost) -> usize {
+    host.list()
+        .iter()
+        .filter(|j| j.kind == JobKind::BaselineRefresh && j.state != JobState::Done)
+        .count()
+}
+
+#[test]
+fn the_host_creates_the_refresh_a_minute_after_the_start_then_once_an_hour() {
+    let host = JobHost::new();
+    let mut every = baseline_schedule();
+    for secs in 0..59 {
+        assert_eq!(every.tick(&host, NOW + f64::from(secs), true), None);
+    }
+    assert!(host.list().is_empty(), "nothing in the first minute");
+    let id = every.tick(&host, NOW + 60.0, true).expect("the first task");
+    let list = host.list();
+    assert_eq!(list[0].id, id);
+    assert_eq!(list[0].kind, JobKind::BaselineRefresh);
+    assert_eq!(list[0].trigger, Trigger::Now);
+    assert_eq!(list[0].conditions, Conditions::default());
+    // Finished, and nothing new within the hour that followed its creation.
+    host.control(id, JobAction::Cancel).unwrap();
+    for secs in (61..3_660).step_by(7) {
+        assert_eq!(every.tick(&host, NOW + f64::from(secs), true), None);
+    }
+    assert!(
+        every.tick(&host, NOW + 3_660.0, true).is_some(),
+        "an hour on"
+    );
+}
+
+#[test]
+fn a_refresh_that_is_still_there_is_not_made_twice() {
+    let host = JobHost::new();
+    let mut every = baseline_schedule();
+    assert_eq!(every.tick(&host, NOW, true), None);
+    let first = every.tick(&host, NOW + 60.0, true).unwrap();
+    // The user suspended it: it is not over, so the hour passes without a second one.
+    host.control(first, JobAction::Suspend).unwrap();
+    assert_eq!(every.tick(&host, NOW + 3_700.0, true), None);
+    assert_eq!(live(&host), 1);
+    host.control(first, JobAction::Cancel).unwrap();
+    assert!(every.tick(&host, NOW + 7_400.0, true).is_some());
+}
+
+#[test]
+fn nothing_is_made_while_the_analysis_is_off_and_it_starts_as_at_launch_when_on() {
+    let host = JobHost::new();
+    let mut every = baseline_schedule();
+    for secs in (0..20_000).step_by(100) {
+        assert_eq!(every.tick(&host, NOW + f64::from(secs), false), None);
+    }
+    assert!(host.list().is_empty());
+    assert_eq!(every.tick(&host, NOW + 30_000.0, true), None);
+    assert!(every.tick(&host, NOW + 30_060.0, true).is_some());
 }
 
 // ---- Cost ----

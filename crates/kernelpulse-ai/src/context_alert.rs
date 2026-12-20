@@ -75,6 +75,8 @@ pub struct AlertInput<'a> {
     pub presence: Presence,
     /// What the local analysis knows as usual for the program, when it has been computed.
     pub usual: Option<UsualRange>,
+    /// The local analysis is switched off: the dossier says that the range is not computed.
+    pub analysis_off: bool,
     /// The zone the times are written in: the local one, with its offset.
     pub zone: TimeZone,
     /// Words that name the user and this computer: they are replaced wherever they appear.
@@ -91,6 +93,7 @@ impl<'a> AlertInput<'a> {
             neighbours: Vec::new(),
             presence: Presence::Gone { last_exit: None },
             usual: None,
+            analysis_off: false,
             zone: TimeZone::system(),
             private_words: Vec::new(),
         }
@@ -191,6 +194,9 @@ pub fn build(i: &AlertInput) -> String {
     write_neighbours(&mut o, i, &cx);
     if let Some(usual) = &i.usual {
         write_usual(&mut o, usual);
+    } else if i.analysis_off {
+        let _ = writeln!(o, "## Usual use of this program");
+        let _ = writeln!(o, "- Not computed: the local analysis is switched off.");
     }
     o
 }

@@ -19,4 +19,4 @@ pub use baseline::{
 };
 pub use drift::{Trend, compute_trend};
 pub use incidents::Incident;
-pub use refresh::BaselineRefresh;
+pub use refresh::{BaselineWork, baseline_schedule, baseline_work_factory};

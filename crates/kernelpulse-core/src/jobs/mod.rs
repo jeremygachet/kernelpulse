@@ -10,11 +10,13 @@ use serde::{Deserialize, Serialize};
 
 pub mod host;
 pub mod machine;
+pub mod recurring;
 pub mod store;
 pub mod work;
 
 pub use host::{JOB_STEP_BUDGET, JobHost, JobRunner};
 pub use machine::{Environment, Event, Rules, UnknownSources, next};
+pub use recurring::Recurring;
 pub use store::{JobRecord, JobStore};
 pub use work::{JobWork, StepOutcome, WorkFactory, WorkRegistry};
 

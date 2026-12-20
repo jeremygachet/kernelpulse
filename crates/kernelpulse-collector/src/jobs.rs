@@ -20,8 +20,9 @@ pub struct JobDriver {
 }
 
 impl JobDriver {
-    /// A driver on the real machine. No kind of task has a work yet: the one that registers
-    /// the work of a kind (the usual ranges, the scan of the history) is the one that owns it.
+    /// A driver on the real machine. A kind of task runs only when its work is registered: the
+    /// collector registers the one of the usual ranges; the scan of the history has none and
+    /// is never created.
     pub fn new(host: Arc<JobHost>) -> Self {
         Self {
             runner: JobRunner::new(host, WorkRegistry::default()),

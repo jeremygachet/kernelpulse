@@ -272,6 +272,19 @@ fn the_conditions_hold_or_say_what_is_awaited() {
 }
 
 #[test]
+fn the_real_machine_reports_ac_power_from_the_platform_battery_state() {
+    use kernelpulse::ui::ai_schedule::{SystemEnv, on_ac_from};
+    assert_eq!(on_ac_from(Some(true)), Some(false));
+    assert_eq!(on_ac_from(Some(false)), Some(true));
+    assert_eq!(on_ac_from(None), None, "unknown stays unknown");
+    // Reading the power state changes nothing on the machine.
+    assert_eq!(
+        SystemEnv.on_ac(),
+        on_ac_from(kernelpulse_core::platform::power::on_battery())
+    );
+}
+
+#[test]
 fn a_time_of_day_means_the_next_time_it_comes() {
     let utc = TimeZone::UTC;
     // T0 is 2023-11-14 22:13:20 UTC.

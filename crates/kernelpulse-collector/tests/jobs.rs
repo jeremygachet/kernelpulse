@@ -167,9 +167,10 @@ fn a_kind_without_work_fails_and_a_scheduled_analysis_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (mut collector, _) = collector_in(dir.path(), Settings::default());
     let host = collector.jobs();
+    // The scan of the history is never created and has no worker; the usual ranges have one.
     let id = host
         .submit(
-            JobKind::BaselineRefresh,
+            JobKind::HistoryScan,
             Trigger::Now,
             Conditions::default(),
             NOW,
