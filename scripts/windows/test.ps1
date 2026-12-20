@@ -201,9 +201,14 @@ try {
     Check (($calls -join ',') -eq '--refresh-autostart' -and -not (Test-Path -LiteralPath $record)) '  the automatic start is left alone'
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
     Check ($target -eq (Join-Path $dir 'kernelpulse.exe')) '  the shortcut opens the interface'
+    # The icon is the first one of the installed interface, which carries the logo.
+    $icon = (Join-Path $dir 'kernelpulse.exe') + ',0'
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    Check ($link.IconLocation -eq $icon) "  the shortcut shows the logo: $($link.IconLocation)"
     $entry = Get-Entry
     Check ($entry.DisplayName -eq 'KernelPulse' -and $entry.DisplayVersion -eq '9.8.7' -and $entry.InstallLocation -eq $dir) '  the entry describes the program'
     Check ($entry.EstimatedSize -is [int]) '  with its size'
+    Check ($entry.DisplayIcon -eq $icon) "  and the logo: $($entry.DisplayIcon)"
 
     # Updates that fail, while the collector runs here and in another folder.
     $theirs = Start-Fake $other 'kernelpulse-collector.exe'
