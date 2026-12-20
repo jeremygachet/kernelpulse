@@ -81,6 +81,15 @@ fn seed_history(db: &Path, minutes: i64, mem_mib: u64) {
     tx.commit().expect("commit");
 }
 
+/// `cycles` cycles, each followed by the turns the loop gives the background tasks until they
+/// have nothing left to do (the loop does this in the sleeps between two cycles).
+fn run_cycles(collector: &mut Collector, cycles: u32) {
+    for _ in 0..cycles {
+        collector.cycle();
+        while collector.advance_jobs() {}
+    }
+}
+
 /// The leak alert the collector shows after ten minutes, if it raised one.
 fn leak_after_ten_minutes(db: &Path, settings: Settings) -> Option<Anomaly> {
     let ctx = RunContext::new(settings, vec![]);
@@ -88,9 +97,7 @@ fn leak_after_ten_minutes(db: &Path, settings: Settings) -> Option<Anomaly> {
     let cycle = Arc::new(AtomicU64::new(0));
     let mut collector = Collector::new(ctx, db.to_path_buf(), Leaker { cycle });
     collector.disable_executable_watch();
-    for _ in 0..CYCLES {
-        collector.cycle();
-    }
+    run_cycles(&mut collector, CYCLES);
     let state = live.read().unwrap();
     state
         .anomalies
@@ -143,4 +150,80 @@ fn nothing_is_built_or_lowered_while_the_analysis_is_off() {
             "enabled {enabled}, triage {triage}"
         );
     }
+}
+
+/// A collector on `db` that has run `cycles` cycles of the leaker, and the shared tasks.
+fn collector_after(
+    db: &Path,
+    settings: Settings,
+    cycles: u32,
+) -> (Collector, Arc<kernelpulse_core::jobs::JobHost>) {
+    let ctx = RunContext::new(settings, vec![]);
+    let cycle = Arc::new(AtomicU64::new(0));
+    let mut collector = Collector::new(ctx, db.to_path_buf(), Leaker { cycle });
+    collector.disable_executable_watch();
+    run_cycles(&mut collector, cycles);
+    let host = collector.jobs();
+    (collector, host)
+}
+
+#[test]
+fn the_refresh_is_a_task_in_the_list_created_after_the_first_minute() {
+    use kernelpulse_core::ipc::server::JobsAccess;
+    use kernelpulse_core::jobs::{JobKind, JobState};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 1_500);
+    // Eleven cycles of five seconds: the first minute is not over.
+    let (_, host) = collector_after(&db, Settings::default(), 11);
+    assert!(host.list().is_empty(), "{:?}", host.list());
+    let (_, host) = collector_after(&db, Settings::default(), 30);
+    let list = host.list();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].kind, JobKind::BaselineRefresh);
+    assert_eq!(list[0].state, JobState::Done);
+}
+
+#[test]
+fn a_suspended_refresh_leaves_the_set_alone_until_it_goes_on() {
+    use kernelpulse_core::ipc::server::JobsAccess;
+    use kernelpulse_core::jobs::{JobAction, JobState};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 1_500);
+    let ctx = RunContext::new(Settings::default(), vec![]);
+    let cycle = Arc::new(AtomicU64::new(0));
+    let mut collector = Collector::new(ctx, db.clone(), Leaker { cycle });
+    collector.disable_executable_watch();
+    let host = collector.jobs();
+    // The task is created at the first cycle after the minute; suspend it before it runs.
+    for _ in 0..13 {
+        collector.cycle();
+    }
+    let id = host.list()[0].id;
+    host.control(id, JobAction::Suspend).unwrap();
+    for _ in 0..10 {
+        collector.cycle();
+        assert!(!collector.advance_jobs(), "a suspended task does not step");
+    }
+    assert_eq!(host.list()[0].state, JobState::Suspended);
+    assert!(collector.usual().is_empty(), "no set before the end of a build");
+    host.control(id, JobAction::Resume).unwrap();
+    while collector.advance_jobs() {}
+    collector.cycle();
+    assert_eq!(host.list()[0].state, JobState::Done);
+    assert!(collector.usual().get("leaker").is_some());
+}
+
+#[test]
+fn no_refresh_is_created_while_the_analysis_is_off() {
+    use kernelpulse_core::ipc::server::JobsAccess;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("history.sqlite3");
+    seed_history(&db, 1_000, 1_500);
+    let mut settings = Settings::default();
+    settings.insights.enabled = false;
+    let (collector, host) = collector_after(&db, settings, 40);
+    assert!(host.list().is_empty(), "{:?}", host.list());
+    assert!(collector.usual().is_empty());
 }
