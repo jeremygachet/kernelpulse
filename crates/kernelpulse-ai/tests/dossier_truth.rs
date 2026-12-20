@@ -179,3 +179,13 @@ fn the_program_dossier_does_not_count_zero_instances_without_a_sample() {
     let text = program_text(&SystemStats::default(), &[proc_()]);
     assert!(text.contains("- Instances running: 1"), "{text}");
 }
+
+#[test]
+fn the_program_dossier_does_not_say_nothing_started_it_without_a_sample() {
+    let text = program_text(&SystemStats::default(), &[]);
+    assert!(text.contains("- Started by: not known"), "{text}");
+    assert!(!text.contains("no other program"), "{text}");
+    // Measured and not running: nobody started it, and that is a finding.
+    let text = program_text(&measured(), &[]);
+    assert!(text.contains("- Started by: no other program"), "{text}");
+}
