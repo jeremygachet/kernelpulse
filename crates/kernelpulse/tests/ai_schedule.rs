@@ -1038,6 +1038,73 @@ fn a_locked_list_is_not_sent_from_until_the_lock_is_free() {
     w.until_sent(1);
 }
 
+/// Holds the lock of the list of `w`, as another window would.
+fn hold_the_lock(w: &World) -> std::fs::File {
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(w.file.with_extension("lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+#[test]
+fn a_send_that_cannot_take_the_list_says_so() {
+    let mut w = world_with(&[item(1, Trigger::Now)]);
+    w.steps(10);
+    let lock = hold_the_lock(&w);
+    button(&w.h, "Send now").expect("question").click();
+    w.steps(5);
+    assert!(
+        w.shown(
+            "Another window is using the list or it cannot be read: try again in a few seconds."
+        ),
+        "the window says nothing"
+    );
+    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
+    // Once the list is free, the same click goes through and the message is gone.
+    drop(lock);
+    button(&w.h, "Send now").expect("question").click();
+    w.until_sent(1);
+    w.steps(5);
+    assert!(!w.shown("try again in a few seconds"));
+}
+
+#[test]
+fn a_list_in_use_is_said_in_the_language_of_the_page() {
+    let mut w = world();
+    w.ready();
+    w.h.state().settings.write().unwrap().language = Some(Lang::Fr);
+    w.steps(5);
+    button(&w.h, "Envoyer plus tard").expect("bouton").click();
+    w.steps(3);
+    let _lock = hold_the_lock(&w);
+    button(&w.h, "Planifier").expect("Planifier").click();
+    w.steps(3);
+    assert!(w.shown("une autre fenêtre de KernelPulse utilise la liste"));
+    assert!(!w.shown("another window"));
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn the_question_about_a_changed_plan_says_what_it_was() {
+    let mut w = world();
+    w.schedule(Trigger::Now, Conditions::default());
+    switch_provider(&w, Kind::GeminiApi);
+    w.steps(40);
+    assert!(w.shown("changed since you scheduled this"));
+    // What the user chose when scheduling, next to the new one.
+    assert!(
+        w.shown(&format!(
+            "When you scheduled it: Claude API ({DEFAULT_CLAUDE_MODEL}), effort medium, language EN"
+        )),
+        "the old plan"
+    );
+    assert!(w.shown("Gemini"), "the new plan");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The effort and the language are frozen like the provider and the model
 
