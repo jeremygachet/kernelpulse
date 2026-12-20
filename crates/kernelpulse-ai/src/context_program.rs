@@ -883,4 +883,25 @@ mod tests {
         assert!(d.contains("- Instances running: 0"), "{d}");
         assert!(!d.contains("Total memory"), "{d}");
     }
+
+    #[test]
+    fn the_parents_are_bounded_like_the_other_lists() {
+        let procs = vec![proc_(1, 10, 1.0)];
+        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let mut i = input(&procs, &sys, &extras, &tz);
+        i.parents = (0..300)
+            .map(|n| (format!("launcher-{n:03}-{}.exe", "x".repeat(400)), 300 - n))
+            .collect();
+        let d = build(&i);
+        assert_eq!(d.matches("- Started by: ").count(), 5, "{d}");
+        assert!(d.contains("launcher-000-"), "{d}");
+        assert!(!d.contains("launcher-005-"), "{d}");
+        assert!(d.contains("- and 295 more"), "{d}");
+        assert!(d.chars().count() / 4 <= 3000, "{} chars", d.chars().count());
+        // Five or fewer are all listed, with no "more".
+        i.parents.truncate(5);
+        let d = build(&i);
+        assert_eq!(d.matches("- Started by: ").count(), 5, "{d}");
+        assert!(!d.contains(" more"), "{d}");
+    }
 }
