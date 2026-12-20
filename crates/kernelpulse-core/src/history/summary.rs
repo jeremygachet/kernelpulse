@@ -653,6 +653,24 @@ mod tests {
     }
 
     #[test]
+    fn an_alert_written_twice_by_the_triage_is_counted_once() {
+        let store = Store::open_in_memory().unwrap();
+        let kind = "problems.kind.memory_leak";
+        // Lowered to Info, then escalated: two rows, one alert.
+        anomaly(&store, 100.0, "leaky", kind, "problems.severity.info");
+        anomaly(&store, 100.0, "leaky", kind, "problems.severity.warning");
+        anomaly(&store, 200.0, "leaky", kind, "problems.severity.info");
+        let facts = store
+            .period_facts((0.0, 1000.0), &no_cancel())
+            .unwrap()
+            .unwrap();
+        assert_eq!(facts.alert_groups.len(), 1);
+        assert_eq!(facts.alert_groups[0].count, 2);
+        assert_eq!(facts.alert_groups[0].severity, "problems.severity.warning");
+        assert_eq!(facts.alerts, 2);
+    }
+
+    #[test]
     fn at_most_ten_alert_groups_are_kept_but_all_are_counted() {
         let store = Store::open_in_memory().unwrap();
         for i in 0..14 {
