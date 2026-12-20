@@ -158,6 +158,48 @@ fn the_labels_follow_the_language() {
 }
 
 #[test]
+fn the_sentences_around_a_machine_report_name_it_short() {
+    // The button keeps the long label; the footer and the follow-up read as sentences.
+    for (lang, button, footer, ask, long) in [
+        (
+            Lang::En,
+            "Analyze: report of ",
+            "Report for the machine",
+            "Ask another question about the machine",
+            ["Report for report of", "about report of"],
+        ),
+        (
+            Lang::Fr,
+            "Analyser : point du ",
+            "Rapport pour la machine",
+            "Poser une autre question sur la machine",
+            ["Rapport pour point du", "sur point du"],
+        ),
+    ] {
+        let (app, _) = app_on(machine(), lang);
+        let mut h = common::harness(app);
+        settle(&mut h);
+        assert!(shown(&h, button), "the button keeps the long label");
+        h.query_all_by_label_contains(button)
+            .next()
+            .unwrap()
+            .click();
+        for _ in 0..200 {
+            h.step();
+            if shown(&h, footer) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(shown(&h, footer), "{lang:?}: the footer");
+        assert!(shown(&h, ask), "{lang:?}: the follow-up");
+        for text in long {
+            assert!(!shown(&h, text), "{lang:?}: {text}");
+        }
+    }
+}
+
+#[test]
 fn the_analysis_uses_the_prompt_of_the_kind_of_its_subject() {
     for (subject, kind) in [
         (AiSubject::Process(801), AnalysisKind::Sheet),
