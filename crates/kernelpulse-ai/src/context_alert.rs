@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 
 use jiff::tz::TimeZone;
 use kernelpulse_core::history::store::{StoredAnomaly, StoredEventCmd};
+use kernelpulse_core::insights::incidents::severity_of;
 use kernelpulse_core::insights::{MIN_RELIABLE_MINUTES, UsualRange};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{SystemStats, fmt_bytes};
@@ -116,10 +117,13 @@ pub fn build(i: &AlertInput) -> String {
     let _ = writeln!(o, "# Alert dossier\n");
     write_system(&mut o, i.system);
 
+    // The triage can lower an alert and a later escalation write it again: the same alert is
+    // then two rows, and the highest severity is the one that stands.
     let stored = i
         .neighbours
         .iter()
-        .find(|n| (n.ts - a.ts).abs() < 0.001 && n.pid == i64::from(a.pid) && n.kind == a.kind);
+        .filter(|n| is_the_alert(n, a))
+        .max_by_key(|n| severity_of(&n.severity));
     let _ = writeln!(o, "## Alert");
     let _ = writeln!(o, "- Kind: {}", stored_kind_en(&a.kind));
     match stored {
@@ -375,6 +379,11 @@ fn write_shapes(o: &mut String, events: &[&StoredEventCmd], cx: &Cx) {
     let _ = writeln!(o);
 }
 
+/// Whether the stored row is (one of the rows of) the alert the dossier is about.
+fn is_the_alert(row: &StoredAnomaly, alert: &AlertRef) -> bool {
+    (row.ts - alert.ts).abs() < 0.001 && row.pid == i64::from(alert.pid) && row.kind == alert.kind
+}
+
 fn write_neighbours(o: &mut String, i: &AlertInput, cx: &Cx) {
     let a = i.alert;
     let (from, to) = neighbour_window(a.ts);
@@ -382,7 +391,7 @@ fn write_neighbours(o: &mut String, i: &AlertInput, cx: &Cx) {
         .neighbours
         .iter()
         .filter(|n| n.ts >= from && n.ts <= to)
-        .filter(|n| !((n.ts - a.ts).abs() < 0.001 && n.pid == i64::from(a.pid) && n.kind == a.kind))
+        .filter(|n| !is_the_alert(n, a))
         .collect();
     if near.is_empty() {
         return;

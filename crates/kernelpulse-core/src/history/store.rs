@@ -17,6 +17,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 
 use super::schema;
 use crate::analyzer::Anomaly;
+use crate::insights::incidents::severity_of;
 use crate::ipc::MaintenanceReport;
 use crate::model::{ProcEvent, Snapshot};
 use crate::platform::fs_perms::{is_writable_by_others, restrict_to_owner};
@@ -782,6 +783,10 @@ impl Store {
              WHERE a.ts >= ?1 AND a.ts <= ?2 ORDER BY a.ts DESC LIMIT ?3",
         )?;
         let mut data = IncidentData::default();
+        // An alert the triage lowered and that later escalated is two rows with the same time,
+        // process and kind: one alert, at its highest severity.
+        let mut at: std::collections::HashMap<(u64, i64, String, String), usize> =
+            Default::default();
         let rows = stmt.query_map(params![range.0, range.1, limit as i64], |r| {
             let anomaly = StoredAnomaly {
                 ts: r.get(0)?,
@@ -798,7 +803,23 @@ impl Store {
             if !parent.is_empty() {
                 data.parents.entry(anomaly.name.clone()).or_insert(parent);
             }
-            data.anomalies.push(anomaly);
+            let key = (
+                anomaly.ts.to_bits(),
+                anomaly.pid,
+                anomaly.name.clone(),
+                anomaly.kind.clone(),
+            );
+            match at.get(&key) {
+                Some(&i) => {
+                    if severity_of(&anomaly.severity) > severity_of(&data.anomalies[i].severity) {
+                        data.anomalies[i] = anomaly;
+                    }
+                }
+                None => {
+                    at.insert(key, data.anomalies.len());
+                    data.anomalies.push(anomaly);
+                }
+            }
         }
         Ok(data)
     }
