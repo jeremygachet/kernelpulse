@@ -456,7 +456,7 @@ fn explain_with_ai_opens_the_ai_tab_on_the_application() {
     harness.run();
     let state = harness.state();
     assert_eq!(state.tab, Tab::Ai);
-    // Firefox runs as three processes: it is explained as a program (task P3).
+    // A card is a program: it is explained as one, whatever its number of processes.
     assert_eq!(
         state.ai.target,
         Some(AiSubject::Program("firefox".to_string()))
@@ -464,7 +464,7 @@ fn explain_with_ai_opens_the_ai_tab_on_the_application() {
 }
 
 #[test]
-fn explain_with_ai_on_a_single_process_card_opens_that_process() {
+fn explain_with_ai_on_a_single_process_card_opens_the_program() {
     let mut harness = run(default_app(verified()));
     harness.get_by_role_and_label(Role::Button, "rustc").click();
     harness.run();
@@ -474,7 +474,11 @@ fn explain_with_ai_on_a_single_process_card_opens_that_process() {
     harness.run();
     let state = harness.state();
     assert_eq!(state.tab, Tab::Ai);
-    assert_eq!(state.ai.target, Some(AiSubject::Process(961)));
+    // Only the dossier of the program carries the usual range and the trend.
+    assert_eq!(
+        state.ai.target,
+        Some(AiSubject::Program("rustc".to_string()))
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -239,12 +239,32 @@ fn is_windows_drive_prefix(before: &str) -> bool {
     }
 }
 
+/// Where a user name ends in `tail` (the text after a `Users` or `home` folder), at the first of
+/// `stops`, or at a double quote, or at an apostrophe that does not sit between two letters or
+/// digits: `O'Brien` is a name, the apostrophe that closes `'C:\Users\alice'` is not.
+fn name_stop(tail: &str, stops: &[char]) -> Option<usize> {
+    let mut prev: Option<char> = None;
+    let mut chars = tail.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let in_word = c == '\''
+            && prev.is_some_and(char::is_alphanumeric)
+            && chars
+                .peek()
+                .is_some_and(|&(_, next)| next.is_alphanumeric());
+        if c == '"' || (c == '\'' && !in_word) || stops.contains(&c) {
+            return Some(at);
+        }
+        prev = Some(c);
+    }
+    None
+}
+
 /// Where the user name ends in `tail` (the text after `/Users/` on a Windows drive written with
 /// forward slashes) when the profile folder is not a known one: at the next slash or quote, and at
 /// whitespace unless the name is followed by a slash with no whitespace before it (`Alice
 /// Martin/work`), which makes it one name.
 fn forward_slash_name_end(tail: &str) -> usize {
-    let stop = tail.find(['/', '"', '\'']);
+    let stop = name_stop(tail, &['/']);
     let space = tail.find(char::is_whitespace);
     match (stop, space) {
         (None, None) => tail.len(),
@@ -289,7 +309,8 @@ fn own_profile_names() -> Vec<String> {
 /// `/Users/alice/...` and `<drive>:\Users\alice\...` (any drive, any letter case on Windows),
 /// whether the path is the whole text or sits inside it (`--config=/home/alice/x`,
 /// `file:///home/alice/x`, `-Dpath=C:\Users\alice`), and the git-bash and cygwin forms
-/// `/c/Users/alice` and `/cygdrive/c/Users/alice`. The profile folder and account name of the
+/// `/c/Users/alice` and `/cygdrive/c/Users/alice`, and the same path inside a JSON string
+/// (`C:\\Users\\alice`). The profile folder and account name of the
 /// current user are masked whole, spaces included.
 pub fn redact_home(text: &str) -> String {
     let own = own_profile_names();
@@ -338,6 +359,14 @@ pub fn redact_home_for(text: &str, known: &[&str]) -> String {
         }
         let (head, tail) = rest.split_at(at + marker_len);
         out.push_str(head);
+        // A path inside a JSON string doubles its backslashes: the separator is more than one.
+        let tail = if sep == '\\' {
+            let escapes = tail.len() - tail.trim_start_matches('\\').len();
+            out.push_str(&tail[..escapes]);
+            &tail[escapes..]
+        } else {
+            tail
+        };
         out.push_str("<user>");
         // A profile folder the machine told us about is masked whole, whatever it holds.
         let known_len = known
@@ -354,11 +383,14 @@ pub fn redact_home_for(text: &str, known: &[&str]) -> String {
         // name ends at the next slash, or at whitespace when no slash follows it.
         let end = known_len.unwrap_or_else(|| {
             if sep == '\\' {
-                tail.find(['\\', '"', '\'']).unwrap_or(tail.len())
+                name_stop(tail, &['\\']).unwrap_or(tail.len())
             } else if drive {
                 forward_slash_name_end(tail)
             } else {
-                tail.find(|c: char| c == sep || c == '"' || c == '\'' || c.is_whitespace())
+                [name_stop(tail, &[sep]), tail.find(char::is_whitespace)]
+                    .into_iter()
+                    .flatten()
+                    .min()
                     .unwrap_or(tail.len())
             }
         });
@@ -691,6 +723,58 @@ mod tests {
         // Masking twice changes nothing.
         let once = redact_home_for("git -C C:/Users/Jean Dupont status", &known);
         assert_eq!(redact_home_for(&once, &known), once);
+    }
+
+    #[test]
+    fn a_json_escaped_windows_path_hides_the_name() {
+        assert_eq!(
+            redact_home_for(r"C:\\Users\\bob\\x", &[]),
+            r"C:\\Users\\<user>\\x"
+        );
+        // Escaped twice, as a path inside a JSON string inside a JSON string.
+        assert_eq!(
+            redact_home_for(r"C:\\\\Users\\\\bob\\\\x", &[]),
+            r"C:\\\\Users\\\\<user>\\\\x"
+        );
+        // In a document: the name ends at the closing quote too.
+        assert_eq!(
+            redact_home_for(r#"{"exe":"C:\\Users\\bob","pid":4}"#, &[]),
+            r#"{"exe":"C:\\Users\\<user>","pid":4}"#
+        );
+        // A known profile folder is hidden whole in the escaped form as well.
+        assert_eq!(
+            redact_home_for(r"C:\\Users\\Zoe Durand\\x", &["Zoe Durand"]),
+            r"C:\\Users\\<user>\\x"
+        );
+        // And again is the same.
+        let once = redact_home_for(r"C:\\Users\\bob\\x", &[]);
+        assert_eq!(redact_home_for(&once, &[]), once);
+    }
+
+    #[test]
+    fn an_apostrophe_is_part_of_a_windows_profile_name() {
+        assert_eq!(
+            redact_home_for(r"C:\Users\O'Brien\x", &[]),
+            r"C:\Users\<user>\x"
+        );
+        assert_eq!(
+            redact_home_for(r#"node "C:\Users\O'Brien\x.js""#, &[]),
+            r#"node "C:\Users\<user>\x.js""#
+        );
+        assert_eq!(
+            redact_home_for("C:/Users/O'Brien/x", &[]),
+            "C:/Users/<user>/x"
+        );
+        assert_eq!(redact_home_for("/home/o'brien/x", &[]), "/home/<user>/x");
+        // A quote around a path still ends the name.
+        assert_eq!(
+            redact_home_for(r"'C:\Users\alice' 'D:\x'", &[]),
+            r"'C:\Users\<user>' 'D:\x'"
+        );
+        assert_eq!(
+            redact_home_for("--p='/home/alice' --q=1", &[]),
+            "--p='/home/<user>' --q=1"
+        );
     }
 
     #[test]

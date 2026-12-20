@@ -21,6 +21,7 @@ const HOUR: f64 = 3_600.0;
 
 fn system() -> SystemStats {
     SystemStats {
+        ts: 1_700_000_000.0,
         os_name: "TestOS 1.0".into(),
         host_name: "ALICE-LAPTOP".into(),
         mem_total: 16 << 30,
@@ -602,4 +603,30 @@ fn with_the_local_analysis_off_the_dossier_says_so_instead_of_leaving_the_range_
         "{text}"
     );
     assert!(!text.contains("95th percentile"), "{text}");
+}
+
+#[test]
+fn an_alert_written_twice_is_read_at_its_highest_severity_and_is_not_its_own_neighbour() {
+    // The triage lowered the alert to information, then it escalated: two rows, same key.
+    let a = alert_ref("worker.exe");
+    let row = |severity: Severity, message: &str| StoredAnomaly {
+        severity: severity.label_key().into(),
+        ..stored(T, AnomalyKind::MemoryLeak, message)
+    };
+    for rows in [
+        vec![
+            row(Severity::Info, "lowered row"),
+            row(Severity::Warning, "escalated row"),
+        ],
+        vec![
+            row(Severity::Warning, "escalated row"),
+            row(Severity::Info, "lowered row"),
+        ],
+    ] {
+        let text = dossier_of(&a, vec![], rows, gone(), &[]);
+        assert!(text.contains("- Severity: Warning"), "{text}");
+        assert!(text.contains("escalated row"), "{text}");
+        assert!(!text.contains("lowered row"), "{text}");
+        assert!(!text.contains("## Other alerts"), "{text}");
+    }
 }

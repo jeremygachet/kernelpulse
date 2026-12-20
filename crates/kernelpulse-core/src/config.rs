@@ -556,8 +556,9 @@ pub struct Settings {
     pub ai_provider: ProviderKind,
     /// Model per provider. Always has an entry for [`ProviderKind::ClaudeApi`].
     pub ai_models: HashMap<ProviderKind, String>,
-    /// Model per kind of analysis (`sheet`, `alert`, `report`); a kind that is not there uses
-    /// the model of the provider.
+    /// Model per provider and kind of analysis (`claude_api.alert`, see
+    /// [`Settings::kind_model_key`]); a provider and kind that are not there use the model of
+    /// the provider. Read with [`Settings::kind_model`], which ignores a name that is not one.
     pub ai_kind_models: HashMap<String, String>,
     pub ignore: Vec<IgnoreRule>,
     /// General switch of the desktop notifications. When it is off, the impersonation and
@@ -715,7 +716,49 @@ impl From<SettingsWire> for Settings {
     }
 }
 
+/// Longest model name accepted (characters).
+pub const MAX_MODEL_NAME_CHARS: usize = 80;
+
+/// Whether `name` can be sent as a model: 1 to 80 letters, digits and `.` `_` `:` `-`, so that it
+/// holds nothing that is a delimiter of a URL or of a command line.
+pub fn is_valid_model_name(name: &str) -> bool {
+    (1..=MAX_MODEL_NAME_CHARS).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
+/// The entries of `ai_kind_models` that are a known provider and a kind (`claude_api.alert`) with
+/// a valid model name; the others (the key of the first drafts has no provider) are ignored.
+fn read_kind_models(wire: Option<HashMap<String, String>>) -> HashMap<String, String> {
+    wire.unwrap_or_default()
+        .into_iter()
+        .filter_map(|(key, model)| {
+            let (provider, kind) = key.split_once('.')?;
+            let known = ProviderKind::ALL.iter().any(|p| p.as_str() == provider);
+            let kind_ok =
+                !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            let model = model.trim();
+            (known && kind_ok && is_valid_model_name(model)).then(|| (key, model.to_string()))
+        })
+        .collect()
+}
+
 impl Settings {
+    /// The key of `ai_kind_models` for a provider and a kind of analysis: the model typed for one
+    /// provider is not a model of another.
+    pub fn kind_model_key(provider: ProviderKind, kind: &str) -> String {
+        format!("{}.{kind}", provider.as_str())
+    }
+
+    /// The model chosen for `kind` with `provider`, when there is a valid one.
+    pub fn kind_model(&self, provider: ProviderKind, kind: &str) -> Option<&str> {
+        self.ai_kind_models
+            .get(&Self::kind_model_key(provider, kind))
+            .map(|model| model.trim())
+            .filter(|model| is_valid_model_name(model))
+    }
+
     fn from_wire(w: SettingsWire) -> Self {
         let d = Settings::default();
         let mut ai_models = w.ai_models.unwrap_or_default();
@@ -740,7 +783,7 @@ impl Settings {
             retention: w.retention.map_or(d.retention, RetentionPolicy::clamped),
             ai_provider: w.ai_provider.unwrap_or(d.ai_provider),
             ai_models,
-            ai_kind_models: w.ai_kind_models.unwrap_or(d.ai_kind_models),
+            ai_kind_models: read_kind_models(w.ai_kind_models),
             ignore: w.ignore.unwrap_or(d.ignore),
             notifications: w.notifications.unwrap_or(d.notifications),
             notification_policy: w.notification_policy.unwrap_or(d.notification_policy),

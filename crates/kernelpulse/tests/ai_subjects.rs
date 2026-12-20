@@ -140,7 +140,9 @@ fn the_machine_over_a_period_is_prepared_too() {
     settle(&mut h);
     let text = dossier(&h);
     assert!(text.starts_with("# Machine report dossier"), "{text}");
-    assert!(shown(&h, "Report on the machine"));
+    // The button names the period, with the verb the way a sentence reads.
+    assert!(shown(&h, "Analyze: report of "), "the button");
+    assert!(!shown(&h, "Analyze Report on the machine"));
 }
 
 #[test]
@@ -152,7 +154,7 @@ fn the_labels_follow_the_language() {
     let (app, _) = app_on(machine(), Lang::Fr);
     let mut h = common::harness(app);
     settle(&mut h);
-    assert!(shown(&h, "Point sur la machine"));
+    assert!(shown(&h, "Analyser : point du "), "the button");
 }
 
 #[test]

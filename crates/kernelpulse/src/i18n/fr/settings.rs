@@ -57,6 +57,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("settings.ai_kind_model.sheet", "Modèle pour les fiches"),
     ("settings.ai_model", "Modèle"),
+    (
+        "settings.ai_model_invalid",
+        "Non utilisé : lettres, chiffres et . _ : - seulement, 80 au plus.",
+    ),
     ("settings.ai_provider", "Fournisseur"),
     ("settings.ai_provider.claude_api", "Claude API"),
     ("settings.ai_provider.claude_code_cli", "Claude Code CLI"),

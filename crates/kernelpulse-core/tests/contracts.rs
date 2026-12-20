@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::config::{
     AutostartRecord, IgnoreBinding, IgnoreRule, Os, ProviderKind, Settings, ThemePref, UiMode,
+    is_valid_model_name,
 };
 use kernelpulse_core::history::buffer::PendingRow;
 use kernelpulse_core::history::store::persist::ProcessRow;
@@ -854,10 +855,73 @@ fn model_per_kind_of_analysis_is_read_tolerantly() {
     // A file from before lot 3 has none: every kind uses the model of the provider.
     let s: Settings = serde_json::from_str("{}").expect("settings");
     assert!(s.ai_kind_models.is_empty());
-    let s: Settings =
-        serde_json::from_str(r#"{"ai_kind_models":{"alert":"claude-small"}}"#).expect("settings");
-    assert_eq!(s.ai_kind_models["alert"], "claude-small");
+    let s: Settings = serde_json::from_str(
+        r#"{"ai_kind_models":{"claude_api.alert":"claude-small","gemini_api.alert":"gemini-2.5-flash"}}"#,
+    )
+    .expect("settings");
+    // Each provider has its own model for a kind: a Claude id never reaches Gemini.
+    assert_eq!(
+        s.kind_model(ProviderKind::ClaudeApi, "alert"),
+        Some("claude-small")
+    );
+    assert_eq!(
+        s.kind_model(ProviderKind::GeminiApi, "alert"),
+        Some("gemini-2.5-flash")
+    );
+    assert_eq!(s.kind_model(ProviderKind::ClaudeCodeCli, "alert"), None);
+    assert_eq!(s.kind_model(ProviderKind::ClaudeApi, "report"), None);
     let written = serde_json::to_string(&s).expect("serialize settings");
     let again: Settings = serde_json::from_str(&written).expect("round trip");
     assert_eq!(again, s);
+}
+
+#[test]
+fn a_model_name_is_letters_digits_and_a_few_signs_and_nothing_else_is_read() {
+    for ok in [
+        "claude-opus-5-5",
+        "gemini-2.5-pro",
+        "a",
+        "x:y_z.1",
+        &"m".repeat(80),
+    ] {
+        assert!(is_valid_model_name(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        " ",
+        "two words",
+        "a/b",
+        "../x",
+        "m?key=1",
+        "m#x",
+        "m\\x",
+        "m%2F",
+        "caf\u{e9}",
+        "a\nb",
+        &"m".repeat(81),
+    ] {
+        assert!(!is_valid_model_name(bad), "{bad:?}");
+    }
+    // Read: an entry that is not a provider and a kind, or whose model is not a name, is ignored;
+    // the old key without a provider too (the field was never released).
+    let s: Settings = serde_json::from_str(
+        r#"{"ai_kind_models":{
+            "claude_api.alert":" claude-small ",
+            "claude_api.report":"two words",
+            "claude_api.sheet":"../../x",
+            "claude_api.":"claude-x",
+            "alert":"claude-old",
+            "nobody.alert":"x",
+            "gemini_api.sheet":""}}"#,
+    )
+    .expect("settings");
+    assert_eq!(s.ai_kind_models.len(), 1, "{:?}", s.ai_kind_models);
+    assert_eq!(
+        s.kind_model(ProviderKind::ClaudeApi, "alert"),
+        Some("claude-small")
+    );
+    assert_eq!(
+        Settings::kind_model_key(ProviderKind::GeminiApi, "report"),
+        "gemini_api.report"
+    );
 }

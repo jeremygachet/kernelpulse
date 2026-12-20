@@ -24,7 +24,7 @@ use kernelpulse_ai::subject::AnalysisKind;
 use kernelpulse_core::analyzer::AnomalyKind;
 use kernelpulse_core::config::{
     DEFAULT_CLAUDE_MODEL, NotifyPreset, ProviderKind, Responsiveness, Sensitivity, Settings,
-    SettingsFault, SettingsRead, ThemePref, UiMode, threshold_range as range,
+    SettingsFault, SettingsRead, ThemePref, UiMode, is_valid_model_name, threshold_range as range,
 };
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::now_ts;
@@ -1217,20 +1217,26 @@ fn ai_advanced(app: &mut App, ui: &mut egui::Ui) {
                 AnalysisKind::Report => tr!("settings.ai_kind_model.report"),
             };
             row(ui, label, |ui| {
-                let mut own = d
-                    .ai_kind_models
-                    .get(analysis.key())
-                    .cloned()
-                    .unwrap_or_default();
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut own)
-                        .hint_text(&provider_model)
-                        .desired_width(260.0),
-                );
-                if r.changed() {
-                    d.ai_kind_models.insert(analysis.key().to_string(), own);
-                }
-                r
+                let key = Settings::kind_model_key(kind, analysis.key());
+                let mut own = d.ai_kind_models.get(&key).cloned().unwrap_or_default();
+                ui.vertical(|ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut own)
+                            .hint_text(&provider_model)
+                            .desired_width(260.0),
+                    );
+                    // A name that is not a model name is kept as typed, so that it can be
+                    // corrected, and is never used.
+                    if !own.trim().is_empty() && !is_valid_model_name(own.trim()) {
+                        let hint = tr!("settings.ai_model_invalid");
+                        ui.label(status_text(&t, Level::Warn, hint));
+                    }
+                    if r.changed() {
+                        d.ai_kind_models.insert(key, own);
+                    }
+                    r
+                })
+                .inner
             });
         }
         if kind == ProviderKind::ClaudeApi {

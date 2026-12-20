@@ -127,8 +127,47 @@ fn the_connection_test_does_not_change() {
 
 fn with_kind_model(kind: AnalysisKind, model: &str) -> Settings {
     let mut s = Settings::default();
-    s.ai_kind_models.insert(kind.key().into(), model.into());
+    s.ai_kind_models.insert(
+        Settings::kind_model_key(s.ai_provider, kind.key()),
+        model.into(),
+    );
     s
+}
+
+/// The model typed for a kind belongs to the provider it was typed for: after a switch of
+/// provider it is not sent to the other one.
+#[test]
+fn the_model_of_a_kind_follows_its_provider() {
+    let mut s = with_kind_model(AnalysisKind::Alert, "claude-small");
+    s.ai_provider = ProviderKind::GeminiApi;
+    let plan = factory::call_plan(&s, AnalysisKind::Alert);
+    assert_eq!(plan.model.as_deref(), Some(DEFAULT_GEMINI_MODEL));
+    let alert = factory::for_kind(&s, AnalysisKind::Alert);
+    assert!(
+        !alert.ai_models.values().any(|m| m == "claude-small"),
+        "{:?}",
+        alert.ai_models
+    );
+    // Its own model for Gemini is used for Gemini, and the Claude one stays Claude's.
+    s.ai_kind_models.insert(
+        Settings::kind_model_key(ProviderKind::GeminiApi, "alert"),
+        "gemini-flash".into(),
+    );
+    let plan = factory::call_plan(&s, AnalysisKind::Alert);
+    assert_eq!(plan.model.as_deref(), Some("gemini-flash"));
+    s.ai_provider = ProviderKind::ClaudeApi;
+    let plan = factory::call_plan(&s, AnalysisKind::Alert);
+    assert_eq!(plan.model.as_deref(), Some("claude-small"));
+}
+
+/// A name that is not a model name is ignored when it is used, whatever put it there.
+#[test]
+fn a_model_name_that_is_not_one_is_ignored() {
+    for bad in ["two words", "../../v1/other", "m?key=x", "a/b", ""] {
+        let s = with_kind_model(AnalysisKind::Alert, bad);
+        let plan = factory::call_plan(&s, AnalysisKind::Alert);
+        assert_eq!(plan.model.as_deref(), Some(DEFAULT_CLAUDE_MODEL), "{bad:?}");
+    }
 }
 
 #[test]

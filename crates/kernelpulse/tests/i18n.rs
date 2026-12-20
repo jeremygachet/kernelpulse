@@ -309,7 +309,13 @@ fn the_catalogs_of_lot_3_exist_in_both_languages() {
         .map(WaitReason::label_key),
     );
     // The labels of the subjects of the AI page.
-    keys.extend(["ai_program.label", "ai_alert.label", "ai_report.label"]);
+    keys.extend([
+        "ai_program.label",
+        "ai_alert.label",
+        "ai_report.label",
+        "ai_report.label_day",
+        "ai_report.analyze",
+    ]);
     for key in keys {
         for lang in [Lang::En, Lang::Fr] {
             assert!(

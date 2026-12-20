@@ -29,11 +29,12 @@ use super::live::Shared;
 use super::theme::{self, Level};
 use super::tour::{steps, tour_anchor};
 use super::widgets::{fmt_num, markdown};
-use super::{App, ai_schedule, icons};
-use crate::i18n::tr_dynamic;
+use super::{App, ai_schedule, icons, local_time};
+use crate::i18n::{self, tr_dynamic};
 use crate::tr;
 use kernelpulse_ai::context::{
-    self, ContextInput, Segment, build, segments, system_zone, transcript,
+    self, ContextInput, Segment, build, private_words, segments, system_measured, system_zone,
+    transcript,
 };
 use kernelpulse_ai::context_alert::{self, AlertInput, Presence};
 use kernelpulse_ai::context_machine::{self, MachineInput};
@@ -824,7 +825,9 @@ fn subject_label(subject: &AiSubject, name: &str) -> String {
             kind = tr_dynamic(&alert.kind).unwrap_or(&alert.kind),
             name = name
         ),
-        AiSubject::Machine { .. } => tr!("ai_report.label").to_string(),
+        AiSubject::Machine { from, to } => {
+            local_time::period_label(*from, *to, &jiff::tz::TimeZone::system(), i18n::lang())
+        }
     }
 }
 
@@ -953,6 +956,7 @@ fn program_dossier(
         trend,
         analysis_off: usual.is_none(),
         tz: &system_zone(),
+        private_words: private_words(&system, &|key| std::env::var(key).ok()),
     });
     Some(Dossier {
         name: name.to_string(),
@@ -969,13 +973,14 @@ fn alert_dossier(
     alert: &AlertRef,
     usual: Option<&BaselineSet>,
 ) -> Option<Dossier> {
-    let (system, instances) = {
+    let (system, instances, no_snapshot) = {
         let g = shared.lock().unwrap_or_else(|e| e.into_inner());
         let live = g.snapshot.processes.iter().filter(|p| p.name == alert.name);
-        (g.snapshot.system.clone(), live.count())
+        let empty = g.snapshot.processes.is_empty() && !system_measured(&g.snapshot.system);
+        (g.snapshot.system.clone(), live.count(), empty)
     };
     let mut input = AlertInput::new(alert, &system);
-    input.private_words = context_alert::private_words(&system, &|key| std::env::var(key).ok());
+    input.private_words = private_words(&system, &|key| std::env::var(key).ok());
     input.usual = usual.and_then(|set| set.get(&alert.name)).copied();
     input.analysis_off = usual.is_none();
     let store = if db_path.exists() && !alert.name.is_empty() {
@@ -1001,6 +1006,9 @@ fn alert_dossier(
     }
     input.presence = if instances > 0 {
         Presence::Running { instances }
+    } else if no_snapshot {
+        // Before the first live sample nothing is running because nothing was looked at.
+        Presence::Unknown
     } else {
         // The newest event of the program tells when it went, when it was an exit.
         let last = store.as_ref().and_then(|s| {
@@ -1098,6 +1106,7 @@ fn process_dossier(shared: &Mutex<Shared>, db_path: &Path, pid: Pid) -> Option<D
         active_anomalies: g.analyzer.for_pid(pid).collect(),
         past_anomalies: past,
         starts_24h: starts,
+        private_words: private_words(&g.snapshot.system, &|key| std::env::var(key).ok()),
     });
     Some(Dossier { name, text })
 }
@@ -1228,7 +1237,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ai.answers.is_empty() {
                 let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
-                let label = format!("{} {}", icons::SPARKLE, tr!("ai.analyze", name = name));
+                // A report has no program name: its label says the period, after a colon.
+                let verb = match ai.prepared_for {
+                    Some(AiSubject::Machine { .. }) => tr!("ai_report.analyze", label = name),
+                    _ => tr!("ai.analyze", name = name),
+                };
+                let label = format!("{} {verb}", icons::SPARKLE);
                 let button = egui::Button::new(RichText::new(label).strong().color(t.on_accent))
                     .fill(t.accent);
                 send |= ui

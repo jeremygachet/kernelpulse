@@ -17,6 +17,7 @@ const DAY: f64 = 86_400.0;
 
 fn system() -> SystemStats {
     SystemStats {
+        ts: 1_700_000_000.0,
         os_name: "TestOS 1.0".into(),
         mem_total: 16 << 30,
         mem_used: 9 << 30,

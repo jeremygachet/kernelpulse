@@ -10,8 +10,8 @@ use kernelpulse_core::insights::{Deviation, MIN_RELIABLE_MINUTES, Trend, UsualRa
 use kernelpulse_core::model::{AccessKind, ProcInfo, SnapshotExtras, SystemStats};
 
 use crate::context::{
-    command_line_block, fmt_bytes_en, stored_kind_en, stored_severity_en, untrusted_block,
-    when_local, write_system,
+    command_line_block, fmt_bytes_en, private_block, stored_kind_en, stored_severity_en,
+    system_measured, when_local, write_system,
 };
 
 /// What the dossier of a program is made from.
@@ -37,6 +37,9 @@ pub struct ProgramInput<'a> {
     pub analysis_off: bool,
     /// Zone the dates of the dossier are written in.
     pub tz: &'a TimeZone,
+    /// Words that name the user and this computer ([`crate::context::private_words`]): replaced
+    /// wherever they appear in a value copied from the computer.
+    pub private_words: Vec<String>,
 }
 
 /// Files of a program whose identity is looked up for its dossier (each is a signature check).
@@ -48,6 +51,8 @@ const MAX_CHARS: usize = 12_000;
 const LISTED_INSTANCES: usize = 5;
 /// Past anomalies listed.
 const LISTED_ANOMALIES: usize = 10;
+/// Parent programs listed, the one that started most instances first.
+const LISTED_PARENTS: usize = 5;
 
 /// How much of the dossier is written out; the levels are tried from the fullest down.
 #[derive(Clone, Copy)]
@@ -127,10 +132,20 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "# Program dossier\n");
     write_system(&mut o, i.system);
+    let words = &i.private_words;
     let _ = writeln!(o, "## Program");
-    let _ = writeln!(o, "- Name: {}", untrusted_block("program_name", i.name));
+    let _ = writeln!(
+        o,
+        "- Name: {}",
+        private_block("program_name", i.name, words)
+    );
     write_identities(&mut o, i);
-    let _ = writeln!(o, "- Instances running: {}", i.instances.len());
+    if i.instances.is_empty() && !system_measured(i.system) {
+        // No process and no sample: the list is not empty, it is not there yet.
+        let _ = writeln!(o, "- Instances running: not known");
+    } else {
+        let _ = writeln!(o, "- Instances running: {}", i.instances.len());
+    }
     if !i.instances.is_empty() {
         write_instances(&mut o, i, detail);
         write_measures(&mut o, i);
@@ -149,13 +164,17 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
     if i.parents.is_empty() {
         let _ = writeln!(o, "- Started by: no other program\n");
     } else {
-        for (name, n) in &i.parents {
+        for (name, n) in i.parents.iter().take(LISTED_PARENTS) {
             let _ = writeln!(
                 o,
                 "- Started by: {} ({n} instance{})",
-                untrusted_block("parent_name", name),
+                private_block("parent_name", name, words),
                 if *n == 1 { "" } else { "s" }
             );
+        }
+        let more = i.parents.len().saturating_sub(LISTED_PARENTS);
+        if more > 0 {
+            let _ = writeln!(o, "- and {more} more");
         }
         let _ = writeln!(o);
     }
@@ -170,7 +189,7 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
             when_local(a.ts, i.tz),
             stored_severity_en(&a.severity),
             stored_kind_en(&a.kind),
-            untrusted_block("anomaly_message", &a.message)
+            private_block("anomaly_message", &a.message, words)
         );
     }
     let hidden = i.past_anomalies.len().saturating_sub(detail.anomalies);
@@ -195,20 +214,20 @@ fn write_identities(o: &mut String, i: &ProgramInput) {
         if files > 1 {
             let _ = writeln!(o, "- File {}:", n + 1);
         }
-        write_identity(o, id);
+        write_identity(o, id, &i.private_words);
     }
 }
 
 /// Publisher and signature, as what the system can say (never a verdict).
-fn write_identity(o: &mut String, id: &AppIdentity) {
+fn write_identity(o: &mut String, id: &AppIdentity, words: &[String]) {
     let _ = writeln!(
         o,
         "- Display name: {}",
-        untrusted_block("display_name", &id.display_name)
+        private_block("display_name", &id.display_name, words)
     );
     match &id.publisher {
         Some(p) => {
-            let _ = writeln!(o, "- Publisher: {}", untrusted_block("publisher", p));
+            let _ = writeln!(o, "- Publisher: {}", private_block("publisher", p, words));
         }
         None => {
             let _ = writeln!(o, "- Publisher: unknown");
@@ -219,7 +238,7 @@ fn write_identity(o: &mut String, id: &AppIdentity) {
             let _ = writeln!(
                 o,
                 "- Signature: verified, signer {}",
-                untrusted_block("signer", signer)
+                private_block("signer", signer, words)
             );
         }
         Signature::Unsigned => {
@@ -229,7 +248,7 @@ fn write_identity(o: &mut String, id: &AppIdentity) {
             let _ = writeln!(
                 o,
                 "- Signature: installed by a package manager ({})",
-                untrusted_block("package_manager", manager)
+                private_block("package_manager", manager, words)
             );
         }
         Signature::Unknown => {
@@ -240,7 +259,7 @@ fn write_identity(o: &mut String, id: &AppIdentity) {
         let _ = writeln!(
             o,
             "- Warning: the name is the one of the system program {}, but its path or signer is not",
-            untrusted_block("claimed_name", &imp.claimed)
+            private_block("claimed_name", &imp.claimed, words)
         );
     }
 }
@@ -272,7 +291,11 @@ fn write_instances(o: &mut String, i: &ProgramInput, detail: Detail) {
             fmt_bytes_en(p.mem)
         );
         if detail.command_lines {
-            let _ = write!(o, ", command line {}", command_line_block(p));
+            let _ = write!(
+                o,
+                ", command line {}",
+                command_line_block(p, &i.private_words)
+            );
         }
         let _ = writeln!(o);
     }
@@ -515,6 +538,7 @@ mod tests {
             trend: None,
             analysis_off: false,
             tz,
+            private_words: Vec::new(),
         }
     }
 
@@ -855,9 +879,35 @@ mod tests {
 
     #[test]
     fn a_program_that_is_not_running_says_so() {
-        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let sys = SystemStats {
+            ts: 1.0,
+            mem_total: 1 << 30,
+            ..SystemStats::default()
+        };
+        let (extras, tz) = (SnapshotExtras::default(), tz());
         let d = build(&input(&[], &sys, &extras, &tz));
         assert!(d.contains("- Instances running: 0"), "{d}");
         assert!(!d.contains("Total memory"), "{d}");
+    }
+
+    #[test]
+    fn the_parents_are_bounded_like_the_other_lists() {
+        let procs = vec![proc_(1, 10, 1.0)];
+        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let mut i = input(&procs, &sys, &extras, &tz);
+        i.parents = (0..300)
+            .map(|n| (format!("launcher-{n:03}-{}.exe", "x".repeat(400)), 300 - n))
+            .collect();
+        let d = build(&i);
+        assert_eq!(d.matches("- Started by: ").count(), 5, "{d}");
+        assert!(d.contains("launcher-000-"), "{d}");
+        assert!(!d.contains("launcher-005-"), "{d}");
+        assert!(d.contains("- and 295 more"), "{d}");
+        assert!(d.chars().count() / 4 <= 3000, "{} chars", d.chars().count());
+        // Five or fewer are all listed, with no "more".
+        i.parents.truncate(5);
+        let d = build(&i);
+        assert_eq!(d.matches("- Started by: ").count(), 5, "{d}");
+        assert!(!d.contains(" more"), "{d}");
     }
 }

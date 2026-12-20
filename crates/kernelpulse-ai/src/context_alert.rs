@@ -13,16 +13,18 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::net::{IpAddr, SocketAddr};
 
 use jiff::tz::TimeZone;
 use kernelpulse_core::history::store::{StoredAnomaly, StoredEventCmd};
+use kernelpulse_core::insights::incidents::severity_of;
 use kernelpulse_core::insights::{MIN_RELIABLE_MINUTES, UsualRange};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{SystemStats, fmt_bytes};
-use kernelpulse_core::redact::{redact_for_storage, redact_home};
+use kernelpulse_core::redact::redact_for_storage;
 
-use crate::context::{stored_kind_en, stored_severity_en, untrusted_block, write_system};
+use crate::context::{
+    private_text, stored_kind_en, stored_severity_en, untrusted_block, write_system,
+};
 use crate::subject::AlertRef;
 
 /// Most events read from the history for one dossier.
@@ -61,6 +63,9 @@ pub enum Presence {
     Running { instances: usize },
     /// None is running; the last exit the history holds, when it holds one.
     Gone { last_exit: Option<f64> },
+    /// There is no live sample yet (no process, no system figure): nothing says whether the
+    /// program runs.
+    Unknown,
 }
 
 /// What the dossier of an alert is made from.
@@ -100,28 +105,6 @@ impl<'a> AlertInput<'a> {
     }
 }
 
-/// The words that name the user and this computer, read from the environment (injected) and the
-/// system figures. The accounts every machine has (`root`, `SYSTEM`) are not private.
-pub fn private_words(system: &SystemStats, env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
-    let mut words: Vec<String> = [
-        "USERNAME",
-        "USER",
-        "LOGNAME",
-        "USERDOMAIN",
-        "COMPUTERNAME",
-        "HOSTNAME",
-    ]
-    .iter()
-    .filter_map(|k| env(k))
-    .chain([system.host_name.clone()])
-    .map(|w| w.trim().to_string())
-    .filter(|w| !w.eq_ignore_ascii_case("root") && !w.eq_ignore_ascii_case("system"))
-    .collect();
-    words.sort();
-    words.dedup();
-    words
-}
-
 /// The dossier: the system, the alert, what the program did around it, its command lines, the
 /// alerts near it and what is usual for it.
 pub fn build(i: &AlertInput) -> String {
@@ -134,10 +117,13 @@ pub fn build(i: &AlertInput) -> String {
     let _ = writeln!(o, "# Alert dossier\n");
     write_system(&mut o, i.system);
 
+    // The triage can lower an alert and a later escalation write it again: the same alert is
+    // then two rows, and the highest severity is the one that stands.
     let stored = i
         .neighbours
         .iter()
-        .find(|n| (n.ts - a.ts).abs() < 0.001 && n.pid == i64::from(a.pid) && n.kind == a.kind);
+        .filter(|n| is_the_alert(n, a))
+        .max_by_key(|n| severity_of(&n.severity));
     let _ = writeln!(o, "## Alert");
     let _ = writeln!(o, "- Kind: {}", stored_kind_en(&a.kind));
     match stored {
@@ -186,6 +172,12 @@ pub fn build(i: &AlertInput) -> String {
         }
         Presence::Gone { last_exit: None } => {
             let _ = writeln!(o, "- Now: no longer running; no exit recorded");
+        }
+        Presence::Unknown => {
+            let _ = writeln!(
+                o,
+                "- Now: not known whether the program is running (no live sample yet)"
+            );
         }
     }
     let _ = writeln!(o);
@@ -387,6 +379,11 @@ fn write_shapes(o: &mut String, events: &[&StoredEventCmd], cx: &Cx) {
     let _ = writeln!(o);
 }
 
+/// Whether the stored row is (one of the rows of) the alert the dossier is about.
+fn is_the_alert(row: &StoredAnomaly, alert: &AlertRef) -> bool {
+    (row.ts - alert.ts).abs() < 0.001 && row.pid == i64::from(alert.pid) && row.kind == alert.kind
+}
+
 fn write_neighbours(o: &mut String, i: &AlertInput, cx: &Cx) {
     let a = i.alert;
     let (from, to) = neighbour_window(a.ts);
@@ -394,7 +391,7 @@ fn write_neighbours(o: &mut String, i: &AlertInput, cx: &Cx) {
         .neighbours
         .iter()
         .filter(|n| n.ts >= from && n.ts <= to)
-        .filter(|n| !((n.ts - a.ts).abs() < 0.001 && n.pid == i64::from(a.pid) && n.kind == a.kind))
+        .filter(|n| !is_the_alert(n, a))
         .collect();
     if near.is_empty() {
         return;
@@ -484,209 +481,6 @@ fn clip(text: &str, max: usize) -> String {
     cut
 }
 
-// ---------------------------------------------------------------------------------------------
-// Privacy
-
-/// A value copied from the computer with everything private replaced (see the module comment).
-pub fn private_text(text: &str, words: &[String]) -> String {
-    // The private words go first: `redact_home` would cut a name with a space in two.
-    hide_hosts(&redact_home(&scrub_words(text, words)))
-}
-
-/// Replaces every whole-word, letter-case-insensitive occurrence of each private word. A word
-/// of fewer than three characters is ignored: it would eat other words.
-fn scrub_words(text: &str, words: &[String]) -> String {
-    // A name made of several words ("Jane Doe") is also private word by word.
-    let mut words: Vec<&str> = words
-        .iter()
-        .flat_map(|w| std::iter::once(w.as_str()).chain(w.split_whitespace()))
-        .map(str::trim)
-        .filter(|w| w.chars().count() >= 3)
-        .collect();
-    // The longest first, so that "Jane Doe" goes before "Jane".
-    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
-    let mut out = text.to_string();
-    for word in words {
-        out = replace_word(&out, word, "<private>");
-    }
-    out
-}
-
-fn replace_word(text: &str, word: &str, with: &str) -> String {
-    let (hay, needle) = (text.as_bytes(), word.as_bytes());
-    let word_char = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-    let mut out = String::with_capacity(text.len());
-    let (mut at, mut copied) = (0, 0);
-    while at + needle.len() <= hay.len() {
-        // The bytes of a non-ASCII letter only match themselves, so a match starts and ends on
-        // a character boundary.
-        if hay[at..at + needle.len()].eq_ignore_ascii_case(needle)
-            && !word_char(text[..at].chars().next_back())
-            && !word_char(text[at + needle.len()..].chars().next())
-        {
-            out.push_str(&text[copied..at]);
-            out.push_str(with);
-            at += needle.len();
-            copied = at;
-        } else {
-            at += 1;
-        }
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-/// Options whose value names a machine.
-const HOST_OPTIONS: &[&str] = &[
-    "host",
-    "hostname",
-    "server",
-    "computer",
-    "computername",
-    "domain",
-    "proxy",
-    "proxy-server",
-    "remote",
-    "node",
-    "endpoint",
-    "address",
-    "ip",
-    "bind",
-    "connect",
-];
-
-/// Versions and tags that follow an `@` in package names (`pkg@latest`, `pkg@1.2.3`).
-fn is_version_like(after_at: &str) -> bool {
-    let a = after_at.trim_start_matches(['^', '~', 'v']);
-    a.starts_with(|c: char| c.is_ascii_digit())
-        || matches!(a, "latest" | "next" | "beta" | "alpha" | "canary" | "lts")
-}
-
-/// Replaces the host names in a text, token by token: URLs, UNC paths, `user@host`, the value
-/// of host options, network addresses, and the value of `NAME=value` environment assignments.
-fn hide_hosts(text: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut mask_next = false;
-    for token in text.split_whitespace() {
-        if std::mem::take(&mut mask_next) {
-            out.push("<host>".into());
-            continue;
-        }
-        let (masked, wants_value) = hide_host_in_token(token);
-        mask_next = wants_value;
-        out.push(masked);
-    }
-    out.join(" ")
-}
-
-/// The token with its host masked, and whether the next token is the value of a host option.
-fn hide_host_in_token(token: &str) -> (String, bool) {
-    // An option: `--host=x`, `/computer:x`, or `--host` alone (its value is the next token).
-    if token.starts_with(['-', '/']) {
-        let (flag, value) = match token.find(['=', ':']) {
-            Some(at) => (&token[..at], Some(&token[at..])),
-            None => (token, None),
-        };
-        let name = flag
-            .trim_start_matches(['-', '/'])
-            .to_ascii_lowercase()
-            .replace('_', "-");
-        if HOST_OPTIONS.contains(&name.as_str()) {
-            return match value {
-                Some(sep) => (format!("{flag}{}<host>", &sep[..1]), false),
-                None => (token.to_string(), true),
-            };
-        }
-    }
-    // `NAME=value`: the environment is not part of the dossier.
-    if let Some((name, _)) = token.split_once('=')
-        && name.len() >= 2
-        && name.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-    {
-        return (format!("{name}=<value>"), false);
-    }
-    let token = hide_urls(token);
-    let token = hide_unc(&token);
-    (hide_address(&hide_user_at_host(&token)), false)
-}
-
-/// `scheme://user@host:port/path` becomes `scheme://<user>@<host>/path`.
-fn hide_urls(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(at) = rest.find("://") {
-        let (head, tail) = rest.split_at(at + 3);
-        out.push_str(head);
-        let end = tail
-            .find(['/', '?', '#', '"', '\'', '\\'])
-            .unwrap_or(tail.len());
-        let authority = &tail[..end];
-        if authority.is_empty() {
-            // `file:///path`: no host.
-        } else {
-            if authority.contains('@') {
-                out.push_str("<user>@");
-            }
-            out.push_str("<host>");
-        }
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// `\\server\share` becomes `\\<host>\share`, also after an `=` or a quote.
-fn hide_unc(s: &str) -> String {
-    let (prefix, body) = s.split_at(s.rfind('=').map_or(0, |at| at + 1));
-    let (quote, path) = body.split_at(body.len() - body.trim_start_matches(['"', '\'']).len());
-    let Some(tail) = path.strip_prefix("\\\\") else {
-        return s.to_string();
-    };
-    let end = tail.find(['\\', '/']).unwrap_or(tail.len());
-    // `\\?\C:\...` and `\\.\pipe\...` name no server.
-    if matches!(&tail[..end], "" | "?" | ".") {
-        return s.to_string();
-    }
-    format!("{prefix}{quote}\\\\<host>{}", &tail[end..])
-}
-
-/// `alice@build.example.org` becomes `<user>@<host>` (not `pkg@1.2.3`).
-fn hide_user_at_host(s: &str) -> String {
-    let (prefix, body) = match s.rfind('=') {
-        Some(at) => s.split_at(at + 1),
-        None => ("", s),
-    };
-    match body.split_once('@') {
-        Some((user, host))
-            if !user.is_empty()
-                && !host.is_empty()
-                && !host.contains('@')
-                && !is_version_like(host)
-                && !user.contains("://") =>
-        {
-            format!("{prefix}<user>@<host>")
-        }
-        _ => s.to_string(),
-    }
-}
-
-/// An IP address, with or without a port, alone or after an `=`.
-fn hide_address(s: &str) -> String {
-    let (prefix, body) = match s.rfind('=') {
-        Some(at) => s.split_at(at + 1),
-        None => ("", s),
-    };
-    let bare = body.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')'));
-    if bare.parse::<IpAddr>().is_ok() || bare.parse::<SocketAddr>().is_ok() {
-        format!("{prefix}<host>")
-    } else {
-        s.to_string()
-    }
-}
-
 /// The command line with its figures and identifiers replaced (`--id=1234` becomes `--id=N`,
 /// a hexadecimal identifier becomes `<id>`), so that thirty renderer processes make one line.
 fn shape_of(cmd: &str) -> String {
@@ -749,48 +543,5 @@ mod tests {
         assert_eq!(shape_of("w 6f9619ff-8b86-d011-b42d-00c04fc964ff"), "w <id>");
         assert_eq!(shape_of("python3.11 -m app"), "pythonN.N -m app");
         assert_eq!(shape_of("abcdefabcdef"), "abcdefabcdef");
-    }
-
-    #[test]
-    fn a_word_is_replaced_whole_and_without_regard_to_case() {
-        let w = |s: &str| vec![s.to_string()];
-        assert_eq!(
-            scrub_words("Alice alice-pc xalice alicex", &w("alice")),
-            "<private> <private>-pc xalice alicex"
-        );
-        assert_eq!(
-            scrub_words("Zo\u{eb} Durand's", &w("zo\u{eb} durand")),
-            "<private>'s"
-        );
-    }
-
-    #[test]
-    fn a_profile_folder_with_a_space_leaks_no_part_of_the_name_on_forward_slash_paths() {
-        let words = vec!["Zo\u{eb} Durand".to_string(), "ZOE-PC".to_string()];
-        for text in [
-            "node C:/Users/Zo\u{eb} Durand/work/app.js",
-            "node \"C:/Users/Zo\u{eb} Durand/work/app.js\" --x",
-            "--user-data-dir=C:/Users/Zo\u{eb} Durand/AppData/x",
-            "/mnt/c/Users/Zo\u{eb} Durand/work",
-            "C:\\Users\\Zo\u{eb} Durand\\work",
-            "built by Durand on ZOE-PC",
-        ] {
-            let out = private_text(text, &words);
-            assert!(
-                !out.contains("Durand") && !out.contains("Zo\u{eb}") && !out.contains("ZOE"),
-                "{text} -> {out}"
-            );
-        }
-        // A user name that is not the folder name: the folder is still hidden whole.
-        let out = private_text("C:/Users/Alice Martin/x", &["amartin".to_string()]);
-        assert_eq!(out, "C:/Users/<user>/x");
-    }
-
-    #[test]
-    fn a_share_loses_its_server_but_a_device_path_is_kept() {
-        assert_eq!(hide_unc(r"\\srv\share\x"), r"\\<host>\share\x");
-        assert_eq!(hide_unc(r"--p=\\srv\share"), r"--p=\\<host>\share");
-        assert_eq!(hide_unc(r"\\?\C:\x"), r"\\?\C:\x");
-        assert_eq!(hide_unc(r"C:\\Program"), r"C:\\Program");
     }
 }

@@ -109,6 +109,32 @@ fn gemini_parses_candidates_text() {
     assert!(req.contains("contents"), "{req}");
 }
 
+/// The model is typed by the user: it is one segment of the path, whatever it holds.
+#[test]
+fn gemini_model_never_goes_unescaped_into_the_path() {
+    let body = json!({
+        "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+        "modelVersion": "x"
+    })
+    .to_string();
+    let s = MockServer::start(vec![Reply::Json(200, body)]);
+    GeminiProvider::new(
+        KEY.into(),
+        "evil/../x?key=y#z w".into(),
+        Some(s.base_url.clone()),
+        fast(),
+    )
+    .converse("sys", "ctx", &[])
+    .unwrap();
+    let req = s.requests().remove(0);
+    let line = req.lines().next().unwrap_or_default();
+    assert_eq!(
+        line.split(' ').nth(1),
+        Some("/v1beta/models/evil%2F..%2Fx%3Fkey%3Dy%23z%20w:generateContent"),
+        "{line}"
+    );
+}
+
 #[test]
 fn gemini_blocked_prompt_is_error() {
     let body = json!({"promptFeedback": {"blockReason": "SAFETY"}}).to_string();
