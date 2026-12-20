@@ -587,6 +587,15 @@ impl AiUi {
         self.dossier = dossier;
     }
 
+    /// How the page calls its subject inside a sentence ("Report for ..."). The label of a machine
+    /// report is a period, which only reads well alone (the button), so a sentence says the machine.
+    fn caption(&self) -> String {
+        match self.prepared_for {
+            Some(AiSubject::Machine { .. }) => tr!("ai.subject_caption.machine").to_string(),
+            _ => self.who.clone(),
+        }
+    }
+
     /// The kind of analysis of the subject the dossier was made for.
     fn analysis_kind(&self) -> AnalysisKind {
         self.prepared_for
@@ -1387,7 +1396,7 @@ fn conversation(ui: &mut egui::Ui, ai: &mut AiUi) {
             ui.label(
                 RichText::new(tr!(
                     "ai.report",
-                    who = &ai.who,
+                    who = ai.caption(),
                     model = &r.model,
                     input = r.input_tokens,
                     output = r.output_tokens
@@ -1507,7 +1516,14 @@ fn question_zone(
             }
         }
     });
-    let name = ai.dossier.as_ref().map_or("", |d| d.name.as_str());
+    let name = match ai.prepared_for {
+        Some(AiSubject::Machine { .. }) => ai.caption(),
+        _ => ai
+            .dossier
+            .as_ref()
+            .map_or("", |d| d.name.as_str())
+            .to_string(),
+    };
     let label = ui.add(egui::Label::new(tr!("ai.ask", name = name)).wrap());
     let clicked = ui
         .horizontal(|ui| {

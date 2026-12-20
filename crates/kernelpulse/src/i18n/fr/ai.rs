@@ -119,6 +119,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("ai.sent.instructions", "Consignes de KernelPulse"),
     ("ai.sent.question", "Votre question"),
     ("ai.stopping_previous", "Arrêt de la demande précédente…"),
+    ("ai.subject_caption.machine", "la machine"),
     ("ai.suggest.close", "Puis-je le fermer sans risque ?"),
     ("ai.suggest.memory", "Pourquoi autant de mémoire ?"),
     ("ai.suggest.startup", "Comment l'empêcher de démarrer ?"),
