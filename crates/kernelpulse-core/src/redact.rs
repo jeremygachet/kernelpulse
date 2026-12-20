@@ -525,6 +525,79 @@ mod tests {
     }
 
     #[test]
+    fn a_forward_slash_windows_path_ends_the_name_where_the_name_ends() {
+        // No known profile: the name stops at whitespace when no slash follows it.
+        assert_eq!(
+            redact_home_for("git -C C:/Users/alice status", &[]),
+            "git -C C:/Users/<user> status"
+        );
+        assert_eq!(
+            redact_home_for("git -C c:/users/alice status", &[]),
+            "git -C c:/users/<user> status"
+        );
+        assert_eq!(
+            redact_home_for("cd C:/Users/alice/src && ls", &[]),
+            "cd C:/Users/<user>/src && ls"
+        );
+        // A name with a space followed by a slash is one name.
+        assert_eq!(
+            redact_home_for("\"C:/Users/Alice Martin/x\"", &[]),
+            "\"C:/Users/<user>/x\""
+        );
+        // A lowercase folder of that name that is not on a Windows drive is not a profile.
+        assert_eq!(redact_home_for("/opt/users/alice", &[]), "/opt/users/alice");
+    }
+
+    #[test]
+    fn git_bash_and_cygwin_drives_are_masked_like_backslash_paths() {
+        for (text, masked) in [
+            ("/c/Users/alice/x", "/c/Users/<user>/x"),
+            ("/d/Users/alice", "/d/Users/<user>"),
+            ("ls /c/Users/alice status", "ls /c/Users/<user> status"),
+            ("/c/Users/Alice Martin/work", "/c/Users/<user>/work"),
+            ("/cygdrive/c/Users/alice/x", "/cygdrive/c/Users/<user>/x"),
+            (
+                "/cygdrive/c/Users/Alice Martin/work",
+                "/cygdrive/c/Users/<user>/work",
+            ),
+            ("--f=/c/users/alice/x", "--f=/c/users/<user>/x"),
+        ] {
+            assert_eq!(redact_home_for(text, &[]), masked, "{text}");
+        }
+        // `/c` inside a longer path is a folder, not a drive: the name stops at whitespace.
+        assert_eq!(
+            redact_home_for("/x/c/Users/alice bob", &[]),
+            "/x/c/Users/<user> bob"
+        );
+    }
+
+    #[test]
+    fn a_known_profile_folder_is_masked_whole_even_with_a_space() {
+        // The profile folder differs from USERNAME and holds a space.
+        let known = ["Jean Dupont"];
+        for (text, masked) in [
+            (
+                "git -C C:/Users/Jean Dupont status",
+                "git -C C:/Users/<user> status",
+            ),
+            ("/c/Users/jean dupont", "/c/Users/<user>"),
+            ("C:\\Users\\Jean Dupont\\x", "C:\\Users\\<user>\\x"),
+            ("'C:/Users/Jean Dupont'", "'C:/Users/<user>'"),
+            ("/cygdrive/c/Users/Jean Dupont/x", "/cygdrive/c/Users/<user>/x"),
+        ] {
+            assert_eq!(redact_home_for(text, &known), masked, "{text}");
+        }
+        // A longer name that merely starts like it is not cut short.
+        assert_eq!(
+            redact_home_for("C:/Users/Jean Dupontel/x", &known),
+            "C:/Users/<user>/x"
+        );
+        // Masking twice changes nothing.
+        let once = redact_home_for("git -C C:/Users/Jean Dupont status", &known);
+        assert_eq!(redact_home_for(&once, &known), once);
+    }
+
+    #[test]
     fn home_redaction_is_idempotent() {
         for s in ["/home/alice/x", "--a=/home/alice", "C:\\Users\\Bob\\x"] {
             let once = redact_home(s);
