@@ -2,6 +2,7 @@
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use kernelpulse_core::lang::Lang;
 
 /// `ts` (Unix seconds, fractions dropped) formatted with the `strftime` pattern `pattern` in the
 /// local time zone. Empty when `ts` is outside the range a calendar can hold.
@@ -29,6 +30,43 @@ mod tests {
 
     fn fixed(hours: i8) -> TimeZone {
         TimeZone::fixed(Offset::constant(hours))
+    }
+
+    #[test]
+    fn a_report_period_reads_after_a_verb_in_both_languages() {
+        let zone = fixed(1);
+        // 14 Dec 2026 13:00 to 19 Dec 2026 13:00, local.
+        let (from, to) = (1_797_249_600.0, 1_797_681_600.0);
+        assert_eq!(
+            period_label(from, to, &zone, Lang::En),
+            "report of 14 Dec - 19 Dec"
+        );
+        assert_eq!(
+            period_label(from, to, &zone, Lang::Fr),
+            "point du 14 d\u{e9}c. au 19 d\u{e9}c."
+        );
+        // Within one day the hours say which part of it.
+        let (from, to) = (1_797_753_900.0, 1_797_759_000.0);
+        assert_eq!(
+            period_label(from, to, &zone, Lang::En),
+            "report of 20 Dec, 09:05 - 10:30"
+        );
+        assert_eq!(
+            period_label(from, to, &zone, Lang::Fr),
+            "point du 20 d\u{e9}c., de 09:05 \u{e0} 10:30"
+        );
+        // Over a new year the years are said.
+        let (from, to) = (1_797_249_600.0, 1_798_891_200.0);
+        assert_eq!(
+            period_label(from, to, &zone, Lang::En),
+            "report of 14 Dec 2026 - 2 Jan 2027"
+        );
+        // The zone decides the day: 23:30 UTC is already the next day at +01:00.
+        let late = 1_798_759_800.0;
+        assert_eq!(
+            period_label(late - 86_400.0, late, &zone, Lang::En),
+            "report of 31 Dec 2026 - 1 Jan 2027"
+        );
     }
 
     #[test]
