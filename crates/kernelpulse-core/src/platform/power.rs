@@ -2,7 +2,8 @@
 //!
 //! Windows asks `GetSystemPowerStatus`; Linux reads `/sys/class/power_supply`, whose logic is a
 //! pure function ([`on_battery_from`]) fed by [`read_supplies`], so that it is tested on every
-//! OS. Anywhere else the answer is "unknown".
+//! OS. Anywhere else the answer is "unknown". The Linux reading is reused for two seconds
+//! ([`Memo`]): the callers ask several times a second.
 
 use std::path::Path;
 
@@ -86,6 +87,37 @@ pub fn read_supplies(dir: &Path) -> Vec<Supply> {
         .collect()
 }
 
+/// How long the reading of the supplies is reused (seconds): the callers ask several times a
+/// second, and the folder is a handful of small files.
+pub const SUPPLY_TTL_SECS: f64 = 2.0;
+
+/// The last answer, reused for `ttl` seconds. The clock is an argument, so that it is tested
+/// without waiting.
+#[derive(Debug)]
+pub struct Memo {
+    ttl: f64,
+    last: Option<(f64, Option<bool>)>,
+}
+
+impl Memo {
+    pub const fn new(ttl: f64) -> Self {
+        Self { ttl, last: None }
+    }
+
+    /// The answer read at `now` (seconds, any steady clock), or the one read less than `ttl`
+    /// before: `read` is called only when there is none. A clock that went back reads again.
+    pub fn get(&mut self, now: f64, read: impl FnOnce() -> Option<bool>) -> Option<bool> {
+        if let Some((at, answer)) = self.last
+            && (0.0..self.ttl).contains(&(now - at))
+        {
+            return answer;
+        }
+        let answer = read();
+        self.last = Some((now, answer));
+        answer
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -117,9 +149,18 @@ mod imp {
 #[cfg(target_os = "linux")]
 mod imp {
     use std::path::Path;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
 
+    /// Several callers ask several times a second: the folder is read once in a while.
     pub fn on_battery() -> Option<bool> {
-        super::on_battery_from(&super::read_supplies(Path::new("/sys/class/power_supply")))
+        static MEMO: Mutex<super::Memo> = Mutex::new(super::Memo::new(super::SUPPLY_TTL_SECS));
+        static START: OnceLock<Instant> = OnceLock::new();
+        let now = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+        let mut memo = MEMO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        memo.get(now, || {
+            super::on_battery_from(&super::read_supplies(Path::new("/sys/class/power_supply")))
+        })
     }
 }
 
@@ -276,33 +317,33 @@ mod tests {
     #[test]
     fn a_reading_is_reused_until_its_time_is_up() {
         let mut memo = Memo::new(2.0);
-        let mut reads = 0;
-        let mut read = |answer| {
-            reads += 1;
+        let reads = std::cell::Cell::new(0);
+        let read = |answer| {
+            reads.set(reads.get() + 1);
             answer
         };
         assert_eq!(memo.get(10.0, || read(Some(true))), Some(true));
         // Within the delay the machine is not asked again, even if it changed.
         assert_eq!(memo.get(11.9, || read(Some(false))), Some(true));
-        assert_eq!(reads, 1);
+        assert_eq!(reads.get(), 1);
         // Past it, it is.
         assert_eq!(memo.get(12.0, || read(Some(false))), Some(false));
-        assert_eq!(reads, 2);
+        assert_eq!(reads.get(), 2);
     }
 
     #[test]
     fn an_unknown_reading_is_reused_too_and_a_clock_that_goes_back_asks_again() {
         let mut memo = Memo::new(2.0);
-        let mut reads = 0;
-        let mut read = |answer| {
-            reads += 1;
+        let reads = std::cell::Cell::new(0);
+        let read = |answer| {
+            reads.set(reads.get() + 1);
             answer
         };
         assert_eq!(memo.get(5.0, || read(None)), None);
         assert_eq!(memo.get(6.0, || read(Some(true))), None);
-        assert_eq!(reads, 1);
+        assert_eq!(reads.get(), 1);
         // A clock that went back cannot say how old the reading is.
         assert_eq!(memo.get(1.0, || read(Some(true))), Some(true));
-        assert_eq!(reads, 2);
+        assert_eq!(reads.get(), 2);
     }
 }

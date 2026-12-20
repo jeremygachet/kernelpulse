@@ -4,27 +4,37 @@
 //! The user chooses when (as soon as the conditions hold, when the PC is idle, at a time) and
 //! whether it needs AC power. What is kept is the dossier the page showed, as it was: that exact
 //! text, and no other, is sent, so the click on "Schedule" is the consent for it, and so are the
-//! provider and the model the page showed: if they differ when the time comes, the interface asks
-//! before sending to another provider. The
-//! analysis lives in `scheduled_analyses.json` and is sent by the interface itself, only while
-//! it is open and what was chosen holds; the collector never sees it. An analysis that was left
-//! over from an earlier launch (its time came while the interface was closed) is never sent
-//! silently: the interface asks first. The file is cleaned when the analysis is sent, cancelled
-//! or discarded.
+//! provider, the model, the effort and the language the page showed: if they differ when the
+//! time comes, the interface asks before sending.
+//!
+//! The analysis lives in `scheduled_analyses.json` and is sent by the interface itself, only
+//! while it is open and what was chosen holds; the collector never sees it. That file is plain
+//! text anybody who can write to the data folder can edit, so what it holds is never trusted:
+//! only an analysis the user scheduled in this very run leaves by itself. Every entry read from
+//! the file, whatever its trigger, waits for a click, in a window that shows the text that would
+//! leave. The file is cleaned when the analysis is sent, cancelled or discarded.
+//!
+//! Two interfaces of the same user may run: every change of the list is read-change-write under
+//! a lock beside the file, and an analysis is taken out of the file before its request leaves,
+//! so that only one of them sends it and a cancel in one is not undone by the other.
 
+mod file;
+
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{self, RichText};
 use jiff::tz::TimeZone;
-use serde_json::{Value, json};
 
 use super::ai_view::{AiUi, provider_name};
 use super::{App, Tab, icons, jobs_view, local_time, theme};
 use crate::tr;
+use file::{MAX_DOSSIER_BYTES, State};
+pub use file::{file_beside, read_file, write_file};
 use kernelpulse_ai::factory;
-use kernelpulse_ai::subject::{AiSubject, AlertRef};
+use kernelpulse_ai::subject::AiSubject;
 use kernelpulse_core::config::{ProviderKind, Settings};
 use kernelpulse_core::diag::activity::IDLE_THRESHOLD_SECS;
 use kernelpulse_core::jobs::{Conditions, Trigger, WaitReason};
@@ -33,18 +43,9 @@ use kernelpulse_core::model::now_ts;
 use kernelpulse_core::platform::idle::idle_seconds;
 use kernelpulse_core::platform::power;
 
-/// Name of the file, in the data folder of the interface.
-const FILE_NAME: &str = "scheduled_analyses.json";
-/// How often the conditions are looked at while something is scheduled.
+/// How often the conditions are looked at while something is scheduled, and how long a failed
+/// read or lock waits before it is tried again (seconds).
 const TICK: Duration = Duration::from_secs(5);
-/// Where the file of an interface whose history is `db_path` lives: beside it, in the same data
-/// folder as the other files of the interface (and so wherever a test puts them).
-pub fn file_beside(db_path: &Path) -> PathBuf {
-    db_path.with_file_name(FILE_NAME)
-}
-
-/// Format of the file, for a later change of it.
-const FILE_VERSION: u64 = 1;
 
 /// What the conditions of a scheduled analysis are read from: the clock and the machine. The
 /// real one in production, a fake in tests (they never read the machine).
@@ -106,26 +107,63 @@ pub struct ScheduledAnalysis {
     pub provider: ProviderKind,
     /// The model the page showed, when the provider has one the program sets.
     pub model: Option<String>,
+    /// The effort the page showed, when the provider has one the program sets.
+    pub effort: Option<String>,
+    /// The language the answer was to be written in.
+    pub lang: Lang,
 }
 
-/// The provider and model a request about `subject` uses with `settings`.
-fn plan_of(settings: &Settings, subject: &AiSubject) -> (ProviderKind, Option<String>) {
-    let plan = factory::call_plan(settings, subject.kind());
-    (settings.ai_provider, plan.model)
+/// What a request uses besides the dossier: what the page says before the send button, and what
+/// is frozen with the dossier.
+#[derive(Debug, Clone, PartialEq)]
+struct Plan {
+    provider: ProviderKind,
+    model: Option<String>,
+    effort: Option<String>,
+    lang: Lang,
 }
 
-/// Whether sending `item` with `settings` would use another provider or model than the user saw.
-fn plan_changed(item: &ScheduledAnalysis, settings: &Settings) -> bool {
-    plan_of(settings, &item.subject) != (item.provider, item.model.clone())
-}
-
-/// The provider (and model) `settings` would use for `subject`, as one phrase.
-fn plan_text(settings: &Settings, subject: &AiSubject) -> String {
-    let (provider, model) = plan_of(settings, subject);
-    match model {
-        Some(model) => format!("{} ({model})", provider_name(provider)),
-        None => provider_name(provider).to_string(),
+impl ScheduledAnalysis {
+    fn plan(&self) -> Plan {
+        Plan {
+            provider: self.provider,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            lang: self.lang,
+        }
     }
+}
+
+/// The provider, model, effort and language a request about `subject` uses with `settings`.
+fn plan_of(settings: &Settings, subject: &AiSubject, lang: Lang) -> Plan {
+    let plan = factory::call_plan(settings, subject.kind());
+    Plan {
+        provider: settings.ai_provider,
+        model: plan.model,
+        effort: plan.effort.map(str::to_string),
+        lang,
+    }
+}
+
+/// Whether sending `item` with `settings` would use something else than the user saw.
+fn plan_changed(item: &ScheduledAnalysis, settings: &Settings, lang: Lang) -> bool {
+    plan_of(settings, &item.subject, lang) != item.plan()
+}
+
+/// What `plan` is, as one phrase.
+fn plan_text(plan: &Plan) -> String {
+    let mut text = provider_name(plan.provider).to_string();
+    if let Some(model) = &plan.model {
+        text = format!("{text} ({model})");
+    }
+    if let Some(effort) = &plan.effort {
+        text = tr!("jobs.later.plan_effort", plan = text, effort = effort);
+    }
+    let language = match plan.lang {
+        Lang::En => tr!("common.lang.en"),
+        Lang::Fr => tr!("common.lang.fr"),
+    };
+    tr!("jobs.later.plan_lang", plan = text, language = language)
 }
 
 /// Whether a scheduled analysis may leave now.
@@ -183,115 +221,6 @@ pub fn next_occurrence(now: f64, text: &str, zone: &TimeZone) -> Option<f64> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The file
-
-fn subject_to_json(subject: &AiSubject) -> Value {
-    match subject {
-        AiSubject::Process(pid) => json!({ "kind": "process", "pid": pid }),
-        AiSubject::Program(name) => json!({ "kind": "program", "name": name }),
-        AiSubject::Alert(a) => json!({
-            "kind": "alert", "ts": a.ts, "pid": a.pid, "name": a.name, "alert_kind": a.kind
-        }),
-        AiSubject::Machine { from, to } => json!({ "kind": "machine", "from": from, "to": to }),
-    }
-}
-
-fn subject_from_json(value: &Value) -> Option<AiSubject> {
-    let text = |key: &str| value.get(key)?.as_str().map(str::to_string);
-    let number = |key: &str| value.get(key)?.as_f64();
-    let pid = |key: &str| u32::try_from(value.get(key)?.as_u64()?).ok();
-    match value.get("kind")?.as_str()? {
-        "process" => Some(AiSubject::Process(pid("pid")?)),
-        "program" => Some(AiSubject::Program(text("name")?)),
-        "alert" => Some(AiSubject::Alert(AlertRef {
-            ts: number("ts")?,
-            pid: pid("pid")?,
-            name: text("name")?,
-            kind: text("alert_kind")?,
-        })),
-        "machine" => Some(AiSubject::Machine {
-            from: number("from")?,
-            to: number("to")?,
-        }),
-        _ => None,
-    }
-}
-
-fn item_to_json(item: &ScheduledAnalysis) -> Value {
-    json!({
-        "id": item.id,
-        "subject": subject_to_json(&item.subject),
-        "name": item.name,
-        "who": item.who,
-        "dossier": item.dossier,
-        "trigger": item.trigger,
-        "conditions": item.conditions,
-        "created": item.created,
-        "provider": item.provider,
-        "model": item.model,
-    })
-}
-
-fn item_from_json(value: &Value) -> Option<ScheduledAnalysis> {
-    Some(ScheduledAnalysis {
-        id: value.get("id")?.as_u64()?,
-        subject: subject_from_json(value.get("subject")?)?,
-        name: value.get("name")?.as_str()?.to_string(),
-        who: value.get("who")?.as_str()?.to_string(),
-        dossier: value.get("dossier")?.as_str()?.to_string(),
-        trigger: serde_json::from_value(value.get("trigger")?.clone()).ok()?,
-        conditions: serde_json::from_value(value.get("conditions")?.clone()).ok()?,
-        created: value.get("created")?.as_f64()?,
-        provider: serde_json::from_value(value.get("provider")?.clone()).ok()?,
-        model: value.get("model")?.as_str().map(str::to_string),
-    })
-}
-
-/// What the file at `path` holds. A file that is missing or cannot be read holds nothing, and an
-/// entry that makes no sense is left out without taking the others with it.
-pub fn read_file(path: &Path) -> Vec<ScheduledAnalysis> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(root) = serde_json::from_str::<Value>(&text) else {
-        log::warn!(
-            "{} cannot be read: no analysis is scheduled",
-            path.display()
-        );
-        return Vec::new();
-    };
-    root.get("analyses")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(item_from_json).collect())
-        .unwrap_or_default()
-}
-
-/// Writes `items` to `path`: a temporary file next to it, then a rename, so that the file is
-/// always the old one or the new one.
-pub fn write_file(path: &Path, items: &[ScheduledAnalysis]) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = path.with_file_name(tmp_name);
-    let root = json!({
-        "version": FILE_VERSION,
-        "analyses": items.iter().map(item_to_json).collect::<Vec<_>>(),
-    });
-    let write = || -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(serde_json::to_string_pretty(&root)?.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, path)
-    };
-    write().inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
 // The state
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,6 +259,33 @@ enum Event {
     Abandon,
 }
 
+/// What the file did that the user is told once.
+#[derive(Debug, Clone, PartialEq)]
+enum Notice {
+    /// The file (or part of it) made no sense: it is kept under this name.
+    PutAside(String),
+    /// The file cannot be read now and is left alone.
+    Unreadable,
+}
+
+/// What the clock and the machine said at the start of a frame: read once, and passed down.
+#[derive(Debug, Clone, Copy)]
+struct Reading {
+    now: f64,
+    idle: Option<f64>,
+    ac: Option<bool>,
+}
+
+impl Reading {
+    fn of(env: &dyn ScheduleEnv) -> Self {
+        Self {
+            now: env.now(),
+            idle: env.idle_secs(),
+            ac: env.on_ac(),
+        }
+    }
+}
+
 /// The analyses put off, and what is known about them.
 pub struct Schedule {
     /// Where they are kept; none keeps them in memory only (tests that do not look at the file).
@@ -338,18 +294,34 @@ pub struct Schedule {
     items: Vec<ScheduledAnalysis>,
     /// The file was read.
     loaded: bool,
-    /// Waiting for a click: left over from an earlier launch, or about to go to another
-    /// provider than the user saw.
+    /// Waiting for a click: read from the file (so it may have been written by anybody), or
+    /// about to go out with something else than the user saw.
     missed: Vec<u64>,
-    /// The ones of `missed` whose provider or model changed since they were scheduled.
+    /// The ones of `missed` whose provider, model, effort or language changed since they were
+    /// scheduled.
     changed: Vec<u64>,
+    /// The ones the user scheduled by a click in this run, as they were written: the only ones
+    /// that leave without another click.
+    mine: Vec<u64>,
     /// The provider can be asked (as of the last look).
     ready: bool,
+    /// What the last frame that looked at the list read from the clock and the machine.
+    reading: Option<Reading>,
     /// The one whose request is in flight.
     sending: Option<ScheduledAnalysis>,
     form: Form,
     /// Why the last analysis could not be saved.
     problem: Option<String>,
+    /// Why the list could not be changed (a cancel, a discard).
+    update_problem: Option<String>,
+    /// What the file did, until the user has read it.
+    notice: Option<Notice>,
+    /// The user was told the file cannot be read (once, not at every try).
+    told_unreadable: bool,
+    /// The file is not read again before this time (Unix seconds).
+    load_retry_at: Option<f64>,
+    /// Nothing is taken out of the file by itself before this time (Unix seconds).
+    claim_retry_at: Option<f64>,
 }
 
 impl Default for Schedule {
@@ -369,10 +341,17 @@ impl Schedule {
             loaded: false,
             missed: Vec::new(),
             changed: Vec::new(),
+            mine: Vec::new(),
             ready: false,
+            reading: None,
             sending: None,
             form: Form::default(),
             problem: None,
+            update_problem: None,
+            notice: None,
+            told_unreadable: false,
+            load_retry_at: None,
+            claim_retry_at: None,
         }
     }
 
@@ -382,67 +361,160 @@ impl Schedule {
         Self::new(None, Arc::new(SystemEnv))
     }
 
-    /// Reads the file, once. What it holds was scheduled in an earlier launch: what is already
-    /// due, or was to leave "now", is not sent without asking.
+    /// Reads the file, once it can be. What it holds was written by an earlier launch, or by
+    /// anybody: it all waits for a click. A file that is being used by the other interface, or
+    /// cannot be read now, is tried again a few seconds later, and never written over meanwhile.
     fn load(&mut self) {
         if self.loaded {
             return;
         }
-        self.loaded = true;
-        let Some(path) = &self.path else { return };
-        self.items = read_file(path);
-        let now = self.env.now();
-        self.missed = self
-            .items
-            .iter()
-            .filter(|i| match i.trigger {
-                // The machine being idle at launch is no consent: it asks like the others.
-                Trigger::Now | Trigger::WhenIdle => true,
-                Trigger::At(at) => at <= now,
-            })
-            .map(|i| i.id)
-            .collect();
-    }
-
-    /// Writes the file, or removes it when nothing is scheduled any more.
-    fn save(&mut self) -> std::io::Result<()> {
-        let Some(path) = &self.path else {
-            return Ok(());
+        let Some(path) = self.path.clone() else {
+            self.loaded = true;
+            return;
         };
-        if self.items.is_empty() {
-            return match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
+        let now = self.env.now();
+        if self.load_retry_at.is_some_and(|at| now < at) {
+            return;
         }
-        write_file(path, &self.items)
+        let lock = match file::lock(&path) {
+            Ok(lock) => Some(lock),
+            // The other interface is changing the list: the next frame.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
+            Err(e) => {
+                log::warn!("the lock of the scheduled analyses cannot be taken: {e}");
+                None
+            }
+        };
+        let opened = if lock.is_some() {
+            file::remove_stale_temporaries(&path);
+            file::open(&path)
+        } else {
+            file::Opened {
+                items: read_file(&path),
+                state: State::Readable,
+            }
+        };
+        drop(lock);
+        match opened.state {
+            State::Unreadable(e) => {
+                log::warn!("the scheduled analyses cannot be read: {e}");
+                self.load_retry_at = Some(now + TICK.as_secs_f64());
+                if !self.told_unreadable {
+                    self.told_unreadable = true;
+                    self.notice = Some(Notice::Unreadable);
+                }
+                return;
+            }
+            State::PutAside(name) => self.notice = Some(Notice::PutAside(name)),
+            State::Readable => {}
+        }
+        self.told_unreadable = false;
+        self.loaded = true;
+        self.adopt(opened.items);
     }
 
-    fn save_logged(&mut self) {
-        if let Err(e) = self.save() {
-            log::warn!("scheduled analyses cannot be saved: {e}");
+    /// Takes `items` (what the file holds now) as the list. What was not scheduled by a click of
+    /// this run, or no longer is what that click wrote, waits for a click.
+    fn adopt(&mut self, items: Vec<ScheduledAnalysis>) {
+        let old = std::mem::replace(&mut self.items, items);
+        let items = &self.items;
+        let there = |id: &u64| items.iter().any(|i| i.id == *id);
+        self.mine
+            .retain(|id| items.iter().any(|i| i.id == *id && old.contains(i)));
+        self.missed.retain(there);
+        self.changed.retain(there);
+        for item in items {
+            if !self.mine.contains(&item.id) && !self.missed.contains(&item.id) {
+                self.missed.push(item.id);
+            }
         }
     }
 
-    fn remove(&mut self, id: u64) -> Option<ScheduledAnalysis> {
-        let at = self.items.iter().position(|i| i.id == id)?;
-        self.missed.retain(|m| *m != id);
-        self.changed.retain(|m| *m != id);
-        let item = self.items.remove(at);
-        self.save_logged();
-        Some(item)
+    /// Changes the list the way `change` says, on what the file holds right now: the lock is
+    /// taken, the file is read again, changed and written, so that nothing another interface did
+    /// is undone. Nothing is written over a file that cannot be read, and the lock is never
+    /// waited for.
+    fn with_file<R>(
+        &mut self,
+        change: impl FnOnce(&mut Vec<ScheduledAnalysis>) -> R,
+    ) -> io::Result<R> {
+        let Some(path) = self.path.clone() else {
+            let mut items = self.items.clone();
+            let result = change(&mut items);
+            self.adopt(items);
+            return Ok(result);
+        };
+        let _lock = file::lock(&path)?;
+        let file::Opened { mut items, state } = file::open(&path);
+        match state {
+            State::Unreadable(e) => return Err(e),
+            State::PutAside(name) => self.notice = Some(Notice::PutAside(name)),
+            State::Readable => {}
+        }
+        let before = items.clone();
+        let result = change(&mut items);
+        if items != before {
+            file::write_or_remove(&path, &items)?;
+        }
+        self.loaded = true;
+        self.adopt(items);
+        Ok(result)
     }
 
-    fn next_id(&self) -> u64 {
-        self.items.iter().map(|i| i.id).max().map_or(1, |m| m + 1)
+    /// Takes the analysis `id` out of the file, for it to be sent: it is gone from the file
+    /// before its request leaves, and only if it is still there as this interface has it (the
+    /// other one may have sent or cancelled it). None when it is not to be sent, and the file is
+    /// tried again later when it could not be used.
+    fn claim(&mut self, id: u64) -> Option<ScheduledAnalysis> {
+        let expected = self.items.iter().find(|i| i.id == id)?.clone();
+        let taken = self.with_file(|items| {
+            let at = items.iter().position(|i| *i == expected)?;
+            Some(items.remove(at))
+        });
+        match taken {
+            Ok(item) => {
+                self.update_problem = None;
+                item
+            }
+            Err(e) => {
+                log::warn!("a scheduled analysis cannot be taken out of the file: {e}");
+                self.claim_retry_at = Some(self.env.now() + TICK.as_secs_f64());
+                None
+            }
+        }
     }
 
-    /// The first analysis whose conditions hold and that nobody has to confirm.
-    fn next_due(&self) -> Option<&ScheduledAnalysis> {
-        let (now, idle, ac) = (self.env.now(), self.env.idle_secs(), self.env.on_ac());
-        self.items
-            .iter()
-            .find(|i| !self.missed.contains(&i.id) && gate(i, now, idle, ac) == Gate::Go)
+    /// Cancels (or discards) the analysis `id`.
+    fn remove(&mut self, id: u64) {
+        let Some(expected) = self.items.iter().find(|i| i.id == id).cloned() else {
+            return;
+        };
+        self.update_problem = match self.with_file(|items| items.retain(|i| *i != expected)) {
+            Ok(()) => None,
+            Err(e) => Some(e.to_string()),
+        };
+    }
+
+    /// The first analysis that is the user's own of this run, whose conditions hold.
+    fn next_due(&self, now: Reading) -> Option<&ScheduledAnalysis> {
+        if self.claim_retry_at.is_some_and(|at| now.now < at) {
+            return None;
+        }
+        self.items.iter().find(|i| {
+            self.mine.contains(&i.id)
+                && !self.missed.contains(&i.id)
+                && gate(i, now.now, now.idle, now.ac) == Gate::Go
+        })
+    }
+
+    /// The first analysis waiting for a click whose time has come.
+    fn next_to_ask(&self, now: f64) -> Option<u64> {
+        self.missed.iter().copied().find(|id| {
+            self.items
+                .iter()
+                .find(|i| i.id == *id)
+                .is_some_and(|i| !matches!(i.trigger, Trigger::At(at) if now < at))
+        })
     }
 }
 
@@ -463,45 +535,60 @@ impl AiUi {
         &self.schedule.items
     }
 
-    /// The analyses left over from an earlier launch, which wait for the user to confirm.
+    /// The analyses that wait for the user to confirm: what the file held, and what would go out
+    /// with another provider, model, effort or language than the user saw.
     pub fn missed_scheduled(&self) -> Vec<u64> {
         self.schedule.missed.clone()
     }
 
-    /// Schedules the dossier the page shows, as it is. False when there is none to schedule (not
-    /// ready yet, or something was sent already: the dossier is then part of a conversation), or
-    /// when it could not be saved.
+    /// Schedules the dossier the page shows, as it is, with the provider, model, effort and
+    /// language the page shows (`lang`). False when there is none to schedule (not ready yet, or
+    /// something was sent already: the dossier is then part of a conversation), or when it could
+    /// not be saved.
     pub fn schedule_current(
         &mut self,
         trigger: Trigger,
         conditions: Conditions,
         settings: &Settings,
+        lang: Lang,
     ) -> bool {
         self.schedule.load();
         let Some((subject, name, who, dossier)) = self.frozen_dossier() else {
             return false;
         };
-        let (provider, model) = plan_of(settings, &subject);
-        let item = ScheduledAnalysis {
-            id: self.schedule.next_id(),
-            subject,
-            name,
-            who,
-            dossier,
-            trigger,
-            conditions,
-            created: self.schedule.env.now(),
-            provider,
-            model,
-        };
-        self.schedule.items.push(item);
-        match self.schedule.save() {
-            Ok(()) => {
+        if dossier.len() > MAX_DOSSIER_BYTES {
+            self.schedule.problem = Some(tr!("jobs.later.too_big").to_string());
+            return false;
+        }
+        let plan = plan_of(settings, &subject, lang);
+        let created = self.schedule.env.now();
+        let saved = self.schedule.with_file(move |items| {
+            let id = items.iter().map(|i| i.id).max().map_or(1, |m| m + 1);
+            items.push(ScheduledAnalysis {
+                id,
+                subject,
+                name,
+                who,
+                dossier,
+                trigger,
+                conditions,
+                created,
+                provider: plan.provider,
+                model: plan.model,
+                effort: plan.effort,
+                lang: plan.lang,
+            });
+            id
+        });
+        match saved {
+            Ok(id) => {
+                // The click is the consent for this one, as written.
+                self.schedule.mine.push(id);
+                self.schedule.missed.retain(|m| *m != id);
                 self.schedule.problem = None;
                 true
             }
             Err(e) => {
-                self.schedule.items.pop();
                 self.schedule.problem = Some(e.to_string());
                 false
             }
@@ -535,14 +622,20 @@ impl AiUi {
     }
 }
 
-/// Looks at what is scheduled, once per frame: sends what is due, and asks about what was left
-/// over from an earlier launch. Does nothing at all when nothing is scheduled.
+/// Looks at what is scheduled, once per frame: sends what the user scheduled in this run when it
+/// is due, and asks about the rest. Does nothing at all when nothing is scheduled.
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let on_ai_tab = app.tab == Tab::Ai;
     let lang = app.current_lang();
+    app.ai.schedule.load();
+    if !app.ai.schedule.loaded {
+        // Retried later, even if nobody touches the window.
+        ctx.request_repaint_after(TICK);
+    }
+    notice_window(app, ctx);
     let ai = &mut app.ai;
-    ai.schedule.load();
     if ai.schedule.items.is_empty() && ai.schedule.sending.is_none() {
+        ai.schedule.reading = None;
         return;
     }
     let settings: Settings = app
@@ -565,20 +658,19 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         .unwrap_or(false);
     ai.schedule.ready = ready;
 
-    // What waits for a click, or is due, is not sent to another provider than the user saw.
+    // The clock and the machine, once for everything below.
+    let reading = Reading::of(&*ai.schedule.env);
+    ai.schedule.reading = Some(reading);
+
+    // What waits for a click, or is due, is not sent with something else than the user saw.
     let schedule = &mut ai.schedule;
     let to_ask: Vec<u64> = schedule
         .items
         .iter()
         .filter(|i| {
             let due = schedule.missed.contains(&i.id)
-                || gate(
-                    i,
-                    schedule.env.now(),
-                    schedule.env.idle_secs(),
-                    schedule.env.on_ac(),
-                ) == Gate::Go;
-            due && plan_changed(i, &settings)
+                || gate(i, reading.now, reading.idle, reading.ac) == Gate::Go;
+            due && plan_changed(i, &settings, lang)
         })
         .map(|i| i.id)
         .collect();
@@ -590,21 +682,21 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
             schedule.missed.push(id);
         }
     }
-    if let Some(due) = ai.schedule.next_due().cloned()
+    if let Some(due) = ai.schedule.next_due(reading).cloned()
         && ready
         && ai.page_can_take(&due, on_ai_tab)
     {
         send(app, ctx, due.id, lang);
         return;
     }
-    if let Some(id) = app.ai.schedule.missed.first().copied() {
+    if let Some(id) = app.ai.schedule.next_to_ask(reading.now) {
         missed_window(app, ctx, id, ready, on_ai_tab, lang, &settings);
     }
 }
 
 /// Takes the analysis `id` out of the file and sends it, with the dossier it kept.
 fn send(app: &mut App, ctx: &egui::Context, id: u64, lang: Lang) {
-    let Some(item) = app.ai.schedule.remove(id) else {
+    let Some(item) = app.ai.schedule.claim(id) else {
         return;
     };
     let settings: Settings = app
@@ -616,7 +708,69 @@ fn send(app: &mut App, ctx: &egui::Context, id: u64, lang: Lang) {
     app.ai.schedule.sending = Some(item);
 }
 
-/// "Send it now?" for an analysis whose time came while the interface was closed.
+/// Says once that the file was put aside or cannot be read.
+fn notice_window(app: &mut App, ctx: &egui::Context) {
+    let Some(notice) = app.ai.schedule.notice.clone() else {
+        return;
+    };
+    let text = match &notice {
+        Notice::PutAside(name) => tr!("jobs.later.file_aside", file = name),
+        Notice::Unreadable => tr!("jobs.later.file_unreadable").to_string(),
+    };
+    let mut close = false;
+    egui::Window::new(tr!("jobs.later.notice_title"))
+        .id(egui::Id::unique("scheduled_analysis_notice"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.add(egui::Label::new(text).wrap());
+            close = ui.button(tr!("jobs.later.close")).clicked();
+        });
+    if close {
+        app.ai.schedule.notice = None;
+    }
+}
+
+/// The longest row of the dossier window, in characters: a line that long is shown on several
+/// rows, so that no row is costly to lay out whatever the file held.
+const ROW_CHARS: usize = 400;
+
+/// The rows of `text`: its lines, the long ones cut every [`ROW_CHARS`] characters. Nothing is
+/// left out and nothing is added but the cuts.
+fn rows_of(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().flat_map(|line| {
+        let mut rest = Some(line);
+        std::iter::from_fn(move || {
+            let current = rest?;
+            let cut = current
+                .char_indices()
+                .nth(ROW_CHARS)
+                .map_or(current.len(), |(at, _)| at);
+            let (row, tail) = current.split_at(cut);
+            rest = (!tail.is_empty()).then_some(tail);
+            Some(row)
+        })
+    })
+}
+
+/// The text of a dossier, as rows: only the rows in view are laid out, so that a long dossier
+/// costs no more than a short one.
+fn dossier_rows(ui: &mut egui::Ui, dossier: &str) {
+    let row = ui.text_style_height(&egui::TextStyle::Monospace);
+    let count = rows_of(dossier).count();
+    egui::ScrollArea::both()
+        .max_height(240.0)
+        .auto_shrink([false, true])
+        .show_rows(ui, row, count, |ui, rows| {
+            for line in rows_of(dossier).skip(rows.start).take(rows.len()) {
+                ui.add(egui::Label::new(RichText::new(line).monospace()).extend());
+            }
+        });
+}
+
+/// "Send it now?" for an analysis that waits for a click: the text that would leave and where it
+/// would go, then Send or Cancel.
 fn missed_window(
     app: &mut App,
     ctx: &egui::Context,
@@ -638,6 +792,7 @@ fn missed_window(
         _ => local_time::format_in(item.created, &zone, "%Y-%m-%d %H:%M"),
     };
     let can_take = app.ai.page_can_take(&item, on_ai_tab);
+    let plan = plan_text(&plan_of(settings, &item.subject, lang));
     let (mut send_now, mut discard) = (false, false);
     let title = if changed {
         tr!("jobs.later.changed_title")
@@ -645,20 +800,29 @@ fn missed_window(
         tr!("jobs.later.missed_title")
     };
     egui::Window::new(title)
-        .id(egui::Id::unique("scheduled_analysis_missed"))
+        .id(egui::Id::unique(("scheduled_analysis_missed", id)))
         .collapsible(false)
         .resizable(false)
+        .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             let body = if changed {
-                tr!(
-                    "jobs.later.changed_body",
-                    provider = plan_text(settings, &item.subject)
-                )
+                tr!("jobs.later.changed_body", provider = &plan)
             } else {
                 tr!("jobs.later.missed_body", who = &item.who, when = &when)
             };
             ui.add(egui::Label::new(body).wrap());
+            if !changed {
+                ui.add(egui::Label::new(tr!("jobs.later.sent_to", plan = &plan)).wrap());
+            }
+            ui.add(
+                egui::Label::new(RichText::new(tr!(
+                    "jobs.later.dossier_size",
+                    chars = item.dossier.chars().count()
+                )))
+                .wrap(),
+            );
+            dossier_rows(ui, &item.dossier);
             ui.horizontal(|ui| {
                 let button = egui::Button::new(if changed {
                     tr!("jobs.later.changed_send")
@@ -684,8 +848,7 @@ fn missed_window(
             });
         });
     if send_now {
-        app.ai.schedule.missed.retain(|m| *m != id);
-        app.ai.schedule.changed.retain(|m| *m != id);
+        // Taken out of the file first; it leaves the waiting list with it.
         send(app, ctx, id, lang);
     } else if discard {
         app.ai.schedule.remove(id);
@@ -725,15 +888,16 @@ pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi, settings: &Settings) {
     let mut event = None;
 
     let label = format!("{} {}", icons::TIMER, tr!("jobs.later.button"));
+    // A greyed button shows its tooltip only through `on_disabled_hover_text`.
     let button = ui
         .add_enabled(can_schedule, egui::Button::new(label))
-        .on_hover_text(tr!("jobs.later.button_hint"));
+        .on_hover_text(tr!("jobs.later.button_hint"))
+        .on_disabled_hover_text(tr!("jobs.later.button_disabled"));
     if button.clicked() {
         ai.schedule.form.open = !ai.schedule.form.open;
     }
     if ai.schedule.form.open && can_schedule {
         let t = theme::current(ui.ctx());
-        let power_known = env.on_ac().is_some();
         let schedule = &mut ai.schedule;
         ui.group(|ui| {
             ui.add(egui::Label::new(RichText::new(tr!("jobs.later.note")).weak()).wrap());
@@ -753,7 +917,7 @@ pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi, settings: &Settings) {
                 });
             }
             ui.checkbox(&mut form.only_on_ac, tr!("jobs.later.ac_only"));
-            if form.only_on_ac && !power_known {
+            if form.only_on_ac && env.on_ac().is_none() {
                 ui.add(
                     egui::Label::new(RichText::new(tr!("jobs.later.power_unknown")).weak()).wrap(),
                 );
@@ -807,13 +971,11 @@ pub(super) fn show(ui: &mut egui::Ui, ai: &mut AiUi, settings: &Settings) {
 
     match event {
         Some(Event::Schedule(trigger, conditions)) => {
-            if ai.schedule_current(trigger, conditions, settings) {
+            if ai.schedule_current(trigger, conditions, settings, crate::i18n::lang()) {
                 ai.schedule.form.open = false;
             }
         }
-        Some(Event::Cancel(id)) => {
-            ai.schedule.remove(id);
-        }
+        Some(Event::Cancel(id)) => ai.schedule.remove(id),
         Some(Event::Abandon) => {
             // The provider is told to stop, and its answer is dropped.
             ai.reset_for_target();
@@ -831,11 +993,13 @@ fn list(ui: &mut egui::Ui, ai: &AiUi, zone: &TimeZone, event: &mut Option<Event>
     }
     ui.add_space(4.0);
     ui.label(theme::semibold(tr!("jobs.later.list_title")));
-    let (now, idle, ac) = (
-        schedule.env.now(),
-        schedule.env.idle_secs(),
-        schedule.env.on_ac(),
-    );
+    // What the frame's tick read; a frame that has none yet reads once for the whole list.
+    let Reading { now, idle, ac } = schedule
+        .reading
+        .unwrap_or_else(|| Reading::of(&*schedule.env));
+    if let Some(problem) = &schedule.update_problem {
+        ui.label(RichText::new(tr!("jobs.later.update_failed", detail = problem)).weak());
+    }
     if let Some(item) = &schedule.sending {
         ui.horizontal_wrapped(|ui| {
             ui.label(format!(
@@ -891,5 +1055,16 @@ mod tests {
         // A request in flight, or a conversation: never.
         assert!(!page_is_free(true, false, false, true));
         assert!(!page_is_free(false, true, false, true));
+    }
+
+    #[test]
+    fn long_lines_are_cut_into_rows_and_nothing_is_lost() {
+        assert_eq!(rows_of("a\n\nb").collect::<Vec<_>>(), ["a", "", "b"]);
+        let long = "é".repeat(ROW_CHARS * 2 + 5);
+        let rows: Vec<&str> = rows_of(&long).collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| r.chars().count() <= ROW_CHARS));
+        assert_eq!(rows.concat(), long);
+        assert_eq!(rows_of("").count(), 0);
     }
 }

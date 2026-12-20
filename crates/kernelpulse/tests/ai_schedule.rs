@@ -183,7 +183,7 @@ impl World {
             self.h
                 .state_mut()
                 .ai
-                .schedule_current(trigger, conditions, &settings)
+                .schedule_current(trigger, conditions, &settings, Lang::En)
         );
         dossier
     }
@@ -224,6 +224,8 @@ fn item(id: u64, trigger: Trigger) -> ScheduledAnalysis {
         created: T0 - 7200.0,
         provider: Kind::ClaudeApi,
         model: Some(DEFAULT_CLAUDE_MODEL.into()),
+        effort: Some("medium".into()),
+        lang: Lang::En,
     }
 }
 
@@ -407,11 +409,12 @@ fn nothing_can_be_scheduled_without_a_dossier_or_after_the_send() {
     // The page forgot its dossier: the next frame prepares another one.
     w.h.state_mut().ai.reset_for_target();
     let settings = w.h.state().settings.read().unwrap().clone();
-    assert!(
-        !w.h.state_mut()
-            .ai
-            .schedule_current(Trigger::Now, Conditions::default(), &settings)
-    );
+    assert!(!w.h.state_mut().ai.schedule_current(
+        Trigger::Now,
+        Conditions::default(),
+        &settings,
+        Lang::En
+    ));
 }
 
 #[test]
@@ -731,6 +734,9 @@ fn the_provider_and_model_shown_are_frozen_with_the_dossier() {
     let stored = w.stored();
     assert_eq!(stored[0].provider, Kind::ClaudeApi);
     assert_eq!(stored[0].model.as_deref(), Some(DEFAULT_CLAUDE_MODEL));
+    // The effort and the language too.
+    assert_eq!(stored[0].effort.as_deref(), Some("medium"));
+    assert_eq!(stored[0].lang, Lang::En);
 }
 
 #[test]
@@ -742,7 +748,7 @@ fn a_provider_switch_between_scheduling_and_sending_asks_first() {
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent to the other");
     assert_eq!(w.stored().len(), 1);
     assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
-    assert!(w.shown("The provider changed since you scheduled this: send it to"));
+    assert!(w.shown("changed since you scheduled this"));
     // Cancel keeps nothing.
     exact_button(&w.h, "Cancel").expect("Cancel").click();
     w.steps(5);
@@ -775,7 +781,7 @@ fn a_model_change_on_the_same_provider_asks_too() {
         .insert(Kind::ClaudeApi, "another-model".into());
     w.steps(40);
     assert_eq!(w.log.sent.load(Ordering::SeqCst), 0);
-    assert!(w.shown("The provider changed since you scheduled this"));
+    assert!(w.shown("changed since you scheduled this"));
 }
 
 #[test]
@@ -927,7 +933,12 @@ fn a_dossier_over_the_cap_is_left_out_and_the_file_is_kept_as_it_was() {
     let mut w = world_with(&[item(1, Trigger::At(T0 + 5_000.0)), huge]);
     w.steps(10);
     assert_eq!(
-        w.h.state().ai.scheduled().iter().map(|i| i.id).collect::<Vec<_>>(),
+        w.h.state()
+            .ai
+            .scheduled()
+            .iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>(),
         [1]
     );
     // The file as it was is kept, and the list is rewritten without the entry it refused.
@@ -945,9 +956,12 @@ fn an_unreadable_file_is_left_alone_and_nothing_is_written_over_it() {
     w.ready();
     let settings = w.h.state().settings.read().unwrap().clone();
     assert!(
-        !w.h.state_mut()
-            .ai
-            .schedule_current(Trigger::WhenIdle, Conditions::default(), &settings),
+        !w.h.state_mut().ai.schedule_current(
+            Trigger::WhenIdle,
+            Conditions::default(),
+            &settings,
+            Lang::En
+        ),
         "scheduled over a file that could not be read"
     );
     assert!(w.file.is_dir());
@@ -981,10 +995,10 @@ fn a_cancel_in_one_interface_is_not_undone_by_the_other() {
     // The other interface cancels it.
     std::fs::remove_file(&a.file).unwrap();
     // This one schedules something else: the cancelled entry does not come back.
-    a.schedule(Trigger::At(T0 + 99_999.0), Conditions::default());
+    let dossier = a.schedule(Trigger::At(T0 + 99_999.0), Conditions::default());
     let stored = a.stored();
-    assert_eq!(stored.len(), 1);
-    assert_ne!(stored[0].id, 1, "the cancelled entry came back");
+    assert_eq!(stored.len(), 1, "the cancelled entry came back");
+    assert_eq!(stored[0].dossier, dossier);
 }
 
 #[test]
@@ -1033,7 +1047,11 @@ fn an_effort_change_between_scheduling_and_sending_asks_first() {
     w.schedule(Trigger::Now, Conditions::default());
     w.h.state().settings.write().unwrap().ai_effort = "low".into();
     w.steps(40);
-    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent with another effort");
+    assert_eq!(
+        w.log.sent.load(Ordering::SeqCst),
+        0,
+        "sent with another effort"
+    );
     assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
     assert!(w.shown("changed since you scheduled this"));
     assert!(w.shown("effort low"));
@@ -1045,7 +1063,11 @@ fn a_language_change_between_scheduling_and_sending_asks_first() {
     w.schedule(Trigger::Now, Conditions::default());
     w.h.state().settings.write().unwrap().language = Some(Lang::Fr);
     w.steps(40);
-    assert_eq!(w.log.sent.load(Ordering::SeqCst), 0, "sent in another language");
+    assert_eq!(
+        w.log.sent.load(Ordering::SeqCst),
+        0,
+        "sent in another language"
+    );
     assert_eq!(w.h.state().ai.missed_scheduled().len(), 1);
 }
 
@@ -1067,7 +1089,10 @@ fn the_machine_is_read_once_per_frame_whatever_the_number_of_analyses() {
     w.h.step();
     let idle = w.env.idle_reads.load(Ordering::SeqCst) - idle;
     let ac = w.env.ac_reads.load(Ordering::SeqCst) - ac;
-    assert!(idle <= 1, "the idle time was read {idle} times in one frame");
+    assert!(
+        idle <= 1,
+        "the idle time was read {idle} times in one frame"
+    );
     assert!(ac <= 1, "the power was read {ac} times in one frame");
 }
 
@@ -1077,10 +1102,19 @@ fn the_machine_is_read_once_per_frame_whatever_the_number_of_analyses() {
 #[test]
 fn the_disabled_send_later_button_explains_itself_on_hover() {
     let mut w = world();
-    // Before the dossier is ready, the button cannot be used.
-    w.h.step();
-    let b = button(&w.h, "Send later").expect("the button");
-    b.hover();
+    w.ready();
+    // Once something was sent, the dossier is part of a conversation: nothing to keep.
+    w.h.state_mut().ai.set_result(
+        "firefox".into(),
+        Ok(AiReport {
+            text: "Answered.".into(),
+            model: "m".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+        }),
+    );
+    w.steps(3);
+    button(&w.h, "Send later").expect("the button").hover();
     w.steps(5);
     assert!(
         w.shown("no dossier to keep"),
