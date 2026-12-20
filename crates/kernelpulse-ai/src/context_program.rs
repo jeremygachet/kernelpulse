@@ -51,6 +51,8 @@ const MAX_CHARS: usize = 12_000;
 const LISTED_INSTANCES: usize = 5;
 /// Past anomalies listed.
 const LISTED_ANOMALIES: usize = 10;
+/// Parent programs listed, the one that started most instances first.
+const LISTED_PARENTS: usize = 5;
 
 /// How much of the dossier is written out; the levels are tried from the fullest down.
 #[derive(Clone, Copy)]
@@ -162,13 +164,17 @@ fn render(i: &ProgramInput, detail: Detail) -> String {
     if i.parents.is_empty() {
         let _ = writeln!(o, "- Started by: no other program\n");
     } else {
-        for (name, n) in &i.parents {
+        for (name, n) in i.parents.iter().take(LISTED_PARENTS) {
             let _ = writeln!(
                 o,
                 "- Started by: {} ({n} instance{})",
                 private_block("parent_name", name, words),
                 if *n == 1 { "" } else { "s" }
             );
+        }
+        let more = i.parents.len().saturating_sub(LISTED_PARENTS);
+        if more > 0 {
+            let _ = writeln!(o, "- and {more} more");
         }
         let _ = writeln!(o);
     }
