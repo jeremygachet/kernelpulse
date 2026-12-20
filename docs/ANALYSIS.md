@@ -73,6 +73,13 @@ Heuristic rules, each with a level (Info / Warning / Critical) and an explanatio
 - API keys live in the operating system keyring (the `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` variables are only a
   fallback); extensible `AiProvider` architecture.
 
+### Local analysis and background tasks (lot 3)
+Two complementary families, kept apart:
+- **Local calculation** (statistics on the history of the machine, no new dependency, nothing leaves the PC): the **usual range** of each program (median and 95th percentile of the minute and hour roll-ups, reliable from 240 minutes of history), the **slow memory drift** (least-squares trend, from 3 days), the **triage** that lowers a memory-leak or sustained-CPU alert from Warning to Information when the program is within its usual range (never Critical, Impersonation, NewApplication or another kind; settings file `insights.triage`, whole feature `insights.enabled`) and the **incidents** (alerts of the same program or parent less than 10 minutes apart, "By incident" in Problems).
+- **AI** (explains, advises; only on a click, on a dossier the user has read): the subjects Process, Program, Alert and Machine; "Explain this alert" (also when the process is gone), "Take stock" of a period, a complete per-program dossier with its usual range and trend; the dossier carries sorted results, not raw lists. Effort per type (sheet medium, alert low, report high, capped by the user's setting) and optional model per type, shown before sending.
+- **Background tasks** (`core/jobs`): a heavy job is made of short steps (50 ms at most in the collector) with a checkpoint, and can be suspended, resumed, cancelled, postponed (now, when idle, at a time; AC power only, idle only). The hourly refresh of the usual ranges is one of them. A deferred AI analysis keeps its frozen dossier, provider and model, and is sent only while the interface is open, after a "Send it now?" if it was missed.
+- Storage: schema v4 (`process_events.parent`), protocol 4. Measured on a synthetic database of the size of 5 days of history: complete build of the ranges ~50 ms (115 000 rows, 288 programs, 25 ms steps), refresh ~86 ms once an hour, machine dossier of 5 000 alerts ~13 ms.
+
 ## 3. Later ideas (roadmap)
 - Per-process network **throughput** and remote addresses, open files / handles, loaded modules (Process Explorer). The *count* of connections per program is done.
 - Signature verification + SHA-256 fingerprint and reputation (VirusTotal).

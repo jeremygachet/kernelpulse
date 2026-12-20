@@ -444,6 +444,27 @@ l'utilisateur de ses propres erreurs ; elles ne font pas de KernelPulse un antiv
 
 ---
 
+## P. Analyse locale, analyses IA approfondies et tâches de fond (lot 3)
+
+Principe : **le calcul local d'abord, puis l'IA**. Ce qui se mesure est calculé sur l'ordinateur, à partir de son propre historique (quantiles, médiane, pente par moindres carrés, regroupement par proximité : de simples statistiques, aucune dépendance nouvelle, aucun fichier de modèle) et **ne sort jamais du PC**. L'IA explique et conseille seulement, et ne reçoit que des résultats triés (écarts, incidents), jamais des listes brutes. Le tout se coupe par `Settings.insights.enabled`.
+
+| # | Fonctionnalité | État |
+|---|---|---|
+| P1 | **Plage habituelle par programme** (`core/insights`) : médiane et 95e centile du CPU et de la mémoire, mémoire maximale, nombre habituel d'instances, d'après les agrégats minute et heure. **Fiable seulement à partir de 240 minutes d'historique** : en dessous, le programme a « pas assez d'historique », jamais « normal ». Affichée dans les dossiers programme et comparée aux valeurs actuelles (dans l'habituel, au-dessus, très au-dessus) | ✅ |
+| P2 | **Dérive lente de la mémoire** : tendance par moindres carrés de la mémoire d'un programme par jour, **demande 3 jours** d'historique (14 au plus) | ✅ |
+| P3 | **Tri des alertes** : une alerte `MemoryLeak` ou `SustainedCpu` de niveau Avertissement dont le programme est dans sa plage habituelle (mémoire ou CPU au plus à son 95e centile) est **abaissée en Information**, avec la raison écrite à l'écran (« dans la plage habituelle du programme »), toujours visible par « Afficher les infos ». **Jamais abaissées** : Critique, Usurpation, NewApplication, boucle de redémarrage et tous les autres types. Coupé par `insights.triage` ; toute la fonction par `insights.enabled` (tous deux dans le fichier de réglages, pas encore de commutateur dans l'onglet Réglages). Une alerte n'est jamais cachée en silence | ✅ |
+| P4 | **Incidents** : les alertes du même programme ou du même parent espacées de moins de 10 minutes sont regroupées ; bascule « Par incident » dans Problèmes. Le regroupement lit les **5 000 alertes les plus récentes** de la période | ✅ |
+| P5 | **Sujets de l'IA** (`kernelpulse-ai/src/subject.rs`) : Process, Program, Alert, Machine. **Expliquer cette alerte** sur chaque alerte (marche quand le processus a disparu : dossier construit d'après l'historique, lignes de commande masquées) ; **Faire le point** sur une période dans Problèmes ; **dossier complet par programme** (toutes les instances, éditeur, plage habituelle, tendance) ; dates en heure locale avec leur décalage | ✅ |
+| P6 | **Effort et modèle par type d'analyse** : effort par défaut fiche = medium, alerte = low, point = high, **plafonné par le réglage de l'utilisateur** ; modèle facultatif par type (Réglages → Analyse IA, avancé ; vide = modèle du fournisseur ; masqué pour Claude Code). Les deux sont montrés avant l'envoi | ✅ |
+| P7 | **Tâches de fond** (`core/jobs`) : états Planifiée / En attente (avec la raison) / En cours / Suspendue / Terminée / Échouée / Annulée ; déclencheurs Maintenant, Quand le PC est inactif, À telle heure ; conditions « sur secteur seulement », « seulement si inactif » ; suspendre, reprendre, annuler ; point de reprise et `jobs.json`. Le collecteur les héberge dans son tick de maintenance, par étapes de **50 ms au plus**, en priorité d'arrière-plan. Protocole 4 (`Jobs`, `JobControl`) | ✅ |
+| P8 | **`BaselineRefresh`** : la mise à jour des plages habituelles tourne **toutes les heures** comme tâche visible et suspendable (section « Tâches de fond » de l'onglet Diagnostic) | ✅ |
+| P9 | **Analyses IA différées** (« Envoyer plus tard » : maintenant / quand inactif / à telle heure, sur secteur seulement) : le **dossier est figé** tel que l'utilisateur l'a vu, le fournisseur et le modèle sont figés à la planification (un changement demande une nouvelle confirmation) ; envoyée **seulement tant que l'interface est ouverte** ; une analyse manquée demande « L'envoyer maintenant ? » ; **jamais envoyée en silence** | ✅ |
+| P10 | Stockage : **schéma v4** (`process_events.parent`, le programme parent au début et à l'arrêt d'un processus, un seul `ALTER TABLE ... ADD COLUMN`) ; **protocole 4** ; nouveaux réglages `Settings.insights {enabled, triage}` et `ai_kind_models` | ✅ |
+
+**Coût mesuré** (base synthétique de la taille de 5 jours d'historique : 115 000 lignes minute, 288 programmes ; la vraie base n'a pas servi) : construction complète des plages habituelles environ **50 ms** en release, faite par étapes de 25 ms ; `BaselineRefresh` toutes les heures environ **86 ms de travail une fois par heure** ; coût sur un hôte au repos négligeable ; dossier machine pour 5 000 alertes environ **13 ms**.
+
+**Limites du lot 3** : le code Linux du lot n'a pas été compilé dans l'environnement qui l'a construit ; le type de tâche `HistoryScan` existe mais n'est jamais créé ; les tendances de mémoire au niveau de la machine ne sont pas encore reliées au rapport ; le regroupement en incidents lit les 5 000 alertes les plus récentes d'une période ; la plage habituelle demande 240 minutes d'historique et la tendance 3 jours.
+
 ## Limites connues de la version actuelle
 
 - **Trop gourmande** pour l'objectif de légèreté (≈ 7 % CPU, ≈ 125 Mo ; mesures Linux du lot 1 : 4 budgets sur 5 dépassés, écritures disque ×12) → section L, J9.

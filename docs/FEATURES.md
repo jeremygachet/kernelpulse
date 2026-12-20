@@ -441,6 +441,27 @@ the user from their own mistakes; they do not make KernelPulse an antivirus (dir
 
 ---
 
+## P. Local analysis, deeper AI analyses and background tasks (lot 3)
+
+Principle: **local calculation first, then the AI**. What can be measured is computed on the computer from its own history (quantiles, median, least-squares slope, grouping by proximity: plain statistics, no new dependency, no model file) and **never leaves the PC**. The AI only explains and advises, and receives only sorted results (gaps, incidents), never raw lists. All of it can be switched off with `Settings.insights.enabled`.
+
+| # | Feature | Status |
+|---|---|---|
+| P1 | **Usual range per program** (`core/insights`): median and 95th percentile of CPU and memory, maximum memory, usual number of instances, from the minute and hour roll-ups. **Reliable only from 240 minutes of history**: below that the program has "not enough history", never "normal". Shown in the program dossiers and compared with the present values (within the usual range, above, far above) | ✅ |
+| P2 | **Slow memory drift**: a least-squares trend of the memory of a program per day, **needs 3 days** of history (14 at most) | ✅ |
+| P3 | **Alert triage**: a `MemoryLeak` or `SustainedCpu` alert at Warning level whose program is within its usual range (memory or CPU at most its 95th percentile) is **lowered to Information**, with the reason written on screen ("within the usual range of this program"), still visible with "Show info alerts". **Never lowered**: Critical, Impersonation, NewApplication, crash loop and every other kind. Switched off by `insights.triage`; the whole feature by `insights.enabled` (both in the settings file, no switch in the Settings tab yet). An alert is never hidden silently | ✅ |
+| P4 | **Incidents**: alerts of the same program or of the same parent less than 10 minutes apart are grouped; "By incident" toggle in Problems. Grouping reads the **newest 5 000 alerts** of the period | ✅ |
+| P5 | **AI subjects** (`kernelpulse-ai/src/subject.rs`): Process, Program, Alert, Machine. **Explain this alert** on every alert (works when the process is gone: dossier built from the history, command lines masked); **Take stock** of a period in Problems; **complete dossier per program** (all instances, publisher, usual range, trend); dates in local time with their offset | ✅ |
+| P6 | **Effort and model per type of analysis**: default effort sheet = medium, alert = low, report = high, **capped by the user's setting**; optional model per type (Settings → AI analysis, advanced; empty = the provider's model; hidden for Claude Code). Both are shown before sending | ✅ |
+| P7 | **Background tasks** (`core/jobs`): states Scheduled / Waiting (with the reason) / Running / Suspended / Done / Failed / Cancelled; triggers Now, When idle, At a time; conditions "on AC power only", "only if idle"; suspend, resume, cancel; checkpoint and `jobs.json`. The collector hosts them in its maintenance tick, in steps of **50 ms at most**, at background priority. Protocol 4 (`Jobs`, `JobControl`) | ✅ |
+| P8 | **`BaselineRefresh`**: the update of the usual ranges runs **every hour** as a visible, suspendable task ("Background tasks" section of the Diagnostic tab) | ✅ |
+| P9 | **Deferred AI analyses** ("Send later": now / when idle / at a time, AC power only): the **dossier is frozen** as the user saw it, the provider and the model are frozen at scheduling (a change asks for a new confirmation); sent **only while the interface is open**; one that was missed asks "Send it now?"; **never sent silently** | ✅ |
+| P10 | Storage: **schema v4** (`process_events.parent`, the parent program at the start and stop of a process, one `ALTER TABLE ... ADD COLUMN`); **protocol 4**; new settings `Settings.insights {enabled, triage}` and `ai_kind_models` | ✅ |
+
+**Measured cost** (synthetic database of the size of 5 days of history: 115 000 minute rows, 288 programs; the real database was not used): complete build of the usual ranges about **50 ms** in release, done in steps of 25 ms; the hourly `BaselineRefresh` about **86 ms of work once an hour**; cost on an idle host negligible; machine dossier for 5 000 alerts about **13 ms**.
+
+**Limits of lot 3**: the Linux code of the lot was not compiled in the environment that built it; the `HistoryScan` kind of task exists but is never created; machine-level memory trends are not wired into the report yet; grouping into incidents reads the newest 5 000 alerts of a period; the usual range needs 240 minutes of history and the trend 3 days.
+
 ## Known limits of the current version
 
 - **Too greedy** for the lightness goal (≈ 7 % CPU, ≈ 125 MB; Linux measurements of lot 1: 4 budgets out of 5 exceeded, disk writes ×12) → section L, J9.

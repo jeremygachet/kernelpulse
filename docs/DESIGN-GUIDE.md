@@ -130,6 +130,10 @@ The different stroke styles guarantee readability without colour (colour blindne
 | Mode switch | "Simple | Advanced" in the top bar, next to the language |
 | Period strip (all views) | next to the list of periods; 26 px high, `surface_alt`, radius 6; the system CPU curve of the whole history in 1 px with the CPU series style; the start and end times in `text_muted` at both ends; the displayed window is a frame filled with `accent` at 18 % and outlined in 2 px `accent`, moved by dragging its body and resized by its edges (cursor changes accordingly); one slider for screen readers, with the keyboard keys in its hint |
 | Row menu (simple list) | the "..." button (32 px) of a row, or a right click; the same entries in both: Kill (destructive), Priority (Higher, Normal, Lower), Events..., Details..., Open file location; an entry that cannot be used is greyed out and says why in its tooltip |
+| Lowered alert | Information badge plus the line "within the usual range of this program" (never a colour alone); visible with "Show info alerts"; a line above the list says how many were lowered |
+| Incident row (Problems, "By incident") | one row per incident: period, programs (10 at most), kinds, highest severity, number of alerts, cause when known ("probably restarted by ...") |
+| Task row (Diagnostic, "Background tasks") | name, state badge (Scheduled, Waiting with its reason, Running, Suspended, Done, Failed, Cancelled), progress, and Suspend / Resume / Cancel buttons; an unavailable action is greyed out |
+| Send later (AI page) | secondary button next to Analyze; opens a window with the trigger (now, when idle, at a time) and "On AC power only"; a missed analysis asks "Send it now?" and never leaves on its own |
 | Preview curve (simple list) | in the CPU, Memory and Disk columns: a curve 14 px high, the last minutes (60 points at most), drawn with the stroke style and colour of the series (section 3) and an area at 12 %; the current value is written under it and is highlighted (`warn` badge) when high; the scale has a floor so that noise near zero does not look like a load |
 
 ## 8. Charts
