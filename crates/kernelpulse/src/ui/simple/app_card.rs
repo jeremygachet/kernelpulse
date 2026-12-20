@@ -412,7 +412,8 @@ pub fn show(
     );
     if facts.show_usual {
         ui.add_space(2.0);
-        ui.label(usual_text(facts.usual.as_ref()));
+        ui.label(usual_text(facts.usual.as_ref()))
+            .on_hover_text(tr!("insights.usual.hint"));
     }
 
     ui.separator();

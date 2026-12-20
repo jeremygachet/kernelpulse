@@ -1,5 +1,17 @@
 //! What is usual for a program: the range of its processor, memory and instance count over the
 //! days the history holds, and the comparison of a measure with it.
+//!
+//! The range is read from the roll-up rows that are persisted, which hold the heaviest programs of
+//! each window only (the 30 biggest consumers of processor and the 30 of memory): the minutes of a
+//! program are the minutes it was among them, so the range describes it when it is among the
+//! heaviest.
+//!
+//! A build keeps, for each program, three weighted histograms and a few counters, never the
+//! rows: its memory follows the number of programs, not the number of rows (a history of the
+//! Standard retention has about 400 000 of them). The price is the precision of the medians and
+//! of the 95th percentiles of processor and memory: they are read from bins that are 6 % wide,
+//! so they are within 3 % of the exact value (and exact for a series that never changes). The
+//! maximum memory and the instance counts are exact.
 
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -26,6 +38,24 @@ const DAY_SECS: i64 = 86_400;
 
 /// Minutes an hour row stands for at most.
 const MINUTES_PER_HOUR_ROW: u32 = 60;
+
+/// Each bin of a histogram of processor or memory is this many times wider than the one before:
+/// a value is read back from the middle of its bin, so at most `sqrt(GROWTH) - 1`, 2.96 %, off.
+const GROWTH: f64 = 1.06;
+
+/// Bins of a histogram: the first one holds what is under the floor of the quantity, the others
+/// cover a range of `GROWTH^(BINS - 1)`, a hundred million times the floor. What is beyond the
+/// last bin is counted in it.
+const BINS: usize = 320;
+
+/// Under this processor use (% of one core) a value is read back as the least value seen.
+const CPU_FLOOR: f64 = 0.01;
+
+/// Under this memory (bytes) a value is read back as the least value seen.
+const MEM_FLOOR: f64 = 4_096.0;
+
+/// Most instances told apart: a program with more is counted as having this many.
+const MAX_INSTANCES: usize = 1_023;
 
 /// A measure at this many times the usual upper bound (or more) is far above it.
 const FAR_ABOVE_RATIO: f32 = 2.0;
@@ -114,23 +144,121 @@ pub enum StepOutcome {
     Done,
 }
 
-/// What the rows of one minute (or hour) say of a program.
-#[derive(Debug, Clone, Copy)]
-struct Sample {
-    cpu: f32,
-    mem: u64,
-    instances: u32,
-    /// Minutes of history the row stands for.
-    minutes: u32,
+/// How many minutes of history fall in each bin of a quantity: bin `first + i` holds the weight
+/// `counts[i]`. It grows to the bins it is given, so a program that stays in a narrow range
+/// takes a few bytes.
+#[derive(Debug, Default)]
+struct Histogram {
+    first: usize,
+    counts: Vec<u32>,
 }
 
-/// What is known of a program so far.
-#[derive(Debug)]
+impl Histogram {
+    fn add(&mut self, bin: usize, weight: u32) {
+        if self.counts.is_empty() {
+            self.first = bin;
+        }
+        if bin < self.first {
+            let missing = self.first - bin;
+            self.counts.splice(0..0, std::iter::repeat_n(0, missing));
+            self.first = bin;
+        }
+        let at = bin - self.first;
+        if at >= self.counts.len() {
+            self.counts.resize(at + 1, 0);
+        }
+        self.counts[at] = self.counts[at].saturating_add(weight);
+    }
+
+    /// The bin below which the weights add up to the share `q` of `total`: the first one where
+    /// they reach it.
+    fn quantile_bin(&self, q: f64, total: u32) -> usize {
+        let target = ((q * f64::from(total)).ceil() as u64).max(1);
+        let mut seen = 0u64;
+        for (i, weight) in self.counts.iter().enumerate() {
+            seen += u64::from(*weight);
+            if seen >= target {
+                return self.first + i;
+            }
+        }
+        self.first + self.counts.len().saturating_sub(1)
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.counts.capacity() * size_of::<u32>()
+    }
+}
+
+/// The bin of `value` on the logarithmic scale that starts at `floor`.
+fn log_bin(value: f64, floor: f64) -> usize {
+    if value.is_nan() || value < floor {
+        return 0;
+    }
+    let bin = (value / floor).ln() / GROWTH.ln();
+    (bin as usize + 1).min(BINS - 1)
+}
+
+/// The value a bin of that scale is read back as: the middle of it, on the logarithmic scale.
+fn log_value(bin: usize, floor: f64) -> f64 {
+    if bin == 0 {
+        0.0
+    } else {
+        floor * GROWTH.powf(bin as f64 - 0.5)
+    }
+}
+
+/// What is known of a program so far: weighted histograms, and the counters the range needs.
+#[derive(Debug, Default)]
 struct Seen {
-    samples: Vec<Sample>,
+    /// Minutes of history the rows stand for.
+    minutes: u32,
+    cpu: Histogram,
+    /// Least and most processor use of a row: a bin is read back within them, which makes a
+    /// series that never changes exact.
+    cpu_span: (f32, f32),
+    mem: Histogram,
+    mem_span: (u64, u64),
+    instances: Histogram,
     first_ts: i64,
     last_ts: i64,
     mem_max: u64,
+}
+
+impl Seen {
+    fn new(ts: i64) -> Self {
+        Self {
+            first_ts: ts,
+            last_ts: ts,
+            ..Self::default()
+        }
+    }
+
+    fn add(&mut self, row: &UsageRow, minutes: u32) {
+        let cpu = if row.avg_cpu.is_finite() {
+            row.avg_cpu as f32
+        } else {
+            0.0
+        };
+        let mem = row.avg_mem.max(0.0) as u64;
+        if self.minutes == 0 {
+            self.cpu_span = (cpu, cpu);
+            self.mem_span = (mem, mem);
+        }
+        self.minutes = self.minutes.saturating_add(minutes);
+        self.cpu.add(log_bin(f64::from(cpu), CPU_FLOOR), minutes);
+        self.cpu_span = (self.cpu_span.0.min(cpu), self.cpu_span.1.max(cpu));
+        self.mem.add(log_bin(mem as f64, MEM_FLOOR), minutes);
+        self.mem_span = (self.mem_span.0.min(mem), self.mem_span.1.max(mem));
+        let instances = (row.instances as usize).min(MAX_INSTANCES);
+        self.instances.add(instances, minutes);
+        self.first_ts = self.first_ts.min(row.ts);
+        self.last_ts = self.last_ts.max(row.ts);
+        self.mem_max = self.mem_max.max(row.max_mem);
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.cpu.heap_bytes() + self.mem.heap_bytes() + self.instances.heap_bytes()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +285,7 @@ pub struct BaselineBuilder {
     /// an hour row into minutes.
     instants_per_minute: u32,
     programs: HashMap<String, Seen>,
-    /// Programs left to reduce.
+    /// Programs left to reduce; they hold their histograms until they are.
     queue: Vec<(String, Seen)>,
     ranges: Vec<(String, UsualRange)>,
 }
@@ -203,6 +331,19 @@ impl BaselineBuilder {
         }
     }
 
+    /// Bytes the build holds on the heap (the programs and their histograms, the finished ranges),
+    /// estimated from what it allocated. It follows the number of programs, not the number of
+    /// rows read; the chunk of rows being read (500 rows) and the memory of SQLite come on top.
+    pub fn heap_bytes(&self) -> usize {
+        let seen = |name: &String, seen: &Seen| name.capacity() + seen.heap_bytes();
+        self.programs.iter().map(|(n, s)| seen(n, s)).sum::<usize>()
+            + self.programs.capacity() * (size_of::<(String, Seen)>() + 1)
+            + self.queue.iter().map(|(n, s)| seen(n, s)).sum::<usize>()
+            + self.queue.capacity() * size_of::<(String, Seen)>()
+            + self.ranges.iter().map(|(n, _)| n.capacity()).sum::<usize>()
+            + self.ranges.capacity() * size_of::<(String, UsualRange)>()
+    }
+
     /// The set of a build that is done. Before that, only the programs reduced so far are in it:
     /// the caller keeps its previous set until a step says [`StepOutcome::Done`].
     pub fn finish(self) -> BaselineSet {
@@ -227,7 +368,7 @@ impl BaselineBuilder {
             self.phase = match tier {
                 Tier::Minute => Phase::Hours,
                 Tier::Hour => {
-                    self.queue = self.programs.drain().collect();
+                    self.queue = std::mem::take(&mut self.programs).into_iter().collect();
                     Phase::Reduce
                 }
             };
@@ -247,28 +388,14 @@ impl BaselineBuilder {
                 .div_ceil(self.instants_per_minute)
                 .clamp(1, MINUTES_PER_HOUR_ROW),
         };
-        let seen = self
-            .programs
-            .entry(row.name.clone())
-            .or_insert_with(|| Seen {
-                samples: Vec::new(),
-                first_ts: row.ts,
-                last_ts: row.ts,
-                mem_max: 0,
-            });
-        seen.samples.push(Sample {
-            cpu: if row.avg_cpu.is_finite() {
-                row.avg_cpu as f32
-            } else {
-                0.0
-            },
-            mem: row.avg_mem.max(0.0) as u64,
-            instances: row.instances,
-            minutes,
-        });
-        seen.first_ts = seen.first_ts.min(row.ts);
-        seen.last_ts = seen.last_ts.max(row.ts);
-        seen.mem_max = seen.mem_max.max(row.max_mem);
+        match self.programs.get_mut(&row.name) {
+            Some(seen) => seen.add(row, minutes),
+            None => {
+                let mut seen = Seen::new(row.ts);
+                seen.add(row, minutes);
+                self.programs.insert(row.name.clone(), seen);
+            }
+        }
     }
 
     fn reduce_one(&mut self) {
@@ -282,46 +409,27 @@ impl BaselineBuilder {
 /// The range of one program: the medians and 95th percentiles of its rows, each row weighing the
 /// minutes it stands for.
 fn range_of(seen: Seen) -> UsualRange {
-    let minutes: u32 = seen.samples.iter().map(|s| s.minutes).sum();
-    let mut cpu: Vec<(f32, u32)> = seen.samples.iter().map(|s| (s.cpu, s.minutes)).collect();
-    let mut mem: Vec<(u64, u32)> = seen.samples.iter().map(|s| (s.mem, s.minutes)).collect();
-    let mut instances: Vec<(u32, u32)> = seen
-        .samples
-        .iter()
-        .map(|s| (s.instances, s.minutes))
-        .collect();
-    let [cpu_p50, cpu_p95] = quantiles(&mut cpu);
-    let [mem_p50, mem_p95] = quantiles(&mut mem);
-    let [instances_p50, instances_p95] = quantiles(&mut instances);
+    let at = |hist: &Histogram, q: f64| hist.quantile_bin(q, seen.minutes);
+    let cpu = |q| {
+        let value = log_value(at(&seen.cpu, q), CPU_FLOOR) as f32;
+        value.clamp(seen.cpu_span.0, seen.cpu_span.1)
+    };
+    let mem = |q| {
+        let value = log_value(at(&seen.mem, q), MEM_FLOOR) as u64;
+        value.clamp(seen.mem_span.0, seen.mem_span.1)
+    };
+    let instances = |q| at(&seen.instances, q) as u32;
     UsualRange {
-        minutes,
+        minutes: seen.minutes,
         days: ((seen.last_ts - seen.first_ts) / DAY_SECS) as u32 + 1,
-        cpu_p50,
-        cpu_p95,
-        mem_p50,
-        mem_p95,
+        cpu_p50: cpu(0.5),
+        cpu_p95: cpu(0.95),
+        mem_p50: mem(0.5),
+        mem_p95: mem(0.95),
         mem_max: seen.mem_max,
-        instances_p50,
-        instances_p95,
+        instances_p50: instances(0.5),
+        instances_p95: instances(0.95),
     }
-}
-
-/// The median and the 95th percentile of `(value, weight)` pairs: the first value, in order,
-/// below which the weights add up to that share of the total.
-fn quantiles<T: Copy + PartialOrd + Default>(values: &mut [(T, u32)]) -> [T; 2] {
-    values.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    let total: u64 = values.iter().map(|v| u64::from(v.1)).sum();
-    [0.5, 0.95].map(|q| {
-        let target = ((q * total as f64).ceil() as u64).max(1);
-        let mut seen = 0;
-        values
-            .iter()
-            .find(|v| {
-                seen += u64::from(v.1);
-                seen >= target
-            })
-            .map_or_else(T::default, |v| v.0)
-    })
 }
 
 /// How a measure stands against the usual range of its program. The ratios are the measure

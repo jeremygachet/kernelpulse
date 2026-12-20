@@ -4,6 +4,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
+use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kernelpulse::ui::{App, Tab};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind};
@@ -346,8 +347,12 @@ fn problems_list_groups_by_program_and_kind_with_a_count() {
             Severity::Warning,
         ));
         let harness = problems_harness(app_with(lang, anomalies));
+        // The "Explain this alert" buttons are named after their alert: only texts count here.
         assert_eq!(
-            harness.query_all_by_label_contains("ffmpeg").count(),
+            harness
+                .query_all_by_label_contains("ffmpeg")
+                .filter(|n| n.accesskit_node().role() != Role::Button)
+                .count(),
             2,
             "one line per (program, kind), not one per episode"
         );
@@ -378,13 +383,18 @@ fn info_alerts_hidden_by_default_and_chip_shows_the_count() {
             ),
         ];
         let mut harness = problems_harness(app_with(lang, anomalies));
-        harness.get_by_label_contains("firefox");
-        assert!(harness.query_by_label_contains("quietapp").is_none());
-        assert!(harness.query_by_label_contains("otherapp").is_none());
+        // The "Explain this alert" buttons are named after their alert: a program is on screen
+        // when one of its texts or buttons is.
+        let on_screen = |h: &egui_kittest::Harness<'static, App>, name: &str| {
+            h.query_all_by_label_contains(name).count() > 0
+        };
+        assert!(on_screen(&harness, "firefox"));
+        assert!(!on_screen(&harness, "quietapp"));
+        assert!(!on_screen(&harness, "otherapp"));
         harness.get_by_label_contains(show).click();
         harness.run();
-        harness.get_by_label_contains("quietapp");
-        harness.get_by_label_contains("otherapp");
+        assert!(on_screen(&harness, "quietapp"));
+        assert!(on_screen(&harness, "otherapp"));
         harness.get_by_label_contains(hide);
     }
 }

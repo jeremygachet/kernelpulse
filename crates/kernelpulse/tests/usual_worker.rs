@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use kernelpulse::ui::live::{build_usual, spawn_baseline_worker};
+use kernelpulse::ui::live::{
+    USUAL_START_DELAY, build_usual, pause_after, spawn_baseline_worker_after,
+};
 use kernelpulse_core::config::Settings;
 use kernelpulse_core::history::store::Store;
 use kernelpulse_core::history::store::persist::ProcessRow;
@@ -69,7 +71,7 @@ fn the_worker_fills_the_shared_set_at_launch() {
     let db = history(dir.path(), 300);
     let shared = SharedBaseline::default();
     let settings = Arc::new(RwLock::new(Settings::default()));
-    spawn_baseline_worker(db, settings, shared.clone());
+    spawn_baseline_worker_after(Duration::ZERO, db, settings, shared.clone());
     assert!(wait_for(&shared), "the set was never built");
     assert_eq!(shared.get().get("tool").unwrap().minutes, 300);
 }
@@ -81,7 +83,12 @@ fn the_worker_builds_nothing_while_the_analysis_is_off() {
     let shared = SharedBaseline::default();
     let mut settings = Settings::default();
     settings.insights.enabled = false;
-    spawn_baseline_worker(db, Arc::new(RwLock::new(settings)), shared.clone());
+    spawn_baseline_worker_after(
+        Duration::ZERO,
+        db,
+        Arc::new(RwLock::new(settings)),
+        shared.clone(),
+    );
     std::thread::sleep(Duration::from_millis(1_500));
     assert!(shared.get().is_empty());
 }
@@ -94,9 +101,40 @@ fn the_worker_starts_building_when_the_analysis_is_switched_on() {
     let mut settings = Settings::default();
     settings.insights.enabled = false;
     let settings = Arc::new(RwLock::new(settings));
-    spawn_baseline_worker(db, settings.clone(), shared.clone());
+    spawn_baseline_worker_after(Duration::ZERO, db, settings.clone(), shared.clone());
     std::thread::sleep(Duration::from_millis(500));
     assert!(shared.get().is_empty());
     settings.write().unwrap().insights.enabled = true;
     assert!(wait_for(&shared), "the worker did not notice the switch");
+}
+
+#[test]
+fn the_worker_starts_about_twenty_seconds_after_the_launch() {
+    // Not during the burst of the launch, when the window and the collector link come up.
+    assert!(
+        (15..=30).contains(&USUAL_START_DELAY.as_secs()),
+        "{USUAL_START_DELAY:?}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let db = history(dir.path(), 300);
+    let shared = SharedBaseline::default();
+    let settings = Arc::new(RwLock::new(Settings::default()));
+    spawn_baseline_worker_after(Duration::from_millis(1_200), db, settings, shared.clone());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(shared.get().is_empty(), "built before its start delay");
+    assert!(wait_for(&shared), "the set was never built");
+}
+
+#[test]
+fn the_pause_between_two_steps_is_at_least_four_times_the_work() {
+    for work in [1, 5, 10, 25, 40] {
+        let work = Duration::from_millis(work);
+        assert!(
+            pause_after(work) >= work * 4,
+            "{work:?} of work, {:?} of pause",
+            pause_after(work)
+        );
+    }
+    // Even a step that did nothing leaves the core to others for a moment.
+    assert!(pause_after(Duration::ZERO) > Duration::ZERO);
 }

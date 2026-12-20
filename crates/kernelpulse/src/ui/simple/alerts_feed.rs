@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 
 use super::super::help::{GeneralTopic, HelpTopic, help_icon};
 use super::super::problems_view::{
-    detail_text, episodes_text, group_by_program_and_kind, info_chip, span_text,
+    detail_text, episodes_text, group_by_program_and_kind, info_chip, lowered_note, span_text,
 };
 use super::super::theme::{self, Level};
 use crate::tr;
@@ -43,8 +43,11 @@ pub fn needs_scan_hint(kind: AnomalyKind, verified: bool) -> bool {
 }
 
 /// Draws the feed: one card per program and kind of alert, with the number of episodes behind
-/// it. Information alerts are hidden by default, behind a chip that counts them.
-pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
+/// it. Information alerts are hidden by default, behind a chip that counts them. With
+/// `triage_notes` (the local analysis is on), the alerts that the triage lowered to information
+/// are counted above the cards and say why on theirs: they are within the usual range of their
+/// program.
+pub fn show(ui: &mut egui::Ui, items: &[AlertItem], triage_notes: bool) -> Option<FeedAction> {
     let t = theme::current(ui.ctx());
     let mut action = None;
     ui.heading(tr!("simple.alerts.title"));
@@ -53,6 +56,17 @@ pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
         .filter(|i| i.anomaly.severity == Severity::Info)
         .count();
     let show_info = info_chip(ui, "simple_show_info", info_count);
+    lowered_note(
+        ui,
+        if triage_notes {
+            items
+                .iter()
+                .filter(|i| i.anomaly.is_lowered_by_triage())
+                .count()
+        } else {
+            0
+        },
+    );
     let groups = group_by_program_and_kind(
         items
             .iter()
@@ -97,6 +111,9 @@ pub fn show(ui: &mut egui::Ui, items: &[AlertItem]) -> Option<FeedAction> {
                 ));
                 if span.count > 1 {
                     ui.label(RichText::new(span_text(&span)).weak());
+                }
+                if triage_notes && a.is_lowered_by_triage() {
+                    ui.label(RichText::new(tr!("insights.within_usual")).weak());
                 }
                 if item.scan_hint {
                     ui.label(RichText::new(tr!("safety.scan_hint")).weak());

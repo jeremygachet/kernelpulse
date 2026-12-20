@@ -45,9 +45,21 @@ const USUAL_EVERY: Duration = Duration::from_secs(3_600);
 const USUAL_RETRY: Duration = Duration::from_secs(60);
 /// How often the thread looks whether the local analysis was switched back on.
 const USUAL_OFF_POLL: Duration = Duration::from_secs(2);
-/// Work of one step of the build, and the rest taken after it: the thread never holds a core.
+/// The first build starts this long after the launch, when the window and the link to the
+/// collector are up.
+pub const USUAL_START_DELAY: Duration = Duration::from_secs(20);
+/// Work of one step of the build.
 const USUAL_STEP: Duration = Duration::from_millis(25);
+/// The pause after a step is at least this many times its work, so that the build takes a
+/// fifth of a core at most.
+const USUAL_PAUSE_FACTOR: u32 = 4;
+/// The pause after a step that took almost nothing.
 const USUAL_YIELD: Duration = Duration::from_millis(10);
+
+/// How long the build rests after a step that worked for `work`.
+pub fn pause_after(work: Duration) -> Duration {
+    (work * USUAL_PAUSE_FACTOR).max(USUAL_YIELD)
+}
 
 /// Why the interface runs on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -615,23 +627,39 @@ impl Collector {
 }
 
 /// The usual ranges of the history at `db_path`, opened for reading, a bounded step at a time
-/// with a pause after each: the thread that calls it never holds a core. An error (no history
-/// yet, a busy file) leaves the caller with the set it has.
+/// with a pause of at least four times its work after each: the thread that calls it never
+/// holds a core. It uses the same builder as the collector, which keeps its own copy of the set
+/// (the two are not shared over the link). An error (no history yet, a busy file) leaves the
+/// caller with the set it has.
 pub fn build_usual(db_path: &Path) -> anyhow::Result<BaselineSet> {
     let store = Store::open_read_only(db_path)?;
     let mut builder = BaselineBuilder::new();
-    while builder.step(&store, USUAL_STEP)? == StepOutcome::More {
-        std::thread::sleep(USUAL_YIELD);
+    loop {
+        let started = Instant::now();
+        if builder.step(&store, USUAL_STEP)? == StepOutcome::Done {
+            return Ok(builder.finish());
+        }
+        std::thread::sleep(pause_after(started.elapsed()));
     }
-    Ok(builder.finish())
 }
 
-/// Starts the thread that builds the usual ranges once at launch and again every hour, never
-/// on the thread of the interface and only while the local analysis is on. The finished set
-/// replaces the one in `shared`. The thread keeps its normal I/O priority: it reads a few
-/// megabytes, paced (see [`USUAL_STEP`]), and an idle I/O class starves it for minutes on a
-/// busy disk, which leaves the screens without a range.
+/// Starts the thread that builds the usual ranges, [`USUAL_START_DELAY`] after the launch and
+/// again every hour; see [`spawn_baseline_worker_after`].
 pub fn spawn_baseline_worker(
+    db_path: PathBuf,
+    settings: Arc<RwLock<Settings>>,
+    shared: SharedBaseline,
+) {
+    spawn_baseline_worker_after(USUAL_START_DELAY, db_path, settings, shared);
+}
+
+/// Starts the thread that builds the usual ranges `start_delay` after the launch and again every
+/// hour, never on the thread of the interface and only while the local analysis is on. The
+/// finished set replaces the one in `shared`. The thread keeps its normal I/O priority: it reads
+/// a few megabytes, paced (see [`pause_after`]), and an idle I/O class starves it for minutes on
+/// a busy disk, which leaves the screens without a range.
+pub fn spawn_baseline_worker_after(
+    start_delay: Duration,
     db_path: PathBuf,
     settings: Arc<RwLock<Settings>>,
     shared: SharedBaseline,
@@ -639,6 +667,7 @@ pub fn spawn_baseline_worker(
     let worker = std::thread::Builder::new()
         .name("usual-ranges".into())
         .spawn(move || {
+            std::thread::sleep(start_delay);
             loop {
                 let enabled = settings.read().map(|s| s.insights.enabled).unwrap_or(true);
                 let wait = if !enabled {

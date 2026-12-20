@@ -18,6 +18,13 @@ pub fn is_lowered(kind: AnomalyKind, severity: Severity) -> bool {
     severity == Severity::Info && is_triaged_kind(kind)
 }
 
+/// [`is_lowered`] for an alert as the history stores it: the catalog keys of its kind and of its
+/// severity. A key this version does not know is not a lowered alert.
+pub fn is_lowered_stored(kind: &str, severity: &str) -> bool {
+    super::incidents::kind_of(kind)
+        .is_some_and(|k| is_lowered(k, super::incidents::severity_of(severity)))
+}
+
 fn is_triaged_kind(kind: AnomalyKind) -> bool {
     matches!(kind, AnomalyKind::MemoryLeak | AnomalyKind::SustainedCpu)
 }

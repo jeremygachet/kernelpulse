@@ -59,6 +59,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("insights.usual.days.many", "{n} jours"),
     ("insights.usual.days.one", "1 jour"),
     (
+        "insights.usual.hint",
+        "Calculé à partir de l'historique de ce PC seulement. L'historique garde les plus gros consommateurs de chaque période (par défaut les 30 du processeur et les 30 de la mémoire) : les minutes comptées ici sont celles où ce programme en faisait partie, donc la plage décrit le programme quand il est parmi les plus gourmands. Il faut au moins 240 de ces minutes.",
+    ),
+    (
         "insights.usual.line",
         "Habituel : processeur {cpu_from} à {cpu_to} % d'un cœur, mémoire {mem_from} à {mem_to}, sur {days}",
     ),

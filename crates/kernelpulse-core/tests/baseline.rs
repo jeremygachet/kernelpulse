@@ -90,6 +90,19 @@ fn ramp(name: &str, count: i64) -> Vec<Row> {
         .collect()
 }
 
+/// What the histograms of the build may be off by, relative to the exact value: half a bin.
+const BIN_ERROR: f64 = 0.03;
+
+/// Asserts that `actual` is the exact `expected`, give or take the width of a bin.
+fn near(what: &str, actual: f64, expected: f64) {
+    let error = (actual - expected).abs() / expected.abs().max(f64::MIN_POSITIVE);
+    assert!(
+        error <= BIN_ERROR,
+        "{what}: {actual} against the exact {expected} ({:.2} % off)",
+        error * 100.0
+    );
+}
+
 #[test]
 fn the_range_is_the_median_and_the_95th_percentile_of_the_minutes() {
     let (dir, store) = store();
@@ -99,12 +112,136 @@ fn the_range_is_the_median_and_the_95th_percentile_of_the_minutes() {
     assert_eq!(range.minutes, 300);
     assert_eq!(range.days, 1);
     // 300 rows: the 150th is the median, the 285th the 95th percentile.
-    assert!((range.cpu_p50 - 14.9).abs() < 0.01, "{range:?}");
-    assert!((range.cpu_p95 - 28.4).abs() < 0.01, "{range:?}");
-    assert_eq!(range.mem_p50, 249 * MIB);
-    assert_eq!(range.mem_p95, 384 * MIB);
+    near("cpu p50", f64::from(range.cpu_p50), 14.9);
+    near("cpu p95", f64::from(range.cpu_p95), 28.4);
+    near("mem p50", range.mem_p50 as f64, (249 * MIB) as f64);
+    near("mem p95", range.mem_p95 as f64, (384 * MIB) as f64);
+    // The largest value is read from the rows, not from the bins.
     assert_eq!(range.mem_max, 399 * MIB);
     assert_eq!((range.instances_p50, range.instances_p95), (1, 1));
+}
+
+#[test]
+fn a_steady_program_has_exact_numbers() {
+    let (dir, store) = store();
+    let rows: Vec<Row> = (0..300)
+        .map(|i| Row::new(START + i * 60, "steady", 3.3, 123))
+        .collect();
+    seed(&db(&dir), "process_minute", &rows);
+    let range = *BaselineSet::build(&store).unwrap().get("steady").unwrap();
+    // One value only: the bin is read back as that value, not as its centre.
+    assert_eq!(range.cpu_p50, 3.3);
+    assert_eq!(range.cpu_p95, 3.3);
+    assert_eq!((range.mem_p50, range.mem_p95), (123 * MIB, 123 * MIB));
+}
+
+#[test]
+fn an_idle_program_has_a_range_of_zero() {
+    let (dir, store) = store();
+    let rows: Vec<Row> = (0..300)
+        .map(|i| Row::new(START + i * 60, "idle", 0.0, 8))
+        .collect();
+    seed(&db(&dir), "process_minute", &rows);
+    let range = *BaselineSet::build(&store).unwrap().get("idle").unwrap();
+    assert_eq!((range.cpu_p50, range.cpu_p95), (0.0, 0.0));
+}
+
+/// A deterministic source of numbers in [0, 1): the same series on every run.
+fn unit_series(seed: u64) -> impl Iterator<Item = f64> {
+    let mut x = seed;
+    std::iter::repeat_with(move || {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    })
+}
+
+/// The first value, in order, below which the weights add up to the share `q` of the total.
+fn exact_quantile<T: Copy + PartialOrd>(values: &mut [(T, u32)], q: f64) -> T {
+    values.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let total: u64 = values.iter().map(|v| u64::from(v.1)).sum();
+    let target = ((q * total as f64).ceil() as u64).max(1);
+    let mut seen = 0;
+    values
+        .iter()
+        .find(|v| {
+            seen += u64::from(v.1);
+            seen >= target
+        })
+        .unwrap()
+        .0
+}
+
+#[test]
+fn the_quantiles_stay_within_a_bin_of_the_exact_ones() {
+    let (dir, store) = store();
+    // Skewed series, minutes and hours: what the histogram has to read back.
+    let mut dice = unit_series(7);
+    let mut minute_rows = Vec::new();
+    let mut hour_rows = Vec::new();
+    for i in 0..4_000 {
+        let (a, b, c) = (
+            dice.next().unwrap(),
+            dice.next().unwrap(),
+            dice.next().unwrap(),
+        );
+        minute_rows.push(Row {
+            mem: (20.0 * MIB as f64 + 3_000.0 * MIB as f64 * b * b) as u64,
+            instances: 1 + (c * 6.0) as u32,
+            ..Row::new(
+                START + 10 * DAY + i * 60,
+                "skewed",
+                0.05 + 40.0 * a * a * a,
+                0,
+            )
+        });
+    }
+    for h in 0..60 {
+        let (a, b) = (dice.next().unwrap(), dice.next().unwrap());
+        hour_rows.push(Row {
+            n: 120,
+            mem: (50.0 * MIB as f64 + 800.0 * MIB as f64 * b) as u64,
+            ..Row::new(START + h * 3600, "skewed", 0.1 + 6.0 * a, 0)
+        });
+    }
+    seed(&db(&dir), "process_minute", &minute_rows);
+    seed(&db(&dir), "process_hour", &hour_rows);
+    let range = *BaselineSet::build(&store).unwrap().get("skewed").unwrap();
+
+    // An hour row of 120 instants stands for 60 minutes of 2 instants.
+    let weighted = |rows: &[Row], weight: u32| -> Vec<(Row, u32)> {
+        rows.iter().map(|r| (r.clone(), weight)).collect()
+    };
+    let mut all = weighted(&minute_rows, 1);
+    all.extend(weighted(&hour_rows, 60));
+    let mut cpu: Vec<(f32, u32)> = all.iter().map(|(r, w)| (r.cpu as f32, *w)).collect();
+    let mut mem: Vec<(u64, u32)> = all.iter().map(|(r, w)| (r.mem, *w)).collect();
+    let mut instances: Vec<(u32, u32)> = all.iter().map(|(r, w)| (r.instances, *w)).collect();
+    assert_eq!(range.minutes, 4_000 + 60 * 60);
+    near(
+        "cpu p50",
+        f64::from(range.cpu_p50),
+        f64::from(exact_quantile(&mut cpu, 0.5)),
+    );
+    near(
+        "cpu p95",
+        f64::from(range.cpu_p95),
+        f64::from(exact_quantile(&mut cpu, 0.95)),
+    );
+    near(
+        "mem p50",
+        range.mem_p50 as f64,
+        exact_quantile(&mut mem, 0.5) as f64,
+    );
+    near(
+        "mem p95",
+        range.mem_p95 as f64,
+        exact_quantile(&mut mem, 0.95) as f64,
+    );
+    // Counts of instances are whole numbers: read back exactly.
+    assert_eq!(range.instances_p50, exact_quantile(&mut instances, 0.5));
+    assert_eq!(range.instances_p95, exact_quantile(&mut instances, 0.95));
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use kernelpulse::ui::{App, Tab};
+use kernelpulse::ui::{App, Tab, local_time};
 use kernelpulse_ai::subject::{AiSubject, AlertRef};
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 use kernelpulse_core::history::store::Store;
@@ -49,8 +49,10 @@ fn settle(h: &mut H) {
     }
 }
 
+/// The "Explain this alert" buttons: each one is named after its alert, so they are found by the
+/// beginning of their name.
 fn buttons(h: &H, label: &str) -> usize {
-    h.query_all_by_label(label).count()
+    h.query_all_by_label_contains(label).count()
 }
 
 #[test]
@@ -79,6 +81,73 @@ fn every_alert_of_problems_has_an_explain_button_even_without_a_process() {
 }
 
 #[test]
+fn every_explain_button_is_named_after_its_alert() {
+    for (lang, label, kind) in [
+        (Lang::En, "Explain this alert", "Excessive memory"),
+        (Lang::Fr, "Expliquer cette alerte", "Mémoire excessive"),
+    ] {
+        let mut app = app_with(
+            lang,
+            common::temp_db_path(),
+            vec![
+                anomaly(801, "firefox", AnomalyKind::MemoryHog),
+                Anomaly {
+                    since: common::FIXTURE_TS - 3_600.0,
+                    ..anomaly(1_020, "docker", AnomalyKind::MemoryHog)
+                },
+            ],
+        );
+        app.tab = Tab::Problems;
+        let mut h = common::harness(app);
+        h.run();
+        let time = |since: f64| local_time::format_local(since, "%d/%m %H:%M:%S");
+        let expected = [
+            format!(
+                "{label}: firefox, {kind}, {}",
+                time(common::FIXTURE_TS - 60.0)
+            ),
+            format!(
+                "{label}: docker, {kind}, {}",
+                time(common::FIXTURE_TS - 3_600.0)
+            ),
+        ];
+        for name in &expected {
+            assert_eq!(h.query_all_by_label(name).count(), 1, "{lang:?}: {name}");
+        }
+    }
+}
+
+#[test]
+fn the_buttons_of_the_history_are_named_after_their_alert_too() {
+    let db = common::temp_db_path();
+    let since = now_ts() - 30.0;
+    Store::open(&db)
+        .unwrap()
+        .record_anomalies(&[Anomaly {
+            since,
+            ..anomaly(9_999, "gone.exe", AnomalyKind::MemoryLeak)
+        }])
+        .unwrap();
+    let mut app = app_with(Lang::En, db, vec![]);
+    app.tab = Tab::History;
+    let mut h = common::harness(app);
+    for _ in 0..100 {
+        h.step();
+        if h.query_by_label_contains("Past anomalies (1)").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.get_by_label_contains("Past anomalies (1)").click();
+    settle(&mut h);
+    let name = format!(
+        "Explain this alert: gone.exe, Probable memory leak, {}",
+        local_time::format_local(since, "%d/%m %H:%M:%S")
+    );
+    assert_eq!(h.query_all_by_label(&name).count(), 1);
+}
+
+#[test]
 fn the_button_opens_the_alert_on_the_ai_page() {
     let mut app = app_with(
         Lang::En,
@@ -88,7 +157,7 @@ fn the_button_opens_the_alert_on_the_ai_page() {
     app.tab = Tab::Problems;
     let mut h = common::harness(app);
     h.run();
-    h.get_by_label("Explain this alert").click();
+    h.get_by_label_contains("Explain this alert").click();
     h.run();
     assert_eq!(h.state().tab, Tab::Ai);
     assert_eq!(
@@ -112,7 +181,7 @@ fn the_button_of_a_gone_process_still_opens_the_alert() {
     app.tab = Tab::Problems;
     let mut h = common::harness(app);
     h.run();
-    h.get_by_label("Explain this alert").click();
+    h.get_by_label_contains("Explain this alert").click();
     h.run();
     assert!(matches!(h.state().ai.target, Some(AiSubject::Alert(_))));
 }
@@ -149,7 +218,7 @@ fn every_alert_of_history_has_an_explain_button() {
     h.get_by_label_contains("Past anomalies (2)").click();
     settle(&mut h);
     assert_eq!(buttons(&h, "Explain this alert"), 2);
-    h.query_all_by_label("Explain this alert")
+    h.query_all_by_label_contains("Explain this alert")
         .next()
         .unwrap()
         .click();
