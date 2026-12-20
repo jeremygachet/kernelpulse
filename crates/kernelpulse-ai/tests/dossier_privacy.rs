@@ -112,7 +112,7 @@ fn stored(kind: AnomalyKind, message: &str) -> StoredAnomaly {
 
 #[test]
 fn the_program_dossier_hides_every_value_that_names_the_user() {
-    let procs = vec![proc_(7, Some(1), NAME), proc_(8, Some(1), NAME)];
+    let procs = [proc_(7, Some(1), NAME), proc_(8, Some(1), NAME)];
     let (sys, extras, zone) = (system(), SnapshotExtras::default(), TimeZone::UTC);
     let identity = AppIdentity {
         display_name: "Sync of Zo\u{eb}".into(),
