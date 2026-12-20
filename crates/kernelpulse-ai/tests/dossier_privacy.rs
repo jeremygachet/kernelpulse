@@ -10,10 +10,12 @@ use kernelpulse_ai::context_machine::{self, MachineInput};
 use kernelpulse_ai::context_program::{self, ProgramInput};
 use kernelpulse_ai::subject::AlertRef;
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
-use kernelpulse_core::history::store::{GroupedAnomaly, StoredAnomaly, StoredEvent, StoredEventCmd};
+use kernelpulse_core::history::store::{
+    GroupedAnomaly, StoredAnomaly, StoredEvent, StoredEventCmd,
+};
 use kernelpulse_core::history::summary::{PeriodFacts, ProgramUse, Sampling};
-use kernelpulse_core::insights::{Deviation, Incident, Trend};
 use kernelpulse_core::identity::{AppIdentity, Signature};
+use kernelpulse_core::insights::{Deviation, Incident, Trend};
 use kernelpulse_core::model::{ProcInfo, ProcState, SnapshotExtras, SystemStats};
 
 const T: f64 = 1_700_000_000.0;

@@ -904,6 +904,7 @@ fn prepare_dossier(
                 input.zone = jiff::tz::TimeZone::system();
                 input.facts = facts.as_ref();
                 input.analysis_off = usual.is_none();
+                input.private_words = private_words(system, &|key| std::env::var(key).ok());
                 input.incidents = found.as_ref().map(|d| d.incidents(DEFAULT_GAP_SECS));
                 input.lowered_alerts = found.as_ref().map(IncidentData::lowered_count);
                 input.deviations = deviations.clone().unwrap_or_default();
@@ -1002,6 +1003,7 @@ fn alert_dossier(
     input.private_words = private_words(&system, &|key| std::env::var(key).ok());
     input.usual = usual.and_then(|set| set.get(&alert.name)).copied();
     input.analysis_off = usual.is_none();
+    input.private_words = private_words(system, &|key| std::env::var(key).ok());
     let store = if db_path.exists() && !alert.name.is_empty() {
         Store::open_read_only(db_path).ok()
     } else {

@@ -18,7 +18,9 @@ use kernelpulse_core::insights::{BaselineSet, Deviation, Incident, Trend, compar
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::{ProcInfo, SystemStats, fmt_bytes, fmt_duration};
 
-use crate::context::{BLOCK_CLOSE, BLOCK_OPEN, sanitize, stored_kind_en, write_system};
+use crate::context::{
+    BLOCK_CLOSE, BLOCK_OPEN, private_text, sanitize, stored_kind_en, write_system,
+};
 
 /// The size the dossier is kept under, in tokens (about four characters each).
 pub const MAX_TOKENS: usize = 4_000;
@@ -64,6 +66,9 @@ pub struct MachineInput<'a> {
     /// The local analysis is switched off: what it gives is said not to be computed because of
     /// that, and an empty list is never read as "none found".
     pub analysis_off: bool,
+    /// Words that name the user and this computer ([`crate::context::private_words`]): replaced
+    /// in every name and cause copied from the history.
+    pub private_words: Vec<String>,
 }
 
 impl<'a> MachineInput<'a> {
@@ -80,6 +85,7 @@ impl<'a> MachineInput<'a> {
             trends: Vec::new(),
             lowered_alerts: None,
             analysis_off: false,
+            private_words: Vec::new(),
         }
     }
 }
@@ -96,17 +102,18 @@ fn when(ts: f64, zone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
-/// A value from the computer as a data block of at most `max` characters.
-fn block(kind: &str, value: &str, max: usize) -> String {
+/// A value from the computer as a data block of at most `max` characters, with everything
+/// private replaced first.
+fn block(kind: &str, value: &str, words: &[String], max: usize) -> String {
     format!(
         "{BLOCK_OPEN} kind={kind}>>> {} {BLOCK_CLOSE}",
-        sanitize(value, max)
+        sanitize(&private_text(value, words), max)
     )
 }
 
 /// The name of a program, fenced and cut.
-fn program(name: &str) -> String {
-    block("process_name", name, NAME_CHARS)
+fn program(name: &str, words: &[String]) -> String {
+    block("process_name", name, words, NAME_CHARS)
 }
 
 fn bytes(b: i64) -> String {
@@ -122,22 +129,22 @@ fn severity_text(severity: Severity) -> &'static str {
 }
 
 /// A severity as the history stores it; one that is not ours comes from the database.
-fn stored_severity(stored: &str) -> String {
+fn stored_severity(stored: &str, words: &[String]) -> String {
     [Severity::Info, Severity::Warning, Severity::Critical]
         .into_iter()
         .find(|s| s.label_key() == stored)
         .map_or_else(
-            || block("anomaly_severity", stored, LEGACY_CHARS),
+            || block("anomaly_severity", stored, words, LEGACY_CHARS),
             |s| severity_text(s).to_string(),
         )
 }
 
 /// A kind as the history stores it; one that is not ours comes from the database.
-fn stored_kind(stored: &str) -> String {
+fn stored_kind(stored: &str, words: &[String]) -> String {
     if AnomalyKind::ALL.iter().any(|k| k.label_key() == stored) {
         stored_kind_en(stored)
     } else {
-        block("anomaly_kind", stored, LEGACY_CHARS)
+        block("anomaly_kind", stored, words, LEGACY_CHARS)
     }
 }
 
@@ -156,13 +163,13 @@ pub fn build(i: &MachineInput) -> String {
     write_system(&mut o, &system);
     if let Some(facts) = i.facts {
         write_system_over_period(&mut o, facts);
-        write_consumers(&mut o, facts);
+        write_consumers(&mut o, facts, &i.private_words);
     }
     write_alerts(&mut o, i);
     write_deviations(&mut o, i);
     write_trends(&mut o, i);
     if let Some(facts) = i.facts {
-        write_starts(&mut o, facts, &i.zone);
+        write_starts(&mut o, facts, &i.zone, &i.private_words);
     }
     o
 }
@@ -241,7 +248,7 @@ fn write_system_over_period(o: &mut String, facts: &PeriodFacts) {
     );
 }
 
-fn write_consumers(o: &mut String, facts: &PeriodFacts) {
+fn write_consumers(o: &mut String, facts: &PeriodFacts, words: &[String]) {
     let _ = writeln!(o, "## Biggest consumers");
     if facts.top_cpu.is_empty() {
         let _ = writeln!(o, "- No program measure recorded in this period.\n");
@@ -256,7 +263,7 @@ fn write_consumers(o: &mut String, facts: &PeriodFacts) {
         let _ = writeln!(
             o,
             "{n}. {} - mean CPU {:.1} %, peak {:.1} % of a core; mean memory {}, peak {}; up to {} instances",
-            program(&p.name),
+            program(&p.name, words),
             p.avg_cpu,
             p.max_cpu,
             bytes(p.avg_mem as i64),
@@ -286,7 +293,7 @@ fn write_alerts(o: &mut String, i: &MachineInput) {
             );
         }
         Some(found) => {
-            write_found_incidents(o, found, &i.zone);
+            write_found_incidents(o, found, &i.zone, &i.private_words);
         }
     }
     match i.lowered_alerts {
@@ -315,7 +322,7 @@ fn not_computed(i: &MachineInput) -> &'static str {
     }
 }
 
-fn write_found_incidents(o: &mut String, found: &[Incident], zone: &TimeZone) {
+fn write_found_incidents(o: &mut String, found: &[Incident], zone: &TimeZone, words: &[String]) {
     {
         let mut incidents: Vec<&Incident> = found.iter().collect();
         incidents.sort_by(|a, b| {
@@ -341,17 +348,17 @@ fn write_found_incidents(o: &mut String, found: &[Incident], zone: &TimeZone) {
             );
         }
         for inc in incidents {
-            write_incident(o, inc, zone);
+            write_incident(o, inc, zone, words);
         }
     }
 }
 
-fn write_incident(o: &mut String, inc: &Incident, zone: &TimeZone) {
+fn write_incident(o: &mut String, inc: &Incident, zone: &TimeZone, words: &[String]) {
     let shown: Vec<String> = inc
         .programs
         .iter()
         .take(PROGRAMS_PER_INCIDENT)
-        .map(|p| program(p))
+        .map(|p| program(p, words))
         .collect();
     let more = inc.programs.len().saturating_sub(PROGRAMS_PER_INCIDENT);
     let kinds: Vec<String> = inc
@@ -377,7 +384,7 @@ fn write_incident(o: &mut String, inc: &Incident, zone: &TimeZone) {
         let _ = write!(
             o,
             "; probable cause: {}",
-            block("incident_cause", cause, CAUSE_CHARS)
+            block("incident_cause", cause, words, CAUSE_CHARS)
         );
     }
     let _ = writeln!(o);
@@ -408,17 +415,17 @@ fn write_alert_groups(o: &mut String, i: &MachineInput) {
         plural(facts.alert_group_total, "group", "groups")
     );
     for g in facts.alert_groups.iter().take(MAX_INCIDENTS) {
-        write_alert_group(o, g, &i.zone);
+        write_alert_group(o, g, &i.zone, &i.private_words);
     }
 }
 
-fn write_alert_group(o: &mut String, g: &GroupedAnomaly, zone: &TimeZone) {
+fn write_alert_group(o: &mut String, g: &GroupedAnomaly, zone: &TimeZone, words: &[String]) {
     let _ = writeln!(
         o,
         "- {}: {}, {}, {}, from {} to {}",
-        program(&g.name),
-        stored_kind(&g.kind),
-        stored_severity(&g.severity),
+        program(&g.name, words),
+        stored_kind(&g.kind, words),
+        stored_severity(&g.severity, words),
         plural(g.count as usize, "alert", "alerts"),
         when(g.first_ts, zone),
         when(g.last_ts, zone)
@@ -520,7 +527,7 @@ fn write_deviations(o: &mut String, i: &MachineInput) {
         let _ = writeln!(
             o,
             "- {}: {} its usual range (CPU {cpu:.1}x, memory {mem:.1}x the usual upper bound)",
-            program(name),
+            program(name, &i.private_words),
             if far { "far above" } else { "above" }
         );
     }
@@ -551,7 +558,7 @@ fn write_trends(o: &mut String, i: &MachineInput) {
         let _ = writeln!(
             o,
             "- {}: {}{} per day over {} days (fit {:.2})",
-            program(name),
+            program(name, &i.private_words),
             if rate < 0.0 { "-" } else { "+" },
             fmt_bytes(rate.abs() as u64, Lang::En),
             t.days,
@@ -561,7 +568,7 @@ fn write_trends(o: &mut String, i: &MachineInput) {
     let _ = writeln!(o);
 }
 
-fn write_starts(o: &mut String, facts: &PeriodFacts, _zone: &TimeZone) {
+fn write_starts(o: &mut String, facts: &PeriodFacts, _zone: &TimeZone, words: &[String]) {
     let _ = writeln!(o, "## Programs started most often");
     if facts.most_started.is_empty() {
         let _ = writeln!(o, "- No start recorded in this period.");
@@ -574,7 +581,7 @@ fn write_starts(o: &mut String, facts: &PeriodFacts, _zone: &TimeZone) {
         let _ = writeln!(
             o,
             "- {}: {}",
-            program(name),
+            program(name, words),
             plural(*n as usize, "start", "starts")
         );
     }
