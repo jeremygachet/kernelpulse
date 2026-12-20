@@ -481,9 +481,13 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
         let show_info = info_chip(ui, "problems_show_info", info_count);
         lowered_note(
             ui,
-            rows.iter()
-                .filter(|r| r.anomaly.is_lowered_by_triage())
-                .count(),
+            if insights_on {
+                rows.iter()
+                    .filter(|r| r.anomaly.is_lowered_by_triage())
+                    .count()
+            } else {
+                0
+            },
         );
         if incidents_view::grouping_toggle(ui, incidents, insights_on) {
             incidents_view::show_incidents(ui, incidents, &db_path, show_info);
@@ -557,7 +561,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
                             .is_none_or(|e| !checks.is_verified(ui_ctx, &provider, e, lang)),
                         _ => false,
                     };
-                    let lowered = a.is_lowered_by_triage();
+                    let lowered = insights_on && a.is_lowered_by_triage();
                     let lines = 1
                         + usize::from(scan_hint)
                         + usize::from(span.count > 1)

@@ -233,7 +233,7 @@ fn the_marker_and_the_header_follow_the_setting_at_once() {
     assert!(h.query_by_label_contains("lowered").is_none());
     h.state().settings.write().unwrap().insights.enabled = true;
     h.run();
-    assert!(h.query_by_label_contains("usual range").is_some());
+    assert!(h.query_all_by_label_contains("usual range").count() >= 1);
 }
 
 #[test]
