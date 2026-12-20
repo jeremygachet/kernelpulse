@@ -587,3 +587,19 @@ fn an_answer_that_follows_the_alert_prompt_parses_as_a_sheet() {
         assert_eq!(sheet.suggestions, vec!["Is it leaking again?"]);
     }
 }
+
+#[test]
+fn with_the_local_analysis_off_the_dossier_says_so_instead_of_leaving_the_range_out() {
+    let a = alert_ref("worker.exe");
+    let sys = system();
+    let mut i = AlertInput::new(&a, &sys);
+    i.zone = plus_two();
+    i.analysis_off = true;
+    let text = context_alert::build(&i);
+    assert!(text.contains("## Usual use of this program"), "{text}");
+    assert!(
+        text.contains("Not computed: the local analysis is switched off."),
+        "{text}"
+    );
+    assert!(!text.contains("95th percentile"), "{text}");
+}

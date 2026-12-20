@@ -478,6 +478,7 @@ mod tests {
             past_anomalies: vec![],
             usual: None,
             trend: None,
+            analysis_off: false,
             tz,
         }
     }
@@ -697,6 +698,24 @@ mod tests {
         i.usual = Some(short);
         let d = build(&i);
         assert!(d.contains("not enough history"), "{d}");
+    }
+
+    #[test]
+    fn with_the_local_analysis_off_the_dossier_says_so_and_not_that_nothing_is_available() {
+        let procs = vec![proc_(1, 2000, 50.0)];
+        let (sys, extras, tz) = (SystemStats::default(), SnapshotExtras::default(), tz());
+        let mut i = input(&procs, &sys, &extras, &tz);
+        i.analysis_off = true;
+        let d = build(&i);
+        assert!(
+            d.contains("- Usual range: not computed (the local analysis is switched off)"),
+            "{d}"
+        );
+        assert!(
+            d.contains("- Memory trend: not computed (the local analysis is switched off)"),
+            "{d}"
+        );
+        assert!(!d.contains("not available"), "{d}");
     }
 
     #[test]

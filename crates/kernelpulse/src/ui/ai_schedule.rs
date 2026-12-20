@@ -28,6 +28,7 @@ use kernelpulse_core::jobs::{Conditions, Trigger, WaitReason};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::now_ts;
 use kernelpulse_core::platform::idle::idle_seconds;
+use kernelpulse_core::platform::power;
 
 /// Name of the file, in the data folder of the interface.
 const FILE_NAME: &str = "scheduled_analyses.json";
@@ -61,15 +62,20 @@ impl ScheduleEnv for SystemEnv {
         idle_seconds()
     }
 
-    /// Unknown until the power sources of `kernelpulse-core` are wired in: the condition then
-    /// holds nothing back, and the form says so.
+    /// Unknown when the platform cannot tell: the condition then holds nothing back, and the
+    /// form says so.
     fn on_ac(&self) -> Option<bool> {
-        None
+        on_ac_from(power::on_battery())
     }
 
     fn zone(&self) -> TimeZone {
         TimeZone::system()
     }
+}
+
+/// Plugged in, from whether the PC runs on its battery; unknown stays unknown.
+pub fn on_ac_from(on_battery: Option<bool>) -> Option<bool> {
+    on_battery.map(|battery| !battery)
 }
 
 /// An analysis put off: what it is about, the dossier the user saw, and when it may leave.

@@ -8,7 +8,7 @@ use kernelpulse_ai::subject::AnalysisKind;
 use kernelpulse_core::analyzer::{AnomalyKind, Severity};
 use kernelpulse_core::history::store::GroupedAnomaly;
 use kernelpulse_core::history::summary::{PeriodFacts, ProgramUse, Sampling, SystemPeriod};
-use kernelpulse_core::insights::{Deviation, Incident, Trend};
+use kernelpulse_core::insights::{BaselineSet, Deviation, Incident, Trend, UsualRange};
 use kernelpulse_core::lang::Lang;
 use kernelpulse_core::model::SystemStats;
 
@@ -231,12 +231,12 @@ fn incidents_come_most_severe_then_largest_and_never_more_than_ten() {
     let sys = system();
     let f = facts();
     let mut i = input(&sys, Some(&f));
-    i.incidents = (0..14)
+    let mut found: Vec<Incident> = (0..14)
         .map(|n| incident(&format!("p{n}"), Severity::Warning, n + 1))
         .collect();
-    i.incidents
-        .push(incident("critical", Severity::Critical, 1));
-    i.incidents.push(incident("info", Severity::Info, 99));
+    found.push(incident("critical", Severity::Critical, 1));
+    found.push(incident("info", Severity::Info, 99));
+    i.incidents = Some(found);
     let text = context_machine::build(&i);
     let pos = |name: &str| text.find(&untrusted_block("process_name", name));
     assert!(pos("critical").unwrap() < pos("p13").unwrap(), "{text}");
@@ -261,7 +261,7 @@ fn an_incident_names_its_programs_kinds_and_probable_cause() {
         .to_vec();
     inc.kinds = vec![AnomalyKind::CrashLoop, AnomalyKind::MemoryLeak];
     inc.cause = Some("restarted by svc.exe".into());
-    i.incidents = vec![inc];
+    i.incidents = Some(vec![inc]);
     let text = context_machine::build(&i);
     assert!(
         text.contains("2023-11-15 00:15 +02:00 to 2023-11-15 00:20 +02:00: Critical, 9 alerts"),
@@ -458,7 +458,7 @@ fn every_value_from_the_computer_is_fenced_and_cut() {
     let mut i = input(&sys, Some(&f));
     let mut inc = incident(&evil, Severity::Critical, 3);
     inc.cause = Some(evil.clone());
-    i.incidents = vec![inc];
+    i.incidents = Some(vec![inc]);
     i.deviations = vec![(
         evil.clone(),
         Deviation::FarAbove {
@@ -504,17 +504,19 @@ fn the_worst_dossier_stays_under_four_thousand_tokens() {
         .collect();
     f.most_started = (0..9).map(|n| (format!("{}{n}", long("s")), 1)).collect();
     let mut i = input(&sys, Some(&f));
-    i.incidents = (0..40)
-        .map(|n| Incident {
-            from: FROM,
-            to: FROM,
-            programs: (0..9).map(|m| format!("{}{n}{m}", long("p"))).collect(),
-            kinds: AnomalyKind::ALL.to_vec(),
-            max_severity: Severity::Critical,
-            alerts: 100,
-            cause: Some(long("z")),
-        })
-        .collect();
+    i.incidents = Some(
+        (0..40)
+            .map(|n| Incident {
+                from: FROM,
+                to: FROM,
+                programs: (0..9).map(|m| format!("{}{n}{m}", long("p"))).collect(),
+                kinds: AnomalyKind::ALL.to_vec(),
+                max_severity: Severity::Critical,
+                alerts: 100,
+                cause: Some(long("z")),
+            })
+            .collect(),
+    );
     i.deviations = (0..40)
         .map(|n| {
             (
@@ -542,7 +544,7 @@ fn the_worst_dossier_stays_under_four_thousand_tokens() {
     assert!(tokens(&text) <= 4000, "{} tokens", tokens(&text));
     assert_fenced(&text);
     // The same input without incidents falls back to the stored groups, also bounded.
-    i.incidents.clear();
+    i.incidents = None;
     let fallback = context_machine::build(&i);
     assert!(tokens(&fallback) <= 4000, "{} tokens", tokens(&fallback));
 }
@@ -565,4 +567,146 @@ fn the_report_prompt_is_about_the_machine_and_keeps_every_rule() {
         assert!(p.contains("not computed"), "{p}");
         assert!(!p.contains("what the program is"), "{p}");
     }
+}
+
+#[test]
+fn incidents_not_computed_and_none_found_are_told_apart() {
+    let sys = system();
+    let mut quiet = facts();
+    quiet.alert_groups.clear();
+    quiet.alert_group_total = 0;
+    quiet.alerts = 0;
+    let mut i = input(&sys, Some(&quiet));
+    // Not computed: the stored alerts stand in, and the dossier says it did not group them.
+    let text = context_machine::build(&i);
+    assert!(text.contains("Incidents: not computed"), "{text}");
+    assert!(!text.contains("none found"), "{text}");
+    // Computed, nothing found: said as such, never as "not computed".
+    i.incidents = Some(Vec::new());
+    let text = context_machine::build(&i);
+    assert!(
+        text.contains("- Incidents: none found, no alert is recorded in this period."),
+        "{text}"
+    );
+    assert!(!text.contains("Incidents: not computed"), "{text}");
+}
+
+#[test]
+fn with_the_local_analysis_off_the_dossier_says_so_and_never_says_zero() {
+    let sys = system();
+    let f = facts();
+    let mut i = input(&sys, Some(&f));
+    i.analysis_off = true;
+    let text = context_machine::build(&i);
+    for what in [
+        "Incidents: not computed (the local analysis is switched off)",
+        "Alerts lowered by the triage: not computed (the local analysis is switched off)",
+        "Programs above their usual range: not computed (the local analysis is switched off)",
+        "Memory trends: not computed (the local analysis is switched off)",
+    ] {
+        assert!(text.contains(what), "{what}\n{text}");
+    }
+    assert!(!text.contains("none found"), "{text}");
+    assert!(!text.contains("No alert was lowered"), "{text}");
+    // The alerts the history stored are still given, by program and kind.
+    assert!(text.contains("15 alerts in 2 groups"), "{text}");
+}
+
+fn usual(minutes: u32, cpu_p95: f32, mem_p95_mib: u64) -> UsualRange {
+    UsualRange {
+        minutes,
+        days: 4,
+        cpu_p50: cpu_p95 / 2.0,
+        cpu_p95,
+        mem_p50: mem_p95_mib * (1 << 20) / 2,
+        mem_p95: mem_p95_mib * (1 << 20),
+        mem_max: mem_p95_mib * (1 << 20),
+        instances_p50: 1,
+        instances_p95: 2,
+    }
+}
+
+fn live(name: &str, cpu: f32, mem_mib: u64, instances: u32) -> context_machine::LiveUse {
+    context_machine::LiveUse {
+        name: name.into(),
+        cpu,
+        mem: mem_mib << 20,
+        instances,
+    }
+}
+
+#[test]
+fn the_programs_most_above_their_usual_range_come_first_and_never_more_than_five() {
+    let set = BaselineSet::from_ranges([
+        ("calm.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("young.exe".to_string(), usual(10, 1.0, 10)),
+        ("far.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("above.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("a1.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("a2.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("a3.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("a4.exe".to_string(), usual(5_000, 10.0, 500)),
+        ("a5.exe".to_string(), usual(5_000, 10.0, 500)),
+    ]);
+    let now = vec![
+        live("calm.exe", 3.0, 100, 1),
+        live("young.exe", 900.0, 9_000, 9),
+        live("unknown.exe", 900.0, 9_000, 9),
+        live("above.exe", 12.0, 100, 1),
+        live("far.exe", 50.0, 100, 1),
+        live("a1.exe", 11.0, 100, 1),
+        live("a2.exe", 11.1, 100, 1),
+        live("a3.exe", 11.2, 100, 1),
+        live("a4.exe", 11.3, 100, 1),
+        live("a5.exe", 11.4, 100, 1),
+    ];
+    let found = context_machine::deviations(&set, &now);
+    let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.len(), 5, "{names:?}");
+    assert_eq!(names[0], "far.exe", "far above before above: {names:?}");
+    assert_eq!(names[1], "above.exe", "{names:?}");
+    // Not the program that is within its range, the one with too little history, nor the one
+    // nobody has a range for.
+    for out in ["calm.exe", "young.exe", "unknown.exe"] {
+        assert!(!names.contains(&out), "{out} in {names:?}");
+    }
+    assert!(found.iter().all(|(_, d)| matches!(
+        d,
+        Deviation::Above { .. } | Deviation::FarAbove { .. }
+    )));
+}
+
+#[test]
+fn the_live_figures_of_a_program_are_its_instances_added() {
+    use kernelpulse_core::model::{ProcInfo, ProcState};
+    let proc_ = |pid: u32, name: &str, cpu: f32, mem: u64| ProcInfo {
+        pid,
+        ppid: None,
+        name: name.into(),
+        exe: None,
+        cmd: vec![],
+        user: None,
+        state: ProcState::Running,
+        cpu,
+        mem,
+        vmem: mem,
+        threads: None,
+        read_bps: 0.0,
+        write_bps: 0.0,
+        start_time: 1,
+        run_time: 0,
+        nice: None,
+    };
+    let procs = vec![
+        proc_(1, "a.exe", 1.5, 100),
+        proc_(2, "b.exe", 2.0, 5),
+        proc_(3, "a.exe", 2.5, 300),
+    ];
+    let mut now = context_machine::live_use(&procs);
+    now.sort_by(|x, y| x.name.cmp(&y.name));
+    assert_eq!(now.len(), 2);
+    assert_eq!((now[0].name.as_str(), now[0].instances), ("a.exe", 2));
+    assert!((now[0].cpu - 4.0).abs() < 1e-6);
+    assert_eq!(now[0].mem, 400);
+    assert_eq!((now[1].name.as_str(), now[1].instances), ("b.exe", 1));
 }

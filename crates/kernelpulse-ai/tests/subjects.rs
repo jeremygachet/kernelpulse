@@ -162,6 +162,7 @@ fn program_input<'a>(name: &'a str, system: &'a SystemStats, tz: &'a TimeZone) -
         past_anomalies: vec![],
         usual: None,
         trend: None,
+        analysis_off: false,
         tz,
     }
 }
