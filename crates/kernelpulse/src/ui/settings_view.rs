@@ -1082,6 +1082,8 @@ fn ai(app: &mut App, ui: &mut egui::Ui) {
             }
             Some(_) => {}
         }
+        // Claude Code ignores the model of the settings: no model field is offered, and why.
+        ui.add(egui::Label::new(RichText::new(tr!("settings.ai_cli_model_note")).weak()).wrap());
     } else {
         ui.horizontal_wrapped(|ui| {
             let label = ui.label(tr!("settings.ai_key"));
