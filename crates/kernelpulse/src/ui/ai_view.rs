@@ -975,7 +975,8 @@ fn alert_dossier(
         (g.snapshot.system.clone(), live.count())
     };
     let mut input = AlertInput::new(alert, &system);
-    input.private_words = context_alert::private_words(&system, &|key| std::env::var(key).ok());
+    input.private_words =
+        kernelpulse_ai::context::private_words(&system, &|key| std::env::var(key).ok());
     input.usual = usual.and_then(|set| set.get(&alert.name)).copied();
     input.analysis_off = usual.is_none();
     let store = if db_path.exists() && !alert.name.is_empty() {
