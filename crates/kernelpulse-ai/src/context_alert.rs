@@ -759,25 +759,25 @@ mod tests {
             "<private> <private>-pc xalice alicex"
         );
         assert_eq!(
-            scrub_words("Jérémy Gachet's", &w("jérémy gachet")),
+            scrub_words("Zo\u{eb} Durand's", &w("zo\u{eb} durand")),
             "<private>'s"
         );
     }
 
     #[test]
     fn a_profile_folder_with_a_space_leaks_no_part_of_the_name_on_forward_slash_paths() {
-        let words = vec!["Jérémy Gachet".to_string(), "JEREMY-PC".to_string()];
+        let words = vec!["Zo\u{eb} Durand".to_string(), "ZOE-PC".to_string()];
         for text in [
-            "node C:/Users/Jérémy Gachet/work/app.js",
-            "node \"C:/Users/Jérémy Gachet/work/app.js\" --x",
-            "--user-data-dir=C:/Users/Jérémy Gachet/AppData/x",
-            "/mnt/c/Users/Jérémy Gachet/work",
-            r"C:\Users\Jérémy Gachet\work",
-            "built by Gachet on JEREMY-PC",
+            "node C:/Users/Zo\u{eb} Durand/work/app.js",
+            "node \"C:/Users/Zo\u{eb} Durand/work/app.js\" --x",
+            "--user-data-dir=C:/Users/Zo\u{eb} Durand/AppData/x",
+            "/mnt/c/Users/Zo\u{eb} Durand/work",
+            "C:\\Users\\Zo\u{eb} Durand\\work",
+            "built by Durand on ZOE-PC",
         ] {
             let out = private_text(text, &words);
             assert!(
-                !out.contains("Gachet") && !out.contains("Jérémy") && !out.contains("JEREMY"),
+                !out.contains("Durand") && !out.contains("Zo\u{eb}") && !out.contains("ZOE"),
                 "{text} -> {out}"
             );
         }

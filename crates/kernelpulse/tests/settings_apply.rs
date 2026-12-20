@@ -310,6 +310,8 @@ fn every_setting_of_the_page_applies_without_another_click() {
         "background_interval_ms",
         "flush_max_rows",
         "ignore",
+        "insights.enabled",
+        "insights.triage",
         "not_antivirus_notice_seen",
         "persist_process_secs",
         "tutorial.offer",
