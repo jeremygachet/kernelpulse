@@ -1429,7 +1429,7 @@ fn the_triage_switch_is_greyed_out_and_explained_while_the_analysis_is_off() {
     let (mut h, runner) = open(UiMode::Advanced);
     assert!(is_on(&h.get_by_label(usual)) && is_on(&h.get_by_label(triage)));
     assert!(h.query_by_label_contains("Turn on \"Learn").is_none());
-    h.get_by_label(usual).click();
+    perform(&mut h, &Do::Click(usual));
     h.run();
     assert!(!live(&h).insights.enabled);
     assert!(live(&h).insights.triage, "the triage choice is kept");
@@ -1441,7 +1441,7 @@ fn the_triage_switch_is_greyed_out_and_explained_while_the_analysis_is_off() {
     settle(&mut h, "the collector is told", |_| {
         runner.reloads.load(Ordering::SeqCst) >= 1
     });
-    h.get_by_label(usual).click();
+    perform(&mut h, &Do::Click(usual));
     h.run();
     assert!(live(&h).insights.enabled);
     assert!(h.query_by_label_contains("Turn on \"Learn").is_none());
@@ -1465,5 +1465,9 @@ fn the_switches_are_named_and_explained_in_french() {
     let (h, _) = open_with(settings, common::WINDOW_SIZE);
     h.get_by_label("Apprendre ce qui est habituel pour chaque programme");
     h.get_by_label("Abaisser les alertes qui restent dans la plage habituelle");
-    assert_eq!(h.query_all_by_label_contains("rien ne quitte votre PC").count(), 2);
+    assert_eq!(
+        h.query_all_by_label_contains("rien ne quitte votre PC")
+            .count(),
+        2
+    );
 }

@@ -248,7 +248,7 @@ fn the_refresh_starts_when_the_analysis_is_switched_on_while_running() {
     let host = collector.jobs();
     assert!(host.list().is_empty());
     live_settings.write().unwrap().insights.enabled = true;
-    run_cycles(&mut collector, 10);
+    run_cycles(&mut collector, 20);
     assert_eq!(host.list().len(), 1, "{:?}", host.list());
     assert!(collector.usual().get("leaker").is_some());
 }

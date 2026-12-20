@@ -40,9 +40,11 @@ const RETRY_REJECTED: Duration = Duration::from_secs(60);
 const HIDDEN_NAP: Duration = Duration::from_secs(1);
 /// The usual ranges are built again this often.
 const USUAL_EVERY: Duration = Duration::from_secs(3_600);
-/// A build that failed (no history yet, a busy file) or was skipped (analysis off) is looked at
+/// A build that failed (no history yet, a busy file) is looked at
 /// again this often.
 const USUAL_RETRY: Duration = Duration::from_secs(60);
+/// How often the thread looks whether the local analysis was switched back on.
+const USUAL_OFF_POLL: Duration = Duration::from_secs(2);
 /// Work of one step of the build, and the rest taken after it: the thread never holds a core.
 const USUAL_STEP: Duration = Duration::from_millis(25);
 const USUAL_YIELD: Duration = Duration::from_millis(10);
@@ -640,7 +642,7 @@ pub fn spawn_baseline_worker(
             loop {
                 let enabled = settings.read().map(|s| s.insights.enabled).unwrap_or(true);
                 let wait = if !enabled {
-                    USUAL_RETRY
+                    USUAL_OFF_POLL
                 } else {
                     match build_usual(&db_path) {
                         Ok(set) => {

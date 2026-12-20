@@ -264,7 +264,10 @@ fn an_information_alert_of_another_kind_is_not_called_lowered() {
 fn click_in_settings(h: &mut Harness<'static, App>, label: &str) {
     h.state_mut().tab = Tab::Settings;
     h.run();
+    h.get_by_label(label).scroll_to_me();
+    h.run();
     h.get_by_label(label).click();
+    h.run();
     h.run();
     h.state_mut().tab = Tab::Problems;
     h.run();

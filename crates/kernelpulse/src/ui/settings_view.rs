@@ -119,7 +119,10 @@ impl SettingsPart {
                 s.retention = d.retention;
                 s.flush_interval_secs = d.flush_interval_secs;
             }
-            Self::Alerts => s.thresholds = d.thresholds,
+            Self::Alerts => {
+                s.thresholds = d.thresholds;
+                s.insights = d.insights;
+            }
             Self::Notifications => {
                 s.notifications = d.notifications;
                 s.notification_policy = d.notification_policy;
@@ -879,9 +882,26 @@ fn alerts(app: &mut App, ui: &mut egui::Ui) {
             None => app.settings_ui.open_advanced(SettingsPart::Alerts),
         }
     }
+    // The switch of the whole local analysis (usual ranges, triage, incidents, trends).
+    ui.add_space(4.0);
+    ui.checkbox(
+        &mut app.settings_draft.insights.enabled,
+        tr!("settings.insights.enabled"),
+    );
+    ui.label(RichText::new(tr!("settings.insights.enabled.help")).weak());
 }
 
 fn alerts_advanced(app: &mut App, ui: &mut egui::Ui) {
+    // Only the lowering of alerts: greyed out, with the reason, while the analysis is off.
+    let insights = &mut app.settings_draft.insights;
+    ui.add_enabled_ui(insights.enabled, |ui| {
+        ui.checkbox(&mut insights.triage, tr!("settings.insights.triage"));
+    });
+    ui.label(RichText::new(tr!("settings.insights.triage.help")).weak());
+    if !insights.enabled {
+        ui.label(RichText::new(tr!("settings.insights.triage.needs_analysis")).weak());
+    }
+    ui.add_space(4.0);
     let t = &mut app.settings_draft.thresholds;
     let group = |ui: &mut egui::Ui, icon: &str, title: &str| {
         ui.add_space(4.0);
