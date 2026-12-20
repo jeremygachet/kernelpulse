@@ -52,7 +52,10 @@ fn redact_url_credentials(s: &str) -> String {
 const HEADER_FLAGS: &[&str] = &["-H", "--header", "--proxy-header"];
 
 /// Flags whose value is `user[:password]` (`curl -u alice:secret`).
-const USER_FLAGS: &[&str] = &["-u", "--user", "--proxy-user", "-U"];
+const USER_FLAGS: &[&str] = &["-u", "--user", "--username", "--proxy-user", "-U"];
+
+/// What replaces an account name; the same word as for a profile folder.
+const USER_MASK: &str = "<user>";
 
 /// Well-known single-dash options that start with `-p` and are not a glued password.
 const P_FLAG_WORDS: &[&str] = &["print", "print0", "profile", "preset", "port", "path"];
@@ -65,7 +68,7 @@ enum Pending {
     Secret,
     /// An HTTP header: its value is masked when the header looks sensitive.
     Header,
-    /// `user[:password]`: the password is masked.
+    /// `user[:password]`: the account and the password are masked.
     User,
 }
 
@@ -81,11 +84,15 @@ fn redact_header(header: &str) -> String {
     }
 }
 
-/// Masks the password of `user:password`.
+/// Masks the account of `user[:password]`, whoever it is, and the password.
 fn redact_user(user: &str) -> String {
-    match user.split_once(':') {
-        Some((name, _)) => format!("{name}:{MASK}"),
-        None => user.to_string(),
+    if user == MASK {
+        // Already masked whole (an open quote): masking again must change nothing.
+        user.to_string()
+    } else if user.contains(':') {
+        format!("{USER_MASK}:{MASK}")
+    } else {
+        USER_MASK.to_string()
     }
 }
 
@@ -136,10 +143,19 @@ pub fn redact_args(args: &[String]) -> Vec<String> {
                 out.push(redact_header(arg));
                 continue;
             }
-            Pending::User => {
+            // A flag with no value (`systemd --user --foo`) does not eat the next option.
+            Pending::User if !arg.starts_with('-') => {
                 out.push(redact_user(arg));
                 continue;
             }
+            Pending::User => {}
+        }
+        // `runas /user:CORP\bob`
+        if let Some((flag, _)) = arg.split_once(':')
+            && matches!(flag.to_ascii_lowercase().as_str(), "/user" | "/username")
+        {
+            out.push(format!("{flag}:{USER_MASK}"));
+            continue;
         }
         // --password=xxx, TOKEN=xxx, -Dapi.key=xxx, --header=Authorization: x, --user=a:b
         if let Some((k, val)) = arg.split_once('=') {

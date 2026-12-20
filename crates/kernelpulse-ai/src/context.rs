@@ -674,8 +674,12 @@ fn hide_user_at_host(s: &str) -> String {
             if !user.is_empty()
                 && !host.is_empty()
                 && !host.contains('@')
-                && (!is_version_like(host) || is_address(host))
-                && !user.contains("://") =>
+                && !user.contains("://")
+                && {
+                    // `host:/path` (scp): the host is what comes before the first `:` or `/`.
+                    let name = host.split([':', '/']).next().unwrap_or(host);
+                    !is_version_like(name) || is_address(name)
+                } =>
         {
             format!("{prefix}<user>@<host>")
         }
