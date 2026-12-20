@@ -542,3 +542,24 @@ fn take_stock_is_there_without_any_alert_too() {
     harness.get_by_label_contains("Take stock");
     harness.get_by_label_contains("No problem");
 }
+
+#[test]
+fn take_stock_sits_on_the_row_of_the_period_selector() {
+    use eframe::egui::accesskit::Role;
+    let mut harness = problems_harness(app_with(Lang::En, vec![]));
+    let centre = |h: &egui_kittest::Harness<'static, App>| {
+        let combo = h.get_by_role(Role::ComboBox).rect().center().y;
+        let button = h.get_by_label_contains("Take stock").rect().center().y;
+        (combo, button)
+    };
+    let (combo, button) = centre(&harness);
+    assert!(
+        (combo - button).abs() < 6.0,
+        "the button is at y={button}, the selector at y={combo}"
+    );
+    // Narrow: it wraps below instead of leaving the panel.
+    harness.set_size(eframe::egui::vec2(420.0, 900.0));
+    harness.run();
+    let button = harness.get_by_label_contains("Take stock").rect();
+    assert!(button.max.x <= 420.5 && button.min.x >= -0.5, "{button:?}");
+}
