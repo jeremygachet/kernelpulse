@@ -276,6 +276,60 @@ fn the_store_query_is_bounded_by_the_limit_and_keeps_the_newest() {
     assert!(data.anomalies.iter().all(|a| a.ts >= 1_007.0));
 }
 
+/// An alert the triage lowered to information and that later escalated is two rows with the same
+/// time, process and kind; it is one alert, at its highest severity.
+#[test]
+fn an_alert_written_twice_with_two_severities_counts_once_at_the_highest() {
+    for order in [
+        [Severity::Info, Severity::Warning],
+        [Severity::Warning, Severity::Info],
+    ] {
+        let (_dir, mut store) = open_store();
+        let leak = |severity, message: &str| Anomaly {
+            kind: AnomalyKind::MemoryLeak,
+            severity,
+            message: message.to_string(),
+            ..stored(1_000.0, "a.exe")
+        };
+        let other_kind = Anomaly {
+            kind: AnomalyKind::SustainedCpu,
+            ..stored(1_000.0, "a.exe")
+        };
+        let other_pid = Anomaly {
+            pid: 8,
+            ..leak(Severity::Warning, "other process")
+        };
+        store
+            .record_anomalies(&[
+                leak(order[0], "first"),
+                leak(order[1], "second"),
+                other_kind,
+                other_pid,
+            ])
+            .unwrap();
+        let data = store.incident_data((0.0, 5_000.0), 100).unwrap();
+        // The two rows of one alert are one; another kind and another process are other alerts.
+        assert_eq!(data.anomalies.len(), 3, "{order:?}");
+        let leaks: Vec<_> = data
+            .anomalies
+            .iter()
+            .filter(|a| a.pid == 7 && a.kind == AnomalyKind::MemoryLeak.label_key())
+            .collect();
+        assert_eq!(leaks.len(), 1, "{order:?}");
+        assert_eq!(
+            leaks[0].severity,
+            Severity::Warning.label_key(),
+            "{order:?}"
+        );
+        let got = data.incidents(GAP);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].alerts, 3, "{order:?}");
+        assert_eq!(got[0].max_severity, Severity::Warning);
+        // A lowered alert that escalated is not a lowered alert any more.
+        assert_eq!(data.lowered_count(), 0, "{order:?}");
+    }
+}
+
 #[test]
 fn the_list_is_built_once_newest_first_with_the_alerts_of_each_incident() {
     let data = kernelpulse_core::history::store::IncidentData {
