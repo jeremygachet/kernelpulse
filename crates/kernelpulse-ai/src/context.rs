@@ -932,6 +932,23 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_copy_loses_its_account_and_address_but_a_version_is_kept() {
+        for text in [
+            "scp f.txt deploy@192.168.1.5:/srv/x",
+            "scp deploy@192.168.1.5:22 .",
+            "rsync -a deploy@10.0.0.7/x .",
+        ] {
+            let out = private_text(text, &[]);
+            assert!(
+                !out.contains("deploy") && !out.contains("192.168") && !out.contains("10.0.0"),
+                "{text} -> {out}"
+            );
+        }
+        assert_eq!(private_text("npx pkg@1.2.3:x", &[]), "npx pkg@1.2.3:x");
+        assert_eq!(private_text("npx pkg@latest", &[]), "npx pkg@latest");
+    }
+
+    #[test]
     fn a_share_loses_its_server_but_a_device_path_is_kept() {
         assert_eq!(hide_unc(r"\\srv\share\x"), r"\\<host>\share\x");
         assert_eq!(hide_unc(r"--p=\\srv\share"), r"--p=\\<host>\share");

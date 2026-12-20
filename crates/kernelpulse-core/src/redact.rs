@@ -853,12 +853,28 @@ mod tests {
         assert_no_leak("curl --user=alice:s3cretpw https://x", &["s3cretpw"]);
         assert_no_leak("curl -ualice:s3cretpw https://x", &["s3cretpw"]);
         let out = redact_args(&v(&["curl", "-u", "alice:s3cretpw"]));
-        assert_eq!(out[2], format!("alice:{MASK}"));
-        // No password part: nothing to hide.
-        assert_eq!(
-            redact_args(&v(&["ps", "-u", "root"])),
-            v(&["ps", "-u", "root"])
-        );
+        assert_eq!(out[2], format!("<user>:{MASK}"));
+    }
+
+    #[test]
+    fn hides_the_account_of_any_user_option() {
+        for args in [
+            &["app", "--user=bob"][..],
+            &["app", "--username=bob"],
+            &["app", "--username", "bob"],
+            &["app", "--user", "bob"],
+            &["ps", "-u", "bob"],
+            &["runas", "/user:CORP\\bob", "x.exe"],
+            &["runas", "/USERNAME:bob", "x.exe"],
+            &["curl", "--proxy-user=bob:pw", "x"],
+        ] {
+            let out = redact_args(&v(args));
+            assert!(!out.join(" ").contains("bob"), "{args:?} -> {out:?}");
+            assert_eq!(redact_args(&out), out, "not idempotent: {args:?}");
+        }
+        // A flag without a value does not eat the next option.
+        let keep = v(&["systemd", "--user", "--foo"]);
+        assert_eq!(redact_args(&keep), keep);
     }
 
     #[test]
