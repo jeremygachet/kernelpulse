@@ -1003,7 +1003,6 @@ fn alert_dossier(
     input.private_words = private_words(&system, &|key| std::env::var(key).ok());
     input.usual = usual.and_then(|set| set.get(&alert.name)).copied();
     input.analysis_off = usual.is_none();
-    input.private_words = private_words(system, &|key| std::env::var(key).ok());
     let store = if db_path.exists() && !alert.name.is_empty() {
         Store::open_read_only(db_path).ok()
     } else {
