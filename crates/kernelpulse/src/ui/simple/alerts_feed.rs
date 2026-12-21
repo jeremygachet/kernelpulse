@@ -6,12 +6,15 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
 
+use super::super::ai_view::explain_alert_button;
 use super::super::help::{GeneralTopic, HelpTopic, help_icon};
 use super::super::problems_view::{
-    detail_text, episodes_text, group_by_program_and_kind, info_chip, lowered_note, span_text,
+    alert_ref, detail_text, episodes_text, group_by_program_and_kind, info_chip, lowered_note,
+    span_text,
 };
 use super::super::theme::{self, Level};
 use crate::tr;
+use kernelpulse_ai::subject::AlertRef;
 use kernelpulse_core::analyzer::{Anomaly, AnomalyKind, Severity};
 
 /// An active anomaly with what the feed needs to know about its program.
@@ -25,11 +28,13 @@ pub struct AlertItem {
 }
 
 /// What the user asked for in the feed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FeedAction {
     /// Stop reporting this kind of anomaly for the program at `exe` (a rule bound to its path and
     /// to its publisher or its hash, never to its name alone).
     Ignore { exe: PathBuf, kind: AnomalyKind },
+    /// Open the AI dossier of this alert (nothing is sent until the user clicks there).
+    Explain(AlertRef),
 }
 
 /// Whether an alert of `kind` about a program whose publisher is (or is not) verified suggests an
@@ -118,23 +123,29 @@ pub fn show(ui: &mut egui::Ui, items: &[AlertItem], triage_notes: bool) -> Optio
                 if item.scan_hint {
                     ui.label(RichText::new(tr!("safety.scan_hint")).weak());
                 }
-                let button = ui.add_enabled(
-                    item.exe.is_some(),
-                    egui::Button::new(tr!("simple.alerts.ignore")).small(),
-                );
-                let button = if item.exe.is_none() {
-                    button.on_disabled_hover_text(tr!("simple.alerts.ignore_no_path"))
-                } else {
-                    button
-                };
-                if button.clicked()
-                    && let Some(exe) = &item.exe
-                {
-                    action = Some(FeedAction::Ignore {
-                        exe: exe.clone(),
-                        kind: a.kind,
-                    });
-                }
+                ui.horizontal(|ui| {
+                    let alert = alert_ref(a);
+                    if explain_alert_button(ui, &alert) {
+                        action = Some(FeedAction::Explain(alert));
+                    }
+                    let button = ui.add_enabled(
+                        item.exe.is_some(),
+                        egui::Button::new(tr!("simple.alerts.ignore")).small(),
+                    );
+                    let button = if item.exe.is_none() {
+                        button.on_disabled_hover_text(tr!("simple.alerts.ignore_no_path"))
+                    } else {
+                        button
+                    };
+                    if button.clicked()
+                        && let Some(exe) = &item.exe
+                    {
+                        action = Some(FeedAction::Ignore {
+                            exe: exe.clone(),
+                            kind: a.kind,
+                        });
+                    }
+                });
             });
         ui.add_space(4.0);
     }

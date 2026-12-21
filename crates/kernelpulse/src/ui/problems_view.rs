@@ -684,7 +684,7 @@ pub fn show_problems(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// The alert of a row as the history stores it: the stored time is the first detection.
-fn alert_ref(a: &Anomaly) -> AlertRef {
+pub(super) fn alert_ref(a: &Anomaly) -> AlertRef {
     AlertRef {
         ts: a.since,
         pid: a.pid,

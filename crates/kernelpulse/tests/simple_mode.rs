@@ -490,6 +490,30 @@ fn rules(app: &App) -> Vec<kernelpulse_core::config::IgnoreRule> {
 }
 
 #[test]
+fn explain_in_feed_opens_the_dossier_of_that_alert() {
+    let app = default_app(verified());
+    inject(
+        &app,
+        vec![anomaly(
+            801,
+            "firefox",
+            AnomalyKind::MemoryHog,
+            Severity::Warning,
+        )],
+    );
+    let mut harness = run(app);
+    harness.get_by_label_contains("Explain this alert").click();
+    harness.run();
+    let state = harness.state();
+    assert_eq!(state.tab, Tab::Ai);
+    assert!(
+        matches!(&state.ai.target, Some(AiSubject::Alert(a)) if a.pid == 801 && a.name == "firefox"),
+        "the dossier is the one of the alert, got {:?}",
+        state.ai.target
+    );
+}
+
+#[test]
 fn ignore_in_feed_adds_whitelist_rule() {
     // Signed program: bound to its path and its verified publisher, never to its name alone.
     let app = default_app(verified());
@@ -587,7 +611,8 @@ fn feed_groups_repeated_alerts() {
         .get_by_label_contains("Show info alerts (1)")
         .click();
     harness.run();
-    harness.get_by_label_contains("quietapp");
+    // The name, and the explain button that names its alert.
+    let _ = harness.get_all_by_label_contains("quietapp");
 }
 
 #[test]

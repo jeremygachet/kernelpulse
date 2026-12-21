@@ -746,8 +746,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some((action, row)) = card_action {
         apply_card_action(app, action, &row);
     }
-    if let Some(FeedAction::Ignore { exe, kind }) = feed_action {
-        app.simple.pending_ignore = Some((exe, kind));
+    match feed_action {
+        Some(FeedAction::Ignore { exe, kind }) => app.simple.pending_ignore = Some((exe, kind)),
+        Some(FeedAction::Explain(alert)) => {
+            app.ai.open(AiSubject::Alert(alert));
+            app.tab = Tab::Ai;
+        }
+        None => {}
     }
     apply_pending_ignore(app, ui.ctx(), lang);
 }
