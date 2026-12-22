@@ -252,6 +252,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         }
     };
     let tokens = theme::current(ctx);
+    // egui cuts short a title wider than the window: the content is made at least as wide, within
+    // the screen so that the buttons on the right stay reachable.
+    let heading = egui::TextStyle::Heading.resolve(&ctx.global_style());
+    let title_width = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(title.clone(), heading, egui::Color32::TRANSPARENT)
+            .size()
+            .x
+    });
+    let min_width = (title_width + 16.0).min(ctx.content_rect().width() - 80.0);
 
     let mut close = false;
     let mut run = false;
@@ -262,6 +271,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            ui.set_min_width(min_width);
             ui.label(tr!("common.confirm.affected", n = planned.members.len()));
             if scope == Scope::GroupTree {
                 ui.label(tr!("common.confirm.unsaved"));
@@ -288,8 +298,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // Protected: the exact name, and nothing else, unlocks the button.
             let enabled = reason.is_none() || p.typed == planned.confirm_name;
             ui.add_space(4.0);
-            // Right to left: the destructive button is drawn first, so it sits on the right.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Right to left: the destructive button is drawn first, so it sits on the right. Aligned
+            // on the top: centred, the row would take all the height the window can have.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 let label = tr!(action.verb_key());
                 let confirm = if is_destructive(action) {
                     destructive_button(ui, label, enabled)
