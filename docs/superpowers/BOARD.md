@@ -355,8 +355,8 @@ Plan : [lot 3b](plans/2026-12-22-lot3b.md). L'IA peut demander à consulter l'hi
 | Statut | Nombre |
 |---|---|
 | Backlog | 9 |
-| Prêt | 1 |
-| En cours (agent) | 0 |
+| Prêt | 0 |
+| En cours (agent) | 1 |
 | En revue (agent neuf) | 0 |
 | Fusionné | 0 |
 | Bloqué | 0 |
@@ -366,7 +366,7 @@ Plan : [lot 3b](plans/2026-12-22-lot3b.md). L'IA peut demander à consulter l'hi
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| R0 | Contrat : demande d'historique, lectures, réglage, catalogues | Haiku medium | S | — | Prêt | — | — | 2026-12-22 | — |
+| R0 | Contrat : demande d'historique, lectures, réglage, catalogues | Haiku medium | S | — | En cours (agent) | lot3b-R0-contract | — | 2026-12-22 | Haiku medium |
 | R1 | Lecture et validation de la demande du modèle (bloc `kp-history`) | Haiku high | M | R0 | Backlog | — | — | 2026-12-22 | — |
 | R2 | Lectures de séries : courbe, système, instances, consommateurs, maxima, habituel | Haiku high | M | R0 | Backlog | — | — | 2026-12-22 | — |
 | R3 | Lectures d'événements : démarrages et arrêts, alertes, exécutables, chronologie | Sonnet medium | M | R0 | Backlog | — | — | 2026-12-22 | — |
@@ -762,3 +762,4 @@ Le plus récent en dernier.
 - 2026-12-19 — P10 (intégration) et P11 (correctifs mineurs) ajoutées et lancées (Sonnet) ; P9 (documentation) après leur fusion
 - 2026-12-20 — Lot 3 : P9 à P12 fusionnées ; trois relectures d'ensemble (vie privée, ressources, produit) ont demandé des changements → Q1 à Q3 puis Q4 (finitions et vérification complète) fusionnées dans lot1 (7e15620). Rien de poussé ni installé.
 - 2026-12-22 — Lot 3b ajouté : l'IA interroge l'historique (demande de Jeremy) ; 10 tâches (R0 à R9) planifiées, R0 Prêt ; les autres attendent. Rien n'est codé ni lancé.
+- 2026-12-22 — R0 : Prêt → En cours (agent) (Haiku medium)
