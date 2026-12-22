@@ -1,10 +1,10 @@
-# KernelPulse — Tableau de suivi (lots 1, 1b, 1c, 2 et 3)
+# KernelPulse — Tableau de suivi (lots 1, 1b, 1c, 2, 3 et 3b)
 
 Vue humaine de l'avancement du lot 1, du lot 1b et du lot 1c (sections « Lot 1b » et « Lot 1c » plus bas, synthèses et compteurs propres), tenue à la main dans ce seul fichier, suivi par git. Le contrôleur d'exécution (superpowers:subagent-driven-development : un agent neuf par tâche dans son worktree `lot1-Txx-…` (lot 1b : `lot1b-<ID>-<nom>`), relu par un agent neuf avant la tâche suivante, TDD strict, fusion `--no-ff` dans `lot1`, push de `lot1` et des branches de tâche (`lot1-Txx-…`, `lot1b-…`) uniquement, jamais `master`) met ce tableau à jour ; son registre interne `.superpowers/sdd/…/progress.md` reste sa carte de reprise.
 
-Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md) · [lot 2](plans/2026-12-18-lot2.md) · [lot 3](plans/2026-12-19-lot3.md)
+Plans : [lot 1](plans/2026-12-06-lot1.md) · [lot 1b](plans/2026-12-13-lot1b.md) · [lot 1c](plans/2026-12-13-lot1c.md) · [lot 2](plans/2026-12-18-lot2.md) · [lot 3](plans/2026-12-19-lot3.md) · [lot 3b](plans/2026-12-22-lot3b.md)
 
-Dernière mise à jour : 2026-12-19
+Dernière mise à jour : 2026-12-22
 
 ## Synthèse
 
@@ -345,6 +345,37 @@ Plan : [lot 3](plans/2026-12-19-lot3.md). Analyse locale (statistiques sur l'his
 | Q2 | Analyses différées : consentement, fichier abîmé, deux interfaces, coût par image | Sonnet high | L | revue d'ensemble | Fusionné | lot3-Q2-schedule-safety | aa36d1b.. | 2026-12-20 | Relecture high : approuvée (3 mineurs repris par Q4) |
 | Q3 | Mémoire du calcul local, alertes abaissées visibles, noms accessibles, documentation exacte | Sonnet high | L | revue d'ensemble | Fusionné | lot3-Q3-insights-ui | aa36d1b.. | 2026-12-20 | Relecture medium : approuvée |
 | Q4 | Finitions : dossier machine masqué, comptes d'autres utilisateurs, doublons, légendes, messages catalogués ; vérification complète | Sonnet high | M | Q1 à Q3 | Fusionné | lot3-Q4-final-fixes | 5457656..7e15620 | 2026-12-20 | Vérification complète : seuls échecs connus + 2 tests sensibles à la charge (relancés seuls : passent) |
+
+## Lot 3b
+
+Plan : [lot 3b](plans/2026-12-22-lot3b.md). L'IA peut demander à consulter l'historique (mesures, démarrages et arrêts, alertes, exécutables) pour expliquer d'où vient un problème : demande du 2026-12-22. Protocole en texte commun aux trois fournisseurs, lectures fermées, bornées, masquées, **autorisées par un clic**. R0 d'abord, puis R1 à R5 et R7 en parallèle, puis R6, puis R9 et R8. Modèle : le plus petit qui suffit (Haiku pour ce qui est cadré par des tests, Sonnet pour vie privée, consentement et interface ; un agent Haiku dont la relecture échoue deux fois repasse sur Sonnet). Pousser, construire et installer : seulement sur demande.
+
+### Synthèse du lot 3b
+
+| Statut | Nombre |
+|---|---|
+| Backlog | 9 |
+| Prêt | 1 |
+| En cours (agent) | 0 |
+| En revue (agent neuf) | 0 |
+| Fusionné | 0 |
+| Bloqué | 0 |
+| Abandonné | 0 |
+
+**Fusionné : 0 / 10** (R0 à R9)
+
+| ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
+|---|---|---|---|---|---|---|---|---|---|
+| R0 | Contrat : demande d'historique, lectures, réglage, catalogues | Haiku medium | S | — | Prêt | — | — | 2026-12-22 | — |
+| R1 | Lecture et validation de la demande du modèle (bloc `kp-history`) | Haiku high | M | R0 | Backlog | — | — | 2026-12-22 | — |
+| R2 | Lectures de séries : courbe, système, instances, consommateurs, maxima, habituel | Haiku high | M | R0 | Backlog | — | — | 2026-12-22 | — |
+| R3 | Lectures d'événements : démarrages et arrêts, alertes, exécutables, chronologie | Sonnet medium | M | R0 | Backlog | — | — | 2026-12-22 | — |
+| R4 | Boucle d'enquête : tours, bornes, refus, abandon | Sonnet medium | L | R0 | Backlog | — | — | 2026-12-22 | — |
+| R5 | Consigne du modèle et plage d'historique dans les dossiers | Haiku medium | S | R0 | Backlog | — | — | 2026-12-22 | — |
+| R7 | Réglage « laisser l'IA consulter l'historique » | Haiku medium | S | R0 | Backlog | — | — | 2026-12-22 | — |
+| R6 | Page IA : carte d'autorisation, journal de l'enquête, branchement | Sonnet medium | M | R1 à R5, R7 | Backlog | — | — | 2026-12-22 | — |
+| R9 | De bout en bout (scénario RAM), mesures, vérification complète | Sonnet medium | M | R6 | Backlog | — | — | 2026-12-22 | — |
+| R8 | Documentation transverse et aide intégrée | Haiku low | S | R6 | Backlog | — | — | 2026-12-22 | — |
 
 ## À planifier
 
@@ -730,3 +761,4 @@ Le plus récent en dernier.
 - 2026-12-19 — P1 à P8 : En cours → Fusionné dans lot1 (a1ccc94 ; conflits de P2, P4, P5 résolus en gardant les deux côtés ; clippy strict propre ; un test du mode simple à mettre à jour). Reste : P10 (intégration) et correctifs mineurs, puis P9 (documentation)
 - 2026-12-19 — P10 (intégration) et P11 (correctifs mineurs) ajoutées et lancées (Sonnet) ; P9 (documentation) après leur fusion
 - 2026-12-20 — Lot 3 : P9 à P12 fusionnées ; trois relectures d'ensemble (vie privée, ressources, produit) ont demandé des changements → Q1 à Q3 puis Q4 (finitions et vérification complète) fusionnées dans lot1 (7e15620). Rien de poussé ni installé.
+- 2026-12-22 — Lot 3b ajouté : l'IA interroge l'historique (demande de Jeremy) ; 10 tâches (R0 à R9) planifiées, R0 Prêt ; les autres attendent. Rien n'est codé ni lancé.
