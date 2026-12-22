@@ -324,7 +324,15 @@ fn the_catalogs_of_lot_3_exist_in_both_languages() {
             );
         }
     }
-    for domain in ["insights", "jobs", "ai_program", "ai_alert", "ai_report"] {
+    for domain in [
+        "insights",
+        "jobs",
+        "ai_program",
+        "ai_alert",
+        "ai_report",
+        "ai_history",
+        "ai_history_ui",
+    ] {
         for domains in [en::DOMAINS, fr::DOMAINS] {
             assert!(
                 domains.iter().any(|(name, _)| *name == domain),
