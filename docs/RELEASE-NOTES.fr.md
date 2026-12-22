@@ -4,7 +4,7 @@
 
 KernelPulse est en **pré-version 0.1.0** : aucun programme prêt à l'emploi n'est publié, il se compile depuis les sources ([guide de compilation](BUILD.fr.md)). Ce qui suit est classé du plus récent au plus ancien.
 
-## 20 et 21 décembre 2026 : comprendre une alerte
+## 20 au 22 décembre 2026 : comprendre une alerte
 
 ### Depuis l'alerte
 - **« Expliquer cette alerte »** sur chaque alerte, en mode simple comme dans l'onglet Problèmes. Un dossier est préparé ; **rien n'est envoyé avant votre clic sur « Analyser »**.
@@ -25,6 +25,9 @@ KernelPulse est en **pré-version 0.1.0** : aucun programme prêt à l'emploi n'
 ### Icône et confidentialité
 - Le logo de KernelPulse est l'icône des deux programmes, de la fenêtre, du raccourci du menu Démarrer et de la liste des applications installées.
 - Les dossiers envoyés à une IA masquent les valeurs qui désignent l'utilisateur, y compris dans les chemins Windows.
+
+### Correction
+- La fenêtre de confirmation (Tuer, Terminer…) montre son titre en entier et prend la taille de son contenu.
 
 ## 18 décembre 2026 : un mode simple plus lisible
 

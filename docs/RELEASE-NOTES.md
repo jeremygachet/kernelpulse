@@ -4,7 +4,7 @@ English | [Français](RELEASE-NOTES.fr.md)
 
 KernelPulse is a **0.1.0 pre-release**: no ready-made program is published, you build it from source ([build guide](BUILD.md)). The newest changes come first.
 
-## 20 and 21 December 2026: understand an alert
+## 20 to 22 December 2026: understand an alert
 
 ### From the alert itself
 - **"Explain this alert"** on every alert, in simple mode and in the Problems tab. A dossier is prepared; **nothing is sent before you click "Analyze"**.
@@ -25,6 +25,9 @@ KernelPulse is a **0.1.0 pre-release**: no ready-made program is published, you 
 ### Icon and privacy
 - The KernelPulse logo is the icon of both programs, of the window, of the Start-menu shortcut and of the installed-apps list.
 - Dossiers sent to an AI mask the values that name the user, Windows paths included.
+
+### Fix
+- The confirmation window (Kill, Terminate…) shows its whole title and takes the size of its content.
 
 ## 18 December 2026: a clearer simple mode
 
