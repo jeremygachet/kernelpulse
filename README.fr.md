@@ -224,7 +224,7 @@ Points ouverts avant une première version :
 - Contrôles de sécurité propres à Windows (les quatre constats importants de la [revue de sécurité](docs/security/2026-lot1.fr.md) ont été corrigés après sa rédaction ; les chemins Windows ne sont que vérifiés à la compilation).
 - Export de l'historique vers un outil centralisé (pas commencé).
 
-Documents du projet : [fonctionnalités](docs/FEATURES.fr.md), [liste de publication](docs/RELEASE.fr.md), [guide de design](docs/DESIGN-GUIDE.fr.md), [stratégie qualité](docs/QUALITY-STRATEGY.fr.md).
+Documents du projet : [notes de version](docs/RELEASE-NOTES.fr.md), [fonctionnalités](docs/FEATURES.fr.md), [liste de publication](docs/RELEASE.fr.md), [guide de design](docs/DESIGN-GUIDE.fr.md), [stratégie qualité](docs/QUALITY-STRATEGY.fr.md).
 
 ## Contribuer
 

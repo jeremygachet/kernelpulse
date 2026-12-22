@@ -224,7 +224,7 @@ Open items before a first release:
 - Windows-only security checks (the four important findings of the [security review](docs/security/2026-lot1.md) were fixed after it was written; the Windows paths are still only type-checked).
 - Export of the history to a centralised tool (not started).
 
-Project documents: [features](docs/FEATURES.md), [release checklist](docs/RELEASE.md), [design guide](docs/DESIGN-GUIDE.md), [quality strategy](docs/QUALITY-STRATEGY.md).
+Project documents: [release notes](docs/RELEASE-NOTES.md), [features](docs/FEATURES.md), [release checklist](docs/RELEASE.md), [design guide](docs/DESIGN-GUIDE.md), [quality strategy](docs/QUALITY-STRATEGY.md).
 
 ## Contributing
 
