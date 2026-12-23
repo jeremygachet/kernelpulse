@@ -546,6 +546,39 @@ fn windows_says_terminate_and_kill_are_both_immediate() {
     );
 }
 
+/// The window is as big as what it says: the whole title, and no empty space under the buttons.
+#[test]
+fn confirmation_window_takes_the_size_of_its_content() {
+    let (mut runner, _) = MockRunner::new(ProtectedList::empty());
+    runner.os = Os::Windows;
+    let mut app = app_with(runner, Lang::Fr);
+    app.pending = Some(pending(801, "firefox", Action::Kill, Scope::GroupTree));
+    let mut harness = common::harness(app);
+    harness.run();
+
+    let window = harness.get_by_role(Role::Window);
+    let title = window.accesskit_node().label().expect("the window title");
+    let window = window.rect();
+    let font = eframe::egui::TextStyle::Heading.resolve(&harness.ctx.global_style());
+    let title_width = harness.ctx.fonts_mut(|f| {
+        f.layout_no_wrap(title.clone(), font, eframe::egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    assert!(
+        window.width() >= title_width,
+        "{title:?} is {title_width} wide, the window {}",
+        window.width()
+    );
+    let cancel = harness
+        .get_by_role_and_label(Role::Button, "Annuler")
+        .rect();
+    assert!(
+        window.max.y - cancel.max.y < 24.0,
+        "empty space under the buttons: window {window:?}, button {cancel:?}"
+    );
+}
+
 #[test]
 fn failure_is_reported_in_plain_words() {
     let (runner, _) = MockRunner::new(ProtectedList::empty());
