@@ -570,7 +570,9 @@ fn confirmation_window_takes_the_size_of_its_content() {
         "{title:?} is {title_width} wide, the window {}",
         window.width()
     );
-    let cancel = harness.get_by_role_and_label(Role::Button, "Annuler").rect();
+    let cancel = harness
+        .get_by_role_and_label(Role::Button, "Annuler")
+        .rect();
     assert!(
         window.max.y - cancel.max.y < 24.0,
         "empty space under the buttons: window {window:?}, button {cancel:?}"
