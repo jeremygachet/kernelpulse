@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kernelpulse_core::config::{
-    MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS, MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N,
-    MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS, MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS,
-    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings, SettingsFault, SettingsFileReadable, SettingsRead,
-    read_with_retries,
+    AiHistorySettings, DEFAULT_HISTORY_ROUNDS, MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS,
+    MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N, MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS,
+    MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS, MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings,
+    SettingsFault, SettingsFileReadable, SettingsRead, read_with_retries,
 };
 use kernelpulse_core::retention::{RetentionPolicy, estimate_db_bytes};
 
@@ -689,4 +689,39 @@ fn damaged_insights_fall_back_without_losing_other_fields() {
         "{:?}",
         read.fault
     );
+}
+
+// ------------------------------------------------------------------------------- ai history
+
+#[test]
+fn a_file_without_ai_history_gets_the_defaults() {
+    let s = load_json(r#"{"refresh_ms": 600}"#);
+    assert_eq!(s.refresh_ms, 600);
+    assert_eq!(s.ai_history, AiHistorySettings::default());
+    assert!(s.ai_history.enabled);
+    assert_eq!(s.ai_history.rounds(), DEFAULT_HISTORY_ROUNDS);
+}
+
+#[test]
+fn the_rounds_of_the_history_are_brought_into_one_to_five() {
+    let s = load_json(r#"{"ai_history": {"max_rounds": 0}}"#);
+    assert_eq!(s.ai_history.rounds(), 1);
+    let s = load_json(r#"{"ai_history": {"max_rounds": 99}}"#);
+    assert_eq!(s.ai_history.rounds(), 5);
+    let s = load_json(r#"{"ai_history": {"max_rounds": 4}}"#);
+    assert_eq!(s.ai_history.rounds(), 4);
+    let s = load_json(r#"{"ai_history": {"enabled": false}}"#);
+    assert!(!s.ai_history.enabled);
+    assert_eq!(s.ai_history.rounds(), DEFAULT_HISTORY_ROUNDS);
+}
+
+#[test]
+fn a_rounds_value_set_by_hand_is_brought_into_range_too() {
+    let mut history = AiHistorySettings {
+        max_rounds: 99,
+        ..Default::default()
+    };
+    assert_eq!(history.rounds(), 5);
+    history.max_rounds = 0;
+    assert_eq!(history.rounds(), 1);
 }
