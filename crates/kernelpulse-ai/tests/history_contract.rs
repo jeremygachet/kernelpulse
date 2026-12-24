@@ -35,7 +35,10 @@ fn every_query_cap_saturates() {
         points: 255,
     }
     .clamped();
-    assert!(matches!(instances, HistoryQuery::Instances { points: 48, .. }));
+    assert!(matches!(
+        instances,
+        HistoryQuery::Instances { points: 48, .. }
+    ));
 
     let top = HistoryQuery::TopConsumers {
         from: 0.0,

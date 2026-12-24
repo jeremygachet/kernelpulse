@@ -315,6 +315,9 @@ fn every_setting_of_the_page_applies_without_another_click() {
     ];
     // Chosen elsewhere, or not offered by the interface.
     const NOT_ON_THE_PAGE: &[&str] = &[
+        // Lot 3b, task R7 adds these two controls: move them to CONTROLS then.
+        "ai_history.enabled",
+        "ai_history.max_rounds",
         "background_interval_ms",
         "flush_max_rows",
         "ignore",

@@ -5,6 +5,8 @@
 //!    before anything is sent.
 //! 2. An [`AiProvider`] sends it to the model, with the turns of the conversation so far, and
 //!    returns the next answer in Markdown. The first one is a short sheet ([`sheet`]).
+//!    When the model asks for reads of the history, [`investigate`] runs them through
+//!    [`history_tools`] and keeps count of the rounds.
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +18,8 @@ pub mod context_machine;
 pub mod context_program;
 pub mod factory;
 pub mod gemini;
+pub mod history_tools;
+pub mod investigate;
 pub mod keys;
 pub mod prompt;
 pub mod provider;

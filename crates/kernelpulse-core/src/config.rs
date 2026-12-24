@@ -534,6 +534,48 @@ impl Default for InsightsSettings {
     }
 }
 
+/// Rounds of one investigation in which the AI model reads the history: the default and the
+/// bounds of [`AiHistorySettings::rounds`].
+pub const DEFAULT_HISTORY_ROUNDS: u8 = 3;
+pub const MIN_HISTORY_ROUNDS: u8 = 1;
+pub const MAX_HISTORY_ROUNDS: u8 = 5;
+
+/// The reading of the history by the AI model (lot 3b). The model asks, the user allows each
+/// question; when the first switch is off the model is not told that it may ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiHistorySettings {
+    /// Let the model ask for reads of the history (each one still needs the user's allowance).
+    pub enabled: bool,
+    /// Rounds of one investigation, read through [`AiHistorySettings::rounds`].
+    pub max_rounds: u8,
+}
+
+impl Default for AiHistorySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_rounds: DEFAULT_HISTORY_ROUNDS,
+        }
+    }
+}
+
+impl AiHistorySettings {
+    /// The rounds of an investigation, brought into 1 to 5 whatever the file or the caller says.
+    pub fn rounds(&self) -> u8 {
+        self.max_rounds
+            .clamp(MIN_HISTORY_ROUNDS, MAX_HISTORY_ROUNDS)
+    }
+
+    /// The same settings with the rounds brought into range, as they are stored when read.
+    fn clamped(self) -> Self {
+        Self {
+            max_rounds: self.rounds(),
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Settings {
     /// Refresh interval of the interface while it is visible (ms).
@@ -585,6 +627,8 @@ pub struct Settings {
     pub tutorial: TutorialState,
     /// Local analysis: usual ranges, drift, alert triage.
     pub insights: InsightsSettings,
+    /// The AI model may read the history of the computer, with the user's allowance.
+    pub ai_history: AiHistorySettings,
 }
 
 impl Default for Settings {
@@ -615,6 +659,7 @@ impl Default for Settings {
             flush_max_rows: DEFAULT_FLUSH_MAX_ROWS,
             tutorial: TutorialState::default(),
             insights: InsightsSettings::default(),
+            ai_history: AiHistorySettings::default(),
         }
     }
 }
@@ -699,6 +744,7 @@ struct SettingsWire {
     flush_max_rows: Option<u32>,
     tutorial: Option<TutorialState>,
     insights: Option<InsightsSettings>,
+    ai_history: Option<AiHistorySettings>,
     /// Version 1 field: copied into `ai_models[ClaudeApi]` when that entry is missing.
     #[serde(default)]
     ai_model: Option<String>,
@@ -802,6 +848,9 @@ impl Settings {
                 .unwrap_or(d.flush_max_rows),
             tutorial: w.tutorial.unwrap_or(d.tutorial),
             insights: w.insights.unwrap_or(d.insights),
+            ai_history: w
+                .ai_history
+                .map_or(d.ai_history, AiHistorySettings::clamped),
         }
     }
 }

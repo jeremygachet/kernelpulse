@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kernelpulse_core::config::{
-    AiHistorySettings, DEFAULT_HISTORY_ROUNDS, MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS, MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N,
-    MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS, MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS,
-    MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings, SettingsFault, SettingsFileReadable, SettingsRead,
-    read_with_retries,
+    AiHistorySettings, DEFAULT_HISTORY_ROUNDS, MAX_MEMORY_WINDOW_SECS, MAX_PERSIST_EVERY_SECS,
+    MAX_PERSIST_PROCESS_SECS, MAX_PERSIST_TOP_N, MAX_TEXT_SCALE, MIN_MEMORY_WINDOW_SECS,
+    MIN_PERSIST_EVERY_SECS, MIN_PERSIST_PROCESS_SECS, MIN_PERSIST_TOP_N, MIN_TEXT_SCALE, Settings,
+    SettingsFault, SettingsFileReadable, SettingsRead, read_with_retries,
 };
 use kernelpulse_core::retention::{RetentionPolicy, estimate_db_bytes};
 
@@ -717,8 +717,10 @@ fn the_rounds_of_the_history_are_brought_into_one_to_five() {
 
 #[test]
 fn a_rounds_value_set_by_hand_is_brought_into_range_too() {
-    let mut history = AiHistorySettings::default();
-    history.max_rounds = 99;
+    let mut history = AiHistorySettings {
+        max_rounds: 99,
+        ..Default::default()
+    };
     assert_eq!(history.rounds(), 5);
     history.max_rounds = 0;
     assert_eq!(history.rounds(), 1);

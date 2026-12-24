@@ -4,6 +4,8 @@ use super::Domains;
 
 pub mod ai;
 pub mod ai_alert;
+pub mod ai_history;
+pub mod ai_history_ui;
 pub mod ai_program;
 pub mod ai_report;
 pub mod common;
@@ -29,6 +31,8 @@ pub mod tour;
 pub const DOMAINS: Domains = &[
     ("ai", ai::ENTRIES),
     ("ai_alert", ai_alert::ENTRIES),
+    ("ai_history", ai_history::ENTRIES),
+    ("ai_history_ui", ai_history_ui::ENTRIES),
     ("ai_program", ai_program::ENTRIES),
     ("ai_report", ai_report::ENTRIES),
     ("common", common::ENTRIES),
