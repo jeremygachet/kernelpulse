@@ -356,17 +356,17 @@ Plan : [lot 3b](plans/2026-12-22-lot3b.md). L'IA peut demander à consulter l'hi
 |---|---|
 | Backlog | 9 |
 | Prêt | 0 |
-| En cours (agent) | 1 |
+| En cours (agent) | 0 |
 | En revue (agent neuf) | 0 |
-| Fusionné | 0 |
+| Fusionné | 1 |
 | Bloqué | 0 |
 | Abandonné | 0 |
 
-**Fusionné : 0 / 10** (R0 à R9)
+**Fusionné : 1 / 10** (R0 à R9)
 
 | ID | Tâche | Agent | Taille | Dépend de | Statut | Branche | Commits | Mis à jour | Note |
 |---|---|---|---|---|---|---|---|---|---|
-| R0 | Contrat : demande d'historique, lectures, réglage, catalogues | Haiku medium | S | — | En cours (agent) | lot3b-R0-contract | — | 2026-12-22 | Haiku medium |
+| R0 | Contrat : demande d'historique, lectures, réglage, catalogues | Haiku medium | S | — | Fusionné | lot3b-R0-contract | 3591f12..d8b00e2 | 2026-12-24 | Agent interrompu, travail repris et relu sans agent neuf ; aucun échec de test de plus que sans la tâche |
 | R1 | Lecture et validation de la demande du modèle (bloc `kp-history`) | Haiku high | M | R0 | Backlog | — | — | 2026-12-22 | — |
 | R2 | Lectures de séries : courbe, système, instances, consommateurs, maxima, habituel | Haiku high | M | R0 | Backlog | — | — | 2026-12-22 | — |
 | R3 | Lectures d'événements : démarrages et arrêts, alertes, exécutables, chronologie | Sonnet medium | M | R0 | Backlog | — | — | 2026-12-22 | — |
@@ -763,3 +763,4 @@ Le plus récent en dernier.
 - 2026-12-20 — Lot 3 : P9 à P12 fusionnées ; trois relectures d'ensemble (vie privée, ressources, produit) ont demandé des changements → Q1 à Q3 puis Q4 (finitions et vérification complète) fusionnées dans lot1 (7e15620). Rien de poussé ni installé.
 - 2026-12-22 — Lot 3b ajouté : l'IA interroge l'historique (demande de Jeremy) ; 10 tâches (R0 à R9) planifiées, R0 Prêt ; les autres attendent. Rien n'est codé ni lancé.
 - 2026-12-22 — R0 : Prêt → En cours (agent) (Haiku medium)
+- 2026-12-24 — R0 : En cours → Fusionné. Deux réglages `ai_history` déclarés hors de la page dans `settings_apply.rs` jusqu'à R7. Poussé sur master à la demande de Jeremy.
