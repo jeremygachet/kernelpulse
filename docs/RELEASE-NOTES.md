@@ -2,7 +2,7 @@ English | [Français](RELEASE-NOTES.fr.md)
 
 # Release notes
 
-KernelPulse is a **0.1.0 pre-release**: no ready-made program is published, you build it from source ([build guide](BUILD.md)). The newest changes come first.
+KernelPulse is a **0.2.0 pre-release**: no ready-made program is published, you build it from source ([build guide](BUILD.md)). The newest changes come first.
 
 ## 20 to 22 December 2026: understand an alert
 

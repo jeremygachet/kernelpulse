@@ -8,8 +8,8 @@
 1 ICON "../../kernelpulse/assets/kernelpulse.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
 FILEFLAGSMASK 0x3f
 FILEFLAGS 0
 FILEOS 0x40004
@@ -22,11 +22,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "KernelPulse"
       VALUE "FileDescription", "KernelPulse collector"
-      VALUE "FileVersion", "0.1.0"
+      VALUE "FileVersion", "0.2.0"
       VALUE "InternalName", "kernelpulse-collector"
       VALUE "OriginalFilename", "kernelpulse-collector.exe"
       VALUE "ProductName", "KernelPulse"
-      VALUE "ProductVersion", "0.1.0"
+      VALUE "ProductVersion", "0.2.0"
     END
   END
   BLOCK "VarFileInfo"

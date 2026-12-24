@@ -2,7 +2,7 @@
 
 # Notes de version
 
-KernelPulse est en **pré-version 0.1.0** : aucun programme prêt à l'emploi n'est publié, il se compile depuis les sources ([guide de compilation](BUILD.fr.md)). Ce qui suit est classé du plus récent au plus ancien.
+KernelPulse est en **pré-version 0.2.0** : aucun programme prêt à l'emploi n'est publié, il se compile depuis les sources ([guide de compilation](BUILD.fr.md)). Ce qui suit est classé du plus récent au plus ancien.
 
 ## 20 au 22 décembre 2026 : comprendre une alerte
 
